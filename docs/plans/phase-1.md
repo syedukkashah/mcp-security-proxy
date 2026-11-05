@@ -273,7 +273,7 @@ The owner also asked that **every code change be explained in detail**; see the 
 | P1-06 | done (Worker C, Claude Code): research spikes S1–S3 in `docs/research/`; merged; worklog `P1-06.md` |
 | P1-07 | done (orchestrator): end-to-end integration test and doc updates; worklog `P1-07.md` |
 | P1-08 | done: Codex reviewer, CONDITIONAL PASS (0 critical, 3 major, 3 minor, 3 optional); fixes in progress |
-| P1-09 | in progress: M1/M2 and N1 merged; N2/N3/O1/O2 and the M3 ADR amendment done; Worker B's M3/O3 commits reviewed in a combined temporary snapshot (557 tests pass on Python 3.11 and 3.12), pending merge authorization and integration; independent review follow-up, CI and PR #2 → gate G1 remain. Worklog: [`P1-09.md`](../worklogs/phase-1/P1-09.md) |
+| P1-09 | in progress: all review fixes combined on `phase-1/P1-09-review-handoff`; independent review follow-up, final verification, CI and integration into PR #2 remain. The owner authorized merging the Phase 1 PR once all Phase 1 work is complete. Worklog: [`P1-09.md`](../worklogs/phase-1/P1-09.md) |
 
 Execution notes:
 - Worker A's dispatch prompt sat unsent in the Codex composer. The orchestrator submitted it with a single Enter keypress, without resending or starting a new worker.
