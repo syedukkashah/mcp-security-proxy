@@ -17,7 +17,7 @@ It does **not** authorize implementation. Each phase still needs its own `APPROV
 **Repository**
 - One commit, `aa21e30`, which is empty. Branch `master`; no `main`; no remote.
 - `docs/prompts/` and `CLAUDE.md` are untracked. `CLAUDE.md` was created by `/init` and is temporary.
-- Orca worktrees `eel` and `numbfish` exist under `C:/Users/Hp/orca/workspaces/mcp-security-proxy/`, both at `aa21e30`.
+- Orca worktrees `eel` and `numbfish` exist in the Orca workspaces directory, both at `aa21e30`.
 
 **Tools on this machine**
 - Python 3.12.6, Git 2.49, `gh` 2.96.
