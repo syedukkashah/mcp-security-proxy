@@ -1,0 +1,99 @@
+# Development setup
+
+Windows (PowerShell) is the primary development platform; Linux and macOS equivalents follow
+each step. All project commands are the same on every platform.
+
+> Phase 0 note: the package is a skeleton. Setup gives you a working CLI whose subcommands are
+> stubs, plus the lint, type-check, test and build tooling.
+
+## 1. Prerequisites
+
+- Git
+- Python 3.12 (development version; the package supports 3.11 and newer)
+- uv
+
+## 2. Install uv
+
+**Windows (PowerShell)**, either:
+
+```powershell
+winget install --id=astral-sh.uv -e
+```
+
+or:
+
+```powershell
+python -m pip install --user uv
+```
+
+**Linux / macOS:**
+
+```sh
+python3 -m pip install --user uv
+```
+
+Check the install with `uv --version`. If the command is not found, see
+[Troubleshooting](#troubleshooting).
+
+## 3. Clone
+
+You need access to the private repository `syedukkashah/mcp-security-proxy`.
+
+```sh
+git clone https://github.com/syedukkashah/mcp-security-proxy.git
+cd mcp-security-proxy
+```
+
+## 4. Install dependencies
+
+```sh
+uv sync --locked
+```
+
+This creates `.venv/` in the repository and installs the exact versions in `uv.lock`, including
+the development tools. `--locked` fails instead of silently changing the lock file.
+
+## 5. Run the checks
+
+```sh
+uv run mcp-security-proxy --version
+uv run mcp-security-proxy --help
+uv run ruff format --check .
+uv run ruff check .
+uv run mypy
+uv run pytest
+uv build
+```
+
+`--help` lists the planned subcommands `run`, `discover`, `protect` and `restore`; each one
+currently prints "not implemented yet" and exits with code 3. See [testing.md](testing.md) for
+test options.
+
+## 6. Optional: a local Python 3.11
+
+The package's minimum is Python 3.11, and CI tests 3.11, 3.12 and 3.13 on Ubuntu plus 3.12 on
+Windows. To have a 3.11 interpreter available locally without changing your system Python:
+
+```sh
+uv python install 3.11
+```
+
+uv installs it into its own managed location.
+
+## Troubleshooting
+
+**`uv` is not recognized / command not found.** This usually means uv's Scripts (Windows) or
+bin (Linux/macOS) folder is not on `PATH`, which is common after `pip install --user`. Either add
+that folder to `PATH` and open a new terminal, or run uv through Python:
+
+```powershell
+python -m uv sync --locked
+python -m uv run pytest
+```
+
+Any `uv <cmd>` in these docs can be written as `python -m uv <cmd>` (use `python3` on
+Linux/macOS).
+
+**`uv sync --locked` fails because the lock file is out of date.** Someone changed
+`pyproject.toml` without updating `uv.lock`. Do not edit the lock file by hand; report it to the
+owner of `pyproject.toml`.

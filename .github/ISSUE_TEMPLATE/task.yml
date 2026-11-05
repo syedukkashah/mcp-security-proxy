@@ -1,0 +1,74 @@
+name: Task
+description: A planned task from an approved phase plan.
+title: "[PN-XX] "
+labels: ["task"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tasks come from an approved phase plan in `docs/plans/`. Requirements live in `docs/project-brief.md`; link to them instead of restating them.
+  - type: input
+    id: task-id
+    attributes:
+      label: Task ID
+      description: Stable local task ID from the phase plan.
+      placeholder: P1-02
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What this task achieves, in one or two sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What is in scope, and what is explicitly out of scope.
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Files likely affected
+      description: Files or directories this task owns.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: Task IDs or contracts this task depends on.
+      placeholder: "P1-01 (core contract)"
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Verifiable conditions for the task to be accepted.
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes:
+      label: Test requirements
+      description: Tests that must be added or must pass.
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Proposed agent
+      description: Who is assigned (e.g. Worker A / Codex, Worker B / Claude Code, Orchestrator, Reviewer).
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Completion evidence
+      description: What will prove completion (e.g. command output in the PR, CI run, review notes).
+    validations:
+      required: true
