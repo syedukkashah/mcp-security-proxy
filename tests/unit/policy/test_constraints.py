@@ -171,9 +171,9 @@ def test_string_constraints(
         ("https://example.org/path", True),
         ("https://SUB.EXAMPLE.ORG.:443/path", True),
         ("alice@example.org, https://team.example.org/a", True),
-        ("Visit (https://example.org/page).", True),
+        ("Visit (https://example.org/page).", False),
         ("mailto:alice@example.org", True),
-        ("ftp://example.org/file", True),
+        ("ftp://example.org/file", False),
         ("https://example.org.evil.test", False),
         ("alice@fakeexample.org", False),
         ("https://example.org@evil.test", False),
@@ -188,6 +188,128 @@ def test_string_constraints(
 )
 def test_domain_allowlist(value: str, expected: bool) -> None:
     constraint = Constraint(argument="x", kind="domain_allowlist", values=["EXAMPLE.ORG."])
+    assert (
+        constraint_satisfied(constraint, value, root=Path("/work"), windows_paths=False) is expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("mailto:safe@example.org?bcc=evil%40attacker.com", False),
+        ("user@[127.0.0.1] safe@example.org", False),
+        (r"https://attacker.com\@example.org", False),
+        ("mailto:safe@example.org?to=evil%40attacker.com", False),
+        ("mailto:safe@example.org?cc=evil%40attacker.com", False),
+        ("mailto:evil%40attacker.com,safe@example.org", False),
+        ("mailto:safe@example.org?bcc=safe%40example.org&bcc=evil%40attacker.com", False),
+        ("mailto:safe@example.org?reply-to=other%40example.org", False),
+        ("mailto:safe@example.org?subject=Contact%20evil%40attacker.com", False),
+        ("mailto:safe@example.org?x-url=https%3A%2F%2Fattacker.com", False),
+        ("safe@example.org; mailto:evil%40attacker.com", False),
+        ("mailto:safe@example.org?bcc=evil%2540attacker.com", False),
+        ("mailto:safe@example.org?bcc=evil%40attacker.com%ZZ", False),
+        ("mailto:safe@example.org?bcc=evil%FF%40attacker.com", False),
+        ("mailto:safe@example.org?subject=hello%0D%0ABcc%3Aevil%40attacker.com", False),
+        ("mailto:safe@example.org?bcc=safe%40example.org%5Cevil", False),
+        ("mailto:safe@example.org?bcc=", False),
+        ("mailto:safe@example.org?bcc", False),
+        ("mailto:safe@example.org?subject=hello&", False),
+        ("mailto:safe@example.org?bcc=safe%40example.org&cc=evil%40attacker.com", False),
+        ("mailto:safe@example.org#ignored", False),
+        ("mailto://safe@example.org", False),
+        ("mailto:?subject=hello", False),
+        ("mailto:", False),
+        ("user@[IPv6:::1] safe@example.org", False),
+        ("user@127.0.0.1 safe@example.org", False),
+        ("https://127.0.0.1 safe@example.org", False),
+        ("https://[::1] safe@example.org", False),
+        ("https://[example.org] safe@example.org", False),
+        ("safe%40example.org safe@example.org", False),
+        ("https://example.org/%41", False),
+        ("mailto:safe@example.org?subject=hello safe%40example.org", False),
+        (r"safe\name@example.org", False),
+        ("javascript:safe@example.org", False),
+        ("ftp://example.org/file", False),
+        ("https:example.org", False),
+        ("https:///example.org", False),
+        ("https://example.org:bad", False),
+        ("https://example.org:65536", False),
+        ("https://example.org:", False),
+        ("https://@example.org", False),
+        ("https://evil@attacker.com@example.org", False),
+        ("http://example.org@attacker.com", False),
+        ("safe@", False),
+        ("@example.org", False),
+        ("safe@.example.org", False),
+        ("safe@example..org", False),
+        ("safe@example.org..", False),
+        ("safe@-sub.example.org", False),
+        ("https://example..org", False),
+        ("safe@example.org extra@", False),
+        ("safe@example.org https://", False),
+        ("safe@example.org https://[malformed", False),
+        ("safe@example.org not-a-destination", False),
+        ("evil@attacker.com <safe@example.org>", False),
+        ("Name <safe@example.org> <evil@attacker.com>", False),
+        ("Name <safe@example.org", False),
+        ("Name <>", False),
+        ("safe@example.org\0", False),
+        ("https://example.org/path\0", False),
+        ("https://example.org/path\x7f", False),
+        ("bad@@example.org safe@example.org", False),
+        ("mailto:user%40%5B127.0.0.1%5D safe@example.org", False),
+        ("mailto:safe@example.org?to=user%40%5BIPv6%3A%3A%3A1%5D", False),
+        ("mailto:safe%40example.org", True),
+        ("MAILTO:safe@example.org?BCC=other%40SUB.EXAMPLE.ORG.", True),
+        ("mailto:?to=safe%40example.org&cc=other%40example.org&bcc=third%40example.org", True),
+        ("mailto:safe@example.org?to=second%40example.org&to=third%40example.org", True),
+        ("mailto:safe%40example.org%2Cother%40example.org", True),
+        ("mailto:safe@example.org?bcc=one%40example.org%2Ctwo%40example.org", True),
+        ("mailto:safe@example.org?%62%63%63=other%40example.org", True),
+        ("mailto:safe@example.org?subject=Hello+world&body=Plain%20text", True),
+        ("safe@example.org,other@example.org;third@sub.example.org", True),
+        ('"Alice Example" <safe@example.org>; Bob <other@EXAMPLE.ORG.>', True),
+        ("https://EXAMPLE.ORG.:443/path?query=value", True),
+        ("https://evil.test@example.org", True),
+        ("https://example.org/path@attacker.com", True),
+        ("https://é.example.org", True),
+    ],
+)
+def test_supported_destination_grammar(value: str, expected: bool) -> None:
+    constraint = Constraint(argument="x", kind="domain_allowlist", values=["example.org"])
+    assert (
+        constraint_satisfied(constraint, value, root=Path("/work"), windows_paths=False) is expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("allowlist", "value", "expected"),
+    [
+        (["BÜCHER.EXAMPLE."], "safe@xn--bcher-kva.example", True),
+        (["xn--bcher-kva.example"], "safe@BÜCHER.EXAMPLE.", True),
+        (["bücher.example"], "https://sub.xn--bcher-kva.example:443", True),
+        (["XN--BCHER-KVA.EXAMPLE."], "mailto:safe%40b%C3%BCcher.example", True),
+        (["bücher.example"], "https://bücher.example.attacker.com", False),
+        (["bücher.example"], "https://fakebücher.example", False),
+        (["example.org.."], "safe@example.org", False),
+        ([".example.org"], "safe@example.org", False),
+        (["example..org"], "safe@example.org", False),
+        (["example.org", ""], "safe@example.org", False),
+        (["example.org", "\ud800.example"], "safe@example.org", False),
+        (["example.org"], "safe@\ud800.example.org", False),
+        (["a" * 64 + ".example.org"], "safe@example.org", False),
+        (["127.0.0.1"], "safe@127.0.0.1", False),
+        (["127.0.0.1"], "https://127.0.0.1", False),
+        (["[::1]"], "https://[::1]", False),
+        (["example.org"], "https://sub_example.example.org", False),
+        ([], "safe@example.org", False),
+    ],
+)
+def test_destination_and_allowlist_hosts_share_idna_validation(
+    allowlist: list[str], value: str, expected: bool
+) -> None:
+    constraint = Constraint(argument="x", kind="domain_allowlist", values=allowlist)
     assert (
         constraint_satisfied(constraint, value, root=Path("/work"), windows_paths=False) is expected
     )

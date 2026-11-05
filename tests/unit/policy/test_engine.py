@@ -265,3 +265,27 @@ def test_engine_snapshots_mutable_lists_in_frozen_config() -> None:
     policy = PolicyEngine(config, root=Path("/work"))
     config.rules.clear()
     assert policy.evaluate_tool(TOOL, TrustStatus.NEW, CTX).verdict == Verdict.ALLOW
+
+
+@pytest.mark.parametrize(
+    "destination",
+    [
+        "mailto:safe@example.org?bcc=evil%40attacker.com",
+        "user@[127.0.0.1] safe@example.org",
+        r"https://attacker.com\@example.org",
+    ],
+)
+def test_review_destination_bypasses_block_with_constraint_reason(destination: str) -> None:
+    policy = engine(
+        rule(
+            constraints=[
+                Constraint(argument="path", kind="domain_allowlist", values=["example.org"])
+            ]
+        )
+    )
+    call = CALL.model_copy(update={"arguments": {"path": destination}})
+    decision = policy.evaluate_call(call, TOOL, TrustStatus.PINNED, CTX)
+    assert decision.verdict == Verdict.BLOCK
+    assert decision.reasons[-1].code == "policy.constraint_violation"
+    assert decision.reasons[-1].rule_id == "read"
+    assert all(destination not in reason.message for reason in decision.reasons)
