@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 import pytest
@@ -24,11 +25,13 @@ from mcp_security_proxy.core import (
     ContentDigest,
     ContentItem,
     Decision,
+    DecisionContext,
     DecisionLayer,
     EventSink,
     EventType,
     ImpactClass,
     Reason,
+    SecurityEvent,
     ToolResult,
     TrustStatus,
     Verdict,
@@ -439,59 +442,127 @@ def test_failures_are_logged_by_type_only(caplog: pytest.LogCaptureFixture) -> N
 # --------------------------------------------------------------------------- telemetry failure
 
 
-@pytest.mark.parametrize("verdict", [Verdict.ALLOW, Verdict.BLOCK])
-def test_sink_failure_leaves_the_decision_unchanged(
-    verdict: Verdict, caplog: pytest.LogCaptureFixture
+CHECKS = ["tools", "call", "result"]
+
+
+def _run_check(pipeline: DefensePipeline, check: str, ctx: DecisionContext) -> Decision:
+    """Run one check of the given kind against a default tool and return its decision."""
+    call = make_call()
+    if check == "tools":
+        [(_, decision)] = asyncio.run(pipeline.check_tools([make_descriptor()], ctx))
+        return decision
+    if check == "call":
+        return asyncio.run(pipeline.check_call(call, ctx))
+    return asyncio.run(pipeline.check_result(call, make_result(call, "text"), ctx))
+
+
+@pytest.mark.parametrize("check", CHECKS)
+def test_sink_failure_blocks_an_otherwise_allowed_check(
+    check: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    policy_decision = make_decision(verdict, impact=ImpactClass.WRITE)
+    allow = make_decision(Verdict.ALLOW, impact=ImpactClass.READ)
+    reference, _ = _pipeline(FakePolicy(tool_result=allow, call_result=allow))
+    assert _run_check(reference, check, make_ctx()).verdict is Verdict.ALLOW
+
     failing = FailingSink(OSError("disk full SECRET-9"))
-    pipeline, _ = _pipeline(FakePolicy(call_result=policy_decision), sink=failing)
-    reference, _ = _pipeline(FakePolicy(call_result=policy_decision))
-
+    pipeline, _ = _pipeline(FakePolicy(tool_result=allow, call_result=allow), sink=failing)
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        decision = asyncio.run(pipeline.check_call(make_call(), make_ctx()))
-    expected = asyncio.run(reference.check_call(make_call(), make_ctx()))
+        decision = _run_check(pipeline, check, make_ctx())
 
-    assert _without_latency(decision) == _without_latency(expected)
-    assert len(failing.attempts) == 1, "a failed emit must not be retried"
+    _assert_internal_error(decision)
+    assert decision.impact is None
+    assert len(failing.attempts) == 1, "one attempt; the replacement BLOCK is not emitted"
     assert "OSError" in caplog.text
     assert "SECRET-9" not in caplog.text
 
 
-def test_sink_failure_in_every_check_keeps_decisions() -> None:
+def test_sink_failure_blocks_an_approved_escalation() -> None:
+    approver = FakeApprover(ApprovalOutcome.APPROVED)
     failing = FailingSink()
-    blocked = make_decision(Verdict.BLOCK)
+    pipeline, _ = _pipeline(
+        FakePolicy(call_result=make_decision(Verdict.ESCALATE)), sink=failing, approver=approver
+    )
+    _assert_internal_error(asyncio.run(pipeline.check_call(make_call(), make_ctx())))
+    assert len(approver.requests) == 1
+    assert len(failing.attempts) == 1
+
+
+@pytest.mark.parametrize("check", ["tools", "call"])
+def test_sink_failure_keeps_an_existing_block_as_it_was(check: str) -> None:
+    # Documented choice: internal_error replaces a decision only when it changes the verdict.
+    blocked = make_decision(Verdict.BLOCK, code="policy.rule_block", impact=ImpactClass.SEND)
+    reference, _ = _pipeline(FakePolicy(tool_result=blocked, call_result=blocked))
+    failing = FailingSink()
     pipeline, _ = _pipeline(FakePolicy(tool_result=blocked, call_result=blocked), sink=failing)
-    call = make_call()
 
-    [(_, tool_decision)] = asyncio.run(pipeline.check_tools([make_descriptor()], make_ctx()))
-    call_decision = asyncio.run(pipeline.check_call(call, make_ctx()))
-    result_decision = asyncio.run(pipeline.check_result(call, make_result(call, "x"), make_ctx()))
+    decision = _run_check(pipeline, check, make_ctx())
+    expected = _run_check(reference, check, make_ctx())
 
-    assert tool_decision.verdict is Verdict.BLOCK
-    assert call_decision.verdict is Verdict.BLOCK
-    assert result_decision.verdict is Verdict.ALLOW
-    assert len(failing.attempts) == 3
+    assert _without_latency(decision) == _without_latency(expected)
+    assert _codes(decision) == ("policy.rule_block",)
+    assert len(failing.attempts) == 1
 
 
-def test_clock_failure_is_a_telemetry_failure() -> None:
-    def broken_clock() -> datetime:
-        raise RuntimeError("clock")
+class _FlakySink:
+    """Fails on the given attempt numbers (0-based); records every other event."""
 
-    naive = DefensePipeline(
-        FakePolicy(call_result=make_decision(Verdict.BLOCK)),
-        FakeIdentityStore(),
-        MemoryEventSink(),
-        clock=lambda: datetime(2026, 1, 1),  # deliberately naive (no tzinfo)
-    )
-    broken = DefensePipeline(
-        FakePolicy(call_result=make_decision(Verdict.BLOCK)),
-        FakeIdentityStore(),
-        MemoryEventSink(),
-        clock=broken_clock,
-    )
-    for pipeline in (naive, broken):
-        assert asyncio.run(pipeline.check_call(make_call(), make_ctx())).verdict is Verdict.BLOCK
+    def __init__(self, failing_attempts: set[int]) -> None:
+        self.failing_attempts = failing_attempts
+        self.attempts = 0
+        self.events: list[SecurityEvent] = []
+
+    def emit(self, event: SecurityEvent) -> None:
+        attempt, self.attempts = self.attempts, self.attempts + 1
+        if attempt in self.failing_attempts:
+            raise OSError("transient")
+        self.events.append(event)
+
+
+def test_sink_failure_in_check_tools_blocks_only_that_descriptor() -> None:
+    sink = _FlakySink({1})
+    pipeline, _ = _pipeline(sink=sink)
+    names = ["a", "b", "c"]
+
+    checked = asyncio.run(pipeline.check_tools([make_descriptor(n) for n in names], make_ctx()))
+
+    verdicts = [decision.verdict for _, decision in checked]
+    assert verdicts == [Verdict.ALLOW, Verdict.BLOCK, Verdict.ALLOW]
+    _assert_internal_error(checked[1][1])
+    assert sink.attempts == 3, "each descriptor gets exactly one attempt"
+    assert [event.tool_name for event in sink.events] == ["a", "c"]
+
+
+def _raising_clock() -> datetime:
+    raise RuntimeError("clock SECRET-3")
+
+
+@pytest.mark.parametrize(
+    "clock",
+    [
+        _raising_clock,
+        lambda: datetime(2026, 1, 1),  # deliberately naive: fails event validation
+        lambda: "2026-11-06",
+        lambda: None,
+        lambda: 0,  # pydantic alone would accept this as the aware Unix epoch
+    ],
+    ids=["raises", "naive", "string", "none", "int"],
+)
+@pytest.mark.parametrize("check", CHECKS)
+def test_clock_failures_block(check: str, clock: Callable[[], datetime]) -> None:
+    sink = MemoryEventSink()
+    pipeline = DefensePipeline(FakePolicy(), FakeIdentityStore(), sink, clock=clock)
+    _assert_internal_error(_run_check(pipeline, check, make_ctx()))
+    assert sink.events == []
+
+
+@pytest.mark.parametrize("check", CHECKS)
+def test_event_validation_failure_blocks(check: str) -> None:
+    # A context that skipped validation has an empty session ID, which SecurityEvent rejects.
+    hollow_ctx = DecisionContext.model_construct(session_id="", intent=None)
+    sink = MemoryEventSink()
+    pipeline = DefensePipeline(FakePolicy(), FakeIdentityStore(), sink)
+    _assert_internal_error(_run_check(pipeline, check, hollow_ctx))
+    assert sink.events == []
 
 
 def test_default_clock_is_aware_utc() -> None:

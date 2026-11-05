@@ -145,7 +145,8 @@ action = "allow"            # allow | escalate | block
 - `check_result(call, result, ctx) -> Decision`, which in Phase 1 always returns ALLOW with the explicit reason `result.inspection_not_implemented`, layer `pipeline`.
 
 Rules:
-- Every decision emits exactly one event.
+- Every decision gets exactly one event emission attempt. If building or emitting the event fails,
+  the decision is BLOCK and no replacement event is attempted (ADR-0004 section 4).
 - **Fail closed:** an exception from the policy, the store or the sink returns BLOCK with reason `pipeline.internal_error`. A sink failure must not turn a BLOCK into an ALLOW.
 - `ESCALATE` with no approver becomes BLOCK (`escalation.unavailable`).
 - An approver can only answer an `ESCALATE`. It can never lift a policy `BLOCK`.
@@ -216,7 +217,8 @@ Rules:
   - no fake guard or approver output turns a policy BLOCK into ALLOW;
   - ESCALATE without an approver gives BLOCK;
   - any layer raising an exception gives BLOCK;
-  - exactly one event per decision.
+  - exactly one event emission attempt per decision; an event construction or emission failure
+    gives BLOCK without a replacement event.
 - The architecture test shows the import boundaries hold and nothing imports `mcp`.
 - The integration test runs the example policy end to end through the pipeline and produces the expected verdicts and JSONL events.
 - Each spike doc exists with sources and an explicit "unverified" list.
@@ -270,8 +272,8 @@ The owner also asked that **every code change be explained in detail**; see the 
 | P1-04/05 | done (Worker B, Claude Code): telemetry sinks and `DefensePipeline`; merged; worklog `P1-04-05.md` |
 | P1-06 | done (Worker C, Claude Code): research spikes S1–S3 in `docs/research/`; merged; worklog `P1-06.md` |
 | P1-07 | done (orchestrator): end-to-end integration test and doc updates; worklog `P1-07.md` |
-| P1-08 | done: Codex reviewer, CONDITIONAL PASS (0 critical, 3 major, 3 minor, 3 optional); fixes in progress |
-| P1-09 | in progress: M1/M2 → Worker A, M3/O3 → Worker B, N1 → Worker C; N2/N3/O1/O2 and the M3 ADR amendment done by the orchestrator; then PR #2 → gate G1 |
+| P1-08 | done: initial CONDITIONAL PASS followed by independent Codex PASS on the combined fixes; 115 independent probes and 258 selected regressions pass; no unresolved review blocker. One nonblocking detector limitation is documented in the overview and P1-09 worklog. |
+| P1-09 | implementation and review complete: all fixes combined, 557 tests pass on Python 3.11/3.12, Ruff/mypy/build pass, six CI jobs pass on the reviewed candidate. [PR #3](https://github.com/syedukkashah/mcp-security-proxy/pull/3) integrates the remaining fixes; [PR #2](https://github.com/syedukkashah/mcp-security-proxy/pull/2) records the G1 merge outcome. The owner authorized merging the Phase 1 PR once all work is complete; current-head CI must pass before each merge. Worklog: [`P1-09.md`](../worklogs/phase-1/P1-09.md) |
 
 Execution notes:
 - Worker A's dispatch prompt sat unsent in the Codex composer. The orchestrator submitted it with a single Enter keypress, without resending or starting a new worker.
