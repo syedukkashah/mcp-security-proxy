@@ -1,0 +1,132 @@
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from mcp_security_proxy.policy.loader import PolicyError, load_policy, parse_policy
+from mcp_security_proxy.policy.model import (
+    Constraint,
+    PolicyConfig,
+    PolicyDefaults,
+    Rule,
+    ServerConfig,
+)
+
+RULE = '\n[[rules]]\nid="read"\nserver="fs"\ntool="read_*"\nimpact="read"\naction="allow"\n'
+
+
+def test_valid_policy_file(tmp_path: Path) -> None:
+    path = tmp_path / "policy.toml"
+    path.write_text("version=1" + RULE, encoding="utf-8")
+    config = load_policy(path)
+    assert config.version == 1
+    assert config.rules[0].id == "read"
+    assert config.defaults == PolicyDefaults()
+    assert config.defaults.unknown_tool == "escalate"
+    assert config.defaults.changed_tool == "block"
+    assert config.defaults.hint_raises_to == "escalate"
+    assert ServerConfig(id="fs").trust == "untrusted"
+
+
+def test_example_loads() -> None:
+    path = Path(__file__).resolve().parents[3] / "examples" / "policy.example.toml"
+    config = load_policy(path)
+    assert len(config.rules) == 3
+    assert {rule.action for rule in config.rules} == {"allow", "escalate", "block"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "version=[",
+        "version=1\nversion=1",
+        "",
+        "version=2",
+        "version=true",
+        'version="1"',
+        "version=1.0",
+        "version=1\nunknown=true",
+        'version=1\n[defaults]\nunknown_tool="allow"',
+        'version=1\n[defaults]\nchanged_tool="allow"',
+        'version=1\n[defaults]\nhint_raises_to="allow"',
+        'version=1\n[[servers]]\nid="fs"\ntrust="unknown"',
+        "version=1" + RULE + RULE,
+        "version=1" + RULE.replace('impact="read"', 'impact="unknown"'),
+        "version=1" + RULE.replace('action="allow"', 'action="unknown"'),
+        "version=1" + RULE + '[[rules.constraints]]\nargument="x"\nkind="unknown"',
+        "version=1" + RULE + '[[rules.constraints]]\nargument="x"\nkind="allowed_values"',
+        "version=1" + RULE + '[[rules.constraints]]\nargument="x"\nkind="max_length"',
+        "version=1"
+        + RULE
+        + '[[rules.constraints]]\nargument="x"\nkind="denied_regex"\nvalues=["["]',
+        "version=1" + RULE + "typo=true",
+    ],
+)
+def test_load_errors(text: str) -> None:
+    with pytest.raises(PolicyError):
+        parse_policy(text)
+
+
+@pytest.mark.parametrize(
+    "kind", ["path_prefix", "allowed_values", "denied_regex", "domain_allowlist"]
+)
+def test_list_constraints_require_only_values(kind: str) -> None:
+    for parameters in ("", "limit=1", 'values=["ok"]\nlimit=1', "values=[1]"):
+        text = (
+            "version=1"
+            + RULE
+            + f'[[rules.constraints]]\nargument="x"\nkind="{kind}"\n'
+            + parameters
+        )
+        with pytest.raises(PolicyError):
+            parse_policy(text)
+
+
+@pytest.mark.parametrize(
+    "parameters", ["limit=0", "limit=-1", "limit=true", "limit=1.5", 'limit=1\nvalues=["x"]']
+)
+def test_max_length_requires_positive_integer_only(parameters: str) -> None:
+    with pytest.raises(PolicyError):
+        parse_policy(
+            "version=1"
+            + RULE
+            + '[[rules.constraints]]\nargument="x"\nkind="max_length"\n'
+            + parameters
+        )
+
+
+def test_unreadable_and_non_utf8_files(tmp_path: Path) -> None:
+    for path in (tmp_path / "missing", tmp_path):
+        with pytest.raises(PolicyError, match="Cannot read policy"):
+            load_policy(path)
+    bad = tmp_path / "bad.toml"
+    bad.write_bytes(b"\xff")
+    with pytest.raises(PolicyError):
+        load_policy(bad)
+
+
+def test_load_errors_do_not_echo_values() -> None:
+    sentinel = "SENSITIVE_POLICY_CONTENT"
+    for text in (f'version="{sentinel}"', f'version=1\n[defaults]\nunknown_tool="{sentinel}"'):
+        with pytest.raises(PolicyError) as caught:
+            parse_policy(text)
+        assert sentinel not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        PolicyConfig(version=1),
+        PolicyDefaults(),
+        ServerConfig(id="fs"),
+        Rule(id="r", server="*", tool="*", impact="read", action="allow"),
+        Constraint(argument="x", kind="max_length", limit=1),
+    ],
+)
+def test_models_are_frozen_and_forbid_extra(model: object) -> None:
+    assert isinstance(model, (PolicyConfig, PolicyDefaults, ServerConfig, Rule, Constraint))
+    with pytest.raises(ValidationError):
+        model.model_validate({**model.model_dump(), "unknown": True})
+    key = next(iter(type(model).model_fields))
+    with pytest.raises(ValidationError, match="frozen"):
+        setattr(model, key, getattr(model, key))
