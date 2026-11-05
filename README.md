@@ -50,7 +50,7 @@ Python: requires 3.11 or newer; development uses 3.12 (`.python-version`).
 ## Project layout
 
 ```
-src/mcp_security_proxy/   package (Phase 0: CLI skeleton only)
+src/mcp_security_proxy/   package: Phase 1 decision core (library) and a stub CLI
 tests/                    unit/ and integration/ tests, fixtures/
 docs/project-brief.md     canonical requirements
 docs/architecture/        architecture overview (planned components)

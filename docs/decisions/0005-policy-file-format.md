@@ -56,7 +56,7 @@ action = "allow"            # allow | escalate | block
 5. **Constraints.** Constraints of every matching rule are checked against the call's arguments. Any violation gives `block` (reason `policy.constraint_violation`, with the rule ID). A constrained argument that is missing or of the wrong type is a violation, not a pass.
    - `path_prefix`: the value must resolve, after normalization, to a location inside one of the prefixes. Normalization resolves `.`/`..`, unifies separators, and compares case-insensitively on Windows-style paths. Relative prefixes are relative to a working root passed to the engine. No filesystem access is needed.
    - `allowed_values`: exact string match against the list.
-   - `denied_regex`: block if any pattern matches. The value is truncated to a fixed maximum length (e.g. 10,000 characters) before matching, to bound the cost.
+   - `denied_regex`: block if any pattern matches. The value is truncated to 10,000 characters before matching, to bound the cost. **Blind spot:** a match that starts beyond, or straddles, the cutoff isn't seen. Security-sensitive `denied_regex` rules must therefore be paired with a `max_length` constraint (limit ≤ 10,000) on the same argument. The cap bounds input size; it doesn't bound execution time for a pathological pattern, so policy authors (trusted) must avoid catastrophic backtracking. *Clarified 2026-11-06 after review P1-08.*
    - `domain_allowlist`: every email address or URL host in the value must be in the list or a subdomain of a listed domain.
    - `max_length`: the string length must not exceed `limit`.
 6. **Trust.** If the descriptor's trust is `changed`, the verdict is combined with `defaults.changed_tool` (reason `pinning.changed`).

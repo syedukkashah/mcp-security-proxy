@@ -270,10 +270,11 @@ The owner also asked that **every code change be explained in detail**; see the 
 | P1-04/05 | done (Worker B, Claude Code): telemetry sinks and `DefensePipeline`; merged; worklog `P1-04-05.md` |
 | P1-06 | done (Worker C, Claude Code): research spikes S1–S3 in `docs/research/`; merged; worklog `P1-06.md` |
 | P1-07 | done (orchestrator): end-to-end integration test and doc updates; worklog `P1-07.md` |
-| P1-08 | in progress: independent review |
-| P1-09 | pending: fix loop, PR #2 and gate G1 |
+| P1-08 | done: Codex reviewer, CONDITIONAL PASS (0 critical, 3 major, 3 minor, 3 optional); fixes in progress |
+| P1-09 | in progress: M1/M2 → Worker A, M3/O3 → Worker B, N1 → Worker C; N2/N3/O1/O2 and the M3 ADR amendment done by the orchestrator; then PR #2 → gate G1 |
 
 Execution notes:
 - Worker A's dispatch prompt sat unsent in the Codex composer. The orchestrator submitted it with a single Enter keypress, without resending or starting a new worker.
 - Worker C needed the owner to approve a read-only command prompt in its session.
 - Worker B's three deviations were accepted (see `P1-07.md` §1).
+- Owner decisions after review: telemetry failure fails closed (ADR-0004 amended); a status-only correction to the project brief.

@@ -34,9 +34,10 @@ We will define the shared vocabulary in `src/mcp_security_proxy/core/`, which im
 4. **Fail closed.** The pipeline returns `block` in each of these cases:
    - `escalate` with no approver (`escalation.unavailable`);
    - any approval outcome other than `approved`;
-   - any exception from a layer (`pipeline.internal_error`).
+   - any exception from a layer (`pipeline.internal_error`);
+   - any failure to build or emit the decision's telemetry event (`pipeline.internal_error`). Every permitted action must have an audit record. *Amended 2026-11-06 after review P1-08, by owner decision.*
 
-   A telemetry failure never turns a `block` into anything else.
+   Each decision gets exactly one emission attempt. When it fails, no replacement event is attempted, because the sink is presumed broken; that is the only exception to "one event per decision".
 
 5. **Reasons.** Every `Decision` carries at least one `Reason`.
    - `code` is a stable dotted identifier (`<layer>.<name>`, e.g. `policy.unknown_tool`, `pinning.changed`). Tests and evaluation match on codes.
@@ -49,7 +50,7 @@ We will define the shared vocabulary in `src/mcp_security_proxy/core/`, which im
    - guard invocation count;
    - an optional `ContentDigest` (length and SHA-256).
 
-   It has no field that can hold raw content.
+   It has no dedicated field for raw payloads (arguments, descriptions, result text, intent); content appears only as a digest. Identity metadata (server ID, tool name, session ID) is kept as given, so it is free text that originates from the server or client. Phase 2 must validate and bound these identifiers at the transport boundary.
 
 7. **Interfaces.**
    - `Policy`, `IdentityStore`, `EventSink` and `Router` are synchronous.

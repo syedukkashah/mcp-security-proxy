@@ -401,8 +401,9 @@ These come from `docs/research/S1–S3` (checked on 2026-11-06). Re-confirm them
   - Use overlapping chunks with max-over-chunks scoring, and two calibrated thresholds. State the scope limitation openly.
 - **Phase 4 (approval and intent):**
   - Gemini CLI has no elicitation, so escalations there always deny.
-  - Codex auto-accepts empty-schema elicitations in full-access/approve modes, and Claude Code hooks can auto-answer them. Approval forms must therefore require a non-trivial typed answer, and the threat model must record these spoofing paths.
+  - Codex (source inspection at rust-v0.163.0) auto-accepts **empty-schema** elicitation forms when its auto-approve check passes. That includes approval policy `never` combined with full-disk-write or similar permissions; tool-approval mode isn't the trigger. Claude Code `Elicitation` hooks can auto-answer forms. See S3 X3 for the exact branch order. Approval forms must therefore require a non-trivial typed answer, and the threat model must record these spoofing paths.
   - Linking a hook to the right proxy session is possible for Claude Code (`CLAUDE_CODE_SESSION_ID`, which drifts after `/clear`) and Codex (`_meta.sessionId`, undocumented), but not Gemini.
+- **Phase 2 (transport), from review P1-08:** validate and bound server IDs, tool names and session IDs at the transport boundary (length and character set), because telemetry keeps them as given. Prune cached descriptors a server stops listing.
 - **Phase 6 (evaluation):**
   - Use an in-process AgentDojo adapter (`ToolsExecutor` subclass).
   - AgentDojo's trace-based scoring counts blocked-but-proposed calls as attack success, so results need re-scoring or separate reporting.
