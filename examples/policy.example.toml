@@ -32,6 +32,9 @@ action = "allow"
   # Relative to the working root supplied to PolicyEngine, not this file.
   # Checks are lexical: no filesystem access or symlink resolution takes place.
   # The deployment must account for symlinks beneath an allowed directory.
+  # Windows comparison ignores ASCII case only; non-ASCII characters must match
+  # exactly. The exact NTFS upcase table is not modeled, so some legitimate
+  # non-ASCII case variants fail closed. Unicode normalization is not performed.
   values = ["./workspace"]
 
 [[rules]]
@@ -46,6 +49,12 @@ action = "escalate"
   argument = "to"
   kind = "domain_allowlist"
   # Exact domains and their subdomains are accepted; lookalikes are rejected.
+  # Accepted input: bare addresses, Name <address>, HTTP/HTTPS URLs, or mailto.
+  # Separate destinations with whitespace, commas, or semicolons. Percent-encode
+  # mailto-internal separators. Every path/to/cc/bcc recipient is checked after
+  # one decode; other mailto headers cannot contain addresses. Backslashes, IP
+  # literals, unsupported tokens, and percent escapes outside mailto fail closed.
+  # Hosts and allowlist entries share lowercase, one-dot removal, and IDNA rules.
   values = ["example.org"]
 
 [[rules]]
