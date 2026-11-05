@@ -1,0 +1,338 @@
+"""The defense pipeline: composes the security layers and enforces fail-closed rules (ADR-0004).
+
+One ``DefensePipeline`` serves one proxy session. It checks advertised tools (identity pinning,
+then policy), outgoing calls (policy, then escalation) and returned results (no content
+inspection in Phase 1), and makes exactly one attempt to record a ``SecurityEvent`` per
+decision.
+
+Invariants enforced here:
+
+* Most restrictive wins: later layers modify a decision only through ``merge_decisions``.
+* The approver is consulted only for ``ESCALATE``; only ``APPROVED`` turns it into ``ALLOW``.
+* ``ESCALATE`` without an approver, and every outcome other than ``APPROVED``, is ``BLOCK``.
+* Any exception or invalid return value from a dependency is ``BLOCK``
+  (``pipeline.internal_error``).
+* A decision that cannot be recorded is not trusted either: if building or emitting its event
+  fails (sink, clock or event validation), a non-``BLOCK`` decision becomes ``BLOCK``
+  (``pipeline.internal_error``) and a ``BLOCK`` stays as it was. The replacement is not emitted,
+  because the sink is presumed broken: this is the one case in which a decision has an emission
+  attempt but no recorded event.
+
+Nothing sensitive is logged: exceptions are logged by type only (their messages may echo
+content), reason messages are fixed templates, and ``ctx.intent`` is never read.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
+
+from mcp_security_proxy.core import (
+    ApprovalOutcome,
+    Approver,
+    ContentDigest,
+    Decision,
+    DecisionContext,
+    DecisionLayer,
+    EventSink,
+    EventType,
+    IdentityStore,
+    Policy,
+    Reason,
+    SecurityEvent,
+    ToolCall,
+    ToolDescriptor,
+    ToolResult,
+    TrustStatus,
+    Verdict,
+    combine_verdicts,
+    max_impact,
+)
+
+__all__ = ["DefensePipeline", "merge_decisions"]
+
+logger = logging.getLogger(__name__)
+
+# Fixed reason templates. They never contain tool names, arguments, content or intent.
+_INTERNAL_ERROR = Reason(
+    code="pipeline.internal_error",
+    message="An internal error occurred during the security check; the request was blocked.",
+)
+_RESULT_NOT_INSPECTED = Reason(
+    code="result.inspection_not_implemented",
+    message="Tool result content inspection is not implemented yet; the result was allowed.",
+)
+_ESCALATION_APPROVED = Reason(
+    code="escalation.approved",
+    message="The escalated call was explicitly approved.",
+)
+_ESCALATION_UNAVAILABLE = Reason(
+    code="escalation.unavailable",
+    message="Approval could not be obtained; the escalated call was blocked.",
+)
+_ESCALATION_BLOCK_REASONS: dict[ApprovalOutcome, Reason] = {
+    ApprovalOutcome.DENIED: Reason(
+        code="escalation.denied",
+        message="Approval was denied; the escalated call was blocked.",
+    ),
+    ApprovalOutcome.TIMEOUT: Reason(
+        code="escalation.timeout",
+        message="Approval timed out; the escalated call was blocked.",
+    ),
+    ApprovalOutcome.UNAVAILABLE: _ESCALATION_UNAVAILABLE,
+}
+
+
+class InvalidDependencyResultError(TypeError):
+    """A dependency returned a value of the wrong type; the pipeline treats it as a failure."""
+
+
+def merge_decisions(base: Decision, *others: Decision) -> Decision:
+    """Combine decisions from several layers; the only way a later layer may modify one.
+
+    * verdict: ``combine_verdicts`` (most restrictive wins), so a merge can never lower it;
+    * reasons: all inputs' reasons, concatenated in input order;
+    * layer: that of the most restrictive input (the earliest one on a tie);
+    * impact: the most severe non-``None`` impact, or ``None`` if every input has none;
+    * latency: the sum of the inputs' latencies.
+    """
+    decisions = (base, *others)
+    # ``max`` returns the first maximal element, which gives the earliest input on a tie.
+    strictest = max(decisions, key=lambda decision: decision.verdict.rank)
+    impacts = [decision.impact for decision in decisions if decision.impact is not None]
+    return Decision(
+        verdict=combine_verdicts(*(decision.verdict for decision in decisions)),
+        layer=strictest.layer,
+        reasons=tuple(reason for decision in decisions for reason in decision.reasons),
+        impact=max_impact(*impacts) if impacts else None,
+        latency_ms=sum(decision.latency_ms for decision in decisions),
+    )
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _validated_decision(value: object) -> Decision:
+    """Return ``value`` re-validated as a ``Decision``, or raise.
+
+    Re-validation also rejects instances built with ``model_construct`` that bypassed the
+    model's own checks (for example a decision without reasons).
+    """
+    if not isinstance(value, Decision):
+        raise InvalidDependencyResultError("expected a Decision")
+    return Decision.model_validate(value.model_dump())
+
+
+def _blocked(reason: Reason, layer: DecisionLayer) -> Decision:
+    return Decision(verdict=Verdict.BLOCK, layer=layer, reasons=(reason,))
+
+
+def _internal_error(exc: Exception, stage: str) -> Decision:
+    # Type only: an exception message may echo arguments, descriptions or result content.
+    logger.warning("%s failed closed: %s", stage, type(exc).__name__)
+    return _blocked(_INTERNAL_ERROR, DecisionLayer.PIPELINE)
+
+
+def _unrecorded(decision: Decision) -> Decision:
+    """The decision to return when its telemetry event could not be recorded.
+
+    An unaudited decision is not trusted, so anything but ``BLOCK`` becomes the fixed internal-
+    error ``BLOCK``. A ``BLOCK`` is kept as it was: its own reasons are the more useful record,
+    and the verdict cannot get any stricter. The measured latency is kept.
+    """
+    if decision.verdict is Verdict.BLOCK:
+        return decision
+    return _blocked(_INTERNAL_ERROR, DecisionLayer.PIPELINE).model_copy(
+        update={"latency_ms": decision.latency_ms}
+    )
+
+
+def _elapsed_ms(start: float) -> float:
+    return max(0.0, (time.perf_counter() - start) * 1000.0)
+
+
+class DefensePipeline:
+    """Compose policy, identity pinning, escalation and telemetry for one proxy session."""
+
+    def __init__(
+        self,
+        policy: Policy,
+        identity_store: IdentityStore,
+        sink: EventSink,
+        *,
+        approver: Approver | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self._policy = policy
+        self._identity_store = identity_store
+        self._sink = sink
+        self._approver = approver
+        self._clock = clock if clock is not None else _utc_now
+        # (server_id, tool_name) -> descriptor and trust from the latest successful listing.
+        self._tools: dict[tuple[str, str], tuple[ToolDescriptor, TrustStatus]] = {}
+
+    # ----------------------------------------------------------------------- public checks
+
+    async def check_tools(
+        self, descriptors: Sequence[ToolDescriptor], ctx: DecisionContext
+    ) -> list[tuple[ToolDescriptor, Decision]]:
+        """Pin and authorize each advertised tool; one event per descriptor.
+
+        The approver is not consulted here: an ``ESCALATE`` tool may be shown, and escalation
+        happens when it is called.
+        """
+        return [(descriptor, self._check_tool(descriptor, ctx)) for descriptor in descriptors]
+
+    async def check_call(self, call: ToolCall, ctx: DecisionContext) -> Decision:
+        """Decide whether a call may be forwarded upstream; one event."""
+        start = time.perf_counter()
+        trust: TrustStatus | None = None
+        try:
+            cached = self._tools.get((call.server_id, call.tool_name))
+            descriptor, trust = cached if cached is not None else (None, None)
+            decision = _validated_decision(self._policy.evaluate_call(call, descriptor, trust, ctx))
+            if decision.verdict is Verdict.ESCALATE:
+                decision = await self._escalate(decision, call, ctx)
+        except Exception as exc:
+            decision = _internal_error(exc, "check_call")
+        decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
+        if not self._emit(
+            EventType.CALL_CHECKED, ctx, call.server_id, call.tool_name, decision, trust
+        ):
+            return _unrecorded(decision)
+        return decision
+
+    async def check_result(
+        self, call: ToolCall, result: ToolResult, ctx: DecisionContext
+    ) -> Decision:
+        """Decide whether a result may reach the agent; one event with a content digest.
+
+        Phase 1 has no content inspection, so the decision is an explicit ``ALLOW`` whose reason
+        says so. The event carries only the result's ``ContentDigest``, never its text.
+        """
+        start = time.perf_counter()
+        trust: TrustStatus | None = None
+        content: ContentDigest | None = None
+        try:
+            cached = self._tools.get((call.server_id, call.tool_name))
+            trust = cached[1] if cached is not None else None
+            content = ContentDigest.of_result(result)
+            decision = Decision(
+                verdict=Verdict.ALLOW,
+                layer=DecisionLayer.PIPELINE,
+                reasons=(_RESULT_NOT_INSPECTED,),
+            )
+        except Exception as exc:
+            decision = _internal_error(exc, "check_result")
+        decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
+        if not self._emit(
+            EventType.RESULT_CHECKED,
+            ctx,
+            call.server_id,
+            call.tool_name,
+            decision,
+            trust,
+            content=content,
+        ):
+            return _unrecorded(decision)
+        return decision
+
+    # ----------------------------------------------------------------------- internals
+
+    def _check_tool(self, descriptor: ToolDescriptor, ctx: DecisionContext) -> Decision:
+        start = time.perf_counter()
+        key: tuple[str, str] | None = None
+        trust: TrustStatus | None = None
+        try:
+            key = (descriptor.server_id, descriptor.name)
+            checked = self._identity_store.check(descriptor)
+            if not isinstance(checked, TrustStatus):
+                raise InvalidDependencyResultError("expected a TrustStatus")
+            trust = checked
+            self._tools[key] = (descriptor, trust)
+            decision = _validated_decision(self._policy.evaluate_tool(descriptor, trust, ctx))
+        except Exception as exc:
+            if key is not None and trust is None:
+                # The identity check failed, so an older cached pin no longer describes this
+                # tool. Forget it: a later call is then evaluated as an unknown tool.
+                self._tools.pop(key, None)
+            decision = _internal_error(exc, "check_tools")
+        decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
+        # One attempt per descriptor: a failure blocks this descriptor only.
+        if not self._emit(
+            EventType.TOOLS_CHECKED, ctx, descriptor.server_id, descriptor.name, decision, trust
+        ):
+            return _unrecorded(decision)
+        return decision
+
+    async def _escalate(self, decision: Decision, call: ToolCall, ctx: DecisionContext) -> Decision:
+        """Resolve an ``ESCALATE`` policy decision; anything but explicit approval blocks."""
+        if self._approver is None:
+            return merge_decisions(
+                decision, _blocked(_ESCALATION_UNAVAILABLE, DecisionLayer.ESCALATION)
+            )
+        outcome = await self._approver.request(decision, call, ctx)
+        if not isinstance(outcome, ApprovalOutcome):
+            # A plain string such as "approved" compares equal to the enum; never accept it.
+            raise InvalidDependencyResultError("expected an ApprovalOutcome")
+        if outcome is ApprovalOutcome.APPROVED:
+            # The one sanctioned downgrade (ADR-0004 section 3): ESCALATE -> ALLOW on approval.
+            return Decision(
+                verdict=Verdict.ALLOW,
+                layer=DecisionLayer.ESCALATION,
+                reasons=(*decision.reasons, _ESCALATION_APPROVED),
+                impact=decision.impact,
+                latency_ms=decision.latency_ms,
+            )
+        reason = _ESCALATION_BLOCK_REASONS.get(outcome, _ESCALATION_UNAVAILABLE)
+        return merge_decisions(decision, _blocked(reason, DecisionLayer.ESCALATION))
+
+    def _emit(
+        self,
+        event_type: EventType,
+        ctx: DecisionContext,
+        server_id: str,
+        tool_name: str,
+        decision: Decision,
+        trust: TrustStatus | None,
+        *,
+        content: ContentDigest | None = None,
+    ) -> bool:
+        """Make the single attempt to record one event; return whether it was recorded.
+
+        Building the event (including the clock and model validation) and ``sink.emit`` are
+        both covered. A failure is logged by exception type only and never retried; the caller
+        then fails closed through ``_unrecorded``.
+        """
+        try:
+            now = self._clock()
+            if not isinstance(now, datetime):
+                # Pydantic would coerce e.g. ``0`` into an aware 1970 timestamp; refuse instead.
+                raise InvalidDependencyResultError("expected a datetime")
+            event = SecurityEvent(
+                timestamp=now,
+                session_id=ctx.session_id,
+                event_type=event_type,
+                server_id=server_id,
+                tool_name=tool_name,
+                verdict=decision.verdict,
+                layer=decision.layer,
+                reason_codes=tuple(reason.code for reason in decision.reasons),
+                impact=decision.impact,
+                trust=trust,
+                latency_ms=decision.latency_ms,
+                guard_invocations=0,
+                content=content,
+            )
+            self._sink.emit(event)
+        except Exception as exc:
+            logger.warning(
+                "telemetry event %s not recorded, failing closed: %s",
+                event_type.value,
+                type(exc).__name__,
+            )
+            return False
+        return True

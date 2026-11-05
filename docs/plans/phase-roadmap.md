@@ -388,3 +388,23 @@ Run the Phase 0 planning prompt (prompt2) properly:
 4. Return the full prompt2 A–M plan for `APPROVED: PHASE 0.`
 
 No files are created and no work is dispatched before that approval.
+
+---
+
+## Findings from the Phase 1 research spikes that affect later phases
+
+These come from `docs/research/S1–S3` (checked on 2026-11-06). Re-confirm them at each phase's kickoff.
+
+- **Phase 3 (guard):**
+  - Prompt Guard 2 is gated: downloading it needs manual approval under the Llama 4 license, which needs a human review. It targets *explicit* override attempts, not subtle goal hijacking.
+  - Plan: 22M by default and 86M optional; ProtectAI v2 (Apache-2.0, ungated, ONNX) as the fallback adapter.
+  - Use overlapping chunks with max-over-chunks scoring, and two calibrated thresholds. State the scope limitation openly.
+- **Phase 4 (approval and intent):**
+  - Gemini CLI has no elicitation, so escalations there always deny.
+  - Codex (source inspection at rust-v0.163.0) auto-accepts **empty-schema** elicitation forms when its auto-approve check passes. That includes approval policy `never` combined with full-disk-write or similar permissions; tool-approval mode isn't the trigger. Claude Code `Elicitation` hooks can auto-answer forms. See S3 X3 for the exact branch order. Approval forms must therefore require a non-trivial typed answer, and the threat model must record these spoofing paths.
+  - Linking a hook to the right proxy session is possible for Claude Code (`CLAUDE_CODE_SESSION_ID`, which drifts after `/clear`) and Codex (`_meta.sessionId`, undocumented), but not Gemini.
+- **Phase 2 (transport), from review P1-08:** validate and bound server IDs, tool names and session IDs at the transport boundary (length and character set), because telemetry keeps them as given. Prune cached descriptors a server stops listing.
+- **Phase 6 (evaluation):**
+  - Use an in-process AgentDojo adapter (`ToolsExecutor` subclass).
+  - AgentDojo's trace-based scoring counts blocked-but-proposed calls as attack success, so results need re-scoring or separate reporting.
+  - Pin `agentdojo==0.1.35` / benchmark v1.2.2 and set `PYTHONUTF8=1` on Windows.

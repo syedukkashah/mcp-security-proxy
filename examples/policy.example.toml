@@ -1,0 +1,66 @@
+# Version 1 of the proxy's deterministic authorization policy (ADR-0005).
+# All matching rules participate: the strictest action and highest impact win.
+version = 1
+
+[defaults]
+# Uncovered tools need approval; until approval exists, the pipeline blocks them.
+unknown_tool = "escalate"
+# A descriptor change stays blocked until explicitly accepted with repin().
+changed_tool = "block"
+# Server hints may raise risk, never lower it or authorize an operation.
+hint_raises_to = "escalate"
+
+[[servers]]
+id = "filesystem"
+# This records server trust for the planned router; it does not bypass policy.
+trust = "untrusted"
+
+[[servers]]
+id = "mail"
+trust = "untrusted"
+
+[[rules]]
+id = "filesystem-read"
+server = "filesystem"
+tool = "read_*" # Globs are case-sensitive, even on Windows.
+impact = "read"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "path"
+  kind = "path_prefix"
+  # Relative to the working root supplied to PolicyEngine, not this file.
+  # Checks are lexical: no filesystem access or symlink resolution takes place.
+  # The deployment must account for symlinks beneath an allowed directory.
+  # Windows comparison ignores ASCII case only; non-ASCII characters must match
+  # exactly. The exact NTFS upcase table is not modeled, so some legitimate
+  # non-ASCII case variants fail closed. Unicode normalization is not performed.
+  values = ["./workspace"]
+
+[[rules]]
+id = "mail-send"
+server = "mail"
+tool = "send"
+impact = "send"
+# An allowlisted destination still requires approval.
+action = "escalate"
+
+  [[rules.constraints]]
+  argument = "to"
+  kind = "domain_allowlist"
+  # Exact domains and their subdomains are accepted; lookalikes are rejected.
+  # Accepted input: bare addresses, Name <address>, HTTP/HTTPS URLs, or mailto.
+  # Separate destinations with whitespace, commas, or semicolons. Percent-encode
+  # mailto-internal separators. Every path/to/cc/bcc recipient is checked after
+  # one decode; other mailto headers cannot contain addresses. Backslashes, IP
+  # literals, unsupported tokens, and percent escapes outside mailto fail closed.
+  # Hosts and allowlist entries share lowercase, one-dot removal, and IDNA rules.
+  values = ["example.org"]
+
+[[rules]]
+id = "filesystem-delete"
+server = "filesystem"
+tool = "delete_*"
+impact = "high_impact"
+# This prohibition cannot be relaxed by another allow rule or an approver.
+action = "block"

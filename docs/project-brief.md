@@ -10,10 +10,9 @@
 > Source: restated from the original project brief kept as a historical input in
 > [`docs/prompts/prompt1.md`](prompts/prompt1.md). Last reviewed: 2026-11-06.
 
-**Implementation status: Phase 0 (repository scaffolding).** None of the
-capabilities below is implemented. The requirements describe what the project
-must eventually do, not what it does today. See [`traceability.md`](traceability.md)
-for per-capability status.
+**Implementation status:** this brief states requirements, not progress. The requirements
+describe what the project must eventually do. For what is implemented today, see the
+per-capability status in [`traceability.md`](traceability.md).
 
 ## 1. Purpose
 

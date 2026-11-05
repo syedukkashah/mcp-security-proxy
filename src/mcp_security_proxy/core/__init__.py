@@ -1,0 +1,66 @@
+"""Shared models and protocols for the defense pipeline (ADR-0004).
+
+This package imports nothing else from ``mcp_security_proxy`` and never imports the MCP SDK.
+"""
+
+from mcp_security_proxy.core.models import (
+    ContentDigest,
+    ContentItem,
+    Decision,
+    DecisionContext,
+    DecisionLayer,
+    EventType,
+    ImpactClass,
+    Reason,
+    SecurityEvent,
+    ToolCall,
+    ToolDescriptor,
+    ToolHints,
+    ToolResult,
+    TrustStatus,
+    Verdict,
+    combine_verdicts,
+    max_impact,
+)
+from mcp_security_proxy.core.protocols import (
+    ApprovalOutcome,
+    Approver,
+    EventSink,
+    Guard,
+    GuardResult,
+    IdentityStore,
+    Policy,
+    RouteAction,
+    RouteDecision,
+    Router,
+)
+
+__all__ = [
+    "ApprovalOutcome",
+    "Approver",
+    "ContentDigest",
+    "ContentItem",
+    "Decision",
+    "DecisionContext",
+    "DecisionLayer",
+    "EventSink",
+    "EventType",
+    "Guard",
+    "GuardResult",
+    "IdentityStore",
+    "ImpactClass",
+    "Policy",
+    "Reason",
+    "RouteAction",
+    "RouteDecision",
+    "Router",
+    "SecurityEvent",
+    "ToolCall",
+    "ToolDescriptor",
+    "ToolHints",
+    "ToolResult",
+    "TrustStatus",
+    "Verdict",
+    "combine_verdicts",
+    "max_impact",
+]
