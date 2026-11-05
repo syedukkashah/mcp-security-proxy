@@ -27,8 +27,9 @@ def test_module_entrypoint() -> None:
 
 def test_console_script() -> None:
     executable = shutil.which("mcp-security-proxy")
-    if executable is None:
-        pytest.skip("installed mcp-security-proxy console script was not found on PATH")
+    assert executable is not None, (
+        "installed mcp-security-proxy console script was not found on PATH; run uv sync --locked"
+    )
     # Resolve only the project entry point; fixed arguments are passed without a shell.
     result = subprocess.run(  # noqa: S603
         [executable, "--version"],
