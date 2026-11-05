@@ -251,6 +251,22 @@ class ContentDigest(_Model):
     length: int = Field(ge=0)
     sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
+    @classmethod
+    def of_text(cls, text: str) -> ContentDigest:
+        """Digest a string: its length in characters and the SHA-256 of its UTF-8 bytes."""
+        return cls(length=len(text), sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
+
+    @classmethod
+    def of_result(cls, result: ToolResult) -> ContentDigest | None:
+        """Digest all text in a tool result, or ``None`` if it carries no text.
+
+        Text items are joined with a newline in their original order, so the digest identifies
+        exactly the text the agent would see. Non-text items (images, audio, links) contribute
+        nothing here; Phase 2 may extend this if their payloads need fingerprinting.
+        """
+        texts = [item.text for item in result.items if item.text is not None]
+        return cls.of_text("\n".join(texts)) if texts else None
+
 
 class SecurityEvent(_Model):
     """One structured telemetry record per pipeline decision (schema version 1).

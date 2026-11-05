@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
 
 import pytest
@@ -11,6 +12,7 @@ from pydantic import ValidationError
 
 from mcp_security_proxy.core import (
     ContentDigest,
+    ContentItem,
     Decision,
     DecisionLayer,
     EventType,
@@ -20,6 +22,7 @@ from mcp_security_proxy.core import (
     ToolCall,
     ToolDescriptor,
     ToolHints,
+    ToolResult,
     Verdict,
     combine_verdicts,
     max_impact,
@@ -178,6 +181,26 @@ def test_security_event_round_trips_through_json() -> None:
     digest = ContentDigest(length=3, sha256="a" * 64)
     event = _event(content=digest, reason_codes=("policy.rule_block",))
     assert SecurityEvent.model_validate_json(event.model_dump_json()) == event
+
+
+def test_content_digest_of_text_records_length_and_hash_only() -> None:
+    digest = ContentDigest.of_text("héllo")
+    assert digest.length == 5  # characters, not UTF-8 bytes
+    assert digest.sha256 == hashlib.sha256("héllo".encode()).hexdigest()
+    assert "héllo" not in digest.model_dump_json()
+
+
+def test_content_digest_of_result_uses_text_items_only() -> None:
+    result = ToolResult(
+        call_id="c1",
+        items=(
+            ContentItem(kind="text", text="first"),
+            ContentItem(kind="image", mime_type="image/png"),
+            ContentItem(kind="text", text="second"),
+        ),
+    )
+    assert ContentDigest.of_result(result) == ContentDigest.of_text("first\nsecond")
+    assert ContentDigest.of_result(ToolResult(call_id="c2")) is None
 
 
 def test_content_digest_rejects_non_hex() -> None:
