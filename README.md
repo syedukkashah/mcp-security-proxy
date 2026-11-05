@@ -9,9 +9,10 @@ requirements are in the [project brief](docs/project-brief.md).
 
 > [!WARNING]
 > **Research prototype. Nothing here protects anything yet.**
-> The repository is in Phase 0 (scaffolding). No security feature is implemented: the proxy
-> does not forward, inspect, authorize or block any MCP traffic. The CLI subcommands are stubs
-> that print "not implemented yet" and exit with code 3. Do not put this in front of a real
+> Phase 1 added the decision core as a Python library: deterministic policy, tool pinning, the
+> fail-closed pipeline and redacted telemetry. Nothing calls it yet. There is no MCP transport
+> (Phase 2), so the proxy still does not forward, inspect, authorize or block any MCP traffic,
+> and the CLI subcommands are stubs that print "not implemented yet" and exit with code 3. Do not put this in front of a real
 > MCP server expecting protection. Even once built, it will offer no formal security guarantees.
 
 ## Status
@@ -19,13 +20,13 @@ requirements are in the [project brief](docs/project-brief.md).
 | Capability | Status | Planned phase |
 |---|---|---|
 | A. MCP interception (stdio proxy) | not implemented | Phase 2 |
-| B. Deterministic authorization and impact classification | not implemented | Phase 1 |
+| B. Deterministic authorization and impact classification | library implemented; not yet reachable through MCP | Phase 1 (engine), Phase 2 (wired into transport) |
 | C. Local prompt-injection guard | not implemented | Phase 3 |
 | D. Adaptive defense routing | not implemented | Phase 3 |
-| E. Approval and escalation (ALLOW / BLOCK / ESCALATE) | not implemented | Phase 1 (decision model), Phase 4 (approvals) |
+| E. Approval and escalation (ALLOW / BLOCK / ESCALATE) | decision model implemented (escalation fails closed); no approvers yet | Phase 1 (decision model), Phase 4 (approvals) |
 | F. MCP configuration discovery and consented onboarding | not implemented | Phase 5 |
 | G. Optional user-intent hooks | not implemented | Phase 4 |
-| H. Local observability and evaluation | not implemented | Phase 1 (telemetry), Phase 6 (evaluation) |
+| H. Local observability and evaluation | telemetry library implemented; no evaluation yet | Phase 1 (telemetry), Phase 6 (evaluation) |
 
 Details: [traceability matrix](docs/traceability.md) and [phase roadmap](docs/plans/phase-roadmap.md).
 

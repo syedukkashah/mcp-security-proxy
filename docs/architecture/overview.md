@@ -1,12 +1,12 @@
 # Architecture overview
 
-> **Status: planned.** Phase 0 contains only the package skeleton and a CLI whose
-> subcommands are stubs. Every component, interface and package described below is
-> **planned** and does not exist yet unless it is explicitly marked as Phase 0.
+> **Status:** Phase 1 implemented the transport-independent decision core (`core/`, `policy/`,
+> `telemetry/`, `pipeline.py`), listed in section 1. Nothing calls it yet. Everything else,
+> starting with the MCP transport, is **planned** and doesn't exist unless section 1 lists it.
 > Requirements come from [`../project-brief.md`](../project-brief.md); this document
 > describes how the code is meant to be organized to meet them.
 
-## 1. What exists in Phase 0
+## 1. What exists (Phases 0–1)
 
 | Path | Purpose |
 |---|---|
@@ -14,9 +14,15 @@
 | `src/mcp_security_proxy/__main__.py` | `python -m mcp_security_proxy` entry point |
 | `src/mcp_security_proxy/cli.py` | argparse CLI: `--version`, `--help`, and the stub subcommands `run`, `discover`, `protect`, `restore`, each of which prints "not implemented yet" and exits with code 3 |
 | `src/mcp_security_proxy/py.typed` | Marks the package as typed |
+| `src/mcp_security_proxy/core/` | Phase 1: shared models and protocols ([ADR-0004](../decisions/0004-decision-model.md)) |
+| `src/mcp_security_proxy/policy/` | Phase 1: TOML policy engine and constraints ([ADR-0005](../decisions/0005-policy-file-format.md)); `JsonPinStore` tool-identity pinning |
+| `src/mcp_security_proxy/telemetry/` | Phase 1: JSONL, memory and null event sinks; sanitized default event paths |
+| `src/mcp_security_proxy/pipeline.py` | Phase 1: `DefensePipeline` (fail-closed composition) and `merge_decisions` |
+| `examples/policy.example.toml` | Phase 1: annotated example policy |
 
 The `mcp` SDK is declared as a dependency but not imported anywhere
-(see [ADR-0002](../decisions/0002-python-tooling-stack.md)).
+(see [ADR-0002](../decisions/0002-python-tooling-stack.md)). The dependency rules in section 5
+are enforced by `tests/unit/test_architecture.py`.
 
 ## 2. Component diagram (planned)
 
@@ -48,19 +54,22 @@ Flow, once implemented:
    needed; the guard runs only if the route says so.
 5. Every decision is emitted as a redacted telemetry event. Evaluation reads the same events.
 
-## 3. The five interfaces (planned, Phase 1)
+## 3. The five interfaces (defined in Phase 1)
 
-All five are defined in Phase 1 in `core/`. **Phase 0 defines none of them.** The
-signatures below are the planned shape; the Phase 1 contract (and its ADR) is authoritative
-once it exists.
+All five are defined in `core/protocols.py`. [ADR-0004](../decisions/0004-decision-model.md) is
+authoritative; the table summarizes it. `Guard`, `Router` and `Approver` are **provisional**
+until Phases 3–4. Pipeline methods are `async`, because guard inference and human approval are.
 
-| # | Connects | Planned signature |
+| # | Connects | Signature (`core/protocols.py`) |
 |---|---|---|
-| 1 | Outgoing call → policy | `Policy.evaluate_call(ToolCall, DecisionContext) -> Decision` |
-| 2 | Returned content → routing | `Router.route(ToolCall, ToolResult, DecisionContext, policy_decision) -> RouteDecision` |
-| 3 | Routing → guard | `Guard.classify(Sequence[str]) -> GuardResult` (score, label, latency, model ID); called only when the route requires it |
-| 4 | Decision → response or approval | `Approver.request(Decision, ToolCall) -> ApprovalOutcome`; the transport maps the final decision to the MCP response |
+| 1 | Outgoing call → policy | `Policy.evaluate_call(ToolCall, ToolDescriptor \| None, TrustStatus \| None, DecisionContext) -> Decision`, plus `Policy.evaluate_tool(ToolDescriptor, TrustStatus, DecisionContext)` for listings; identity comes from `IdentityStore.check(ToolDescriptor) -> TrustStatus` |
+| 2 | Returned content → routing | `Router.route(ToolCall, ToolResult, DecisionContext, Decision) -> RouteDecision` (provisional) |
+| 3 | Routing → guard | `async Guard.classify(Sequence[str]) -> GuardResult` (score, malicious, model ID, latency; provisional) |
+| 4 | Decision → response or approval | `async Approver.request(Decision, ToolCall, DecisionContext) -> ApprovalOutcome` (provisional), consulted only for `ESCALATE`; the transport maps the final decision to the MCP response |
 | 5 | Events → instrumentation | `EventSink.emit(SecurityEvent)`; evaluation consumes the same events |
+
+The pipeline (`DefensePipeline.check_tools`, `check_call`, `check_result`) composes these, and
+`merge_decisions` is the only way a later layer may change a decision.
 
 ## 4. Package map (planned)
 
@@ -90,7 +99,7 @@ Outside the package:
 
 ## 5. Dependency rules
 
-Enforced in review; an automated import-linter check may be added later.
+Enforced automatically by `tests/unit/test_architecture.py` (Phase 1), which parses every module's imports.
 
 - `core` imports nothing internal.
 - `policy`, `guard`, `router`, `escalation`, `intent` and `telemetry` import only `core`.
