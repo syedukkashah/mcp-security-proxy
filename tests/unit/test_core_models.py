@@ -165,7 +165,9 @@ def _event(**overrides: object) -> SecurityEvent:
     return SecurityEvent.model_validate(fields)
 
 
-def test_security_event_has_no_field_that_can_hold_raw_content() -> None:
+def test_security_event_has_no_dedicated_raw_payload_field() -> None:
+    # Identity metadata (server_id, tool_name, session_id) is free text and is validated at
+    # the transport boundary (Phase 2); this test guards against payload-carrying fields.
     forbidden = {"text", "content_text", "raw", "arguments", "description", "intent", "message"}
     assert forbidden.isdisjoint(SecurityEvent.model_fields)
     with pytest.raises(ValidationError):

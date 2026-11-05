@@ -271,8 +271,10 @@ class ContentDigest(_Model):
 class SecurityEvent(_Model):
     """One structured telemetry record per pipeline decision (schema version 1).
 
-    By design there is no field that can hold raw content, arguments, descriptions or intent;
-    content is represented only by a ``ContentDigest``.
+    By design there is no dedicated field for raw payloads (arguments, descriptions, result text
+    or intent); content is represented only by a ``ContentDigest``. Identity metadata
+    (``server_id``, ``tool_name``, ``session_id``) is retained as given, so it is free text that
+    originates from the server or client; the transport must validate and bound it (Phase 2).
     """
 
     schema_version: Literal[1] = 1

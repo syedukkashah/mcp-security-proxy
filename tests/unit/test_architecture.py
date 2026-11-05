@@ -68,7 +68,50 @@ def _imports(path: Path) -> list[str]:
     return names
 
 
+def _dynamic_imports(path: Path) -> list[str]:
+    """Return a description of every dynamic import call in a module.
+
+    ``__import__(...)`` and ``importlib.import_module(...)`` (also called as ``import_module``)
+    would bypass the static rules above, so governed components may not use them at all.
+    """
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id in {"__import__", "import_module"}:
+            found.append(f"{func.id}() at line {node.lineno}")
+        elif isinstance(func, ast.Attribute) and func.attr in {"__import__", "import_module"}:
+            found.append(f"{func.attr}() at line {node.lineno}")
+    return found
+
+
 MODULES = sorted(SRC.rglob("*.py"))
+
+
+@pytest.mark.parametrize("path", MODULES, ids=lambda p: p.relative_to(SRC).as_posix())
+def test_governed_modules_do_not_import_dynamically(path: Path) -> None:
+    if _component(path) in UNRESTRICTED:
+        return
+    assert _dynamic_imports(path) == [], (
+        f"{_component(path)} uses a dynamic import, which bypasses the dependency rules"
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        '__import__("mcp")',
+        'import importlib\nimportlib.import_module("mcp_security_proxy.policy")',
+        'from importlib import import_module\nimport_module("mcp")',
+        'import builtins\nbuiltins.__import__("mcp")',
+    ],
+)
+def test_dynamic_import_detector_catches_known_forms(tmp_path: Path, source: str) -> None:
+    probe = tmp_path / "probe.py"
+    probe.write_text(source, encoding="utf-8")
+    assert _dynamic_imports(probe), f"not detected: {source!r}"
 
 
 def test_source_tree_is_found() -> None:
