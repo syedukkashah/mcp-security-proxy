@@ -1,0 +1,84 @@
+# Contributing
+
+Requirements live in [`docs/project-brief.md`](docs/project-brief.md). Coding agents also follow
+[`AGENTS.md`](AGENTS.md). Setup and test commands are in
+[`docs/development/setup.md`](docs/development/setup.md) and
+[`docs/development/testing.md`](docs/development/testing.md).
+
+## Phase-gated workflow
+
+Work happens in phases (see [`docs/plans/phase-roadmap.md`](docs/plans/phase-roadmap.md)).
+
+1. The orchestrator writes a phase plan in `docs/plans/phase-N.md`, with task IDs (`PN-XX`),
+   owners, owned files, dependencies and acceptance criteria.
+2. A phase starts only after the project owner writes **`APPROVED: PHASE N.`** Finishing one
+   phase never authorizes the next.
+3. Each task is done on its own branch, by its assigned owner, touching only its owned files.
+4. Task branches merge into the phase integration branch through reviewed pull requests.
+5. An independent read-only review checks the integrated phase; findings go back to the owning
+   task.
+6. The phase integration branch merges into `main` only after the owner's approval gate.
+
+## Branches
+
+| Branch | Purpose |
+|---|---|
+| `main` | Approved, integrated phases only. Never commit to it directly. |
+| `phase-N/integration` | Integration branch for phase N, e.g. `phase-1/integration`. |
+| `phase-N/PN-XX-short-slug` | One task, e.g. `phase-1/P1-02-policy-rules`. |
+
+If a tool creates the branch for you with a different name (for example an Orca worktree), put
+the task ID(s) in the pull request title and description.
+
+Never force-push, rebase shared branches, or delete branches without explicit authorization.
+
+## Commits
+
+- Small and atomic: one logical change per commit, and the tree should pass the checks after each.
+- Conventional-style subject lines: `docs: ...`, `feat: ...`, `fix: ...`, `test: ...`,
+  `build: ...`, `ci: ...`, `refactor: ...`, `chore: ...`.
+- Agent-authored commits keep the co-author trailer they were asked to add.
+
+## Pull requests and review
+
+- Every change goes through a pull request: task branch → `phase-N/integration`, and
+  `phase-N/integration` → `main`.
+- Fill in the [pull request template](.github/pull_request_template.md), including real command
+  output.
+- **Review is required by convention.** The repository is private on GitHub's free plan, which
+  cannot enforce branch protection, so nobody merges their own unreviewed pull request, and
+  nothing reaches `main` without the owner's phase approval.
+
+## Definition of Done
+
+A task is done only when all of these hold:
+
+- [ ] The scope matches the task; nothing beyond it was added.
+- [ ] Only the task's owned files were changed.
+- [ ] `uv run ruff format --check .` passes.
+- [ ] `uv run ruff check .` passes.
+- [ ] `uv run mypy` passes.
+- [ ] `uv run pytest` passes.
+- [ ] Tests are meaningful: they exercise real behavior and would fail if it broke.
+- [ ] Documentation affected by the change is updated (including
+      [`docs/traceability.md`](docs/traceability.md) when a capability's status changes).
+- [ ] No secrets, credentials, private prompts or machine-specific absolute paths are committed.
+- [ ] No real MCP client configuration was read or modified.
+- [ ] A completion report lists the files changed and the commands run, with their real output.
+
+## Architectural conflicts
+
+If a task cannot be done without changing a shared contract, a core interface, another task's
+files, or a decision recorded in an ADR, **stop and escalate** to the orchestrator (and through
+it, the owner). Do not make an undocumented cross-cutting change, and do not work around the
+conflict silently.
+
+## Adding an ADR
+
+1. Copy [`docs/decisions/0000-template.md`](docs/decisions/0000-template.md) to
+   `docs/decisions/NNNN-short-slug.md`, using the next unused number.
+2. Fill in Status, Context, Decision and Consequences. Cite sources for verified facts.
+3. Submit it in the pull request that makes the change, or before it. Shared-contract ADRs are
+   owned by the orchestrator.
+4. To change an accepted decision, write a new ADR that supersedes it and update the old one's
+   status line. Rules are in [ADR-0001](docs/decisions/0001-record-architecture-decisions.md).
