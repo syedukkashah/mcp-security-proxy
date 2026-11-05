@@ -71,6 +71,6 @@ warn_required_dynamic_aliases = true
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 markers = [
-    "integration: spawns subprocesses or uses the installed package",
+    "integration: crosses component boundaries with real files, spawns subprocesses or uses the installed package",
     "model: reserved for Phase 3 model tests",
 ]
