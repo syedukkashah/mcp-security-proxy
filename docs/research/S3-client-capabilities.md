@@ -177,15 +177,51 @@ Phase 2/5 implication *(inference)*: a proxy launched by Codex will **not** see 
 
 ### X3. MCP elicitation
 
-- **Supported, with policy-dependent auto-answers.** In [CX-src] `codex-rs/codex-mcp/src/elicitation.rs` (module doc: "decides whether the request can be automatically accepted, must be declined by policy, or should be surfaced"):
-  - `approval_policy = "never"` → elicitations are **declined** (`elicitation_is_rejected_by_policy`, `:714-721`). A granular policy with `mcp_elicitations = false` → declined. Docs: "When `true`, MCP elicitation prompts are allowed to surface instead of being auto-rejected" [CX-ref] `approval_policy.granular.mcp_elicitations`.
-  - **Auto-accept:** if `mcp_permission_prompt_is_auto_approved(...)` holds **and** the form's `requested_schema.properties` is **empty**, Codex returns `Accept` with `{}` without asking (`elicitation.rs:577-589`, `can_auto_accept_elicitation`). That predicate is true when the tool's approval mode is `approve`, or when `approval_policy == never` with a disabled, external or full-disk-write sandbox (`codex-rs/codex-mcp/src/mcp/mod.rs:91-110`).
-  - A configured **reviewer** (`approvals_reviewer = "auto_review"`, [CX-adv] §Approval policies) may answer before the user (`elicitation.rs:621-631`).
+- **Supported, with policy-dependent automatic answers.** Everything below comes from **source inspection** of [CX-src] at `rust-v0.163.0` (module doc of `codex-rs/codex-mcp/src/elicitation.rs`: "decides whether the request can be automatically accepted, must be declined by policy, or should be surfaced"). **No live Codex behavior test was run.** *(Corrected after review finding N1; see the worklog §4.)*
+- **Handler order.** The elicitation handler (`elicitation.rs`, closure starting at [L442](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/codex-mcp/src/elicitation.rs#L442)) checks these in order; the **first** match returns:
+  1. **User-verification** requests: cancelled unless the host enabled that route, otherwise routed separately ([L452-L482](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/codex-mcp/src/elicitation.rs#L452-L482)).
+  2. **Router `auto_deny` flag set** → `Decline` ([L483-L489](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/codex-mcp/src/elicitation.rs#L483-L489)). It's a runtime switch (`McpRuntime::set_elicitations_auto_deny`, [`runtime.rs` L594-L596](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/codex-mcp/src/runtime.rs#L594-L596)).
+  3. **Tool-suggestion approval kind** in `_meta` → `Decline` ([L491-L502](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/codex-mcp/src/elicitation.rs#L491-L502)).
+  4. **No authority**, or **no permission profile for the server** → `Decline` ([L504-L525](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/codex-mcp/src/elicitation.rs#L504-L525)).
+  5. **Server-requested strict auto-review** (`_meta` strict-auto-review key = `true`) → only an `auto_review` reviewer's accept-with-`{}` or decline/cancel is honored; anything else declines ([L527-L575](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/codex-mcp/src/elicitation.rs#L527-L575)).
+  6. **Auto-accept of empty-schema forms.** `permission_prompt_is_auto_approved` is computed with `McpPermissionPromptAutoApproveContext::default()` ([L577-L581](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/codex-mcp/src/elicitation.rs#L577-L581)). If it is true **and** the request is an MCP form whose `requested_schema.properties` is **empty** (`can_auto_accept_elicitation`, [L725-L739](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/codex-mcp/src/elicitation.rs#L725-L739)), Codex returns **`Accept` with `{}`** without asking ([L582-L588](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/codex-mcp/src/elicitation.rs#L582-L588)). **This runs before the policy rejection in step 8.**
+  7. **Full-access form surfacing.** `should_surface_form_in_full_access` is true only when **all** of these hold ([L590-L611](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/codex-mcp/src/elicitation.rs#L590-L611)):
+     - the router's `full_access_form_input_enabled` runtime flag is set (`McpRuntime::enable_full_access_form_input`, [`runtime.rs` L598-L600](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/codex-mcp/src/runtime.rs#L598-L600));
+     - `permission_prompt_is_auto_approved` is true;
+     - the request has no approval-kind `_meta`;
+     - it is a form with a **non-empty** schema.
+
+     When true, steps 8–9 are skipped and the form goes to the user.
+  8. **Policy rejection** (only when step 7 is false): `elicitation_is_rejected_by_policy` declines for `approval_policy = never`, and for a granular policy with `mcp_elicitations = false` ([L613-L620](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/codex-mcp/src/elicitation.rs#L613-L620); predicate [L714-L721](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/codex-mcp/src/elicitation.rs#L714-L721)). Docs: "When `true`, MCP elicitation prompts are allowed to surface instead of being auto-rejected" [CX-ref] `approval_policy.granular.mcp_elicitations`.
+  9. **Reviewer** (only when step 7 is false): a configured reviewer (e.g. `approvals_reviewer = "auto_review"`, [CX-adv] §Approval policies) may return any response before the user sees the form ([L622-L631](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/codex-mcp/src/elicitation.rs#L622-L631)).
+  10. **Otherwise** the form or URL request goes to the user interface. Other MCP elicitation variants are declined ([L634-L697](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/codex-mcp/src/elicitation.rs#L634-L697)).
+- **The auto-approve predicate on this path.** `mcp_permission_prompt_is_auto_approved` ([`mcp/mod.rs` L91-L110](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/codex-mcp/src/mcp/mod.rs#L91-L110)) has three branches:
+  - It returns true when `context.tool_approval_mode == Some(Approve)`. But the elicitation call passes the **derived default context** ([L112-L115](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/codex-mcp/src/mcp/mod.rs#L112-L115)), whose `tool_approval_mode` is `None`. So a tool's `approve` approval mode is **not** what triggers elicitation auto-accept.
+  - It returns false whenever `approval_policy != Never`.
+  - With `Never`, it returns true for a `Disabled` or `External` permission profile, or a `Managed` one with full-disk write access.
+- **Outcomes by case** (MCP form elicitations, assuming steps 1–5 don't apply):
+
+  | Approval policy and sandbox | Empty schema | Non-empty schema |
+  |---|---|---|
+  | `never` + full access (Disabled / External / full-disk write) | **Accept `{}`, no prompt** (step 6) | Surfaced to the user if the full-access form-input flag is set (step 7). Otherwise **Decline** (step 8). |
+  | `never` + restricted sandbox | Decline (step 8) | Decline (step 8) |
+  | `on-request` / `unless-trusted` | Reviewer may answer (step 9), else shown to the user | Same |
+  | granular with `mcp_elicitations = false` | Decline (step 8) | Decline (step 8) |
+  | granular with `mcp_elicitations = true` | Reviewer may answer, else shown to the user | Same |
+
+  The granular rows assume the predicate is false, which it is for any policy other than `Never`.
+- **What turns the runtime flags on (partly traced).**
+  - `auto_deny` is set from `Session::set_app_server_client_info(..., mcp_elicitations_auto_deny)` ([`core/src/session/mod.rs` L2130-L2146](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/core/src/session/mod.rs#L2130-L2146)), so it is tied to app-server client info. Which clients pass `true`, and whether the plain TUI ever does, was **not traced**.
+  - `full_access_form_input_enabled`: that file at the tag has **no call** to `enable_full_access_form_input`. Its callers were **not traced**, so whether the flag is on in a normal CLI session is unknown.
 - **Form types:** MCP standard form elicitation. The app-server protocol has schema types for string, number, boolean, enum, multi-select and titled enums (`codex-rs/app-server-protocol/schema/typescript/v2/McpElicitation*.ts`). URL-mode support for third-party servers was not confirmed.
 - **Spec revision:** not determined. Test servers named `test_mcp_2026_stdio_server.rs` exist under `rmcp-client/src/bin/`.
 - **UI:** surfaced as a Codex protocol event to the TUI. The exact rendering was not inspected.
 
-Phase 4 implication: an `ElicitationApprover` must use a schema with at least one **required** field that the user must set explicitly (e.g. an enum `approve`/`deny`), and treat `accept` with missing or invalid content as deny. An empty "confirm" form would be auto-accepted under full-access Codex *(inference from the code above)*.
+Phase 4 implications (from the source inspection above, not a live test):
+- An `ElicitationApprover` must use a schema with at least one **required** field that the user must set explicitly (e.g. an enum `approve`/`deny`), and must treat `accept` with missing or invalid content as deny.
+- An empty "confirm" form is **auto-accepted** under `never` + full access (step 6).
+- A non-empty form is never auto-*accepted* by this handler, but it can still be answered by a reviewer (step 9) or declined by policy (step 8).
+- **An `accept` therefore does not prove that a human approved.** Declines and cancels must map to BLOCK (E3).
 
 ### X4. Hooks
 
@@ -305,7 +341,7 @@ Phase 4 implication: an `ElicitationApprover` must use a schema with at least on
 | Server cwd | Not documented; `CLAUDE_PROJECT_DIR` given | `cwd` or the caller's cwd | `cwd`, else (inference) the CLI's cwd |
 | MCP config | `~/.claude.json` (user/local), `.mcp.json` (project, approval needed) | `~/.codex/config.toml`, `.codex/config.toml` (trusted) | `~/.gemini/settings.json`, `.gemini/settings.json`, system files |
 | Cross-scope merge | No field merge; highest scope wins per name | Not documented | `SHALLOW_MERGE` |
-| Elicitation | Yes: form + URL (spec 2025-11-25 / 2026-07-28); **hook can auto-answer** | Yes: form; **auto-accept of empty-schema forms** in full-access / `approve`; declined under `never` | **No** |
+| Elicitation | Yes: form + URL (spec 2025-11-25 / 2026-07-28); **hook can auto-answer** | Yes: form. Source inspection at `rust-v0.163.0` (X3): under `never` + full access, **empty-schema forms are auto-accepted** before the policy check, and non-empty forms are surfaced only if a runtime flag is set, else declined. `never` + restricted sandbox, or granular `mcp_elicitations = false`: declined. Otherwise a reviewer may answer. **Acceptance doesn't prove a human approved.** | **No** |
 | Prompt hook | `UserPromptSubmit` (also fires for non-typed prompts) | `UserPromptSubmit` | `BeforeAgent` |
 | Hook ↔ MCP session link | `CLAUDE_CODE_SESSION_ID` env in server == hook `session_id` (drifts after `/clear` / `--continue`) | `_meta.sessionId` on each `tools/call` == hook `session_id` (source, undocumented) | None found |
 | Tool-call timeout default | ≈28 h wall clock; 30 min idle (stdio); backgrounded after 2 min | 60 s | 10 min |
@@ -321,6 +357,7 @@ Phase 4 implication: an `ElicitationApprover` must use a schema with at least on
 4. **Codex `mcp_servers` merge semantics** across config layers. Not documented in pages read.
 5. **Codex `_meta.sessionId`** is undocumented. Re-verify at Phase 4 kickoff against the then-current tag, and check what subagent MCP calls carry.
 6. **Codex elicitation URL mode and spec revision**, and how the TUI renders forms. Not checked.
+   Also not traced: which callers set the elicitation `auto_deny` flag to `true`, and which enable `full_access_form_input_enabled` (X3). The X3 handler order is from **source inspection only**; no live Codex session confirmed it.
 7. **Codex `list_changed` and roots handling.** Not found in files read.
 8. **Gemini CLI** facts come from the v0.67.0 source and docs, **not an installed binary**. Behavior on Windows (e.g. `%VAR%` expansion, cwd) is untested.
 9. **Gemini `mcp_config.json`.** Its role and location are unclear.
