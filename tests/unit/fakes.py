@@ -1,0 +1,169 @@
+"""Fakes of the core protocols for the pipeline tests (P1-05).
+
+The real policy engine and pin store are built in parallel (P1-02/P1-03) and wired in by P1-07,
+so the pipeline is tested only against these. Every fake records what it was asked, can return
+an arbitrary (even invalid) value, and can raise, so tests can drive every pipeline path.
+"""
+
+from __future__ import annotations
+
+from mcp_security_proxy.core import (
+    ApprovalOutcome,
+    ContentItem,
+    Decision,
+    DecisionContext,
+    DecisionLayer,
+    ImpactClass,
+    Reason,
+    SecurityEvent,
+    ToolCall,
+    ToolDescriptor,
+    ToolResult,
+    TrustStatus,
+    Verdict,
+)
+
+
+def make_decision(
+    verdict: Verdict,
+    *,
+    layer: DecisionLayer = DecisionLayer.POLICY,
+    code: str = "policy.fake_rule",
+    impact: ImpactClass | None = None,
+    latency_ms: float = 0.0,
+) -> Decision:
+    """A decision with one fixed-template reason."""
+    return Decision(
+        verdict=verdict,
+        layer=layer,
+        reasons=(Reason(code=code, message="Fixed fake reason.", rule_id="fake-rule"),),
+        impact=impact,
+        latency_ms=latency_ms,
+    )
+
+
+def make_descriptor(
+    name: str = "read_file", *, server_id: str = "fs", description: str = "Reads a file."
+) -> ToolDescriptor:
+    return ToolDescriptor(
+        server_id=server_id,
+        name=name,
+        description=description,
+        input_schema={"type": "object", "properties": {"path": {"type": "string"}}},
+    )
+
+
+def make_call(
+    name: str = "read_file", *, server_id: str = "fs", arguments: dict[str, object] | None = None
+) -> ToolCall:
+    return ToolCall.model_validate(
+        {"server_id": server_id, "tool_name": name, "arguments": arguments or {"path": "a.txt"}}
+    )
+
+
+def make_result(call: ToolCall, *texts: str) -> ToolResult:
+    return ToolResult(
+        call_id=call.call_id, items=tuple(ContentItem(kind="text", text=t) for t in texts)
+    )
+
+
+def make_ctx(session_id: str = "session-1", intent: str | None = None) -> DecisionContext:
+    return DecisionContext(session_id=session_id, intent=intent)
+
+
+class FakePolicy:
+    """Returns configured values (or raises) and records every request."""
+
+    def __init__(
+        self,
+        *,
+        tool_result: object = None,
+        call_result: object = None,
+        tool_error: Exception | None = None,
+        call_error: Exception | None = None,
+    ) -> None:
+        self.tool_result = tool_result if tool_result is not None else make_decision(Verdict.ALLOW)
+        self.call_result = call_result if call_result is not None else make_decision(Verdict.ALLOW)
+        self.tool_error = tool_error
+        self.call_error = call_error
+        self.tool_requests: list[tuple[ToolDescriptor, TrustStatus, DecisionContext]] = []
+        self.call_requests: list[
+            tuple[ToolCall, ToolDescriptor | None, TrustStatus | None, DecisionContext]
+        ] = []
+
+    def evaluate_tool(
+        self, descriptor: ToolDescriptor, trust: TrustStatus, ctx: DecisionContext
+    ) -> Decision:
+        self.tool_requests.append((descriptor, trust, ctx))
+        if self.tool_error is not None:
+            raise self.tool_error
+        return self.tool_result  # type: ignore[return-value]
+
+    def evaluate_call(
+        self,
+        call: ToolCall,
+        descriptor: ToolDescriptor | None,
+        trust: TrustStatus | None,
+        ctx: DecisionContext,
+    ) -> Decision:
+        self.call_requests.append((call, descriptor, trust, ctx))
+        if self.call_error is not None:
+            raise self.call_error
+        return self.call_result  # type: ignore[return-value]
+
+
+class FakeIdentityStore:
+    """Returns a per-tool-name (or default) trust status, or raises; records every check."""
+
+    def __init__(
+        self,
+        status: object = TrustStatus.NEW,
+        *,
+        by_name: dict[str, object] | None = None,
+        error: Exception | None = None,
+    ) -> None:
+        self.status = status
+        self.by_name = by_name or {}
+        self.error = error
+        self.checked: list[ToolDescriptor] = []
+        self.repinned: list[ToolDescriptor] = []
+
+    def check(self, descriptor: ToolDescriptor) -> TrustStatus:
+        self.checked.append(descriptor)
+        if self.error is not None:
+            raise self.error
+        return self.by_name.get(descriptor.name, self.status)  # type: ignore[return-value]
+
+    def repin(self, descriptor: ToolDescriptor) -> None:
+        self.repinned.append(descriptor)
+
+
+class FakeApprover:
+    """Returns a configured outcome (or raises) and records every request."""
+
+    def __init__(
+        self, outcome: object = ApprovalOutcome.APPROVED, *, error: Exception | None = None
+    ) -> None:
+        self.outcome = outcome
+        self.error = error
+        self.requests: list[tuple[Decision, ToolCall, DecisionContext]] = []
+
+    async def request(
+        self, decision: Decision, call: ToolCall, ctx: DecisionContext
+    ) -> ApprovalOutcome:
+        self.requests.append((decision, call, ctx))
+        if self.error is not None:
+            raise self.error
+        return self.outcome  # type: ignore[return-value]
+
+
+class FailingSink:
+    """An event sink whose ``emit`` always raises; counts the attempts."""
+
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error if error is not None else OSError("disk full")
+        self.attempts: list[SecurityEvent] = []
+
+    def emit(self, event: SecurityEvent) -> None:
+        self.attempts.append(event)
+        raise self.error
