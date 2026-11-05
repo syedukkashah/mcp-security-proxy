@@ -2,7 +2,10 @@
 
 Path containment is purely lexical: symlinks are not resolved or inspected. A
 deployment must ensure an allowed directory cannot redirect access through links.
-Windows semantics are selected explicitly, so tests behave the same on every OS.
+Windows mode folds only ASCII A-Z; every non-ASCII character compares exactly.
+The exact NTFS upcase table is not modeled: non-ASCII case variants can fail
+closed. Unicode casefolding or normalization would equate distinct path names.
+The path mode is explicit, so tests behave the same on every OS.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ REGEX_INPUT_LIMIT = 10_000
 _EMAIL = re.compile(r"[\w.!#$%&'*+/=?^`{|}~-]+@([\w.-]+)")
 _URL = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*:[^\s<>\"']+")
 _LexicalPath = tuple[str, tuple[str, ...]]
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
 def _normalize(
@@ -55,7 +59,9 @@ def _normalize(
         else:
             components.append(part)
     if windows:
-        return anchor.casefold(), tuple(part.casefold() for part in components)
+        return anchor.translate(_ASCII_LOWER), tuple(
+            part.translate(_ASCII_LOWER) for part in components
+        )
     return anchor, tuple(components)
 
 

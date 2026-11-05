@@ -32,6 +32,9 @@ action = "allow"
   # Relative to the working root supplied to PolicyEngine, not this file.
   # Checks are lexical: no filesystem access or symlink resolution takes place.
   # The deployment must account for symlinks beneath an allowed directory.
+  # Windows comparison ignores ASCII case only; non-ASCII characters must match
+  # exactly. The exact NTFS upcase table is not modeled, so some legitimate
+  # non-ASCII case variants fail closed. Unicode normalization is not performed.
   values = ["./workspace"]
 
 [[rules]]
