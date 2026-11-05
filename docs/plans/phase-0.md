@@ -424,5 +424,5 @@ Deviations recorded during execution:
 | P0-01 | done: `main`, `phase-0/integration`, private remote, Orca run `run_0caef5377ae7` |
 | P0-02 … P0-04 | done (Worker A, Codex): merged |
 | P0-05 … P0-07 | done (Worker B, Claude Code): merged |
-| P0-08 | in progress: independent review |
-| P0-09 | in progress: local verification passed (see completion report); CI and G0 pending |
+| P0-08 | done: Codex reviewer, CONDITIONAL PASS (0 critical, 0 major, 2 minor, 1 optional); all 3 fixed by Worker A and merged |
+| P0-09 | done: local verification and CI re-run on PR #1; awaiting G0 (owner approval to merge into `main`) |
