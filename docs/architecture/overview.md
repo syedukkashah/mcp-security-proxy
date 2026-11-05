@@ -99,7 +99,7 @@ Outside the package:
 
 ## 5. Dependency rules
 
-Enforced automatically by `tests/unit/test_architecture.py` (Phase 1), which parses every module's static imports and forbids dynamic imports (`__import__`, `importlib.import_module`) outside the entry points.
+Checked by `tests/unit/test_architecture.py` (Phase 1), which parses every module's static imports and rejects recognized direct calls to `__import__` and `import_module` outside the entry points. Dynamic imports are prohibited there. The detector recognizes literal callable or attribute names; it does not resolve renamed imported or assigned callables, so those require source review. No such dynamic-import aliases occur in the reviewed Phase 1 source.
 
 - `core` imports nothing internal.
 - `policy`, `guard`, `router`, `escalation`, `intent` and `telemetry` import only `core`.
