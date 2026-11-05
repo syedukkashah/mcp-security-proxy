@@ -2,7 +2,8 @@
 
 One ``DefensePipeline`` serves one proxy session. It checks advertised tools (identity pinning,
 then policy), outgoing calls (policy, then escalation) and returned results (no content
-inspection in Phase 1), and records exactly one ``SecurityEvent`` per decision.
+inspection in Phase 1), and makes exactly one attempt to record a ``SecurityEvent`` per
+decision.
 
 Invariants enforced here:
 
@@ -11,7 +12,11 @@ Invariants enforced here:
 * ``ESCALATE`` without an approver, and every outcome other than ``APPROVED``, is ``BLOCK``.
 * Any exception or invalid return value from a dependency is ``BLOCK``
   (``pipeline.internal_error``).
-* A telemetry failure never changes a decision.
+* A decision that cannot be recorded is not trusted either: if building or emitting its event
+  fails (sink, clock or event validation), a non-``BLOCK`` decision becomes ``BLOCK``
+  (``pipeline.internal_error``) and a ``BLOCK`` stays as it was. The replacement is not emitted,
+  because the sink is presumed broken: this is the one case in which a decision has an emission
+  attempt but no recorded event.
 
 Nothing sensitive is logged: exceptions are logged by type only (their messages may echo
 content), reason messages are fixed templates, and ``ctx.intent`` is never read.
@@ -131,6 +136,20 @@ def _internal_error(exc: Exception, stage: str) -> Decision:
     return _blocked(_INTERNAL_ERROR, DecisionLayer.PIPELINE)
 
 
+def _unrecorded(decision: Decision) -> Decision:
+    """The decision to return when its telemetry event could not be recorded.
+
+    An unaudited decision is not trusted, so anything but ``BLOCK`` becomes the fixed internal-
+    error ``BLOCK``. A ``BLOCK`` is kept as it was: its own reasons are the more useful record,
+    and the verdict cannot get any stricter. The measured latency is kept.
+    """
+    if decision.verdict is Verdict.BLOCK:
+        return decision
+    return _blocked(_INTERNAL_ERROR, DecisionLayer.PIPELINE).model_copy(
+        update={"latency_ms": decision.latency_ms}
+    )
+
+
 def _elapsed_ms(start: float) -> float:
     return max(0.0, (time.perf_counter() - start) * 1000.0)
 
@@ -180,7 +199,10 @@ class DefensePipeline:
         except Exception as exc:
             decision = _internal_error(exc, "check_call")
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
-        self._emit(EventType.CALL_CHECKED, ctx, call.server_id, call.tool_name, decision, trust)
+        if not self._emit(
+            EventType.CALL_CHECKED, ctx, call.server_id, call.tool_name, decision, trust
+        ):
+            return _unrecorded(decision)
         return decision
 
     async def check_result(
@@ -206,7 +228,7 @@ class DefensePipeline:
         except Exception as exc:
             decision = _internal_error(exc, "check_result")
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
-        self._emit(
+        if not self._emit(
             EventType.RESULT_CHECKED,
             ctx,
             call.server_id,
@@ -214,7 +236,8 @@ class DefensePipeline:
             decision,
             trust,
             content=content,
-        )
+        ):
+            return _unrecorded(decision)
         return decision
 
     # ----------------------------------------------------------------------- internals
@@ -238,9 +261,11 @@ class DefensePipeline:
                 self._tools.pop(key, None)
             decision = _internal_error(exc, "check_tools")
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
-        self._emit(
+        # One attempt per descriptor: a failure blocks this descriptor only.
+        if not self._emit(
             EventType.TOOLS_CHECKED, ctx, descriptor.server_id, descriptor.name, decision, trust
-        )
+        ):
+            return _unrecorded(decision)
         return decision
 
     async def _escalate(self, decision: Decision, call: ToolCall, ctx: DecisionContext) -> Decision:
@@ -275,11 +300,20 @@ class DefensePipeline:
         trust: TrustStatus | None,
         *,
         content: ContentDigest | None = None,
-    ) -> None:
-        """Record one event. Failures are logged by type and never change the decision."""
+    ) -> bool:
+        """Make the single attempt to record one event; return whether it was recorded.
+
+        Building the event (including the clock and model validation) and ``sink.emit`` are
+        both covered. A failure is logged by exception type only and never retried; the caller
+        then fails closed through ``_unrecorded``.
+        """
         try:
+            now = self._clock()
+            if not isinstance(now, datetime):
+                # Pydantic would coerce e.g. ``0`` into an aware 1970 timestamp; refuse instead.
+                raise InvalidDependencyResultError("expected a datetime")
             event = SecurityEvent(
-                timestamp=self._clock(),
+                timestamp=now,
                 session_id=ctx.session_id,
                 event_type=event_type,
                 server_id=server_id,
@@ -296,5 +330,9 @@ class DefensePipeline:
             self._sink.emit(event)
         except Exception as exc:
             logger.warning(
-                "telemetry event %s not recorded: %s", event_type.value, type(exc).__name__
+                "telemetry event %s not recorded, failing closed: %s",
+                event_type.value,
+                type(exc).__name__,
             )
+            return False
+        return True
