@@ -413,7 +413,16 @@ Approved 2026-11-06 with the section M recommendations, except M1:
 
 Ownership change from section F: the orchestrator, not Worker B, owns `docs/plans/**`.
 
+Deviations recorded during execution:
+- Unimplemented subcommands exit with **3** (`EXIT_NOT_IMPLEMENTED`), not 2, because argparse already uses 2 for usage errors.
+- Orca named the worker branches `syedukkashah/p0-infra` and `syedukkashah/p0-docs`, not `phase-0/P0-XX-*`. Both were merged with `--no-ff` into `phase-0/integration`.
+- Hatchling needs `README.md` (owned by Worker B), so Worker A verified with a temporary uncommitted stub. The integrated branch builds normally.
+- The orchestrator removed the temporary `/init`-generated `CLAUDE.md`; Worker B's version replaces it.
+
 | Task | Status |
 |---|---|
-| P0-01 | in progress |
-| P0-02 … P0-09 | pending |
+| P0-01 | done: `main`, `phase-0/integration`, private remote, Orca run `run_0caef5377ae7` |
+| P0-02 … P0-04 | done (Worker A, Codex): merged |
+| P0-05 … P0-07 | done (Worker B, Claude Code): merged |
+| P0-08 | in progress: independent review |
+| P0-09 | in progress: local verification passed (see completion report); CI and G0 pending |
