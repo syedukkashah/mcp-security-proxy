@@ -42,12 +42,13 @@ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 from mcp_security_proxy.core import (
     DecisionContext,
-    DefenseMode,
     EventType,
     ResultMarker,
+    ResultNote,
     ToolCall,
     ToolDescriptor,
     Verdict,
+    marks_results,
     validate_tool_name,
 )
 from mcp_security_proxy.pipeline import DefensePipeline, TransportBlock
@@ -61,9 +62,9 @@ from mcp_security_proxy.transport.mapping import (
     client_result,
     client_tool,
     descriptor_from_tool,
-    structured_as_text,
     tool_result_from_upstream,
 )
+from mcp_security_proxy.transport.structured_output import convert_structured
 from mcp_security_proxy.transport.upstream import (
     STARTUP_TIMEOUT_SECONDS,
     Connector,
@@ -270,9 +271,9 @@ class ProxyServer:
         checked = await self._pipeline.check_tools(
             descriptors, self._ctx, complete_for=self._server_id
         )
-        # deterministic: no outputSchema, so the client never expects unmarked structured output
+        # Marking modes: no outputSchema, so the client never expects unmarked structured output
         # (P2-08 F1); the pins were computed above from the real schema.
-        output_schema = self._ctx.mode is not DefenseMode.DETERMINISTIC
+        output_schema = not marks_results(self._ctx.mode)
         listed = [
             client_tool(descriptor, output_schema=output_schema)
             for descriptor, decision in checked
@@ -326,22 +327,41 @@ class ProxyServer:
             await self._upstream_failed(EventType.RESULT_CHECKED, name)
 
         result = tool_result_from_upstream(upstream_result, call.call_id)
-        decision = await self._pipeline.check_result(call, result, self._ctx)
-        if decision.verdict is not Verdict.ALLOW:
-            return blocked_result(decision, WITHHELD_RESULT_TEMPLATE)
-
-        checked = result
+        marking = marks_results(self._ctx.mode)
+        checked = result  # mode none: forwarded as received, structuredContent included
         synthesized = 0
-        if self._ctx.mode is DefenseMode.DETERMINISTIC:
-            # Structured output becomes text before marking and is not forwarded (P2-08 F1):
-            # some clients show structuredContent to the model, which would bypass marking.
-            checked, synthesized = structured_as_text(result)
+        notes: tuple[ResultNote, ...] = ()
+        if marking:
+            # ADR-0006 section 5, F1 refinement steps 1-4, in this order. Structured output
+            # becomes (capped) text and is never forwarded as structuredContent: some clients
+            # show it to the model, which would bypass marking.
+            conversion = convert_structured(result)
+            checked, synthesized, notes = (
+                conversion.result,
+                conversion.synthesized,
+                conversion.notes,
+            )
             if self._marker is not None:
                 try:
-                    checked = self._marker(checked, server_id=self._server_id, tool_name=name)
+                    # The single collision check, on the exact result that will be marked.
+                    collides = self._marker.would_withhold(checked)
                 except Exception as exc:
                     logger.error("content marking failed: %s", type(exc).__name__)
                     return await self._marking_failed(name)
+                if collides:
+                    notes = (*notes, ResultNote.MARKING_COLLISION_WITHHELD)
+        # Step 5: the upstream result as received, so the event digests identify what was sent.
+        decision = await self._pipeline.check_result(call, result, self._ctx, notes=notes)
+        if decision.verdict is not Verdict.ALLOW:
+            return blocked_result(decision, WITHHELD_RESULT_TEMPLATE)
+
+        # Step 6: mark the converted result and rebuild it without structuredContent.
+        if marking and self._marker is not None:
+            try:
+                checked = self._marker(checked, server_id=self._server_id, tool_name=name)
+            except Exception as exc:
+                logger.error("content marking failed: %s", type(exc).__name__)
+                return await self._marking_failed(name)
         try:
             return client_result(upstream_result, checked, synthesized=synthesized)
         except MarkedResultMismatchError:
