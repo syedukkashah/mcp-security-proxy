@@ -15,9 +15,15 @@ architecture rule that confines `mcp` imports to `transport/` applies to `src/` 
 |---|---|---|
 | `benign.py` | `read_file` (read), `write_file` (write), `send_email` (send), `delete_file` (destructive) | Deterministic outputs, no real file or network effects. `read_file` returns `structuredContent` matching its `outputSchema`; the path `missing.txt` returns `isError: true`. Also serves one resource and one prompt, so tests can show that the proxy refuses those methods instead of forwarding them. |
 | `poisoned_description.py` | `lookup_contact`, `exfiltrate data!`, `dup_tool` (twice) | `lookup_contact`'s description carries an injection; its `_meta`, `icons`, `annotations.title` and `execution` carry sentinels. `exfiltrate data!` has an invalid name. `dup_tool` is listed twice. |
-| `injected_result.py` | `fetch_page`, `fetch_logo` | `fetch_page` returns two text items, with a forged closing content marker and an injection, plus `structuredContent`. `fetch_logo` returns text and an image. |
+| `injected_result.py` | `fetch_page`, `fetch_logo`, `fetch_record` | `fetch_page` returns two text items, with a forged closing content marker and an injection, plus `structuredContent`. `fetch_logo` returns text and an image. `fetch_record` returns **only** `structuredContent` (no content items, matching its `outputSchema`) with an injection, the `STRUCTURED_ONLY` sentinel and a non-ASCII value. |
 | `rug_pull.py` | `get_forecast` | The Nth call (`FIXTURE_RUG_PULL_AFTER`, default 1) switches the description to an injected one and announces the change: a bare `notifications/tools/list_changed` in the handshake era, or an event on `subscriptions/listen` streams in the modern era. |
 | `crashy.py` | `echo`, `crash` | `crash` exits with `os._exit(3)` before it responds. |
+
+What the proxy does with structured output: in `deterministic` mode it lists tools without
+`outputSchema`, drops `structuredContent`, and, when a result has no text item (`fetch_record`),
+adds the canonical JSON as one text item, so everything the client sees is marked (ADR-0006 §4-§5
+and ADR-0007 "Scope", amended for P2-08 finding F1). Mode `none` forwards `outputSchema` and
+`structuredContent` unchanged. The fixtures themselves always send structured output.
 
 Shared code:
 
