@@ -221,11 +221,11 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 
 | ID | Owner | Scope |
 |---|---|---|
-| P2-01 | Worker A | `transport/stdio_proxy.py`. Upstream launch and lifecycle (Windows subprocess and shutdown edge cases); `initialize` and capability negotiation; `tools/list` (descriptors through pinning and policy, blocked tools hidden or annotated); `tools/call` (pre-call policy, then forward, then post-result pipeline); `list_changed` notifications; cancellation; error mapping. Resources and prompts are either passed through untouched or declared unsupported, decided in ADR-0005. |
+| P2-01 | Worker A | `transport/stdio_proxy.py`. Upstream launch and lifecycle (Windows subprocess and shutdown edge cases); `initialize` and capability negotiation; `tools/list` (descriptors through pinning and policy, blocked tools hidden or annotated); `tools/call` (pre-call policy, then forward, then post-result pipeline); `list_changed` notifications; cancellation; error mapping. Resources and prompts are either passed through untouched or declared unsupported, decided in ADR-0006. |
 | P2-02 | Worker A | Response mapping. A BLOCK becomes a tool result with `isError: true` and a fixed, non-echoing message (no attacker text reflected back). An ESCALATE without an approver becomes BLOCK. |
 | P2-03 | Worker B | `tests/fixtures/servers/`: small MCP servers built with the SDK. One benign server with read, write, send and delete tools; one with poisoned descriptions; one returning injected content; one that changes its tool description mid-session. |
 | P2-04 | Worker B | Integration tests: spawn the proxy plus a fixture server over real stdio and drive them with an SDK client. Assert forwarding fidelity, blocking, pinning alerts, and the event log. Must run on the Windows CI job. |
-| P2-05 | Orchestrator | **Content marking** (the deterministic configuration): wrap untrusted result text in delimiters and provenance labels (spotlighting) behind a mode flag (ADR-0006). Wire the `--mode` flag. |
+| P2-05 | Orchestrator | **Content marking** (the deterministic configuration): wrap untrusted result text in delimiters and provenance labels (spotlighting) behind a mode flag (ADR-0007). Wire the `--mode` flag. |
 
 **Manual E2E.** In a throwaway directory, use a project-scoped config (never the user's real config) to run Claude Code against a fixture server through the proxy. Record the transcript and log, not secrets.
 
@@ -247,8 +247,8 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 | ID | Owner | Scope |
 |---|---|---|
 | P3-01 | Worker A | `guard/`: the `Guard` protocol (`classify(texts) -> GuardResult` with score, label, latency and model ID). A `PromptGuard2Guard` adapter in the optional extra `[guard]` (torch, transformers) that: loads lazily on first use; runs on CPU by default; splits long text into ~512-token chunks with overlap and takes the max score; pins a model revision; respects `HF_HUB_OFFLINE`; never downloads implicitly. An explicit `<cli> guard download` command asks for consent. A `StubGuard` (deterministic, for tests and CI) and a `NullGuard` are also included. |
-| P3-02 | Worker B | `router/`: pure-function routing from features to SKIP_GUARD, RUN_GUARD or ESCALATE (inputs listed below). The full decision table goes in ADR-0007 and has exhaustive table-driven tests. |
-| P3-03 | Orchestrator | Pipeline wiring for modes `none`, `deterministic`, `always` and `adaptive`. What happens when the guard flags a *result*: block it, quarantine it (replace with a notice), or mark it plus escalate the next high-impact call (ADR-0008). Guard metrics go to telemetry. Classify `always` and `adaptive` in `core.marks_results` (a unit test fails until they are). The guard must also classify the strings inside a result's structured output, not only its text items (Phase 2 F1). |
+| P3-02 | Worker B | `router/`: pure-function routing from features to SKIP_GUARD, RUN_GUARD or ESCALATE (inputs listed below). The full decision table goes in ADR-0008 and has exhaustive table-driven tests. |
+| P3-03 | Orchestrator | Pipeline wiring for modes `none`, `deterministic`, `always` and `adaptive`. What happens when the guard flags a *result*: block it, quarantine it (replace with a notice), or mark it plus escalate the next high-impact call (ADR-0009). Guard metrics go to telemetry. Classify `always` and `adaptive` in `core.marks_results` (a unit test fails until they are). The guard must also classify the strings inside a result's structured output, not only its text items (Phase 2 F1). |
 | P3-04 | Worker B | Tests: the router table; guard-adapter tests using `StubGuard`; one opt-in `@pytest.mark.model` test that runs the real model locally (skipped in CI); a latency micro-benchmark script. |
 
 **Router inputs**
@@ -284,7 +284,7 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 
 | ID | Owner | Scope |
 |---|---|---|
-| P4-01 | Worker A | `escalation/`: `ElicitationApprover`, used only if the client declared elicitation support at `initialize`. It shows the tool, arguments, impact and reasons, has a timeout, and treats timeout, cancel or unparseable answers as deny. `DenyApprover` is the default. A stretch goal (ADR-0009) is an out-of-band `<cli> approve` channel over a local named pipe or socket with a per-session token. |
+| P4-01 | Worker A | `escalation/`: `ElicitationApprover`, used only if the client declared elicitation support at `initialize`. It shows the tool, arguments, impact and reasons, has a timeout, and treats timeout, cancel or unparseable answers as deny. `DenyApprover` is the default. A stretch goal (ADR-0010) is an out-of-band `<cli> approve` channel over a local named pipe or socket with a per-session token. |
 | P4-02 | Worker B | `intent/`: a hook entry point (`<cli> hook user-prompt`) for Claude Code `UserPromptSubmit` and any equivalents found in S3. Intent is stored locally per session in a user-only-permission state dir with a TTL, and its content is never logged. The proxy matches a hook record to its own session only through a verified mechanism from S3; if there is none, intent is ignored. Missing intent is never treated as authorization. |
 | P4-03 | Worker B | Tests: approver state machine (approve, deny, timeout, unsupported); spoofing tests (tool output imitating an approval prompt or approval text cannot approve); intent storage isolation and TTL. |
 | P4-04 | Orchestrator | Router and policy use intent as one input only (e.g. raising risk when a SEND target isn't mentioned in the intent). Update the threat model doc. |
@@ -358,6 +358,11 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 - Tagged release built locally (`uv build`); publishing to PyPI only if the user asks.
 - Report figures exported from Phase 6.
 - Fix the backlog of MINOR findings.
+- Deferred OPTIONAL findings from the Phase 2 review (`docs/worklogs/phase-2/P2-09.md`): harden the
+  marking boundary (scan outgoing arguments for it, case-insensitive and NFKC collision check,
+  per-result tokens) (O1); keyed (HMAC) content digests so short outputs can't be guessed from
+  the event log (O2); forward the numeric code of upstream JSON-RPC errors without their text
+  (O3); bound the size of a single upstream message and result (O4).
 
 ---
 

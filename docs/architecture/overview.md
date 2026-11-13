@@ -24,7 +24,7 @@
 | `src/mcp_security_proxy/transport/` | Phase 2: MCP stdio proxy on the `mcp` 2.x low-level `Server` and `ClientSession`, both protocol eras ([ADR-0006](../decisions/0006-mcp-transport-surface.md)); the only importer of the SDK |
 | `src/mcp_security_proxy/marking.py` | Phase 2: content marking of untrusted result text ([ADR-0007](../decisions/0007-content-marking.md)) |
 | `examples/policy.example.toml` | Phase 1: annotated example policy |
-| `tests/fixtures/servers/`, `tests/fixtures/policies/` | Phase 2: fixture MCP servers (benign, poisoned description, injected result, rug pull, crashy) and policies |
+| `tests/fixtures/servers/`, `tests/fixtures/policies/` | Phase 2: fixture MCP servers (benign, poisoned description, injected result, structured output, rug pull, crashy) and policies |
 
 The dependency rules in section 5 are enforced by `tests/unit/test_architecture.py`.
 
