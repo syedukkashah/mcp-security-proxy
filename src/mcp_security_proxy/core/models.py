@@ -27,6 +27,7 @@ __all__ = [
     "Decision",
     "DecisionContext",
     "DecisionLayer",
+    "DefenseMode",
     "EventType",
     "ImpactClass",
     "Reason",
@@ -126,6 +127,18 @@ class DecisionLayer(StrEnum):
     ROUTER = "router"
     GUARD = "guard"
     ESCALATION = "escalation"
+
+
+class DefenseMode(StrEnum):
+    """Which defenses a session runs (overview §7; ADR-0006).
+
+    ``NONE`` is the evaluation baseline: no policy, no identity pinning, no content marking, but
+    events are still recorded. ``DETERMINISTIC`` is policy, pinning and content marking. Phase 3
+    adds ``always`` and ``adaptive``.
+    """
+
+    NONE = "none"
+    DETERMINISTIC = "deterministic"
 
 
 class EventType(StrEnum):
@@ -236,10 +249,14 @@ class DecisionContext(_Model):
 
     ``intent`` is the user's original request when an optional hook captured it (Phase 4). It is
     sensitive: it must never be logged, and its absence is never evidence of authorization.
+
+    ``mode`` selects the defenses for the session; it defaults to ``DETERMINISTIC`` so that a
+    context built without one is never silently undefended.
     """
 
     session_id: NonEmptyStr
     intent: str | None = None
+    mode: DefenseMode = DefenseMode.DETERMINISTIC
 
 
 # --------------------------------------------------------------------------- telemetry

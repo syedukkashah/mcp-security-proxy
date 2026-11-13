@@ -3,12 +3,19 @@
 This package imports nothing else from ``mcp_security_proxy`` and never imports the MCP SDK.
 """
 
+from mcp_security_proxy.core.identifiers import (
+    SERVER_ID_PATTERN,
+    TOOL_NAME_PATTERN,
+    validate_server_id,
+    validate_tool_name,
+)
 from mcp_security_proxy.core.models import (
     ContentDigest,
     ContentItem,
     Decision,
     DecisionContext,
     DecisionLayer,
+    DefenseMode,
     EventType,
     ImpactClass,
     Reason,
@@ -30,12 +37,15 @@ from mcp_security_proxy.core.protocols import (
     GuardResult,
     IdentityStore,
     Policy,
+    ResultMarker,
     RouteAction,
     RouteDecision,
     Router,
 )
 
 __all__ = [
+    "SERVER_ID_PATTERN",
+    "TOOL_NAME_PATTERN",
     "ApprovalOutcome",
     "Approver",
     "ContentDigest",
@@ -43,6 +53,7 @@ __all__ = [
     "Decision",
     "DecisionContext",
     "DecisionLayer",
+    "DefenseMode",
     "EventSink",
     "EventType",
     "Guard",
@@ -51,6 +62,7 @@ __all__ = [
     "ImpactClass",
     "Policy",
     "Reason",
+    "ResultMarker",
     "RouteAction",
     "RouteDecision",
     "Router",
@@ -63,4 +75,6 @@ __all__ = [
     "Verdict",
     "combine_verdicts",
     "max_impact",
+    "validate_server_id",
+    "validate_tool_name",
 ]
