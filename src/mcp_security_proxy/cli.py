@@ -21,7 +21,8 @@ from pathlib import Path
 import platformdirs
 
 from mcp_security_proxy import __version__
-from mcp_security_proxy.core import DecisionContext, DefenseMode, validate_server_id
+from mcp_security_proxy.core import DecisionContext, DefenseMode, ResultMarker, validate_server_id
+from mcp_security_proxy.marking import new_marker
 from mcp_security_proxy.pipeline import DefensePipeline
 from mcp_security_proxy.policy.engine import PolicyEngine
 from mcp_security_proxy.policy.loader import PolicyError, load_policy
@@ -129,6 +130,7 @@ def _run_command(options: RunOptions) -> int:
     """
     policy: PolicyEngine | None = None
     pins: JsonPinStore | None = None
+    marker: ResultMarker | None = None  # mode none: no marking (ADR-0006 §7)
     if options.mode is DefenseMode.DETERMINISTIC:
         policy_path = options.policy if options.policy is not None else _default_policy_path()
         try:
@@ -139,6 +141,7 @@ def _run_command(options: RunOptions) -> int:
             print(f"mcp-security-proxy run: {exc}", file=sys.stderr)
             return EXIT_USAGE
         pins = JsonPinStore(options.pins)  # selects the path only; no disk access yet
+        marker = new_marker()  # fresh session boundary per process (ADR-0007)
 
     # stderr only: stdout carries nothing but MCP frames.
     logging.basicConfig(
@@ -157,8 +160,7 @@ def _run_command(options: RunOptions) -> int:
             upstream_command=options.upstream,
             pipeline=DefensePipeline(policy, pins, sink),
             ctx=DecisionContext(session_id=session_id, mode=options.mode),
-            # Content marking (ADR-0007) is wired in by the orchestrator in P2-07.
-            marker=None,
+            marker=marker,
             server_version=__version__,
         )
     finally:
