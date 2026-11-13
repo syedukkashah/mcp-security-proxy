@@ -13,7 +13,9 @@ requirements are in the [project brief](docs/project-brief.md).
 > pinning to listings and calls, blocks prohibited calls before they reach the server, wraps
 > untrusted result text in content markers, and records redacted events. There is no
 > prompt-injection guard yet (Phase 3) and no approval prompt (Phase 4), so escalated calls are
-> blocked. Resources and prompts are not proxied. Content marking is a mitigation a model may
+> blocked. Resources and prompts are not proxied, and an upstream's `instructions` are not
+> forwarded. Tool names, descriptions and input schemas reach the agent unmarked and
+> uninspected; pinning only detects later changes. Content marking is a mitigation a model may
 > ignore. The proxy only sees MCP traffic routed through it and offers no formal security
 > guarantees.
 
