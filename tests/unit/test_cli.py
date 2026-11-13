@@ -12,6 +12,7 @@ import mcp_security_proxy
 from mcp_security_proxy import cli
 from mcp_security_proxy.cli import EXIT_NOT_IMPLEMENTED, EXIT_USAGE, RunOptions, main
 from mcp_security_proxy.core import DefenseMode, ToolDescriptor, Verdict
+from mcp_security_proxy.marking import SpotlightMarker
 
 
 def test_version(capsys: pytest.CaptureFixture[str]) -> None:
@@ -286,7 +287,7 @@ def test_run_uses_the_default_policy_path(
     assert transport_calls == []
 
 
-def test_run_wires_policy_pins_events_and_the_marker_seam(
+def test_run_wires_policy_pins_events_and_the_marker(
     tmp_path: Path, transport_calls: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
 ) -> None:
     policy = tmp_path / "policy.toml"
@@ -295,7 +296,7 @@ def test_run_wires_policy_pins_events_and_the_marker_seam(
     (call,) = transport_calls
     assert call["server_id"] == "fs"
     assert call["upstream_command"] == ("never-launched-upstream",)
-    assert call["marker"] is None  # wired in by the orchestrator in P2-07
+    assert isinstance(call["marker"], SpotlightMarker)  # content marking (ADR-0007)
     ctx = call["ctx"]
     assert ctx.mode is DefenseMode.DETERMINISTIC
     assert len(ctx.session_id) == 32
@@ -326,6 +327,7 @@ def test_run_mode_none_needs_no_policy_and_never_touches_the_pin_store(
     assert main(argv) == 0
     (call,) = transport_calls
     assert call["ctx"].mode is DefenseMode.NONE
+    assert call["marker"] is None  # no marking in mode none (ADR-0006 §7)
     assert call["probe"] == [Verdict.ALLOW, Verdict.ALLOW]
     assert not (tmp_path / "pins.json").exists()
     assert (tmp_path / "events.jsonl").exists()  # events are still recorded in mode none
