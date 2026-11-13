@@ -77,9 +77,13 @@ def structured_tool() -> types.Tool:
     )
 
 
-def raw_upstream(result_json: str) -> Connector:
-    """A handshake-era upstream whose ``tools/call`` result is the literal JSON ``result_json``."""
-    tool_json = json.dumps(structured_tool().model_dump(by_alias=True, exclude_none=True))
+def raw_upstream(result_json: str, tool: types.Tool | None = None) -> Connector:
+    """A handshake-era upstream whose ``tools/call`` result is the literal JSON ``result_json``.
+
+    It lists one tool, ``structured_tool()`` unless ``tool`` is given.
+    """
+    listed = tool or structured_tool()
+    tool_json = json.dumps(listed.model_dump(by_alias=True, exclude_none=True))
 
     def answer(request: JSONRPCRequest) -> str:
         if request.method == "initialize":

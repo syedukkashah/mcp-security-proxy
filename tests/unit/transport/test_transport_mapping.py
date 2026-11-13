@@ -26,6 +26,7 @@ from mcp_security_proxy.transport.mapping import (
     client_result,
     client_tool,
     descriptor_from_tool,
+    passthrough_result,
     reason_codes,
     tool_result_from_upstream,
 )
@@ -78,13 +79,16 @@ def _upstream_result() -> types.CallToolResult:
     )
 
 
+LINK_TEXT = "resource link\nname: b\nuri: file:///b"
+
+
 def test_result_items_map_one_to_one() -> None:
     result = tool_result_from_upstream(_upstream_result(), "call-1")
     assert [(i.kind, i.text, i.uri) for i in result.items] == [
         ("text", "one", None),
         ("image", None, None),
         ("resource", "embedded", "file:///a"),  # an embedded text resource carries its text
-        ("resource_link", None, "file:///b"),
+        ("resource_link", LINK_TEXT, "file:///b"),  # a link carries its rendering (P2-09 M1)
     ]
 
 
@@ -96,10 +100,18 @@ def test_an_embedded_blob_resource_carries_no_text() -> None:
     assert (item.kind, item.text, item.uri) == ("resource", None, "file:///x")
 
 
-def test_rebuilt_result_drops_every_meta() -> None:
+def test_rebuilt_result_drops_every_meta_and_turns_the_link_into_text() -> None:
     upstream_result = _upstream_result()
     rebuilt = client_result(upstream_result, tool_result_from_upstream(upstream_result, "c"))
     wire = rebuilt.model_dump(by_alias=True, exclude_none=True)
+    assert "_meta" not in str(wire)
+    assert [block["type"] for block in wire["content"]] == ["text", "image", "resource", "text"]
+    assert wire["content"][3]["text"] == LINK_TEXT
+
+
+def test_passthrough_result_keeps_every_block_but_drops_meta() -> None:
+    upstream_result = _upstream_result()
+    wire = passthrough_result(upstream_result).model_dump(by_alias=True, exclude_none=True)
     assert "_meta" not in str(wire)
     assert [block["type"] for block in wire["content"]] == [
         "text",
@@ -117,25 +129,25 @@ def test_rebuilt_result_drops_every_meta() -> None:
             ContentItem(kind="image"),  # kinds swapped
             ContentItem(kind="text", text="one"),
             ContentItem(kind="resource"),
-            ContentItem(kind="resource_link"),
+            ContentItem(kind="resource_link", text=LINK_TEXT),
         ),
         (
             ContentItem(kind="text"),  # text removed from a text item
             ContentItem(kind="image"),
             ContentItem(kind="resource", text="embedded"),
-            ContentItem(kind="resource_link"),
+            ContentItem(kind="resource_link", text=LINK_TEXT),
         ),
         (
             ContentItem(kind="text", text="one"),
             ContentItem(kind="image"),
             ContentItem(kind="resource"),  # text removed from an embedded text resource
-            ContentItem(kind="resource_link"),
+            ContentItem(kind="resource_link", text=LINK_TEXT),
         ),
         (
             ContentItem(kind="text", text="one"),
             ContentItem(kind="image", text="injected"),  # text added to an image
             ContentItem(kind="resource", text="embedded"),
-            ContentItem(kind="resource_link"),
+            ContentItem(kind="resource_link", text=LINK_TEXT),
         ),
     ],
     ids=["count", "kind", "missing-text", "missing-resource-text", "added-text"],

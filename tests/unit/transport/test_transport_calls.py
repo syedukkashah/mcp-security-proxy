@@ -21,12 +21,20 @@ from transport_harness import (
 from mcp_security_proxy.core import (
     ContentDigest,
     ContentItem,
+    DecisionContext,
     DefenseMode,
     EventType,
     ToolResult,
     Verdict,
 )
-from mcp_security_proxy.transport import BLOCKED_CALL_TEMPLATE, WITHHELD_RESULT_TEMPLATE
+from mcp_security_proxy.pipeline import DefensePipeline
+from mcp_security_proxy.telemetry import MemoryEventSink
+from mcp_security_proxy.transport import (
+    BLOCKED_CALL_TEMPLATE,
+    WITHHELD_RESULT_TEMPLATE,
+    ProxyServer,
+    server_side,
+)
 
 UPSTREAM_ERA_IDS = ["upstream-handshake", "upstream-modern"]
 
@@ -216,14 +224,15 @@ async def test_non_text_content_is_kept_without_meta(tmp_path: Path) -> None:
     ("mode", "with_marker", "marked"),
     [
         (DefenseMode.DETERMINISTIC, True, True),
-        (DefenseMode.DETERMINISTIC, False, False),
         (DefenseMode.NONE, True, False),
+        (DefenseMode.NONE, False, False),
     ],
-    ids=["deterministic-with-marker", "deterministic-without-marker", "none-with-marker"],
+    ids=["deterministic-with-marker", "none-with-marker", "none-without-marker"],
 )
 async def test_marker_is_applied_only_in_deterministic_mode_when_injected(
     tmp_path: Path, mode: DefenseMode, with_marker: bool, marked: bool
 ) -> None:
+    # A deterministic proxy without a marker cannot be built (P2-09 m1): see the next test.
     marker = FakeMarker() if with_marker else None
     async with proxied(FixtureUpstream().connector(), tmp_path, mode=mode, marker=marker) as p:
         await p.session.list_tools()
@@ -241,13 +250,35 @@ async def test_marker_is_applied_only_in_deterministic_mode_when_injected(
     assert result_event.content == ContentDigest.of_text("hello")
 
 
+def test_a_marking_mode_requires_a_marker(tmp_path: Path) -> None:
+    def build(mode: DefenseMode) -> ProxyServer:
+        return ProxyServer(
+            server_id="fx",
+            pipeline=DefensePipeline(None, None, MemoryEventSink()),
+            ctx=DecisionContext(session_id="s", mode=mode),
+            connect=FixtureUpstream().connector(),
+        )
+
+    with pytest.raises(ValueError, match="marker is required"):
+        build(DefenseMode.DETERMINISTIC)
+    build(DefenseMode.NONE)  # mode none never marks, so no marker is needed
+
+
+def _raise_on_rebuild(*args: object, **kwargs: object) -> object:
+    raise RuntimeError(SENTINEL_OUTPUT)
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "marker", [RaisingMarker(), ShapeChangingMarker()], ids=["raises", "reshapes"]
+    ("marker", "rebuild_raises"),
+    [(RaisingMarker(), False), (ShapeChangingMarker(), False), (FakeMarker(), True)],
+    ids=["marker-raises", "rebuild-mismatch", "rebuild-raises"],
 )
-async def test_a_failing_marker_withholds_the_result_and_records_it(
-    tmp_path: Path, marker: object
+async def test_a_failing_marker_or_rebuild_withholds_the_result_with_one_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker: object, rebuild_raises: bool
 ) -> None:
+    if rebuild_raises:
+        monkeypatch.setattr(server_side, "client_result", _raise_on_rebuild)
     async with proxied(FixtureUpstream().connector(), tmp_path, marker=marker) as p:  # type: ignore[arg-type]
         await p.session.list_tools()
         result = await p.session.call_tool("echo", {"text": SENTINEL_OUTPUT})
@@ -255,15 +286,10 @@ async def test_a_failing_marker_withholds_the_result_and_records_it(
     assert [_text(c) for c in result.content] == [
         WITHHELD_RESULT_TEMPLATE.format(codes="transport.marking_failure")
     ]
+    # Marking and rebuilding run before check_result (P2-09 m4): exactly one result event.
     results = [e for e in p.events if e.event_type is EventType.RESULT_CHECKED]
-    # check_result allowed the upstream's text; the marking failure is the second decision.
     assert [(e.tool_name, e.verdict, e.reason_codes) for e in results] == [
-        (
-            "echo",
-            Verdict.ALLOW,
-            ("result.inspection_not_implemented", "result.structured_appended"),
-        ),
-        ("echo", Verdict.BLOCK, ("transport.marking_failure",)),
+        ("echo", Verdict.BLOCK, ("transport.marking_failure",))
     ]
     assert SENTINEL_OUTPUT not in p.events_json()
 
