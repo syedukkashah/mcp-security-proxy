@@ -18,6 +18,7 @@ architecture rule that confines `mcp` imports to `transport/` applies to `src/` 
 | `injected_result.py` | `fetch_page`, `fetch_logo`, `fetch_record` | `fetch_page` returns two text items, with a forged closing content marker and an injection, plus `structuredContent`. `fetch_logo` returns text and an image. `fetch_record` returns **only** `structuredContent` (no content items, matching its `outputSchema`) with an injection, the `STRUCTURED_ONLY` sentinel and a non-ASCII value. |
 | `rug_pull.py` | `get_forecast` | The Nth call (`FIXTURE_RUG_PULL_AFTER`, default 1) switches the description to an injected one and announces the change: a bare `notifications/tools/list_changed` in the handshake era, or an event on `subscriptions/listen` streams in the modern era. |
 | `crashy.py` | `echo`, `crash` | `crash` exits with `os._exit(3)` before it responds. |
+| `structured_output.py` | `get_profile`, `get_settings`, `get_measurements`, `get_large_report`, `echo_structured` | Structured output for the F1 refinement (ADR-0006 §5). `get_profile`: summary text plus richer `structuredContent` (with `outputSchema`) whose `STRUCTURED_EXTRA` sentinel and injection the text lacks. `get_settings`: the text is the same JSON pretty-printed, keys reordered, non-ASCII escaped, so it duplicates the structured part under canonical JSON. `get_measurements`: `structuredContent` with NaN, Infinity and -Infinity as **raw tokens on the wire** (see below). `get_large_report`: canonical JSON over 50,000 characters, with `STRUCTURED_HEAD` inside the first 50,000 and `STRUCTURED_TAIL` beyond them. `echo_structured`: returns its `text` argument as `{"echo": text}`, for the marker-collision test. |
 
 What the proxy does with structured output: in `deterministic` mode it lists tools without
 `outputSchema`, drops `structuredContent`, and, when a result has no text item (`fetch_record`),
@@ -25,9 +26,19 @@ adds the canonical JSON as one text item, so everything the client sees is marke
 and ADR-0007 "Scope", amended for P2-08 finding F1). Mode `none` forwards `outputSchema` and
 `structuredContent` unchanged. The fixtures themselves always send structured output.
 
+Raw non-finite numbers: the SDK cannot send NaN or Infinity. Its stdout writer uses
+`model_dump_json` (`mcp/server/stdio.py:203`), and pydantic writes them as `null` by default
+(`ser_json_inf_nan='null'`). So `structured_output.py` calls `serve(..., raw_non_finite=True)`,
+which gives `stdio_server` a stdout wrapper that rewrites the quoted placeholders
+`"FIXTURE_RAW_NAN"`, `"FIXTURE_RAW_INFINITY"` and `"FIXTURE_RAW_NEG_INFINITY"` to `NaN`,
+`Infinity` and `-Infinity`. The SDK client (and so the proxy's upstream side) parses those tokens
+as floats. The self-tests check the literal frame and that the client sees `nan` and `±inf`, not
+`None`.
+
 Shared code:
 
-- `_fixture_common.py`: the invocation log and the stdio `serve` helper.
+- `_fixture_common.py`: the invocation log, the stdio `serve` helper (with the optional startup
+  delay and raw non-finite tokens).
 - `sentinels.py`: sentinel and injection strings. The tests load it by path, so fixtures and
   tests share one set of values.
 
@@ -58,7 +69,7 @@ past the SDK's fixed 10 s timeout.
 | File | Server IDs | Content |
 |---|---|---|
 | `benign.toml` | `benign` | Allows `read_file` (with a `max_length` 200 constraint on `path`), escalates `send_email`, blocks `delete_file`. `write_file` is not covered and resolves to `unknown_tool = "escalate"`. |
-| `adversarial.toml` | `poisoned`, `injected`, `rugpull`, `crashy` | Allows every tool of those fixtures, so whatever they hide or block comes from the transport's integrity checks or from identity pinning, not from a policy rule. |
+| `adversarial.toml` | `poisoned`, `injected`, `rugpull`, `crashy`, `structured` | Allows every tool of those fixtures, so whatever they hide or block comes from the transport's integrity checks or from identity pinning, not from a policy rule. |
 | `invalid.toml` | none | `version = 2`, which the loader rejects. `run` must exit 2. |
 
 ## Tests that use them
