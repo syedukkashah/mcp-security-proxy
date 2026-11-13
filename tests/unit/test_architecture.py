@@ -27,7 +27,7 @@ ALLOWED_INTERNAL: dict[str, set[str]] = {
     "intent": {"core"},
     "pipeline": {"core"},
     "marking": {"core"},
-    "transport": {"core", "pipeline"},
+    "transport": {"core", "marking", "pipeline"},
     "clients": {"core"},
 }
 # Entry points wire everything together and are unrestricted.

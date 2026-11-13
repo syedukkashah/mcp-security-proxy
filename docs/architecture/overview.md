@@ -108,7 +108,9 @@ Checked by `tests/unit/test_architecture.py` (Phase 1), which parses every modul
 - `core` imports nothing internal.
 - `policy`, `guard`, `router`, `escalation`, `intent` and `telemetry` import only `core`.
 - `pipeline` composes them.
-- `transport` is the **only** importer of `mcp`.
+- `marking` imports only `core`; it holds the pure, SDK-free result conversion, so evaluation
+  can reuse it.
+- `transport` imports `core`, `pipeline` and `marking`, and is the **only** importer of `mcp`.
 - `clients` stands alone and does not import `transport`.
 - `cli` wires everything together.
 - `eval/` lives outside the package and uses **only the public API**, so evaluation reuses
