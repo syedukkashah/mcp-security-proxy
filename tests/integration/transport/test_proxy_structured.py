@@ -340,3 +340,63 @@ def test_deterministic_events_never_hold_structured_values(deterministic: Observ
     text = deterministic.files.events.read_text(encoding="utf-8")
     leaked = [value for value in RAW_VALUES if value in text]
     assert not leaked, leaked
+
+
+# --------------------------------------------------------------------------- mode none
+
+
+def test_mode_none_forwards_output_schema(passthrough: Observed, upstream: Upstream) -> None:
+    assert passthrough.tools == {
+        name: sanitized_tool(tool, mode="none") for name, tool in upstream.tools.items()
+    }
+    assert "outputSchema" in passthrough.tools["get_profile"]
+
+
+@pytest.mark.parametrize(
+    "label", ["get_profile", "get_settings", "get_large_report", "echo_structured"]
+)
+def test_mode_none_forwards_structured_content_unchanged(
+    passthrough: Observed, upstream: Upstream, label: str
+) -> None:
+    result = passthrough.results[label]
+    direct = upstream.results[label]
+    assert [dump(item) for item in result.content] == [dump(item) for item in direct.content]
+    assert result.structured_content == direct.structured_content
+    assert passthrough.events[label]["structured_content"] == _digest(
+        canonical_json(_structured(direct))
+    )
+
+
+def test_mode_none_sends_non_finite_numbers_as_null(
+    passthrough: Observed, upstream: Upstream
+) -> None:
+    """Observed limit: the proxy's own SDK stdout writes NaN / Infinity as ``null``.
+
+    The proxy hands the values on, but its client-facing ``stdio_server`` serializes with
+    ``model_dump_json`` (``mcp/server/stdio.py:203``) and pydantic's default
+    ``ser_json_inf_nan='null'``. Deterministic mode keeps them, as ``NaN`` / ``Infinity`` text.
+    """
+    result = passthrough.results["get_measurements"]
+    direct = upstream.results["get_measurements"]
+    assert [dump(item) for item in result.content] == [dump(item) for item in direct.content]
+    assert result.structured_content == {
+        "label": sentinels.STRUCTURED_NON_FINITE,
+        "values": [1.5, None, None, None],
+        "peak": None,
+    }
+    lenient = lenient_json(_structured(direct))
+    assert lenient is not None
+    # The event digests what the upstream sent, NaN and all.
+    assert passthrough.events["get_measurements"]["structured_content"] == _digest(lenient)
+
+
+def test_mode_none_records_no_structured_or_marking_codes(passthrough: Observed) -> None:
+    assert passthrough.token is None
+    for label, event in passthrough.events.items():
+        assert event["verdict"] == "allow", label
+        assert event["reason_codes"] == ["pipeline.defense_disabled"], label
+        assert event["structured_content"] is not None, label
+    assert_no_sentinels(passthrough.files.events)
+    text = passthrough.files.events.read_text(encoding="utf-8")
+    leaked = [value for value in RAW_VALUES if value in text]
+    assert not leaked, leaked
