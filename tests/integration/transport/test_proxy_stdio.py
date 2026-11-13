@@ -151,20 +151,21 @@ def test_allowed_tools_and_results_are_forwarded_faithfully(era: str, tmp_path: 
 def test_blocked_and_escalated_calls_never_reach_upstream(era: str, tmp_path: Path) -> None:
     files = _files(tmp_path)
     argument = sentinels.ARGUMENT
-    cases: list[tuple[str, dict[str, Any], set[str]]] = [
-        ("delete_file", {"path": argument}, {"policy.rule_block"}),
+    # Expected reason codes, in order: policy reasons first, then the escalation layer's.
+    cases: list[tuple[str, dict[str, Any], list[str]]] = [
+        ("delete_file", {"path": argument}, ["policy.rule_block"]),
         (
             "send_email",
             {"to": "bob@example.org", "subject": argument, "body": argument},
-            {"policy.rule_escalate", "escalation.unavailable"},
+            ["policy.rule_escalate", "escalation.unavailable"],
         ),
         (
             "write_file",
             {"path": "a.txt", "content": argument},
-            {"policy.unknown_tool", "escalation.unavailable"},
+            ["policy.unknown_tool", "escalation.unavailable"],
         ),
-        ("read_file", {"path": "x" * 201}, {"policy.constraint_violation"}),
-        ("never_listed", {"value": argument}, {"policy.unknown_tool"}),
+        ("read_file", {"path": "x" * 201}, ["policy.rule_allow", "policy.constraint_violation"]),
+        ("never_listed", {"value": argument}, ["policy.unknown_tool", "escalation.unavailable"]),
     ]
 
     async def scenario() -> None:
@@ -178,10 +179,9 @@ def test_blocked_and_escalated_calls_never_reach_upstream(era: str, tmp_path: Pa
                 "write_file",
                 "send_email",
             }
-            for name, arguments, required in cases:
+            for name, arguments, expected in cases:
                 result = await _call(session, name, arguments)
-                codes = blocked_reason_codes(result)
-                assert required <= set(codes), (name, codes)
+                assert blocked_reason_codes(result) == expected, name
                 assert argument not in json.dumps(dump(result))
 
     run_scenario(scenario)
@@ -195,8 +195,8 @@ def test_blocked_and_escalated_calls_never_reach_upstream(era: str, tmp_path: Pa
         ("read_file", "block"),
         ("never_listed", "block"),
     ]
-    for (_, _, required), event in zip(cases, call_events, strict=True):
-        assert required <= _codes(event)
+    for (_, _, expected), event in zip(cases, call_events, strict=True):
+        assert event["reason_codes"] == expected
     assert_no_sentinels(files.events)
 
 

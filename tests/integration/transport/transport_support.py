@@ -191,15 +191,20 @@ def texts(result: types.CallToolResult) -> list[str]:
 
 
 def blocked_reason_codes(result: types.CallToolResult) -> list[str]:
-    """Assert ``result`` is the ADR-0006 §5 "not run" block and return its reason codes."""
+    """Assert ``result`` is the ADR-0006 §5 "not run" block and return its reason codes.
+
+    The codes are joined with ``", "``, deduplicated, in their original order (orchestrator,
+    2026-11-13), for example ``(policy.rule_escalate, escalation.unavailable)``.
+    """
     assert result.is_error is True
     assert len(result.content) == 1, result
     item = result.content[0]
     assert isinstance(item, types.TextContent), item
     match = BLOCKED_NOT_RUN.match(item.text)
     assert match is not None, item.text
-    codes = _REASON_CODE.findall(match["codes"])
-    assert codes, item.text
+    codes = match["codes"].split(", ")
+    assert all(_REASON_CODE.fullmatch(code) for code in codes), item.text
+    assert len(set(codes)) == len(codes), f"duplicate reason codes: {item.text}"
     return codes
 
 
