@@ -17,6 +17,13 @@ Invariants enforced here:
   (``pipeline.internal_error``) and a ``BLOCK`` stays as it was. The replacement is not emitted,
   because the sink is presumed broken: this is the one case in which a decision has an emission
   attempt but no recorded event.
+* ``DefenseMode.NONE`` (Phase 2, ADR-0006) is the evaluation baseline: every check returns
+  ``ALLOW`` (``pipeline.defense_disabled``) without consulting policy, pins or the approver, but
+  still makes its one emission attempt and still fails closed if that attempt fails. In any
+  other mode a missing policy or identity store is a dependency failure (``BLOCK``).
+* Blocks decided by the transport (an upstream failure, an invalid or duplicate tool name) are
+  recorded through ``record_transport_block``, so every decision, wherever it is made, has one
+  emission attempt.
 
 Nothing sensitive is logged: exceptions are logged by type only (their messages may echo
 content), reason messages are fixed templates, and ``ctx.intent`` is never read.
@@ -28,6 +35,7 @@ import logging
 import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
+from enum import StrEnum
 
 from mcp_security_proxy.core import (
     ApprovalOutcome,
@@ -36,6 +44,7 @@ from mcp_security_proxy.core import (
     Decision,
     DecisionContext,
     DecisionLayer,
+    DefenseMode,
     EventSink,
     EventType,
     IdentityStore,
@@ -51,7 +60,7 @@ from mcp_security_proxy.core import (
     max_impact,
 )
 
-__all__ = ["DefensePipeline", "merge_decisions"]
+__all__ = ["DefensePipeline", "TransportBlock", "merge_decisions"]
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +68,10 @@ logger = logging.getLogger(__name__)
 _INTERNAL_ERROR = Reason(
     code="pipeline.internal_error",
     message="An internal error occurred during the security check; the request was blocked.",
+)
+_DEFENSE_DISABLED = Reason(
+    code="pipeline.defense_disabled",
+    message="Defenses are disabled for this session (mode none); the request was allowed.",
 )
 _RESULT_NOT_INSPECTED = Reason(
     code="result.inspection_not_implemented",
@@ -87,6 +100,34 @@ _ESCALATION_BLOCK_REASONS: dict[ApprovalOutcome, Reason] = {
 
 class InvalidDependencyResultError(TypeError):
     """A dependency returned a value of the wrong type; the pipeline treats it as a failure."""
+
+
+class MissingDependencyError(RuntimeError):
+    """A check needed the policy or identity store, but the pipeline was built without it."""
+
+
+class TransportBlock(StrEnum):
+    """Blocks the transport decides on its own; recorded with ``record_transport_block``."""
+
+    UPSTREAM_FAILURE = "transport.upstream_failure"
+    INVALID_TOOL_NAME = "transport.invalid_tool_name"
+    DUPLICATE_TOOL_NAME = "transport.duplicate_tool_name"
+
+
+_TRANSPORT_REASONS: dict[TransportBlock, Reason] = {
+    TransportBlock.UPSTREAM_FAILURE: Reason(
+        code=TransportBlock.UPSTREAM_FAILURE.value,
+        message="The upstream MCP server failed; no result was delivered.",
+    ),
+    TransportBlock.INVALID_TOOL_NAME: Reason(
+        code=TransportBlock.INVALID_TOOL_NAME.value,
+        message="The tool name is not a valid MCP tool name; the tool was blocked.",
+    ),
+    TransportBlock.DUPLICATE_TOOL_NAME: Reason(
+        code=TransportBlock.DUPLICATE_TOOL_NAME.value,
+        message="The upstream server listed the tool name more than once; it was blocked.",
+    ),
+}
 
 
 def merge_decisions(base: Decision, *others: Decision) -> Decision:
@@ -154,13 +195,19 @@ def _elapsed_ms(start: float) -> float:
     return max(0.0, (time.perf_counter() - start) * 1000.0)
 
 
+def _disabled() -> Decision:
+    return Decision(
+        verdict=Verdict.ALLOW, layer=DecisionLayer.PIPELINE, reasons=(_DEFENSE_DISABLED,)
+    )
+
+
 class DefensePipeline:
     """Compose policy, identity pinning, escalation and telemetry for one proxy session."""
 
     def __init__(
         self,
-        policy: Policy,
-        identity_store: IdentityStore,
+        policy: Policy | None,
+        identity_store: IdentityStore | None,
         sink: EventSink,
         *,
         approver: Approver | None = None,
@@ -177,25 +224,44 @@ class DefensePipeline:
     # ----------------------------------------------------------------------- public checks
 
     async def check_tools(
-        self, descriptors: Sequence[ToolDescriptor], ctx: DecisionContext
+        self,
+        descriptors: Sequence[ToolDescriptor],
+        ctx: DecisionContext,
+        *,
+        complete_for: str | None = None,
     ) -> list[tuple[ToolDescriptor, Decision]]:
         """Pin and authorize each advertised tool; one event per descriptor.
 
         The approver is not consulted here: an ``ESCALATE`` tool may be shown, and escalation
         happens when it is called.
+
+        ``complete_for`` (Phase 2) declares the listing to be that server's complete current
+        tool set. Cached descriptors for the server whose names are absent from the listing are
+        then dropped, so a tool the server stopped listing is evaluated as unknown if called.
         """
-        return [(descriptor, self._check_tool(descriptor, ctx)) for descriptor in descriptors]
+        decisions = [(descriptor, self._check_tool(descriptor, ctx)) for descriptor in descriptors]
+        if complete_for is not None:
+            listed = {d.name for d in descriptors if d.server_id == complete_for}
+            stale = [key for key in self._tools if key[0] == complete_for and key[1] not in listed]
+            for key in stale:
+                del self._tools[key]
+        return decisions
 
     async def check_call(self, call: ToolCall, ctx: DecisionContext) -> Decision:
         """Decide whether a call may be forwarded upstream; one event."""
         start = time.perf_counter()
         trust: TrustStatus | None = None
         try:
-            cached = self._tools.get((call.server_id, call.tool_name))
-            descriptor, trust = cached if cached is not None else (None, None)
-            decision = _validated_decision(self._policy.evaluate_call(call, descriptor, trust, ctx))
-            if decision.verdict is Verdict.ESCALATE:
-                decision = await self._escalate(decision, call, ctx)
+            if ctx.mode is DefenseMode.NONE:
+                decision = _disabled()
+            else:
+                cached = self._tools.get((call.server_id, call.tool_name))
+                descriptor, trust = cached if cached is not None else (None, None)
+                decision = _validated_decision(
+                    self._require_policy().evaluate_call(call, descriptor, trust, ctx)
+                )
+                if decision.verdict is Verdict.ESCALATE:
+                    decision = await self._escalate(decision, call, ctx)
         except Exception as exc:
             decision = _internal_error(exc, "check_call")
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
@@ -217,14 +283,17 @@ class DefensePipeline:
         trust: TrustStatus | None = None
         content: ContentDigest | None = None
         try:
-            cached = self._tools.get((call.server_id, call.tool_name))
-            trust = cached[1] if cached is not None else None
             content = ContentDigest.of_result(result)
-            decision = Decision(
-                verdict=Verdict.ALLOW,
-                layer=DecisionLayer.PIPELINE,
-                reasons=(_RESULT_NOT_INSPECTED,),
-            )
+            if ctx.mode is DefenseMode.NONE:
+                decision = _disabled()
+            else:
+                cached = self._tools.get((call.server_id, call.tool_name))
+                trust = cached[1] if cached is not None else None
+                decision = Decision(
+                    verdict=Verdict.ALLOW,
+                    layer=DecisionLayer.PIPELINE,
+                    reasons=(_RESULT_NOT_INSPECTED,),
+                )
         except Exception as exc:
             decision = _internal_error(exc, "check_result")
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
@@ -240,20 +309,54 @@ class DefensePipeline:
             return _unrecorded(decision)
         return decision
 
+    async def record_transport_block(
+        self,
+        block: TransportBlock,
+        event_type: EventType,
+        server_id: str,
+        tool_name: str | None,
+        ctx: DecisionContext,
+    ) -> Decision:
+        """Record a ``BLOCK`` that the transport decided; one emission attempt.
+
+        Used in every mode, because these are integrity failures, not optional defenses. Pass
+        ``tool_name=None`` when the name itself failed validation, so untrusted text never
+        reaches telemetry. The decision is ``BLOCK`` whether or not the event was recorded.
+        """
+        decision = _blocked(_TRANSPORT_REASONS[TransportBlock(block)], DecisionLayer.PIPELINE)
+        self._emit(event_type, ctx, server_id, tool_name, decision, None)
+        return decision
+
     # ----------------------------------------------------------------------- internals
+
+    def _require_policy(self) -> Policy:
+        if self._policy is None:
+            raise MissingDependencyError("no policy configured")
+        return self._policy
+
+    def _require_identity_store(self) -> IdentityStore:
+        if self._identity_store is None:
+            raise MissingDependencyError("no identity store configured")
+        return self._identity_store
 
     def _check_tool(self, descriptor: ToolDescriptor, ctx: DecisionContext) -> Decision:
         start = time.perf_counter()
         key: tuple[str, str] | None = None
         trust: TrustStatus | None = None
         try:
-            key = (descriptor.server_id, descriptor.name)
-            checked = self._identity_store.check(descriptor)
-            if not isinstance(checked, TrustStatus):
-                raise InvalidDependencyResultError("expected a TrustStatus")
-            trust = checked
-            self._tools[key] = (descriptor, trust)
-            decision = _validated_decision(self._policy.evaluate_tool(descriptor, trust, ctx))
+            if ctx.mode is DefenseMode.NONE:
+                # Baseline: no pinning, no policy, and nothing cached for check_call.
+                decision = _disabled()
+            else:
+                key = (descriptor.server_id, descriptor.name)
+                checked = self._require_identity_store().check(descriptor)
+                if not isinstance(checked, TrustStatus):
+                    raise InvalidDependencyResultError("expected a TrustStatus")
+                trust = checked
+                self._tools[key] = (descriptor, trust)
+                decision = _validated_decision(
+                    self._require_policy().evaluate_tool(descriptor, trust, ctx)
+                )
         except Exception as exc:
             if key is not None and trust is None:
                 # The identity check failed, so an older cached pin no longer describes this
@@ -295,7 +398,7 @@ class DefensePipeline:
         event_type: EventType,
         ctx: DecisionContext,
         server_id: str,
-        tool_name: str,
+        tool_name: str | None,
         decision: Decision,
         trust: TrustStatus | None,
         *,
