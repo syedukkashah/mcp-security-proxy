@@ -1,8 +1,10 @@
 """Command line interface (frozen surface: docs/plans/phase-2.md §3, ADR-0006).
 
 The orchestrator owns the argument surface in this module. The bodies of ``_run_command`` and
-``_policy_validate_command`` are owned by the Phase 2 transport task (P2-03); until it lands they
-report "not implemented yet" honestly.
+``_policy_validate_command`` are owned by the Phase 2 transport task (P2-03): ``run`` starts the
+stdio proxy (ADR-0006) with content marking in ``deterministic`` mode (ADR-0007), and
+``policy validate`` checks a policy file. ``discover``, ``protect`` and ``restore`` are planned
+and still report "not implemented yet".
 
 ``run`` takes the upstream command after a literal ``--``. The split is done here rather than by
 argparse, whose handling of ``--`` with ``nargs=REMAINDER`` differs between Python versions.
