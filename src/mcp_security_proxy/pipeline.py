@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
 from enum import StrEnum
 
@@ -50,6 +50,7 @@ from mcp_security_proxy.core import (
     IdentityStore,
     Policy,
     Reason,
+    ResultNote,
     SecurityEvent,
     ToolCall,
     ToolDescriptor,
@@ -76,6 +77,28 @@ _DEFENSE_DISABLED = Reason(
 _RESULT_NOT_INSPECTED = Reason(
     code="result.inspection_not_implemented",
     message="Tool result content inspection is not implemented yet; the result was allowed.",
+)
+_RESULT_NOTE_REASONS: dict[ResultNote, Reason] = {
+    ResultNote.STRUCTURED_APPENDED: Reason(
+        code=ResultNote.STRUCTURED_APPENDED.value,
+        message="Structured output was not repeated in the text; it was appended as marked text.",
+    ),
+    ResultNote.STRUCTURED_DUPLICATE_DROPPED: Reason(
+        code=ResultNote.STRUCTURED_DUPLICATE_DROPPED.value,
+        message="Structured output duplicated a text item; only the marked text was forwarded.",
+    ),
+    ResultNote.STRUCTURED_TRUNCATED: Reason(
+        code=ResultNote.STRUCTURED_TRUNCATED.value,
+        message="Appended structured output exceeded the size cap and was truncated.",
+    ),
+    ResultNote.MARKING_COLLISION_WITHHELD: Reason(
+        code=ResultNote.MARKING_COLLISION_WITHHELD.value,
+        message="Result text contained the content-marking boundary; that text was withheld.",
+    ),
+}
+_STRUCTURED_DIGEST_UNAVAILABLE = Reason(
+    code="result.structured_digest_unavailable",
+    message="Structured output could not be serialized for its digest.",
 )
 _ESCALATION_APPROVED = Reason(
     code="escalation.approved",
@@ -277,18 +300,37 @@ class DefensePipeline:
         return decision
 
     async def check_result(
-        self, call: ToolCall, result: ToolResult, ctx: DecisionContext
+        self,
+        call: ToolCall,
+        result: ToolResult,
+        ctx: DecisionContext,
+        *,
+        notes: Collection[ResultNote] = (),
     ) -> Decision:
-        """Decide whether a result may reach the agent; one event with a content digest.
+        """Decide whether a result may reach the agent; one event with content digests.
 
-        Phase 1 has no content inspection, so the decision is an explicit ``ALLOW`` whose reason
-        says so. The event carries only the result's ``ContentDigest``, never its text.
+        ``result`` is the upstream result as received, before any conversion or marking, so the
+        event's ``content`` (text) and ``structured_content`` digests identify what the server
+        sent. ``notes`` are what the transport will do to the result before marking (ADR-0006
+        section 5); each is recorded as an extra reason code. Anything that is not a
+        ``ResultNote`` fails closed.
+
+        Phase 2 has no content inspection, so the decision is an explicit ``ALLOW`` whose reason
+        says so. The event carries only digests, never content.
         """
         start = time.perf_counter()
         trust: TrustStatus | None = None
         content: ContentDigest | None = None
+        structured: ContentDigest | None = None
         try:
+            given = tuple(notes)
+            if not all(isinstance(note, ResultNote) for note in given):
+                raise InvalidDependencyResultError("expected ResultNote members")
             content = ContentDigest.of_result(result)
+            structured = ContentDigest.of_structured(result.structured)
+            extra = tuple(_RESULT_NOTE_REASONS[note] for note in ResultNote if note in given)
+            if result.structured is not None and structured is None:
+                extra = (*extra, _STRUCTURED_DIGEST_UNAVAILABLE)
             if ctx.mode is DefenseMode.NONE:
                 decision = _disabled()
             else:
@@ -299,6 +341,7 @@ class DefensePipeline:
                     layer=DecisionLayer.PIPELINE,
                     reasons=(_RESULT_NOT_INSPECTED,),
                 )
+            decision = decision.model_copy(update={"reasons": (*decision.reasons, *extra)})
         except Exception as exc:
             decision = _internal_error(exc, "check_result")
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
@@ -310,6 +353,7 @@ class DefensePipeline:
             decision,
             trust,
             content=content,
+            structured_content=structured,
         ):
             return _unrecorded(decision)
         return decision
@@ -408,6 +452,7 @@ class DefensePipeline:
         trust: TrustStatus | None,
         *,
         content: ContentDigest | None = None,
+        structured_content: ContentDigest | None = None,
     ) -> bool:
         """Make the single attempt to record one event; return whether it was recorded.
 
@@ -434,6 +479,7 @@ class DefensePipeline:
                 latency_ms=decision.latency_ms,
                 guard_invocations=0,
                 content=content,
+                structured_content=structured_content,
             )
             self._sink.emit(event)
         except Exception as exc:
