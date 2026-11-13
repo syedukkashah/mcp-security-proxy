@@ -1,0 +1,319 @@
+"""The client-facing leg: a low-level ``Server`` with the ADR-0006 §1 method allowlist.
+
+Registered request handlers (``Server.__init__``, ``mcp/server/lowlevel/server.py:458-474``):
+``tools/list``, ``tools/call`` and ``subscriptions/listen``, plus the SDK's own ``ping`` and
+``server/discover``. ``initialize`` is answered by the runner itself
+(``mcp/server/runner.py:201-202``). Every other method gets ``-32601`` and no capability is
+advertised for it (``runner.py:208-210``, ``server.py:567-637``). ``Server.run`` serves both
+protocol eras; the client's first request picks one (``runner.py:602-646``).
+
+``tools/list_changed`` reaches handshake-era clients on the standalone channel of the session
+captured from their latest ``tools/*`` request, and modern-era clients on their
+``subscriptions/listen`` streams through an in-memory bus (S4 Q4). Listen requests are narrowed
+to tool-list changes, the only kind the proxy ever publishes.
+
+Handlers raise ``MCPError`` with fixed texts only: the handshake-era dispatcher would otherwise
+put ``str(exc)`` on the wire (``mcp/shared/jsonrpc_dispatcher.py:777``).
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from collections import Counter
+from typing import Any, Final, NoReturn
+
+import anyio
+import mcp_types as types
+from mcp.server.context import ServerRequestContext
+from mcp.server.lowlevel.server import NotificationOptions, Server
+from mcp.server.session import ServerSession
+from mcp.server.subscriptions import InMemorySubscriptionBus, ListenHandler, ToolsListChanged
+from mcp.shared._stream_protocols import ReadStream, WriteStream
+from mcp.shared.exceptions import MCPError
+from mcp.shared.message import SessionMessage
+from mcp_types import INTERNAL_ERROR
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+
+from mcp_security_proxy.core import (
+    DecisionContext,
+    DefenseMode,
+    EventType,
+    ResultMarker,
+    ToolCall,
+    ToolDescriptor,
+    Verdict,
+    validate_tool_name,
+)
+from mcp_security_proxy.pipeline import DefensePipeline, TransportBlock
+from mcp_security_proxy.transport.mapping import (
+    BLOCKED_CALL_TEMPLATE,
+    INTERNAL_ERROR_MESSAGE,
+    UPSTREAM_FAILURE_MESSAGE,
+    WITHHELD_RESULT_TEMPLATE,
+    MarkedResultMismatchError,
+    blocked_result,
+    client_result,
+    client_tool,
+    descriptor_from_tool,
+    tool_result_from_upstream,
+)
+from mcp_security_proxy.transport.upstream import (
+    STARTUP_TIMEOUT_SECONDS,
+    Connector,
+    Upstream,
+    UpstreamError,
+)
+
+__all__ = [
+    "ALLOWED_CLIENT_NOTIFICATIONS",
+    "ALLOWED_REQUEST_METHODS",
+    "EXIT_CLEAN",
+    "EXIT_UPSTREAM_FAILED",
+    "SERVER_NAME",
+    "ProxyServer",
+]
+
+logger = logging.getLogger(__name__)
+
+SERVER_NAME: Final = "mcp-security-proxy"
+EXIT_CLEAN: Final = 0
+EXIT_UPSTREAM_FAILED: Final = 1
+
+# ADR-0006 §1. ``initialize`` is answered by the SDK runner, not a registered handler.
+ALLOWED_REQUEST_METHODS: Final = frozenset(
+    {"initialize", "ping", "server/discover", "tools/list", "tools/call", "subscriptions/listen"}
+)
+ALLOWED_CLIENT_NOTIFICATIONS: Final = frozenset(
+    {"notifications/initialized", "notifications/cancelled"}
+)
+# A single stdio client needs few listen streams; the SDK default is 1024.
+_MAX_LISTEN_STREAMS = 16
+
+# The marker failed or broke the item-by-item contract: withhold, never forward unmarked text.
+_MARKING_FAILED_TEXT = WITHHELD_RESULT_TEMPLATE.format(codes="pipeline.internal_error")
+
+
+class ProxyServer:
+    """One proxy session: a client-facing ``Server`` in front of one upstream server."""
+
+    def __init__(
+        self,
+        *,
+        server_id: str,
+        pipeline: DefensePipeline,
+        ctx: DecisionContext,
+        connect: Connector,
+        marker: ResultMarker | None = None,
+        server_version: str = "",
+        startup_timeout: float = STARTUP_TIMEOUT_SECONDS,
+    ) -> None:
+        self._server_id = server_id
+        self._pipeline = pipeline
+        self._ctx = ctx
+        self._marker = marker
+        self._server_version = server_version
+        self._bus = InMemorySubscriptionBus()
+        self._listen = ListenHandler(self._bus, max_subscriptions=_MAX_LISTEN_STREAMS)
+        self._legacy_session: ServerSession | None = None
+        self.upstream = Upstream(
+            connect,
+            on_tools_changed=self._forward_tools_changed,
+            client_info=types.Implementation(name=SERVER_NAME, version=server_version),
+            startup_timeout=startup_timeout,
+        )
+
+    # ----------------------------------------------------------------------- serving
+
+    def build_server(self) -> Server[Any]:
+        """The client-facing server with exactly the allowlisted handlers."""
+        return Server(
+            SERVER_NAME,
+            version=self._server_version,
+            on_list_tools=self._on_list_tools,
+            on_call_tool=self._on_call_tool,
+            on_subscriptions_listen=self._on_listen,
+        )
+
+    async def serve(
+        self,
+        read_stream: ReadStream[SessionMessage | Exception],
+        write_stream: WriteStream[SessionMessage],
+    ) -> int:
+        """Serve the client until its stream closes; return the process exit code.
+
+        The upstream starts in the background as soon as serving starts, so ``initialize`` is
+        answered at once. ``EXIT_UPSTREAM_FAILED`` if the upstream was gone by then (degraded
+        serving), else ``EXIT_CLEAN``.
+        """
+        server = self.build_server()
+        options = server.create_initialization_options(NotificationOptions(tools_changed=True))
+        async with anyio.create_task_group() as task_group:
+            task_group.start_soon(self.upstream.run)
+            await server.run(read_stream, write_stream, options)
+            upstream_failed = self.upstream.gone
+            self.upstream.shutdown()
+            self._listen.close()
+            task_group.cancel_scope.cancel()
+        return EXIT_UPSTREAM_FAILED if upstream_failed else EXIT_CLEAN
+
+    # ----------------------------------------------------------------------- list_changed
+
+    def _remember_session(self, ctx: ServerRequestContext[Any]) -> None:
+        # Handshake era: the standalone channel outlives the request (``runner.py:303-339``).
+        if ctx.protocol_version not in MODERN_PROTOCOL_VERSIONS:
+            self._legacy_session = ctx.session
+
+    async def _forward_tools_changed(self) -> None:
+        await self._bus.publish(ToolsListChanged())
+        session = self._legacy_session
+        if session is not None:
+            try:
+                await session.send_tool_list_changed()
+            except Exception as exc:
+                logger.warning("could not forward tools/list_changed: %s", type(exc).__name__)
+
+    async def _on_listen(
+        self, ctx: ServerRequestContext[Any], params: types.SubscriptionsListenRequestParams
+    ) -> types.SubscriptionsListenResult:
+        wants_tools = params.notifications.tools_list_changed is True
+        narrowed = params.model_copy(
+            update={
+                "notifications": types.SubscriptionFilter(
+                    tools_list_changed=True if wants_tools else None
+                )
+            }
+        )
+        return await self._listen(ctx, narrowed)
+
+    # ----------------------------------------------------------------------- tools/list
+
+    async def _on_list_tools(
+        self, ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams | None
+    ) -> types.ListToolsResult:
+        # A client cursor is ignored: the proxy always returns one complete, unpaginated list.
+        self._remember_session(ctx)
+        try:
+            return await self._list_tools()
+        except MCPError:
+            raise
+        except Exception as exc:
+            logger.error("tools/list failed inside the proxy: %s", type(exc).__name__)
+            raise MCPError(INTERNAL_ERROR, INTERNAL_ERROR_MESSAGE) from None
+
+    async def _list_tools(self) -> types.ListToolsResult:
+        try:
+            tools = await self.upstream.list_tools()
+        except UpstreamError:
+            await self._upstream_failed(EventType.TOOLS_CHECKED, None)
+        counts = Counter(tool.name for tool in tools)
+        descriptors: list[ToolDescriptor] = []
+        for tool in tools:
+            try:
+                validate_tool_name(tool.name)
+            except ValueError:
+                await self._pipeline.record_transport_block(
+                    TransportBlock.INVALID_TOOL_NAME,
+                    EventType.TOOLS_CHECKED,
+                    self._server_id,
+                    None,
+                    self._ctx,
+                )
+                continue
+            if counts[tool.name] > 1:
+                await self._pipeline.record_transport_block(
+                    TransportBlock.DUPLICATE_TOOL_NAME,
+                    EventType.TOOLS_CHECKED,
+                    self._server_id,
+                    tool.name,
+                    self._ctx,
+                )
+                continue
+            descriptors.append(descriptor_from_tool(tool, self._server_id))
+        checked = await self._pipeline.check_tools(
+            descriptors, self._ctx, complete_for=self._server_id
+        )
+        listed = [
+            client_tool(descriptor)
+            for descriptor, decision in checked
+            if decision.verdict is not Verdict.BLOCK
+        ]
+        return types.ListToolsResult(tools=listed)
+
+    # ----------------------------------------------------------------------- tools/call
+
+    async def _on_call_tool(
+        self, ctx: ServerRequestContext[Any], params: types.CallToolRequestParams
+    ) -> types.CallToolResult:
+        self._remember_session(ctx)
+        try:
+            return await self._call_tool(params)
+        except MCPError:
+            raise
+        except Exception as exc:
+            logger.error("tools/call failed inside the proxy: %s", type(exc).__name__)
+            raise MCPError(INTERNAL_ERROR, INTERNAL_ERROR_MESSAGE) from None
+
+    async def _call_tool(self, params: types.CallToolRequestParams) -> types.CallToolResult:
+        try:
+            name = validate_tool_name(params.name)
+        except ValueError:
+            decision = await self._pipeline.record_transport_block(
+                TransportBlock.INVALID_TOOL_NAME,
+                EventType.CALL_CHECKED,
+                self._server_id,
+                None,
+                self._ctx,
+            )
+            return blocked_result(decision, BLOCKED_CALL_TEMPLATE)
+
+        # Fresh per call and never taken from the client (ADR-0006 §5).
+        call = ToolCall(
+            call_id=uuid.uuid4().hex,
+            server_id=self._server_id,
+            tool_name=name,
+            arguments=params.arguments or {},
+        )
+        decision = await self._pipeline.check_call(call, self._ctx)
+        if decision.verdict is not Verdict.ALLOW:
+            return blocked_result(decision, BLOCKED_CALL_TEMPLATE)
+
+        # Forward exactly the arguments that were checked; client ``_meta`` is not forwarded.
+        arguments = dict(call.arguments) if params.arguments is not None else None
+        try:
+            upstream_result = await self.upstream.call_tool(name, arguments)
+        except UpstreamError:
+            await self._upstream_failed(EventType.RESULT_CHECKED, name)
+
+        result = tool_result_from_upstream(upstream_result, call.call_id)
+        decision = await self._pipeline.check_result(call, result, self._ctx)
+        if decision.verdict is not Verdict.ALLOW:
+            return blocked_result(decision, WITHHELD_RESULT_TEMPLATE)
+
+        checked = result
+        if self._marker is not None and self._ctx.mode is DefenseMode.DETERMINISTIC:
+            try:
+                checked = self._marker(result, server_id=self._server_id, tool_name=name)
+            except Exception as exc:
+                logger.error("content marking failed: %s", type(exc).__name__)
+                return _marking_failed()
+        try:
+            return client_result(upstream_result, checked)
+        except MarkedResultMismatchError:
+            logger.error("content marking changed the shape of a result")
+            return _marking_failed()
+
+    # ----------------------------------------------------------------------- failures
+
+    async def _upstream_failed(self, event_type: EventType, tool_name: str | None) -> NoReturn:
+        """Record the upstream failure and answer the request with the fixed error (§6)."""
+        await self._pipeline.record_transport_block(
+            TransportBlock.UPSTREAM_FAILURE, event_type, self._server_id, tool_name, self._ctx
+        )
+        raise MCPError(INTERNAL_ERROR, UPSTREAM_FAILURE_MESSAGE)
+
+
+def _marking_failed() -> types.CallToolResult:
+    return types.CallToolResult(
+        content=[types.TextContent(text=_MARKING_FAILED_TEXT)], is_error=True
+    )
