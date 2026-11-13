@@ -226,14 +226,23 @@ async def test_marker_is_applied_only_in_deterministic_mode_when_injected(
 @pytest.mark.parametrize(
     "marker", [RaisingMarker(), ShapeChangingMarker()], ids=["raises", "reshapes"]
 )
-async def test_a_failing_marker_withholds_the_result(tmp_path: Path, marker: object) -> None:
+async def test_a_failing_marker_withholds_the_result_and_records_it(
+    tmp_path: Path, marker: object
+) -> None:
     async with proxied(FixtureUpstream().connector(), tmp_path, marker=marker) as p:  # type: ignore[arg-type]
         await p.session.list_tools()
         result = await p.session.call_tool("echo", {"text": SENTINEL_OUTPUT})
     assert result.is_error
     assert [_text(c) for c in result.content] == [
-        WITHHELD_RESULT_TEMPLATE.format(codes="pipeline.internal_error")
+        WITHHELD_RESULT_TEMPLATE.format(codes="transport.marking_failure")
     ]
+    results = [e for e in p.events if e.event_type is EventType.RESULT_CHECKED]
+    # check_result allowed the upstream's text; the marking failure is the second decision.
+    assert [(e.tool_name, e.verdict, e.reason_codes) for e in results] == [
+        ("echo", Verdict.ALLOW, ("result.inspection_not_implemented",)),
+        ("echo", Verdict.BLOCK, ("transport.marking_failure",)),
+    ]
+    assert SENTINEL_OUTPUT not in p.events_json()
 
 
 @pytest.mark.anyio
