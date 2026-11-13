@@ -11,7 +11,14 @@ from typing import Any
 import mcp_types as types
 import pytest
 
-from mcp_security_proxy.core import ContentItem, Decision, DecisionLayer, Reason, Verdict
+from mcp_security_proxy.core import (
+    ContentItem,
+    Decision,
+    DecisionLayer,
+    Reason,
+    ToolResult,
+    Verdict,
+)
 from mcp_security_proxy.transport import mapping, stdio_connector, upstream
 from mcp_security_proxy.transport.mapping import (
     MarkedResultMismatchError,
@@ -19,6 +26,7 @@ from mcp_security_proxy.transport.mapping import (
     client_tool,
     descriptor_from_tool,
     reason_codes,
+    structured_as_text,
     tool_result_from_upstream,
 )
 
@@ -182,3 +190,59 @@ async def test_stdio_connector_inherits_environment_and_working_directory(
 def test_stdio_connector_rejects_an_empty_command() -> None:
     with pytest.raises(ValueError, match="empty"):
         stdio_connector([])
+
+
+# --------------------------------------------------------------------------- structured (F1)
+
+STRUCTURED = {"b": "é", "a": [1, None]}
+
+
+def _result(*items: ContentItem, structured: Any = None) -> ToolResult:
+    return ToolResult(call_id="c1", items=items, structured=structured)
+
+
+def test_structured_as_text_appends_canonical_json_only_without_a_text_item() -> None:
+    image = ContentItem(kind="image", mime_type="image/png")
+    converted, synthesized = structured_as_text(_result(image, structured=STRUCTURED))
+    assert synthesized == 1
+    assert converted.structured is None
+    assert converted.items == (image, ContentItem(kind="text", text='{"a": [1, null], "b": "é"}'))
+
+    text = ContentItem(kind="text", text="summary")
+    converted, synthesized = structured_as_text(_result(text, structured=STRUCTURED))
+    assert (converted.items, converted.structured, synthesized) == ((text,), None, 0)
+
+    plain = _result(text)
+    assert structured_as_text(plain) == (plain, 0)
+
+
+def test_synthesized_items_become_text_content_after_the_upstream_blocks() -> None:
+    upstream_result = types.CallToolResult(
+        content=[types.ImageContent(data="aGk=", mime_type="image/png")],
+        structured_content=STRUCTURED,
+    )
+    converted, synthesized = structured_as_text(tool_result_from_upstream(upstream_result, "c1"))
+    rebuilt = client_result(upstream_result, converted, synthesized=synthesized)
+    assert rebuilt.structured_content is None
+    assert [type(block).__name__ for block in rebuilt.content] == ["ImageContent", "TextContent"]
+    assert isinstance(rebuilt.content[1], types.TextContent)
+    assert rebuilt.content[1].text == '{"a": [1, null], "b": "é"}'
+
+
+@pytest.mark.parametrize(
+    ("extra", "synthesized"),
+    [
+        ((ContentItem(kind="image", mime_type="image/png"),), 1),  # synthesized kind changed
+        ((ContentItem(kind="text"),), 1),  # synthesized text removed
+        ((), 1),  # synthesized item dropped
+        ((ContentItem(kind="text", text="x"), ContentItem(kind="text", text="y")), 1),  # added
+        ((ContentItem(kind="text", text="x"),), 0),  # an item nobody synthesized
+    ],
+)
+def test_a_reshaped_synthesized_item_is_rejected(
+    extra: tuple[ContentItem, ...], synthesized: int
+) -> None:
+    upstream_result = types.CallToolResult(content=[types.TextContent(text="t")])
+    checked = _result(ContentItem(kind="text", text="t"), *extra)
+    with pytest.raises(MarkedResultMismatchError):
+        client_result(upstream_result, checked, synthesized=synthesized)
