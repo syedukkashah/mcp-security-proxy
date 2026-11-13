@@ -10,6 +10,7 @@ from mcp_types import METHOD_NOT_FOUND
 from transport_harness import ERAS, Era, FixtureUpstream, proxied
 
 from mcp_security_proxy.core import DecisionContext
+from mcp_security_proxy.marking import new_marker
 from mcp_security_proxy.pipeline import DefensePipeline
 from mcp_security_proxy.telemetry import MemoryEventSink
 from mcp_security_proxy.transport import (
@@ -36,6 +37,7 @@ def _proxy() -> ProxyServer:
         pipeline=DefensePipeline(None, None, MemoryEventSink()),
         ctx=DecisionContext(session_id="s"),
         connect=FixtureUpstream().connector(),
+        marker=new_marker(),
     )
 
 

@@ -8,7 +8,8 @@ explicit field list, never forwarded as received:
   ``execution`` and the annotation ``title`` are dropped;
 * a client-facing ``CallToolResult`` is rebuilt from ``content``, ``structuredContent`` and
   ``isError``. Result ``_meta`` (where a 2026-era upstream stamps its own ``serverInfo``, S4 Q3)
-  and every content block's ``_meta`` are dropped.
+  and every content block's ``_meta`` are dropped. In marking modes every block is rebuilt from
+  its prepared item (``client_result``); mode ``none`` forwards the blocks (``passthrough_result``).
 
 The fixed texts never contain tool names, arguments, descriptions, rule text or tool output; the
 only variable part is the list of reason codes, which are stable identifiers we define.
@@ -21,6 +22,7 @@ from collections.abc import Sequence
 import mcp_types as types
 
 from mcp_security_proxy.core import ContentItem, Decision, ToolDescriptor, ToolHints, ToolResult
+from mcp_security_proxy.marking import decode_text_blob, render_resource_link
 
 __all__ = [
     "BLOCKED_CALL_TEMPLATE",
@@ -32,6 +34,7 @@ __all__ = [
     "client_result",
     "client_tool",
     "descriptor_from_tool",
+    "passthrough_result",
     "reason_codes",
     "tool_result_from_upstream",
 ]
@@ -138,12 +141,24 @@ def _content_item(block: types.ContentBlock) -> ContentItem:
     if isinstance(block, types.AudioContent):
         return ContentItem(kind="audio", mime_type=block.mime_type)
     if isinstance(block, types.ResourceLink):
-        return ContentItem(kind="resource_link", uri=str(block.uri), mime_type=block.mime_type)
+        rendered = render_resource_link(
+            name=block.name,
+            title=block.title,
+            description=block.description,
+            uri=block.uri,
+            mime_type=block.mime_type,
+        )
+        return ContentItem(
+            kind="resource_link", text=rendered, uri=block.uri, mime_type=block.mime_type
+        )
     if isinstance(block, types.EmbeddedResource):
         resource = block.resource
-        text = resource.text if isinstance(resource, types.TextResourceContents) else None
+        if isinstance(resource, types.TextResourceContents):
+            text: str | None = resource.text
+        else:
+            text = decode_text_blob(resource.mime_type, resource.blob)
         return ContentItem(
-            kind="resource", text=text, uri=str(resource.uri), mime_type=resource.mime_type
+            kind="resource", text=text, uri=resource.uri, mime_type=resource.mime_type
         )
     return ContentItem(kind="other")  # pragma: no cover - the SDK's ContentBlock union is closed
 
@@ -151,9 +166,11 @@ def _content_item(block: types.ContentBlock) -> ContentItem:
 def tool_result_from_upstream(result: types.CallToolResult, call_id: str) -> ToolResult:
     """Translate an upstream result into the ``ToolResult`` the pipeline checks.
 
-    Items map one to one, in order, onto ``result.content``. Text blocks and embedded *text*
-    resources carry their text (both are untrusted text the agent will read, so both are
-    digested and can be marked); other kinds keep their MIME type and URI.
+    Items map one to one, in order, onto ``result.content``, in every mode. Text blocks,
+    embedded text resources, ``text/*`` blobs that decode as strict UTF-8, and resource links
+    (rendered by ``marking.render_resource_link``) carry text: all of it is untrusted text the
+    agent may read, so all of it is digested and, in marking modes, marked. Other kinds keep
+    their MIME type and URI.
     """
     return ToolResult(
         call_id=call_id,
@@ -170,57 +187,88 @@ def _without_meta(block: types.ContentBlock) -> types.ContentBlock:
     return block.model_copy(update={"meta": None})
 
 
+def passthrough_result(upstream: types.CallToolResult) -> types.CallToolResult:
+    """Mode ``none``: every block, ``structuredContent`` and ``isError`` as received.
+
+    Only result ``_meta`` and each block's ``_meta`` are dropped (ADR-0006 section 5).
+    """
+    content = [_without_meta(block) for block in upstream.content]
+    if upstream.structured_content is None:
+        return types.CallToolResult(content=content, is_error=upstream.is_error)
+    return types.CallToolResult(
+        content=content, structured_content=upstream.structured_content, is_error=upstream.is_error
+    )
+
+
+def _rebuilt(block: types.ContentBlock, item: ContentItem) -> types.ContentBlock:
+    """One client block from an upstream block and its prepared (marked, bounded) item."""
+    expected = _content_item(block)
+    if item.kind != expected.kind:
+        raise MarkedResultMismatchError("marked result changed an item's kind")
+    if (expected.text is None) != (item.text is None):
+        raise MarkedResultMismatchError("marked result added or removed an item's text")
+    if isinstance(block, types.TextContent | types.ResourceLink) and item.text is not None:
+        return types.TextContent(text=item.text)
+    if isinstance(block, types.ImageContent | types.AudioContent):
+        if item.mime_type is None:
+            raise MarkedResultMismatchError("marked result removed a MIME type")
+        return type(block)(data=block.data, mime_type=item.mime_type)
+    if isinstance(block, types.EmbeddedResource):
+        if item.uri is None:
+            raise MarkedResultMismatchError("marked result removed a URI")
+        resource: types.TextResourceContents | types.BlobResourceContents
+        if item.text is not None:
+            resource = types.TextResourceContents(
+                uri=item.uri, mime_type=item.mime_type, text=item.text
+            )
+        elif isinstance(block.resource, types.BlobResourceContents):
+            resource = types.BlobResourceContents(
+                uri=item.uri, mime_type=item.mime_type, blob=block.resource.blob
+            )
+        else:  # pragma: no cover - a text resource always has text (checked above)
+            raise MarkedResultMismatchError("marked result removed an item's text")
+        return types.EmbeddedResource(resource=resource)
+    raise MarkedResultMismatchError("unexpected content block")  # pragma: no cover
+
+
 def client_result(
-    upstream: types.CallToolResult, checked: ToolResult, *, synthesized: int = 0
+    upstream: types.CallToolResult, prepared: ToolResult, *, synthesized: int = 0
 ) -> types.CallToolResult:
-    """Rebuild the client's result from the upstream content and the checked (maybe marked) one.
+    """Rebuild the client's result in a marking mode (ADR-0006 section 5, P2-09 M1).
 
-    Items align by index with ``upstream.content``. Text blocks become a new ``TextContent``
-    with the item's (possibly marked) text; an embedded text resource becomes a new
-    ``TextResourceContents`` with the item's text and the original ``uri`` and ``mimeType``;
-    every other block is the upstream block without ``_meta``. ``structuredContent`` and
-    ``isError`` come from ``checked``. Upstream result ``_meta`` is never copied.
+    ``prepared`` comes from ``marking.prepare_result``: converted, bounded and marked. Items
+    align by index with ``upstream.content``, and every block is rebuilt from an explicit field
+    list, with no ``annotations``, ``icons`` or ``_meta``:
 
-    The last ``synthesized`` items have no upstream block (appended by
-    ``structured_output.convert_structured``); each must be a ``text`` item with text and becomes
-    a new ``TextContent``.
+    * a text block or a resource link becomes a new ``TextContent`` with the item's marked text;
+    * an embedded resource with text (a text resource or a decoded ``text/*`` blob) becomes a new
+      ``TextResourceContents`` with the item's marked text and its bounded URI and MIME type;
+    * a binary blob keeps its data with the item's bounded URI and MIME type;
+    * an image or audio block keeps its data with the item's bounded MIME type.
 
-    Raises ``MarkedResultMismatchError`` if ``checked`` does not line up with ``upstream``
+    The last ``synthesized`` items have no upstream block (``marking.convert_structured``
+    appended them); each must be a ``text`` item with text and becomes a new ``TextContent``.
+    ``structuredContent`` is sent only if ``prepared`` still has it (never, after
+    ``prepare_result``). Upstream result ``_meta`` is never copied.
+
+    Raises ``MarkedResultMismatchError`` if ``prepared`` does not line up with ``upstream``
     item by item, so a misbehaving marker can never shift text between blocks.
     """
-    items: Sequence[ContentItem] = checked.items
-    if len(items) != len(upstream.content) + synthesized:
+    items: Sequence[ContentItem] = prepared.items
+    count = len(upstream.content)
+    if len(items) != count + synthesized:
         raise MarkedResultMismatchError("marked result has a different number of items")
-    content: list[types.ContentBlock] = []
-    for item in items[len(upstream.content) :]:
+    appended: list[types.ContentBlock] = []
+    for item in items[count:]:
         if item.kind != "text" or item.text is None:
             raise MarkedResultMismatchError("marked result changed a synthesized text item")
-    for block, item in zip(upstream.content, items[: len(upstream.content)], strict=True):
-        expected = _content_item(block)
-        if item.kind != expected.kind:
-            raise MarkedResultMismatchError("marked result changed an item's kind")
-        if (expected.text is None) != (item.text is None):
-            raise MarkedResultMismatchError("marked result added or removed an item's text")
-        if isinstance(block, types.TextContent) and item.text is not None:
-            content.append(types.TextContent(text=item.text, annotations=block.annotations))
-        elif (
-            isinstance(block, types.EmbeddedResource)
-            and isinstance(block.resource, types.TextResourceContents)
-            and item.text is not None
-        ):
-            resource = types.TextResourceContents(
-                uri=block.resource.uri, mime_type=block.resource.mime_type, text=item.text
-            )
-            content.append(types.EmbeddedResource(resource=resource, annotations=block.annotations))
-        else:
-            content.append(_without_meta(block))
-    content.extend(
-        types.TextContent(text=item.text)
-        for item in items[len(upstream.content) :]
-        if item.text is not None
-    )
-    if checked.structured is None:
-        return types.CallToolResult(content=content, is_error=checked.is_error)
+        appended.append(types.TextContent(text=item.text))
+    content = [
+        _rebuilt(block, item) for block, item in zip(upstream.content, items[:count], strict=True)
+    ]
+    content.extend(appended)
+    if prepared.structured is None:
+        return types.CallToolResult(content=content, is_error=prepared.is_error)
     return types.CallToolResult(
-        content=content, structured_content=checked.structured, is_error=checked.is_error
+        content=content, structured_content=prepared.structured, is_error=prepared.is_error
     )
