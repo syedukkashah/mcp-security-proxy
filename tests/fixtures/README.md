@@ -40,6 +40,13 @@ A test proves a call never reached the upstream when no `call` line names that t
 the upstream never started when there is no `start` line. The proxy passes its whole environment
 to the upstream (ADR-0006 §2), so the variable can be set on the proxy process.
 
+### Slow start-up
+
+`FIXTURE_STARTUP_DELAY` (seconds, default 0) makes any fixture sleep before it starts serving.
+Requests wait in the stdin pipe meanwhile. The self-test
+`test_modern_session_survives_a_slow_server_start` uses it to push the first `server/discover`
+past the SDK's fixed 10 s timeout.
+
 ## Fixture policies (`policies/`)
 
 | File | Server IDs | Content |

@@ -1,30 +1,34 @@
 # Architecture overview
 
 > **Status:** Phase 1 implemented the transport-independent decision core (`core/`, `policy/`,
-> `telemetry/`, `pipeline.py`), listed in section 1. Nothing calls it yet. Everything else,
-> starting with the MCP transport, is **planned** and doesn't exist unless section 1 lists it.
+> `telemetry/`, `pipeline.py`). Phase 2 (in review on `phase-2/integration`) adds the MCP stdio
+> transport (`transport/`), content marking (`marking.py`) and the `run` and `policy validate`
+> commands. Everything else (guard, router, approvers, intent, client configuration) is
+> **planned** and doesn't exist unless section 1 lists it.
 > Requirements come from [`../project-brief.md`](../project-brief.md); this document
 > describes how the code is meant to be organized to meet them.
 
-## 1. What exists (Phases 0–1)
+## 1. What exists (Phases 0–2)
 
 | Path | Purpose |
 |---|---|
 | `src/mcp_security_proxy/__init__.py` | Package version (`__version__`) |
 | `src/mcp_security_proxy/__main__.py` | `python -m mcp_security_proxy` entry point |
-| `src/mcp_security_proxy/cli.py` | argparse CLI: `--version`, `--help`, and the stub subcommands `run`, `discover`, `protect`, `restore`, each of which prints "not implemented yet" and exits with code 3 |
+| `src/mcp_security_proxy/cli.py` | argparse CLI: `--version`, `--help`, `run` and `policy validate` (Phase 2); the stub subcommands `discover`, `protect`, `restore` print "not implemented yet" and exit with code 3 |
 | `src/mcp_security_proxy/py.typed` | Marks the package as typed |
 | `src/mcp_security_proxy/core/` | Phase 1: shared models and protocols ([ADR-0004](../decisions/0004-decision-model.md)) |
 | `src/mcp_security_proxy/policy/` | Phase 1: TOML policy engine and constraints ([ADR-0005](../decisions/0005-policy-file-format.md)); `JsonPinStore` tool-identity pinning |
 | `src/mcp_security_proxy/telemetry/` | Phase 1: JSONL, memory and null event sinks; sanitized default event paths |
 | `src/mcp_security_proxy/pipeline.py` | Phase 1: `DefensePipeline` (fail-closed composition) and `merge_decisions` |
+| `src/mcp_security_proxy/core/identifiers.py` | Phase 2: server-ID and tool-name validation at the transport boundary |
+| `src/mcp_security_proxy/transport/` | Phase 2: MCP stdio proxy on the `mcp` 2.x low-level `Server` and `ClientSession`, both protocol eras ([ADR-0006](../decisions/0006-mcp-transport-surface.md)); the only importer of the SDK |
+| `src/mcp_security_proxy/marking.py` | Phase 2: content marking of untrusted result text ([ADR-0007](../decisions/0007-content-marking.md)) |
 | `examples/policy.example.toml` | Phase 1: annotated example policy |
+| `tests/fixtures/servers/`, `tests/fixtures/policies/` | Phase 2: fixture MCP servers (benign, poisoned description, injected result, rug pull, crashy) and policies |
 
-The `mcp` SDK is declared as a dependency but not imported anywhere
-(see [ADR-0002](../decisions/0002-python-tooling-stack.md)). The dependency rules in section 5
-are enforced by `tests/unit/test_architecture.py`.
+The dependency rules in section 5 are enforced by `tests/unit/test_architecture.py`.
 
-## 2. Component diagram (planned)
+## 2. Component diagram (transport, policy and telemetry exist; router, guard and escalation planned)
 
 ```
  MCP client (Claude Code / Codex / Gemini)
@@ -127,11 +131,12 @@ These hold for every implementation and every defense mode. Phase 1 adds tests f
 Related, from [ADR-0003](../decisions/0003-mcp-foundation.md): the transport forwards only an
 explicit allowlist of MCP methods and refuses anything else (fail closed).
 
-## 7. Defense modes (planned)
+## 7. Defense modes
 
-Evaluation (capability H) compares four modes, selected by a flag once implemented:
-`none`, `deterministic` (policy plus content marking), `always` (guard on every result) and
-`adaptive` (router decides when the guard runs). Mode names are fixed in Phase 3.
+Evaluation (capability H) compares four modes, selected with `run --mode`:
+`none` and `deterministic` (policy, pinning and content marking) exist since Phase 2
+(`core.DefenseMode`); `always` (guard on every result) and `adaptive` (router decides when the
+guard runs) are planned for Phase 3.
 
 ## 8. Related decisions
 

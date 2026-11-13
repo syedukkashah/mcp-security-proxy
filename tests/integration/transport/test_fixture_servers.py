@@ -8,6 +8,7 @@ fixture policies against the real loader and the raw JSON-RPC driver against a r
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import anyio
@@ -20,6 +21,7 @@ from transport_support import (
     ERAS,
     HANDSHAKE,
     HANDSHAKE_VERSION,
+    MODERN,
     MODERN_VERSION,
     REQUEST_TIMEOUT,
     RawProcess,
@@ -267,6 +269,31 @@ def test_crashy_direct(era: str, tmp_path: Path) -> None:
     assert [call["tool"] for call in invocations(log)] == ["echo", "crash"]
     pid = starts(log)[0]["pid"]
     assert wait_until_gone(pid)
+
+
+def test_modern_session_survives_a_slow_server_start(tmp_path: Path) -> None:
+    """``open_session`` retries ``server/discover`` past the SDK's fixed 10 s timeout.
+
+    The fixture sleeps 12 s before it reads stdin, so the first ``discover`` always times out
+    (``DISCOVER_TIMEOUT_SECONDS``, ``mcp/client/session.py:68``); the retry gets the answer.
+    """
+    log = tmp_path / "invocations.jsonl"
+    started = time.monotonic()
+
+    async def scenario() -> None:
+        async with open_session(
+            direct_command("benign"),
+            env=fixture_env(log, FIXTURE_STARTUP_DELAY="12"),
+            era=MODERN,
+            errlog=tmp_path / "err.log",
+        ) as session:
+            assert session.protocol_version == MODERN_VERSION
+            result = await session.call_tool("read_file", {"path": "slow"})
+            assert texts(result) == ["fixture contents of slow"]
+
+    run_scenario(scenario)
+    assert time.monotonic() - started > 10.0  # the first discover really timed out
+    assert [call["tool"] for call in invocations(log)] == ["read_file"]
 
 
 @pytest.mark.parametrize("era", ERAS)

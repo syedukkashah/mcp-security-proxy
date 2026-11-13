@@ -91,6 +91,9 @@ the build instead of silently widening the surface.
 - The client receives a **sanitized** `Tool` rebuilt from the descriptor: `name`, `title`,
   `description`, `inputSchema`, `outputSchema` and the four annotation hints. `_meta`, `icons`,
   `execution`, annotation `title` and anything else are dropped.
+- *Amended 2026-11-13 (P2-08 finding F1).* In `deterministic` mode the client-facing `Tool` also
+  **omits `outputSchema`**, so the client does not expect structured results (§5). The pin
+  fingerprint still covers the upstream's real `outputSchema`. Mode `none` forwards it.
 
 ### 5. Tool calls and results
 
@@ -116,6 +119,14 @@ the build instead of silently widening the surface.
   whose upstream block was an embedded text resource becomes a new embedded `TextResourceContents`
   with the item's text and the original `uri` and `mimeType`; every other block (image, audio,
   blob resource, resource link) is passed through as a sanitized copy without `_meta`.
+- *Amended 2026-11-13 (P2-08 finding F1: Claude Code shows `structuredContent` to the model,
+  bypassing marking).* In `deterministic` mode, after `check_result` allowed the result and
+  before the marker runs, structured output becomes text: the `ToolResult` passed to the marker
+  has `structured=None`, and if it has no item of kind `text`, one is appended with
+  `json.dumps(structured, ensure_ascii=False, sort_keys=True)` (only when `structured` is not
+  `None`). The client result then carries **no `structuredContent`**. On rebuild, items beyond
+  the upstream block count are synthesized text items and become new `TextContent`. Mode `none`
+  forwards `structuredContent` unchanged.
 - An upstream result with `isError=True` is an ordinary result: checked, marked and forwarded.
 - A cancelled call has a `CALL_CHECKED` event and no result event. Phase 2 records no separate
   cancellation event.
