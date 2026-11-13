@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,8 @@ from mcp.server.lowlevel import NotificationOptions, Server
 from mcp.server.stdio import stdio_server
 
 LOG_ENV = "FIXTURE_INVOCATION_LOG"
+# Seconds to sleep before serving (a slow start-up); requests wait in the stdin pipe.
+STARTUP_DELAY_ENV = "FIXTURE_STARTUP_DELAY"
 
 
 def _append(record: dict[str, Any]) -> None:
@@ -95,4 +98,5 @@ def serve(server: Server[Any], *, tools_changed: bool = False) -> None:
                 ),
             )
 
+    time.sleep(float(os.environ.get(STARTUP_DELAY_ENV, "0")))
     anyio.run(main)
