@@ -19,6 +19,7 @@ from mcp_security_proxy.core import (
     ToolResult,
     Verdict,
 )
+from mcp_security_proxy.marking import convert_structured
 from mcp_security_proxy.transport import mapping, stdio_connector, upstream
 from mcp_security_proxy.transport.mapping import (
     MarkedResultMismatchError,
@@ -28,7 +29,6 @@ from mcp_security_proxy.transport.mapping import (
     reason_codes,
     tool_result_from_upstream,
 )
-from mcp_security_proxy.transport.structured_output import convert_structured
 
 
 def _tool(**fields: Any) -> types.Tool:
