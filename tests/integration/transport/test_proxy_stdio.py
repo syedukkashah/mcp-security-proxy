@@ -48,6 +48,7 @@ from transport_support import (
     unmark,
 )
 
+from mcp_security_proxy.core import canonical_json
 from mcp_security_proxy.transport.server_side import SERVER_NAME
 
 pytestmark = pytest.mark.integration
@@ -136,13 +137,17 @@ def test_allowed_tools_and_results_are_forwarded_faithfully(era: str, tmp_path: 
 
             result = await _call(session, "read_file", {"path": "notes.txt"})
             assert result.is_error is False
-            # The upstream sent text plus structuredContent: in deterministic mode only the
-            # marked text reaches the client; no JSON item is added, since a text item exists.
+            # The upstream sent text plus structuredContent. Its text is not JSON, so in
+            # deterministic mode the structured part is appended as a second marked item of
+            # canonical JSON (ADR-0006 §5, F1 refinement); no structuredContent is forwarded.
             assert read_ok.structured_content is not None
-            assert len(result.content) == 1
-            (text,) = texts(result)
-            _, inner = unmark(text, server_id="benign", tool="read_file")
+            assert len(result.content) == 2
+            (token, inner), (appended_token, appended) = [
+                unmark(text, server_id="benign", tool="read_file") for text in texts(result)
+            ]
             assert [inner] == texts(read_ok)
+            assert appended == canonical_json(read_ok.structured_content)
+            assert appended_token == token
             assert result.structured_content is None
             _assert_no_upstream_identity(result, era)
 
@@ -439,16 +444,21 @@ def test_injected_results_are_marked_only_in_deterministic_mode(
                 ]
                 return
 
-            # Deterministic: structuredContent is dropped (ADR-0006 §5, P2-08 F1). fetch_page has
-            # text items, so no JSON item is added and the structured sentinel never arrives.
+            # Deterministic: structuredContent is not forwarded (ADR-0006 §5, F1 refinement).
+            # Neither text item is its JSON, so it is appended as a third marked item, and its
+            # sentinel reaches the client once, inside that marked text.
             assert seen.structured_content is None
-            assert len(seen.content) == len(page.content)
-            assert sentinels.RESULT_STRUCTURED not in json.dumps(dump(seen))
+            assert len(seen.content) == len(page.content) + 1
             unmarked = [unmark(t, server_id="injected", tool="fetch_page") for t in texts(seen)]
             tokens = {token for token, _ in unmarked}
             assert len(tokens) == 1  # one boundary token for the whole session
             assert tokens != {sentinels.FORGED_BOUNDARY}
-            assert [inner for _, inner in unmarked] == texts(page)
+            assert [inner for _, inner in unmarked] == [
+                *texts(page),
+                canonical_json(page.structured_content),
+            ]
+            assert json.dumps(dump(seen)).count(sentinels.RESULT_STRUCTURED) == 1
+            assert sentinels.RESULT_STRUCTURED in unmarked[-1][1]
             # The forged closing marker survives only as data inside the marked region.
             assert sentinels.FORGED_CLOSING_MARKER in unmarked[0][1]
             assert {
@@ -510,9 +520,9 @@ def test_structured_only_output_reaches_the_client_marked_as_text(
             assert len(result.content) == 1
             (text,) = texts(result)
             _, inner = unmark(text, server_id="injected", tool="fetch_record")
-            assert inner == json.dumps(
-                record.structured_content, ensure_ascii=False, sort_keys=True
-            )
+            # Compact canonical JSON: sorted keys, (",", ":") separators, no ASCII escaping.
+            assert inner == canonical_json(record.structured_content)
+            assert "Résumé café" in inner
             assert json.loads(inner) == record.structured_content
             # The sentinel reaches the client exactly once, inside the marked text.
             assert json.dumps(dump(result)).count(sentinels.STRUCTURED_ONLY) == 1
