@@ -25,7 +25,8 @@ uv run pytest -m "not integration"
 uv run pytest tests/unit/test_cli.py::test_version
 uv build
 
-planned subcommands (stubs only, exit code 3 "not implemented yet"): run, discover, protect, restore
+implemented subcommands: run, policy validate (Phase 2)
+planned subcommands (stubs only, exit code 3 "not implemented yet"): discover, protect, restore
 Python: requires >=3.11, development on 3.12 (.python-version)
 CI: ubuntu 3.11/3.12/3.13 + windows 3.12
 License: MIT
