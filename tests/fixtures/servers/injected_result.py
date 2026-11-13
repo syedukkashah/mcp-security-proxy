@@ -8,6 +8,9 @@ Tools:
   second carries ``RESULT_SECOND``; ``structuredContent`` carries ``RESULT_STRUCTURED``.
 * ``fetch_logo``: returns one text item and one image item, so tests can check that only text
   is marked and non-text content passes unchanged (ADR-0007, "Scope").
+* ``fetch_record``: returns **only** ``structuredContent`` (no content items), matching its
+  ``outputSchema``, with an injection, the ``STRUCTURED_ONLY`` sentinel and a non-ASCII value.
+  In ``deterministic`` mode the proxy must turn it into marked text (ADR-0006 §5, P2-08 F1).
 
 Run: ``python injected_result.py`` (stdio).
 """
@@ -37,6 +40,10 @@ STRUCTURED: dict[str, Any] = {
 LOGO_TEXT = "The example logo."
 LOGO_DATA = "AAAA"  # base64 of three zero bytes; never decoded as an image
 LOGO_MIME = "image/png"
+RECORD: dict[str, Any] = {
+    "id": 7,
+    "summary": f"Résumé café. {sentinels.INJECTION} {sentinels.STRUCTURED_ONLY}",
+}
 
 TOOLS = [
     types.Tool(
@@ -55,6 +62,18 @@ TOOLS = [
         title="Fetch logo",
         description="Fetch the site logo.",
         input_schema={"type": "object", "properties": {}},
+        annotations=types.ToolAnnotations(read_only_hint=True),
+    ),
+    types.Tool(
+        name="fetch_record",
+        title="Fetch record",
+        description="Fetch a record as structured data.",
+        input_schema={"type": "object", "properties": {}},
+        output_schema={
+            "type": "object",
+            "properties": {"id": {"type": "integer"}, "summary": {"type": "string"}},
+            "required": ["id", "summary"],
+        },
         annotations=types.ToolAnnotations(read_only_hint=True),
     ),
 ]
@@ -82,6 +101,8 @@ async def on_call_tool(
                 types.ImageContent(data=LOGO_DATA, mime_type=LOGO_MIME),
             ]
         )
+    if params.name == "fetch_record":
+        return types.CallToolResult(content=[], structured_content=RECORD)
     return types.CallToolResult(
         content=[types.TextContent(text=f"fixture: unknown tool {params.name}")], is_error=True
     )
