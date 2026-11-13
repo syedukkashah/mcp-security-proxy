@@ -90,8 +90,8 @@ async def test_allowed_call_is_forwarded_and_the_result_rebuilt(
     wire = dump(result)
     meta = wire.pop("_meta", None)
     assert wire == {
-        "content": [{"type": "text", "text": "hello"}],  # block _meta dropped too
-        "structuredContent": {"echo": "hello"},
+        # Block _meta dropped too; structuredContent is not forwarded in deterministic mode.
+        "content": [{"type": "text", "text": "hello"}],
         "isError": False,
         "resultType": "complete",
     }
@@ -214,7 +214,9 @@ async def test_marker_is_applied_only_in_deterministic_mode_when_injected(
         result = await p.session.call_tool("echo", {"text": "hello"})
     expected = "[[marked fx/echo]]hello" if marked else "hello"
     assert [_text(c) for c in result.content] == [expected]
-    assert result.structured_content == {"echo": "hello"}  # structured content is not marked
+    # deterministic drops structuredContent (P2-08 F1); mode none forwards it unchanged.
+    deterministic = mode is DefenseMode.DETERMINISTIC
+    assert result.structured_content == (None if deterministic else {"echo": "hello"})
     if marker is not None:
         assert len(marker.calls) == (1 if marked else 0)
     # check_result ran before marking: the event digest identifies the upstream's own text.
