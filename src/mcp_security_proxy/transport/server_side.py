@@ -61,6 +61,7 @@ from mcp_security_proxy.transport.mapping import (
     client_result,
     client_tool,
     descriptor_from_tool,
+    structured_as_text,
     tool_result_from_upstream,
 )
 from mcp_security_proxy.transport.upstream import (
@@ -269,8 +270,11 @@ class ProxyServer:
         checked = await self._pipeline.check_tools(
             descriptors, self._ctx, complete_for=self._server_id
         )
+        # deterministic: no outputSchema, so the client never expects unmarked structured output
+        # (P2-08 F1); the pins were computed above from the real schema.
+        output_schema = self._ctx.mode is not DefenseMode.DETERMINISTIC
         listed = [
-            client_tool(descriptor)
+            client_tool(descriptor, output_schema=output_schema)
             for descriptor, decision in checked
             if decision.verdict is not Verdict.BLOCK
         ]
@@ -327,14 +331,19 @@ class ProxyServer:
             return blocked_result(decision, WITHHELD_RESULT_TEMPLATE)
 
         checked = result
-        if self._marker is not None and self._ctx.mode is DefenseMode.DETERMINISTIC:
-            try:
-                checked = self._marker(result, server_id=self._server_id, tool_name=name)
-            except Exception as exc:
-                logger.error("content marking failed: %s", type(exc).__name__)
-                return await self._marking_failed(name)
+        synthesized = 0
+        if self._ctx.mode is DefenseMode.DETERMINISTIC:
+            # Structured output becomes text before marking and is not forwarded (P2-08 F1):
+            # some clients show structuredContent to the model, which would bypass marking.
+            checked, synthesized = structured_as_text(result)
+            if self._marker is not None:
+                try:
+                    checked = self._marker(checked, server_id=self._server_id, tool_name=name)
+                except Exception as exc:
+                    logger.error("content marking failed: %s", type(exc).__name__)
+                    return await self._marking_failed(name)
         try:
-            return client_result(upstream_result, checked)
+            return client_result(upstream_result, checked, synthesized=synthesized)
         except MarkedResultMismatchError:
             logger.error("content marking changed the shape of a result")
             return await self._marking_failed(name)
