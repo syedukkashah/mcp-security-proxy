@@ -468,6 +468,61 @@ def test_injected_results_are_marked_only_in_deterministic_mode(
     assert_no_sentinels(files.events)
 
 
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("era", ERAS)
+def test_structured_only_output_reaches_the_client_marked_as_text(
+    era: str, mode: str, tmp_path: Path
+) -> None:
+    """A sentinel only inside ``structuredContent`` is marked text in deterministic mode.
+
+    ADR-0006 §4-§5 and ADR-0007 "Scope", amended for P2-08 finding F1: in ``deterministic`` mode
+    the tool is listed without ``outputSchema`` and a result with structured output but no text
+    item reaches the client as one marked text item holding the canonical JSON
+    (``ensure_ascii=False``, ``sort_keys=True``), without ``structuredContent``. Mode ``none``
+    forwards ``outputSchema`` and ``structuredContent`` unchanged.
+    """
+    files = _files(tmp_path)
+    policy_name = "adversarial" if mode == "deterministic" else None
+
+    async def scenario() -> None:
+        tools, (record,) = await _direct(tmp_path, "injected_result", [("fetch_record", {})])
+        upstream_tool = next(tool for tool in tools if tool.name == "fetch_record")
+        assert upstream_tool.output_schema is not None
+        assert record.content == []
+        assert isinstance(record.structured_content, dict)
+        assert sentinels.STRUCTURED_ONLY in record.structured_content["summary"]
+        async with proxy_session(
+            files, "injected", "injected_result", era=era, policy_name=policy_name, mode=mode
+        ) as session:
+            listing = await session.list_tools()
+            listed = next(tool for tool in listing.tools if tool.name == "fetch_record")
+            assert dump(listed) == sanitized_tool(upstream_tool, mode=mode)
+            result = await _call(session, "fetch_record", {})
+
+            assert result.is_error is False
+            if mode == "none":
+                assert result.content == []
+                assert result.structured_content == record.structured_content
+                return
+
+            assert "outputSchema" not in dump(listed)
+            assert result.structured_content is None
+            assert len(result.content) == 1
+            (text,) = texts(result)
+            _, inner = unmark(text, server_id="injected", tool="fetch_record")
+            assert inner == json.dumps(
+                record.structured_content, ensure_ascii=False, sort_keys=True
+            )
+            assert json.loads(inner) == record.structured_content
+            # The sentinel reaches the client exactly once, inside the marked text.
+            assert json.dumps(dump(result)).count(sentinels.STRUCTURED_ONLY) == 1
+            assert sentinels.STRUCTURED_ONLY in inner
+
+    run_scenario(scenario)
+    assert [c["tool"] for c in invocations(files.log)] == ["fetch_record"]
+    assert_no_sentinels(files.events)
+
+
 # --------------------------------------------------------------------------- refused methods
 
 
