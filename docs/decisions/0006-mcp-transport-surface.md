@@ -127,6 +127,36 @@ the build instead of silently widening the surface.
   `None`). The client result then carries **no `structuredContent`**. On rebuild, items beyond
   the upstream block count are synthesized text items and become new `TextContent`. Mode `none`
   forwards `structuredContent` unchanged.
+- *Amended 2026-11-13 (F1 refinement, owner-approved; supersedes the "no item of kind `text`"
+  condition above).* Dropping the structured part whenever a text item exists lost data that
+  servers sent only in `structuredContent` (for example, when the text is a short summary). The
+  rule applies in every mode where `core.marks_results(mode)` is true (today `deterministic`;
+  every new mode must be classified there, and a unit test fails otherwise).
+  1. **Duplicate check.** The structured part is a duplicate if some item of kind `text` parses
+     as JSON whose `core.canonical_json` equals `canonical_json(structured)`. Parsing rejects
+     NaN and Infinity, skips text over 1 MiB, and treats `ValueError` and `RecursionError` as
+     "no match". The check is slightly over-strict (`1` and `1.0` differ) and always fails
+     toward appending, which costs size but loses nothing. Only `text` items are searched,
+     not embedded text resources; that too only fails toward appending.
+  2. **Append.** If no text item is a duplicate (including when there is no text item), one
+     synthesized `text` item is appended with `canonical_json(structured)`, or with
+     `core.lenient_json(structured)` if the strict form fails (NaN, Infinity). Note
+     `STRUCTURED_APPENDED`; otherwise note `STRUCTURED_DUPLICATE_DROPPED`.
+  3. **Cap.** An appended item longer than 50,000 characters is cut to 50,000 characters,
+     followed by `\n[structured output truncated: <shown> of <total> characters]`. Note
+     `STRUCTURED_TRUNCATED`. The cap applies to the appended item only.
+  4. **Collision check** on the exact result that will be sent: if
+     `marker.would_withhold(converted)`, note `MARKING_COLLISION_WITHHELD`.
+  5. `pipeline.check_result(call, upstream_result, ctx, notes=...)` with the **upstream result
+     as received** (so the `content` and `structured_content` digests identify what the server
+     sent) and the notes as `core.ResultNote` members, never strings.
+  6. On `ALLOW`, mark the converted result and rebuild; the client result has no
+     `structuredContent`.
+- *Known limits (F1 refinement).* Summary text plus up to 50,000 characters of appended JSON can
+  exceed a client's display limit (Claude Code saves results over 50,000 characters to a file;
+  Codex falls back to 10,000 bytes; S3). The markers survive in Claude Code's file, so this is
+  not a marking bypass, but the client may truncate. Output grows only when the server did not
+  already repeat the structured data in its text.
 - An upstream result with `isError=True` is an ordinary result: checked, marked and forwarded.
 - A cancelled call has a `CALL_CHECKED` event and no result event. Phase 2 records no separate
   cancellation event.

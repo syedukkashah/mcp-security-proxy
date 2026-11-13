@@ -45,7 +45,14 @@ imports only `core` and is reusable by the Phase 6 evaluation harness.
   Claude Code shows `structuredContent` to the model, which would bypass marking, so in
   `deterministic` mode the transport converts structured output to a text item and drops
   `structuredContent` before the marker runs (ADR-0006 §4–§5). Everything the model sees from a
-  tool in that mode is therefore marked; clients lose typed structured output there.
+  tool in that mode is therefore marked; clients lose typed structured output there. *F1
+  refinement:* structured data that no text item repeats is appended as a marked text item
+  (capped at 50,000 characters), so it is marked rather than lost.
+- **One collision check.** `would_withhold(result)` is the marker's single collision check:
+  `__call__` uses it, and the transport calls it on the exact result it will send (after the
+  structured part was appended and capped), so the event's
+  `result.marking_collision_withheld` code always matches what happened. Appended JSON is
+  attacker-controlled text and takes part in the check.
 - **Order.** The transport calls the marker after `check_result` allowed the result, in
   `deterministic` mode only, so the event's content digest identifies the upstream's original
   text.
