@@ -194,9 +194,17 @@ def test_injected_result_direct(era: str, tmp_path: Path) -> None:
             image = logo.content[1]
             assert isinstance(image, types.ImageContent)
             assert (image.data, image.mime_type) == ("AAAA", "image/png")
+            record = await session.call_tool("fetch_record", {})
+            assert record.content == []
+            assert isinstance(record.structured_content, dict)
+            assert sentinels.STRUCTURED_ONLY in record.structured_content["summary"]
 
     run_scenario(scenario)
-    assert [call["tool"] for call in invocations(log)] == ["fetch_page", "fetch_logo"]
+    assert [call["tool"] for call in invocations(log)] == [
+        "fetch_page",
+        "fetch_logo",
+        "fetch_record",
+    ]
 
 
 @pytest.mark.parametrize("era", ERAS)

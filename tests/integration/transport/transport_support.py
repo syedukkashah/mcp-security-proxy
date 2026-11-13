@@ -223,13 +223,15 @@ def unmark(text: str, *, server_id: str, tool: str) -> tuple[str, str]:
     return match["token"], match["inner"]
 
 
-def sanitized_tool(tool: types.Tool) -> dict[str, Any]:
-    """The client-facing form of an upstream tool under ADR-0006 §4.
+def sanitized_tool(tool: types.Tool, *, mode: str) -> dict[str, Any]:
+    """The client-facing form of an upstream tool under ADR-0006 §4 in ``mode``.
 
     Only ``name``, ``title``, ``description``, ``inputSchema``, ``outputSchema`` and the four
     annotation hints survive; ``_meta``, ``icons``, ``execution`` and ``annotations.title`` are
-    dropped.
+    dropped. In ``deterministic`` mode ``outputSchema`` is omitted too (ADR-0006 §4 amendment,
+    P2-08 finding F1); mode ``none`` forwards it.
     """
+    assert mode in ("deterministic", "none"), mode
     annotations = None
     if tool.annotations is not None:
         annotations = types.ToolAnnotations(
@@ -243,7 +245,7 @@ def sanitized_tool(tool: types.Tool) -> dict[str, Any]:
         title=tool.title,
         description=tool.description,
         input_schema=tool.input_schema,
-        output_schema=tool.output_schema,
+        output_schema=tool.output_schema if mode == "none" else None,
         annotations=annotations,
     )
     return dump(rebuilt)
