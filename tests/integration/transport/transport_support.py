@@ -29,7 +29,8 @@ import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -280,6 +281,69 @@ async def open_session(
             else:
                 await session.discover()
             yield session
+
+
+@dataclass(frozen=True)
+class ProxyFiles:
+    """Every file one proxy run touches, all under a test's ``tmp_path``."""
+
+    root: Path
+
+    @property
+    def events(self) -> Path:
+        return self.root / "events.jsonl"
+
+    @property
+    def pins(self) -> Path:
+        return self.root / "pins.json"
+
+    @property
+    def log(self) -> Path:
+        """The fixture's invocation log."""
+        return self.root / "invocations.jsonl"
+
+    @property
+    def errlog(self) -> Path:
+        """The proxy's stderr (which also receives the upstream's stderr)."""
+        return self.root / "proxy-stderr.log"
+
+    def command(
+        self,
+        server_id: str,
+        fixture_name: str,
+        *,
+        policy_name: str | None = None,
+        mode: str | None = None,
+    ) -> list[str]:
+        return proxy_command(
+            server_id,
+            fixture_name,
+            events=self.events,
+            pins=self.pins,
+            policy_path=policy(policy_name) if policy_name is not None else None,
+            mode=mode,
+        )
+
+
+def proxy_session(
+    files: ProxyFiles,
+    server_id: str,
+    fixture_name: str,
+    *,
+    era: str,
+    policy_name: str | None = None,
+    mode: str | None = None,
+    message_handler: MessageHandler | None = None,
+    **extra_env: str,
+) -> AbstractAsyncContextManager[ClientSession]:
+    """An SDK session with the real proxy, which runs ``fixture_name`` as its upstream."""
+    return open_session(
+        files.command(server_id, fixture_name, policy_name=policy_name, mode=mode),
+        env=fixture_env(files.log, **extra_env),
+        era=era,
+        errlog=files.errlog,
+        message_handler=message_handler,
+    )
 
 
 def run_scenario(scenario: Callable[[], Awaitable[None]]) -> None:
