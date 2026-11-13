@@ -7,8 +7,8 @@
 > Changes to this file need the project owner's explicit approval in a reviewed
 > pull request.
 >
-> Source: restated from the original project brief kept as a historical input in
-> [`docs/prompts/prompt1.md`](prompts/prompt1.md). Last reviewed: 2026-11-06.
+> Source: restated from the original course project brief, a private input that is not kept in
+> the repository. Last reviewed: 2026-11-06.
 
 **Implementation status:** this brief states requirements, not progress. The requirements
 describe what the project must eventually do. For what is implemented today, see the

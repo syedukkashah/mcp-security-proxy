@@ -55,9 +55,8 @@ Never force-push, rebase shared branches, or delete branches without explicit au
   (`phase-N/pr-01-…` on `main`, `phase-N/pr-02-…` on `pr-01`, and so on). Each pull request in
   the stack passes the checks on its own, and its description says its place in the stack.
   Merge the stack in order.
-- **Review is required by convention.** The repository is private on GitHub's free plan, which
-  cannot enforce branch protection, so nobody merges their own unreviewed pull request, and
-  nothing reaches `main` without the owner's phase approval.
+- **Review is required.** Nobody merges their own unreviewed pull request, and nothing reaches
+  `main` without the owner's phase approval.
 
 ## Definition of Done
 
