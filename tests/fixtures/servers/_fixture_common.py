@@ -1,0 +1,98 @@
+"""Shared helpers for the fixture MCP servers (imported by the scripts in this directory).
+
+Each fixture is run as ``sys.executable <script>``; Python puts the script's directory first on
+``sys.path``, so the scripts import this module by its bare name.
+
+Invocation log (``FIXTURE_INVOCATION_LOG``): when the variable names a file, a fixture appends
+one JSON object per line:
+
+* ``{"event": "start", "server": ..., "pid": ...}`` once, when the process starts;
+* ``{"event": "call", "server": ..., "tool": ..., "arguments": ..., "protocol": ...}`` once per
+  tool **invocation**, written before the tool does anything else;
+* ``{"event": "request", "server": ..., "method": ..., "protocol": ...}`` once per non-tool
+  request a fixture serves (``resources/list``, ``prompts/list``).
+
+Tests use the ``call`` lines to prove whether a call reached the upstream server, the
+``request`` lines to prove whether a refused method was forwarded, and the ``start`` line to
+prove whether the upstream process was launched at all. Every line is opened,
+written and closed on its own, so a fixture that crashes later never loses an earlier line.
+
+Nothing here writes to stdout: stdout carries MCP frames only.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import anyio
+from mcp.server.lowlevel import NotificationOptions, Server
+from mcp.server.stdio import stdio_server
+
+LOG_ENV = "FIXTURE_INVOCATION_LOG"
+
+
+def _append(record: dict[str, Any]) -> None:
+    target = os.environ.get(LOG_ENV)
+    if not target:
+        return
+    line = json.dumps(record, sort_keys=True, ensure_ascii=True)
+    with Path(target).open("a", encoding="utf-8") as handle:
+        handle.write(line + "\n")
+        handle.flush()
+
+
+def log_start(server: str) -> None:
+    """Record that the fixture process started."""
+    _append({"event": "start", "server": server, "pid": os.getpid()})
+
+
+def log_call(server: str, tool: str, arguments: dict[str, Any] | None, protocol: str) -> None:
+    """Record one tool invocation (before the tool runs)."""
+    _append(
+        {
+            "event": "call",
+            "server": server,
+            "tool": tool,
+            "arguments": arguments or {},
+            "protocol": protocol,
+            "pid": os.getpid(),
+        }
+    )
+
+
+def log_request(server: str, method: str, protocol: str) -> None:
+    """Record one non-tool request (for example ``resources/list``)."""
+    _append(
+        {
+            "event": "request",
+            "server": server,
+            "method": method,
+            "protocol": protocol,
+            "pid": os.getpid(),
+        }
+    )
+
+
+def serve(server: Server[Any], *, tools_changed: bool = False) -> None:
+    """Serve ``server`` over stdio until stdin closes.
+
+    ``Server.run`` serves both protocol eras; the client's first request picks one
+    (``mcp/server/lowlevel/server.py:703-730``, ``mcp/server/runner.py:602-646``).
+    ``tools_changed`` advertises ``tools.listChanged`` to handshake-era clients; modern-era
+    clients see it when ``subscriptions/listen`` is served (``server.py:596-598``).
+    """
+
+    async def main() -> None:
+        async with stdio_server() as (read_stream, write_stream):
+            await server.run(
+                read_stream,
+                write_stream,
+                server.create_initialization_options(
+                    NotificationOptions(tools_changed=tools_changed)
+                ),
+            )
+
+    anyio.run(main)
