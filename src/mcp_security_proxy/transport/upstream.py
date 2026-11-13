@@ -1,0 +1,292 @@
+"""The upstream leg: one ``ClientSession`` to the proxied MCP server (ADR-0006 §2, §3, §6).
+
+``Upstream.run`` is a background task. It connects, negotiates **handshake first**
+(``initialize()``) and retries once with ``discover()`` only if the upstream answered
+``initialize`` with an MCP error (``mcp/client/session.py:651-673``, ``757-793``). On a
+2026-07-28 upstream it then holds one ``subscriptions/listen`` stream for tool-list changes
+(``mcp/client/subscriptions.py:201-282``); its events are also teed to ``message_handler``
+(``mcp/client/session.py:1407-1491``), which is where they are forwarded, in both eras.
+
+Failure model:
+
+* ``run`` never raises an ``Exception``: a background failure must not cancel the client-facing
+  server before pending responses are written (S4 Q7). It records the failure instead.
+* The upstream is **gone** once its connection reached EOF, its session ended, its start failed,
+  or the startup deadline passed. A gone upstream never comes back (degraded serving).
+* A single request can also fail while the upstream stays alive (an error response, a result
+  that fails the SDK's output-schema validation, an ``InputRequiredResult``, an exceeded listing
+  bound). Callers see ``UpstreamError`` in both cases; it carries no upstream text.
+
+Exceptions are logged by type only: their messages can echo upstream content.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import sys
+from collections.abc import Awaitable, Callable, Sequence
+from contextlib import AbstractAsyncContextManager
+from types import TracebackType
+from typing import Any
+
+import anyio
+import anyio.abc
+import mcp_types as types
+from mcp.client.session import ClientSession
+from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.client.subscriptions import listen
+from mcp.shared._stream_protocols import ReadStream, WriteStream
+from mcp.shared.exceptions import MCPError
+from mcp.shared.message import SessionMessage
+from mcp_types import CONNECTION_CLOSED
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+
+__all__ = [
+    "MAX_TOOLS",
+    "MAX_TOOL_PAGES",
+    "STARTUP_TIMEOUT_SECONDS",
+    "Connector",
+    "Upstream",
+    "UpstreamError",
+    "stdio_connector",
+]
+
+logger = logging.getLogger(__name__)
+
+STARTUP_TIMEOUT_SECONDS = 30.0
+MAX_TOOL_PAGES = 50
+MAX_TOOLS = 1000
+
+StreamPair = tuple[ReadStream[SessionMessage | Exception], WriteStream[SessionMessage]]
+Connector = Callable[[], AbstractAsyncContextManager[StreamPair]]
+"""Opens the upstream's stream pair: ``stdio_client`` in production, memory streams in tests."""
+
+
+class UpstreamError(Exception):
+    """An upstream request failed, or the upstream is gone. Deliberately carries no text."""
+
+
+def stdio_connector(command: Sequence[str]) -> Connector:
+    """Connector that spawns ``command`` with ``stdio_client`` (ADR-0006 §2).
+
+    ``env=dict(os.environ)``: without it the SDK passes only a 12-variable allowlist
+    (``mcp/client/stdio.py:76-91``, ``129``). ``cwd=None`` inherits the working directory. The
+    child's stderr is the proxy's stderr (``errlog``, ``mcp/client/stdio.py:115-131``).
+    """
+    if not command:
+        raise ValueError("the upstream command is empty")
+    params = StdioServerParameters(
+        command=command[0], args=list(command[1:]), env=dict(os.environ), cwd=None
+    )
+
+    def connect() -> AbstractAsyncContextManager[StreamPair]:
+        # ``sys.stderr`` is read at call time: the SDK's default is bound at import.
+        return stdio_client(params, errlog=sys.stderr)
+
+    return connect
+
+
+class _EofSignallingStream:
+    """Read-stream wrapper that sets an event when the upstream connection reaches EOF.
+
+    The dispatcher reads with ``async for`` (``mcp/shared/jsonrpc_dispatcher.py:517``), so EOF
+    is otherwise invisible to the session's owner until the next request fails.
+    """
+
+    def __init__(self, inner: ReadStream[SessionMessage | Exception], eof: anyio.Event) -> None:
+        self._inner = inner
+        self._eof = eof
+
+    @property
+    def last_context(self) -> Any:
+        # Context-aware streams expose the sender's context; the dispatcher reads it duck-typed.
+        return getattr(self._inner, "last_context", None)
+
+    async def receive(self) -> SessionMessage | Exception:
+        try:
+            return await self._inner.receive()
+        except (anyio.EndOfStream, anyio.ClosedResourceError, anyio.BrokenResourceError):
+            self._eof.set()
+            raise
+
+    async def aclose(self) -> None:
+        self._eof.set()
+        await self._inner.aclose()
+
+    def __aiter__(self) -> _EofSignallingStream:
+        return self
+
+    async def __anext__(self) -> SessionMessage | Exception:
+        try:
+            return await self.receive()
+        except anyio.EndOfStream:
+            raise StopAsyncIteration from None
+
+    async def __aenter__(self) -> _EofSignallingStream:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> bool | None:
+        await self.aclose()
+        return None
+
+
+class Upstream:
+    """Owns the upstream session; ``run`` it in a task group, then use the request methods."""
+
+    def __init__(
+        self,
+        connect: Connector,
+        *,
+        on_tools_changed: Callable[[], Awaitable[None]],
+        client_info: types.Implementation,
+        startup_timeout: float = STARTUP_TIMEOUT_SECONDS,
+    ) -> None:
+        self._connect = connect
+        self._on_tools_changed = on_tools_changed
+        self._client_info = client_info
+        self._startup_timeout = startup_timeout
+        self._settled = anyio.Event()  # set once ready or gone
+        self._session: ClientSession | None = None
+        self._gone = False
+        self._shutting_down = False
+
+    # ----------------------------------------------------------------------- state
+
+    @property
+    def gone(self) -> bool:
+        """Whether the upstream has failed for good (degraded serving)."""
+        return self._gone
+
+    @property
+    def protocol_version(self) -> str | None:
+        """The protocol version negotiated with the upstream, once ready."""
+        return self._session.protocol_version if self._session is not None else None
+
+    def shutdown(self) -> None:
+        """Note that the proxy is stopping, so tearing the session down is not a failure."""
+        self._shutting_down = True
+
+    def _mark_gone(self, why: str) -> None:
+        if not self._gone:
+            self._gone = True
+            if not self._shutting_down:
+                logger.warning(
+                    "upstream MCP server unavailable (%s); serving errors until shutdown", why
+                )
+        self._settled.set()
+
+    # ----------------------------------------------------------------------- lifecycle
+
+    async def run(self) -> None:
+        """Connect, negotiate and hold the session until EOF. Never raises an ``Exception``."""
+        why = "connection closed"
+        try:
+            async with anyio.create_task_group() as task_group:
+                task_group.start_soon(self._startup_watchdog, task_group.cancel_scope)
+                await self._connect_and_hold()
+                task_group.cancel_scope.cancel()
+        except Exception as exc:
+            why = type(exc).__name__
+        finally:
+            if not self._settled.is_set():
+                why = "startup did not complete"
+            self._mark_gone(why)
+
+    async def _startup_watchdog(self, scope: anyio.CancelScope) -> None:
+        with anyio.move_on_after(self._startup_timeout):
+            await self._settled.wait()
+            return
+        if not self._settled.is_set():
+            logger.warning("upstream MCP server did not start within %.0f s", self._startup_timeout)
+            scope.cancel()
+
+    async def _connect_and_hold(self) -> None:
+        eof = anyio.Event()
+        async with self._connect() as (read_stream, write_stream):
+            session = ClientSession(
+                _EofSignallingStream(read_stream, eof),
+                write_stream,
+                message_handler=self._on_message,
+                client_info=self._client_info,
+            )
+            async with session:
+                await self._negotiate(session)
+                self._session = session
+                self._settled.set()
+                await self._hold(session, eof)
+
+    @staticmethod
+    async def _negotiate(session: ClientSession) -> None:
+        try:
+            await session.initialize()
+        except MCPError as exc:
+            if exc.code == CONNECTION_CLOSED:
+                raise
+            # The upstream answered ``initialize`` with an error: try the modern era once.
+            await session.discover()
+
+    async def _hold(self, session: ClientSession, eof: anyio.Event) -> None:
+        if session.protocol_version in MODERN_PROTOCOL_VERSIONS:
+            # Modern-era ``list_changed`` travels only on a listen stream (S4 Q4). Its events
+            # are teed to ``_on_message``; the loop only drains the subscription's backlog.
+            # ``SubscriptionLost`` / ``MCPError`` propagate: that is an upstream failure.
+            async with listen(session, tools_list_changed=True) as subscription:
+                async for _event in subscription:
+                    pass
+            logger.warning("upstream closed its listen stream; tool-list changes are not forwarded")
+        await eof.wait()
+        self._mark_gone("connection closed")
+
+    async def _on_message(self, message: types.ServerNotification | Exception) -> None:
+        if isinstance(message, Exception):
+            logger.warning("unreadable message from the upstream: %s", type(message).__name__)
+        elif isinstance(message, types.ToolListChangedNotification):
+            await self._on_tools_changed()
+
+    # ----------------------------------------------------------------------- requests
+
+    async def _ready_session(self) -> ClientSession:
+        with anyio.move_on_after(self._startup_timeout):
+            await self._settled.wait()
+        if self._gone or self._session is None:
+            raise UpstreamError
+        return self._session
+
+    async def list_tools(self) -> list[types.Tool]:
+        """Every tool the upstream lists, following ``nextCursor`` within the bounds."""
+        session = await self._ready_session()
+        tools: list[types.Tool] = []
+        cursor: str | None = None
+        try:
+            for _page in range(MAX_TOOL_PAGES):
+                params = types.PaginatedRequestParams(cursor=cursor) if cursor is not None else None
+                result = await session.list_tools(params=params)
+                tools.extend(result.tools)
+                if len(tools) > MAX_TOOLS:
+                    logger.warning("upstream listed more than %d tools", MAX_TOOLS)
+                    raise UpstreamError
+                cursor = result.next_cursor
+                if cursor is None:
+                    return tools
+        except UpstreamError:
+            raise
+        except Exception as exc:
+            logger.warning("upstream tools/list failed: %s", type(exc).__name__)
+            raise UpstreamError from None
+        logger.warning("upstream tools/list needs more than %d pages", MAX_TOOL_PAGES)
+        raise UpstreamError
+
+    async def call_tool(self, name: str, arguments: dict[str, Any] | None) -> types.CallToolResult:
+        """Call one upstream tool. Any failure, including ``InputRequiredResult``, raises."""
+        session = await self._ready_session()
+        try:
+            return await session.call_tool(name, arguments)
+        except Exception as exc:
+            logger.warning("upstream tools/call failed: %s", type(exc).__name__)
+            raise UpstreamError from None
