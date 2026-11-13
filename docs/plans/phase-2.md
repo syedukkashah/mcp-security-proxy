@@ -263,7 +263,8 @@ accepted as recommended.
 | P2-04/05 | done (Worker B): five fixture servers, policies, self-tests, proxy integration tests in both eras; merged; worklog `P2-04-05.md` |
 | P2-06 | done (Worker C): `marking.py`, including embedded text resources (ADR-0007 amendment); merged; worklog `P2-06.md` |
 | P2-07 | in progress (orchestrator): integration done (816 tests pass on 3.11 and 3.12); README, overview, traceability, AGENTS.md updated |
-| P2-08 … P2-10 | not started; P2-08 needs the owner's go-ahead |
+| P2-08 | done (orchestrator, owner go-ahead): Claude Code run; blocking, hiding and text marking confirmed; finding F1 (structured output bypassed marking), fixed per owner option 1 (ADR-0006/0007 amendments; Worker A implementing, Worker B tests next); worklog `P2-08.md` |
+| P2-09 … P2-10 | not started |
 
 Owner instruction during execution (2026-11-13): commits are kept to a few hundred changed lines
 with short subjects; Workers A and B re-split their branches before merging (content verified
