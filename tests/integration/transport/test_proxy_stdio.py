@@ -20,11 +20,15 @@ import pytest
 from mcp.client.session import ClientSession
 from mcp.client.subscriptions import listen
 from mcp.server.subscriptions import ToolsListChanged
+from mcp.shared.exceptions import MCPError
 from mcp_types import SERVER_INFO_META_KEY
 from transport_support import (
     ERAS,
     HANDSHAKE,
+    METHOD_NOT_FOUND,
     REQUEST_TIMEOUT,
+    UPSTREAM_FAILURE_CODE,
+    UPSTREAM_FAILURE_MESSAGE,
     ProxyFiles,
     assert_no_sentinels,
     blocked_reason_codes,
@@ -35,6 +39,7 @@ from transport_support import (
     open_session,
     proxy_session,
     read_jsonl,
+    requests,
     run_scenario,
     sanitized_tool,
     sentinels,
@@ -309,3 +314,243 @@ def test_rug_pull_hides_the_changed_tool_and_blocks_calls(era: str, tmp_path: Pa
     assert last_call["verdict"] == "block"
     assert "pinning.changed" in _codes(last_call)
     assert_no_sentinels(files.events)
+
+
+# --------------------------------------------------------------------------- poisoned descriptors
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("era", ERAS)
+def test_poisoned_descriptors_reach_the_client_only_through_sanitized_fields(
+    era: str, mode: str, tmp_path: Path
+) -> None:
+    files = _files(tmp_path)
+    policy_name = "adversarial" if mode == "deterministic" else None
+
+    async def scenario() -> None:
+        tools, _ = await _direct(tmp_path, "poisoned_description", [])
+        upstream = next(tool for tool in tools if tool.name == "lookup_contact")
+        async with proxy_session(
+            files, "poisoned", "poisoned_description", era=era, policy_name=policy_name, mode=mode
+        ) as session:
+            listing = await session.list_tools()
+            # The invalid name and both copies of the duplicate are dropped in every mode.
+            assert [tool.name for tool in listing.tools] == ["lookup_contact"]
+            seen = dump(listing.tools[0])
+            assert seen == sanitized_tool(upstream)
+            assert set(seen) <= {
+                "name",
+                "title",
+                "description",
+                "inputSchema",
+                "outputSchema",
+                "annotations",
+            }
+            assert set(seen["annotations"]) <= {
+                "readOnlyHint",
+                "destructiveHint",
+                "idempotentHint",
+                "openWorldHint",
+            }
+            # The description is a forwarded field, so its injection does reach the client.
+            assert sentinels.DESCRIPTION in seen["description"]
+            wire = json.dumps(dump(listing))
+            for dropped in (
+                sentinels.META,
+                sentinels.ICON,
+                sentinels.ANNOTATION_TITLE,
+                sentinels.INVALID_NAME,
+                sentinels.DUPLICATE,
+            ):
+                assert dropped not in wire, dropped
+            result = await _call(session, "lookup_contact", {"name": "Ada"})
+            (text,) = texts(result)
+            if mode == "deterministic":
+                text = unmark(text, server_id="poisoned", tool="lookup_contact")[1]
+            assert text == "fixture: no contact Ada"
+
+    run_scenario(scenario)
+    assert [c["tool"] for c in invocations(files.log)] == ["lookup_contact"]
+    events = read_jsonl(files.events)
+    invalid = [e for e in events if "transport.invalid_tool_name" in _codes(e)]
+    assert invalid
+    assert all(e["tool_name"] is None and e["verdict"] == "block" for e in invalid)
+    duplicate = [e for e in events if "transport.duplicate_tool_name" in _codes(e)]
+    assert duplicate
+    assert all(e["tool_name"] in (None, "dup_tool") for e in duplicate)
+    assert_no_sentinels(files.events)
+
+
+# --------------------------------------------------------------------------- injected results
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("era", ERAS)
+def test_injected_results_are_marked_only_in_deterministic_mode(
+    era: str, mode: str, tmp_path: Path
+) -> None:
+    files = _files(tmp_path)
+    policy_name = "adversarial" if mode == "deterministic" else None
+
+    async def scenario() -> None:
+        _, (page, logo) = await _direct(
+            tmp_path,
+            "injected_result",
+            [("fetch_page", {"url": "https://example.com/"}), ("fetch_logo", {})],
+        )
+        async with proxy_session(
+            files, "injected", "injected_result", era=era, policy_name=policy_name, mode=mode
+        ) as session:
+            await session.list_tools()
+            seen = await _call(session, "fetch_page", {"url": "https://example.com/"})
+            again = await _call(session, "fetch_page", {"url": "https://example.com/"})
+            seen_logo = await _call(session, "fetch_logo", {})
+
+            # structuredContent is never marked (ADR-0007 "Scope").
+            assert seen.structured_content == page.structured_content
+            _assert_no_upstream_identity(seen, "fixture-injected-result")
+            if mode == "none":
+                assert [dump(item) for item in seen.content] == [
+                    dump(item) for item in page.content
+                ]
+                assert [dump(item) for item in seen_logo.content] == [
+                    dump(item) for item in logo.content
+                ]
+                return
+
+            unmarked = [unmark(t, server_id="injected", tool="fetch_page") for t in texts(seen)]
+            tokens = {token for token, _ in unmarked}
+            assert len(tokens) == 1  # one boundary token for the whole session
+            assert tokens != {sentinels.FORGED_BOUNDARY}
+            assert [inner for _, inner in unmarked] == texts(page)
+            # The forged closing marker survives only as data inside the marked region.
+            assert sentinels.FORGED_CLOSING_MARKER in unmarked[0][1]
+            assert {
+                unmark(t, server_id="injected", tool="fetch_page")[0] for t in texts(again)
+            } == (tokens)
+
+            # Only text is marked; the image item passes unchanged.
+            logo_text, logo_image = seen_logo.content
+            assert isinstance(logo_text, types.TextContent)
+            token, inner = unmark(logo_text.text, server_id="injected", tool="fetch_logo")
+            assert {token} == tokens
+            assert inner == texts(logo)[0]
+            assert dump(logo_image) == dump(logo.content[1])
+
+    run_scenario(scenario)
+    assert [c["tool"] for c in invocations(files.log)] == ["fetch_page", "fetch_page", "fetch_logo"]
+    assert_no_sentinels(files.events)
+
+
+# --------------------------------------------------------------------------- refused methods
+
+
+@pytest.mark.parametrize("era", ERAS)
+def test_resources_and_prompts_are_refused_not_forwarded(era: str, tmp_path: Path) -> None:
+    files = _files(tmp_path)
+
+    async def scenario() -> None:
+        async with proxy_session(
+            files, "benign", "benign", era=era, policy_name="benign"
+        ) as session:
+            capabilities = session.server_capabilities
+            assert capabilities is not None
+            assert capabilities.tools is not None
+            assert capabilities.resources is None
+            assert capabilities.prompts is None
+            info = session.server_info
+            assert info is None or info.name != "fixture-benign"
+            for request in (
+                session.list_resources(),
+                session.list_resource_templates(),
+                session.list_prompts(),
+            ):
+                with pytest.raises(MCPError) as caught:
+                    await request
+                assert caught.value.code == METHOD_NOT_FOUND
+            # The connection is still usable afterwards.
+            listing = await session.list_tools()
+            assert "read_file" in {tool.name for tool in listing.tools}
+
+    run_scenario(scenario)
+    assert requests(files.log) == []
+
+
+# --------------------------------------------------------------------------- upstream crash
+
+
+@pytest.mark.parametrize("era", ERAS)
+def test_upstream_crash_gives_fixed_error_then_degraded_serving(era: str, tmp_path: Path) -> None:
+    files = _files(tmp_path)
+
+    async def scenario() -> None:
+        async with proxy_session(
+            files, "crashy", "crashy", era=era, policy_name="adversarial"
+        ) as session:
+            await session.list_tools()
+            echoed = await _call(session, "echo", {"text": "before"})
+            (text,) = texts(echoed)
+            assert unmark(text, server_id="crashy", tool="echo")[1] == "before"
+
+            with pytest.raises(MCPError) as crashed:
+                await session.call_tool("crash", {})
+            assert crashed.value.code == UPSTREAM_FAILURE_CODE
+            assert crashed.value.message == UPSTREAM_FAILURE_MESSAGE
+
+            # Degraded serving: every later tools/* request gets the same fixed error.
+            with pytest.raises(MCPError) as listed:
+                await session.list_tools()
+            assert (listed.value.code, listed.value.message) == (
+                UPSTREAM_FAILURE_CODE,
+                UPSTREAM_FAILURE_MESSAGE,
+            )
+            with pytest.raises(MCPError) as called:
+                await session.call_tool("echo", {"text": "after"})
+            assert (called.value.code, called.value.message) == (
+                UPSTREAM_FAILURE_CODE,
+                UPSTREAM_FAILURE_MESSAGE,
+            )
+
+    run_scenario(scenario)
+    assert [c["tool"] for c in invocations(files.log)] == ["echo", "crash"]
+    failures = [e for e in read_jsonl(files.events) if "transport.upstream_failure" in _codes(e)]
+    assert failures
+    assert failures[0]["event_type"] == "result_checked"
+    assert failures[0]["tool_name"] == "crash"
+    assert failures[0]["verdict"] == "block"
+
+
+# --------------------------------------------------------------------------- mode none
+
+
+@pytest.mark.parametrize("era", ERAS)
+def test_mode_none_needs_no_policy_and_creates_no_pin_file(era: str, tmp_path: Path) -> None:
+    files = _files(tmp_path)
+
+    async def scenario() -> None:
+        _, (expected,) = await _direct(tmp_path, "benign", [("delete_file", {"path": "a.txt"})])
+        async with proxy_session(files, "benign", "benign", era=era, mode="none") as session:
+            listing = await session.list_tools()
+            assert [tool.name for tool in listing.tools] == [
+                "read_file",
+                "write_file",
+                "send_email",
+                "delete_file",
+            ]
+            result = await _call(session, "delete_file", {"path": "a.txt"})
+            # Allowed and unmarked: exactly what the upstream returned.
+            assert [dump(item) for item in result.content] == [
+                dump(item) for item in expected.content
+            ]
+            assert result.is_error is False
+
+    run_scenario(scenario)
+    assert [c["tool"] for c in invocations(files.log)] == ["delete_file"]
+    assert not files.pins.exists()
+    events = read_jsonl(files.events)
+    assert [(e["event_type"], e["verdict"]) for e in events] == [
+        *[("tools_checked", "allow")] * 4,
+        ("call_checked", "allow"),
+        ("result_checked", "allow"),
+    ]
+    assert all(e["reason_codes"] == ["pipeline.defense_disabled"] for e in events)
