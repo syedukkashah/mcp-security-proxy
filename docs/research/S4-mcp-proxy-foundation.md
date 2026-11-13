@@ -123,12 +123,17 @@ proxy capabilities: {'tools': {'listChanged': True}}
 **Answer: `stdio_client` + `ClientSession` works. The era is chosen by API call. Use `auto`.**
 
 ```python
-params = StdioServerParameters(command=cmd[0], args=cmd[1:], env=dict(os.environ) if a.inherit_env else None)
+params = StdioServerParameters(
+    command=cmd[0], args=cmd[1:], env=dict(os.environ) if a.inherit_env else None
+)
 async with stdio_client(params) as (ur, uw):
     async with ClientSession(ur, uw, message_handler=on_upstream_message) as up:
-        if a.upstream_era == "legacy":   await up.initialize()
-        elif a.upstream_era == "modern": await up.discover()
-        else:                            await negotiate_auto(up)   # mcp.client._probe (private)
+        if a.upstream_era == "legacy":
+            await up.initialize()
+        elif a.upstream_era == "modern":
+            await up.discover()
+        else:
+            await negotiate_auto(up)  # mcp.client._probe (private)
 ```
 
 - The upstream era is independent of the client-facing era (plan §2 fact 5 confirmed). All eight
@@ -180,10 +185,18 @@ async def on_list_tools(ctx, params):
     res = await up.list_tools()
     return types.ListToolsResult(tools=[sanitize(t) for t in res.tools if t.name not in BLOCKED])
 
+
 async def on_call_tool(ctx, params: types.CallToolRequestParams):
     if params.name in BLOCKED:
-        return types.CallToolResult(is_error=True, content=[types.TextContent(type="text",
-            text="Blocked by mcp-security-proxy policy (spike). The tool was not run.")])
+        return types.CallToolResult(
+            is_error=True,
+            content=[
+                types.TextContent(
+                    type="text",
+                    text="Blocked by mcp-security-proxy policy (spike). The tool was not run.",
+                )
+            ],
+        )
     result = await up.call_tool(params.name, params.arguments)
     return rebuild(result) if a.rebuild_results else result
 ```
@@ -199,11 +212,21 @@ async def on_call_tool(ctx, params: types.CallToolRequestParams):
   ```python
   def sanitize(tool: types.Tool) -> types.Tool:
       ann = tool.annotations
-      return types.Tool(name=tool.name, title=tool.title, description=tool.description,
-          input_schema=tool.input_schema, output_schema=tool.output_schema,
-          annotations=types.ToolAnnotations(read_only_hint=ann.read_only_hint,
-              destructive_hint=ann.destructive_hint, idempotent_hint=ann.idempotent_hint,
-              open_world_hint=ann.open_world_hint) if ann else None)
+      return types.Tool(
+          name=tool.name,
+          title=tool.title,
+          description=tool.description,
+          input_schema=tool.input_schema,
+          output_schema=tool.output_schema,
+          annotations=types.ToolAnnotations(
+              read_only_hint=ann.read_only_hint,
+              destructive_hint=ann.destructive_hint,
+              idempotent_hint=ann.idempotent_hint,
+              open_world_hint=ann.open_world_hint,
+          )
+          if ann
+          else None,
+      )
   ```
   The upstream sent `title`, `outputSchema`, `annotations{title, readOnlyHint}`, `icons`,
   `execution` and `_meta`. The client saw:
@@ -248,8 +271,8 @@ Prototype forwarding (both eras at once):
 ```python
 async def on_upstream_message(msg):
     if isinstance(msg, types.ToolListChangedNotification):
-        await bus.publish(ToolsListChanged())        # modern clients (listen streams)
-        for s in legacy_client:                       # handshake client (standalone channel)
+        await bus.publish(ToolsListChanged())  # modern clients (listen streams)
+        for s in legacy_client:  # handshake client (standalone channel)
             await s.send_tool_list_changed()
 ```
 
