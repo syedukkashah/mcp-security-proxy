@@ -116,10 +116,14 @@ def test_run_in_deterministic_mode_marks_results_end_to_end(
     assert code == 0
     assert upstream.calls == ["echo", "mixed"]
 
-    (echo_text,) = echo.content
+    # echo's structuredContent is not repeated in its text: appended as marked JSON (F1).
+    echo_text, echo_json = echo.content
     assert isinstance(echo_text, TextContent)
+    assert isinstance(echo_json, TextContent)
     boundary, body = _unwrap(echo_text.text, "echo")
     assert body == "hello"
+    assert _unwrap(echo_json.text, "echo") == (boundary, '{"echo":"hello"}')
+    assert echo.structured_content is None
 
     text, resource, image = mixed.content
     assert isinstance(text, TextContent)

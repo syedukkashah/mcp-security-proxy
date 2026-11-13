@@ -16,7 +16,6 @@ only variable part is the list of reason codes, which are stable identifiers we 
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 
 import mcp_types as types
@@ -171,24 +170,6 @@ def _without_meta(block: types.ContentBlock) -> types.ContentBlock:
     return block.model_copy(update={"meta": None})
 
 
-def structured_as_text(result: ToolResult) -> tuple[ToolResult, int]:
-    """Move structured output into text, for marking (``deterministic`` mode, P2-08 F1).
-
-    Returns the result with ``structured=None`` and the number of synthesized items: if the
-    result had structured output and no ``text`` item, one ``text`` item with the canonical JSON
-    (``ensure_ascii=False, sort_keys=True``) is appended, else nothing is (0).
-    """
-    if result.structured is None:
-        return result, 0
-    items = result.items
-    synthesized = 0
-    if not any(item.kind == "text" for item in items):
-        text = json.dumps(result.structured, ensure_ascii=False, sort_keys=True)
-        items = (*items, ContentItem(kind="text", text=text))
-        synthesized = 1
-    return result.model_copy(update={"items": items, "structured": None}), synthesized
-
-
 def client_result(
     upstream: types.CallToolResult, checked: ToolResult, *, synthesized: int = 0
 ) -> types.CallToolResult:
@@ -200,8 +181,9 @@ def client_result(
     every other block is the upstream block without ``_meta``. ``structuredContent`` and
     ``isError`` come from ``checked``. Upstream result ``_meta`` is never copied.
 
-    The last ``synthesized`` items have no upstream block (``structured_as_text``); each must be
-    a ``text`` item with text and becomes a new ``TextContent``.
+    The last ``synthesized`` items have no upstream block (appended by
+    ``structured_output.convert_structured``); each must be a ``text`` item with text and becomes
+    a new ``TextContent``.
 
     Raises ``MarkedResultMismatchError`` if ``checked`` does not line up with ``upstream``
     item by item, so a misbehaving marker can never shift text between blocks.
