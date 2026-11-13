@@ -1,0 +1,154 @@
+# ADR-0006: MCP transport surface for the stdio proxy
+
+- **Status:** Accepted (2026-11-13)
+- **Deciders:** project owner; orchestrator
+- **Related:** [`../project-brief.md`](../project-brief.md) capability A (A1–A6), B3, E3, H1–H2;
+  [ADR-0003](0003-mcp-foundation.md); [ADR-0004](0004-decision-model.md);
+  [ADR-0007](0007-content-marking.md); [`../plans/phase-2.md`](../plans/phase-2.md);
+  [`../research/S4-mcp-proxy-foundation.md`](../research/S4-mcp-proxy-foundation.md)
+
+## Context
+
+ADR-0003 chose the `mcp` 2.x low-level `Server` (facing the client) plus a client session
+(facing the upstream server), forwarding an explicit allowlist of methods. Spike S4 (2026-11-13,
+Windows only, `mcp` 2.3.0) built a throwaway proxy on that design and observed:
+
+- `Server.run` serves both protocol eras: the handshake era (`initialize`, revisions
+  2024-11-05 to 2025-11-25) and the modern era (2026-07-28, per-request `_meta` envelope,
+  `server/discover`). The client's first request decides the era of the connection.
+- The upstream era is negotiated independently, by API choice. All eight combinations of client
+  era and upstream era forwarded `tools/list` and `tools/call`. Forcing `discover()` against a
+  handshake-only upstream fails.
+- Unregistered methods return `-32601`; capabilities follow the registered handlers.
+- Modern-era `list_changed` travels only on `subscriptions/listen` streams, on both legs.
+- Cancellation propagates to the upstream without proxy code.
+- The SDK starts the upstream with a 12-variable environment allowlist unless `env` is passed.
+- A 2026-era upstream stamps its own `serverInfo` into result `_meta`; forwarding results
+  unchanged leaks the upstream identity to the client.
+- `stdio_server()` cannot end while the client holds stdin open, so the proxy cannot exit on its
+  own after an upstream crash. Output written before `stdio_server()` is entered reaches stdout.
+- `fastmcp` proxying is fail-open by default (it mirrors resources, prompts, sampling,
+  elicitation and request `_meta`). S4 recommends keeping the low-level design.
+
+Linux behaviour and real clients were not exercised; they are covered by P2-05 (CI) and P2-08.
+
+## Decision
+
+We will keep the low-level design of ADR-0003 and implement it in `src/mcp_security_proxy/transport/`,
+the only package that imports `mcp` or `mcp_types`.
+
+### 1. Method allowlist (both eras, client-facing)
+
+Only these handlers are registered. Everything else returns `-32601` and is not advertised.
+
+| Direction | Methods |
+|---|---|
+| Requests from the client | `initialize` and `ping` (handshake era; registered by the SDK), `server/discover` (modern era; registered by the SDK), `tools/list`, `tools/call`, `subscriptions/listen` (modern era, `tools` changes only) |
+| Notifications from the client | `notifications/initialized`, `notifications/cancelled` |
+| Notifications to the client | `notifications/tools/list_changed` (handshake era, standalone channel; modern era, on listen streams with the SDK's acknowledgement) |
+
+Resources, resource templates, prompts, completion, logging, sampling, roots and elicitation are
+**not** proxied in Phase 2: passing them through would bypass inspection. A unit test asserts that
+the server's registered request methods equal this allowlist, so a new SDK default handler fails
+the build instead of silently widening the surface.
+
+### 2. Upstream session
+
+- Use `ClientSession` over `stdio_client`. Negotiate **handshake first** (`initialize()`); if the
+  upstream answers that request with an MCP error, retry once with `discover()` on the same
+  connection. Never force `discover()` first: most deployed servers are handshake-only, and a
+  non-SDK server may misbehave on an unexpected `server/discover`.
+- When the upstream negotiated 2026-07-28, hold one `subscriptions/listen` stream for
+  `tools_list_changed`, drain it, and treat its failure as an upstream failure (§6) without
+  cancelling responses still being written.
+- `tools/list` follows `nextCursor` upstream and returns one complete, unpaginated list to the
+  client, bounded at 50 pages and 1,000 tools; exceeding a bound is an upstream failure.
+- Environment: pass `env=dict(os.environ)`. The client already gives the proxy the environment
+  intended for the server (its config entry's `env`), so inheritance gives the upstream exactly
+  what it would have had without the proxy; the SDK allowlist would break servers that read
+  credentials from the environment. Working directory: inherited (`cwd=None`).
+- The upstream's stderr goes to the proxy's stderr.
+
+### 3. Startup order and stdout
+
+1. Parse arguments; load the policy and open the pin store (`deterministic` mode). A missing or
+   invalid policy prints one line to stderr and exits 2 **before** anything else starts.
+2. Configure logging to stderr. Nothing is ever written to stdout except MCP frames.
+3. Enter `stdio_server()`, then start the upstream session in the background. `initialize` is
+   answered immediately (handshake capabilities are static). `tools/*` handlers wait for
+   "upstream ready" for at most 30 s; a timeout or start failure is an upstream failure.
+
+### 4. Tool listing
+
+- Every upstream `Tool` is translated to a `ToolDescriptor`. Its name is validated with
+  `core.validate_tool_name`; invalid names, and names listed more than once, are dropped and
+  recorded with `record_transport_block(INVALID_TOOL_NAME | DUPLICATE_TOOL_NAME,
+  TOOLS_CHECKED, ...)` (with `tool_name=None` for invalid names).
+- The rest go through `pipeline.check_tools(..., complete_for=server_id)`, which also prunes
+  descriptors the server stopped listing.
+- **`BLOCK` → hidden; `ALLOW` and `ESCALATE` → listed.** An escalated tool stays visible so that
+  Phase 4 approval can work; its calls are blocked until then (E3).
+- The client receives a **sanitized** `Tool` rebuilt from the descriptor: `name`, `title`,
+  `description`, `inputSchema`, `outputSchema` and the four annotation hints. `_meta`, `icons`,
+  `execution`, annotation `title` and anything else are dropped.
+
+### 5. Tool calls and results
+
+- The proxy generates a fresh `call_id` per call and the session ID (`uuid4().hex`) once per
+  process; neither comes from the client.
+- The tool name is validated first. An invalid name is a block
+  (`record_transport_block(INVALID_TOOL_NAME, CALL_CHECKED, ..., tool_name=None)`).
+- `pipeline.check_call`. On anything but `ALLOW`, the upstream is **not** called and the client
+  gets `CallToolResult(isError=True)` with one text item:
+  `Blocked by mcp-security-proxy policy (<reason codes>). The tool was not run.`
+  No arguments, tool output or rule text appear in it.
+- On `ALLOW`, call the upstream, translate the result to a `ToolResult`, and run
+  `pipeline.check_result`. On anything but `ALLOW`, the client gets
+  `CallToolResult(isError=True)`: `Blocked by mcp-security-proxy policy (<reason codes>). The tool result was withheld.`
+- On `ALLOW`, in `deterministic` mode, apply the injected `ResultMarker` (ADR-0007). Then
+  **rebuild** the client result from `content`, `structuredContent` and `isError` only; upstream
+  result `_meta` is dropped.
+- An upstream result with `isError=True` is an ordinary result: checked, marked and forwarded.
+- A cancelled call has a `CALL_CHECKED` event and no result event. Phase 2 records no separate
+  cancellation event.
+
+### 6. Upstream failure
+
+An upstream crash, a closed connection, a protocol or validation error, an `InputRequiredResult`
+or a startup timeout:
+
+- the in-flight request gets an MCP error `-32603` with the fixed message
+  `Upstream MCP server failed; the tool did not return a result.`;
+- one event: `record_transport_block(UPSTREAM_FAILURE, RESULT_CHECKED | TOOLS_CHECKED, ...)`;
+- if the upstream process is gone, the proxy enters **degraded serving**: every later `tools/*`
+  request gets the same fixed error, until the client closes stdin, and then the proxy exits
+  with code 1. Background-task failures must never cancel the server before pending responses
+  are flushed.
+
+Degraded serving was observed to exit cleanly in S4. A forced exit (`os._exit` after flushing)
+was not verified, so it is not adopted.
+
+### 7. Modes
+
+- `deterministic` (default): policy, pinning and content marking.
+- `none`: the evaluation baseline. The pipeline allows everything (`pipeline.defense_disabled`)
+  and records events; no policy file is needed and the pin store is not touched; no marking.
+  Transport integrity checks (§4–§6) still apply in every mode.
+
+### 8. Not in scope
+
+Streamable HTTP and other transports (the `transport/` package boundary is the A6 extension
+point), resources and prompts, progress forwarding, approvals and elicitation (Phase 4).
+
+## Consequences
+
+- The proxy's surface is small and fails closed by construction, and the allowlist test catches
+  SDK drift.
+- Clients that rely on resources or prompts from a proxied server lose them in Phase 2. That is
+  documented in the README.
+- Hiding blocked tools can confuse users; the event log records why, and `policy validate` helps.
+- Full environment inheritance means the proxy does not narrow what the upstream sees. Narrowing
+  it is a possible later hardening step, not a Phase 2 goal.
+- After an upstream crash the client sees a server that answers every tool request with an error
+  until it restarts the proxy. Revisit if real clients handle this poorly (P2-08).
+- Revisit the upstream negotiation order if modern-only servers become common.

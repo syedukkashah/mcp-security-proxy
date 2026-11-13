@@ -73,6 +73,15 @@ Rules carried in from the review of Phase 1 (P1-08):
 
 ### P2-02 contract (orchestrator; drafted here for approval)
 
+> **Superseded in detail by [ADR-0006](../decisions/0006-mcp-transport-surface.md) and
+> [ADR-0007](../decisions/0007-content-marking.md)** (2026-11-13, after spike S4). Where this
+> section and the ADRs differ, the ADRs win. The main corrections: the modern discovery method is
+> `server/discover`; `subscriptions/listen` is in the allowlist; the upstream is negotiated
+> handshake-first; the upstream environment is passed explicitly; results are rebuilt and upstream
+> `_meta` dropped; an upstream crash leads to degraded serving until stdin closes, not an
+> immediate exit; transport-decided blocks are recorded through
+> `DefensePipeline.record_transport_block`; marking is injected through `core.ResultMarker`.
+
 **CLI surface (frozen):**
 ```
 mcp-security-proxy run --server-id ID [--policy PATH] [--mode none|deterministic]
@@ -248,6 +257,7 @@ accepted as recommended.
 
 | Task | Status |
 |---|---|
-| P2-01 | dispatched (Worker A, S4 spike) |
-| P2-02 | waiting on P2-01 |
-| P2-03 … P2-10 | not started |
+| P2-01 | done (Worker A): `docs/research/S4-mcp-proxy-foundation.md`; merged; worklog `P2-01.md` |
+| P2-02 | done (orchestrator): core, pipeline and CLI contract, ADR-0006, ADR-0007; worklog `P2-02.md` |
+| P2-03, P2-04/05, P2-06 | dispatched in parallel (Workers A, B, C) |
+| P2-07 … P2-10 | not started |
