@@ -41,8 +41,11 @@ imports only `core` and is reusable by the Phase 6 evaluation harness.
 - **Scope.** Text items are marked, and so are `resource` items that carry text (embedded text
   resources), which the agent reads like text (*amended 2026-11-13, P2-06 review*). Both take
   part in the collision check. Images, audio, blob resources and links pass unchanged.
-  `structured` content is left untouched, and that limitation is documented: clients that show
-  `structuredContent` to the model receive it unmarked.
+  The marker itself leaves `structured` untouched. *Amended 2026-11-13 (P2-08 finding F1):*
+  Claude Code shows `structuredContent` to the model, which would bypass marking, so in
+  `deterministic` mode the transport converts structured output to a text item and drops
+  `structuredContent` before the marker runs (ADR-0006 §4–§5). Everything the model sees from a
+  tool in that mode is therefore marked; clients lose typed structured output there.
 - **Order.** The transport calls the marker after `check_result` allowed the result, in
   `deterministic` mode only, so the event's content digest identifies the upstream's original
   text.
