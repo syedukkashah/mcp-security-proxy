@@ -384,3 +384,57 @@ def test_original_text_is_recoverable_from_a_non_collision_item(
         if _should_mark(before)
     ]
     assert recovered == texts
+
+
+# --------------------------------------------------------------------------- would_withhold
+
+
+@pytest.mark.parametrize(
+    ("items", "expected"),
+    [
+        ((), False),
+        ((_text("plain"), TEXT_RESOURCE), False),
+        ((_text(f"x{BOUNDARY}y"),), True),
+        ((_text("plain"), TEXT_RESOURCE.model_copy(update={"text": BOUNDARY})), True),
+        ((_text(None), _text("plain")), False),
+        # Items that are not marked do not take part, even if they carry the boundary.
+        ((BLOB.model_copy(update={"uri": f"file:///{BOUNDARY}"}), IMAGE), False),
+        ((ContentItem(kind="other", text=BOUNDARY),), False),
+    ],
+    ids=["empty", "no-boundary", "text", "text-resource", "textless", "unmarked-uri", "other"],
+)
+def test_would_withhold(items: tuple[ContentItem, ...], expected: bool) -> None:
+    result = ToolResult(call_id="c1", items=items)
+    assert SpotlightMarker(BOUNDARY).would_withhold(result) is expected
+
+
+def test_call_uses_would_withhold_as_its_only_collision_check() -> None:
+    class AlwaysCollides(SpotlightMarker):
+        __slots__ = ()
+
+        def would_withhold(self, result: ToolResult) -> bool:
+            return True
+
+    result = ToolResult(call_id="c1", items=(_text("harmless"), IMAGE))
+    marked = _mark(result, AlwaysCollides(BOUNDARY))
+    assert [item.text for item in marked.items] == [_wrap(WITHHELD_TEXT), None]
+
+
+@given(st.data(), boundaries)
+def test_would_withhold_is_true_exactly_when_the_marker_withholds(
+    data: st.DataObject, boundary: str
+) -> None:
+    marker = SpotlightMarker(boundary)
+    result = data.draw(_results(boundary, adversarial=True))
+    marked = marker(result, server_id=SERVER, tool_name=TOOL)
+    opening = marker.opening_line(server_id=SERVER, tool_name=TOOL)
+    originals = [item.text or "" for item in result.items if _should_mark(item)]
+    bodies = [
+        _body(after.text or "", opening, marker.closing_line)
+        for before, after in zip(result.items, marked.items, strict=True)
+        if _should_mark(before)
+    ]
+    withheld = bodies != originals
+    assert marker.would_withhold(result) is withheld
+    if withheld:
+        assert bodies == [WITHHELD_TEXT] * len(bodies)
