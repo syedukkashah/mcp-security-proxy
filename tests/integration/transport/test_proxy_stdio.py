@@ -426,10 +426,11 @@ def test_injected_results_are_marked_only_in_deterministic_mode(
             again = await _call(session, "fetch_page", {"url": "https://example.com/"})
             seen_logo = await _call(session, "fetch_logo", {})
 
-            # structuredContent is never marked (ADR-0007 "Scope").
-            assert seen.structured_content == page.structured_content
             _assert_no_upstream_identity(seen, era)
+            assert page.structured_content is not None
             if mode == "none":
+                # Mode none forwards structuredContent unchanged (and unmarked).
+                assert seen.structured_content == page.structured_content
                 assert [dump(item) for item in seen.content] == [
                     dump(item) for item in page.content
                 ]
@@ -438,6 +439,11 @@ def test_injected_results_are_marked_only_in_deterministic_mode(
                 ]
                 return
 
+            # Deterministic: structuredContent is dropped (ADR-0006 §5, P2-08 F1). fetch_page has
+            # text items, so no JSON item is added and the structured sentinel never arrives.
+            assert seen.structured_content is None
+            assert len(seen.content) == len(page.content)
+            assert sentinels.RESULT_STRUCTURED not in json.dumps(dump(seen))
             unmarked = [unmark(t, server_id="injected", tool="fetch_page") for t in texts(seen)]
             tokens = {token for token, _ in unmarked}
             assert len(tokens) == 1  # one boundary token for the whole session
