@@ -1,0 +1,184 @@
+"""Pure translations between SDK types and core models, and the stdio connector's parameters."""
+
+from __future__ import annotations
+
+import os
+import sys
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+import mcp_types as types
+import pytest
+
+from mcp_security_proxy.core import ContentItem, Decision, DecisionLayer, Reason, Verdict
+from mcp_security_proxy.transport import mapping, stdio_connector, upstream
+from mcp_security_proxy.transport.mapping import (
+    MarkedResultMismatchError,
+    client_result,
+    client_tool,
+    descriptor_from_tool,
+    reason_codes,
+    tool_result_from_upstream,
+)
+
+
+def _tool(**fields: Any) -> types.Tool:
+    return types.Tool.model_validate({"name": "t", "inputSchema": {"type": "object"}, **fields})
+
+
+def test_hints_are_none_when_annotations_carry_only_a_title() -> None:
+    descriptor = descriptor_from_tool(_tool(annotations={"title": "x"}), "fx")
+    assert descriptor.hints is None
+    assert client_tool(descriptor).annotations is None
+
+
+def test_all_four_hints_round_trip() -> None:
+    annotations = {
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": False,
+        "openWorldHint": True,
+    }
+    tool = client_tool(descriptor_from_tool(_tool(annotations=annotations), "fx"))
+    assert tool.annotations is not None
+    assert tool.annotations.model_dump(by_alias=True, exclude_none=True) == annotations
+
+
+def test_reason_codes_are_deduplicated_in_order() -> None:
+    reasons = tuple(
+        Reason(code=code, message="Fixed.") for code in ("policy.a", "policy.b", "policy.a")
+    )
+    decision = Decision(verdict=Verdict.BLOCK, layer=DecisionLayer.POLICY, reasons=reasons)
+    assert reason_codes(decision) == "policy.a, policy.b"
+
+
+def _upstream_result() -> types.CallToolResult:
+    return types.CallToolResult.model_validate(
+        {
+            "content": [
+                {"type": "text", "text": "one"},
+                {"type": "image", "data": "aGk=", "mimeType": "image/png"},
+                {
+                    "type": "resource",
+                    "resource": {"uri": "file:///a", "text": "embedded", "_meta": {"k": 1}},
+                },
+                {"type": "resource_link", "uri": "file:///b", "name": "b", "_meta": {"k": 2}},
+            ],
+            "_meta": {"k": 3},
+        }
+    )
+
+
+def test_result_items_map_one_to_one() -> None:
+    result = tool_result_from_upstream(_upstream_result(), "call-1")
+    assert [(i.kind, i.text, i.uri) for i in result.items] == [
+        ("text", "one", None),
+        ("image", None, None),
+        ("resource", "embedded", "file:///a"),  # an embedded text resource carries its text
+        ("resource_link", None, "file:///b"),
+    ]
+
+
+def test_an_embedded_blob_resource_carries_no_text() -> None:
+    blob = types.CallToolResult.model_validate(
+        {"content": [{"type": "resource", "resource": {"uri": "file:///x", "blob": "aGk="}}]}
+    )
+    (item,) = tool_result_from_upstream(blob, "c").items
+    assert (item.kind, item.text, item.uri) == ("resource", None, "file:///x")
+
+
+def test_rebuilt_result_drops_every_meta() -> None:
+    upstream_result = _upstream_result()
+    rebuilt = client_result(upstream_result, tool_result_from_upstream(upstream_result, "c"))
+    wire = rebuilt.model_dump(by_alias=True, exclude_none=True)
+    assert "_meta" not in str(wire)
+    assert [block["type"] for block in wire["content"]] == [
+        "text",
+        "image",
+        "resource",
+        "resource_link",
+    ]
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        (ContentItem(kind="text", text="one"),),  # an item removed
+        (
+            ContentItem(kind="image"),  # kinds swapped
+            ContentItem(kind="text", text="one"),
+            ContentItem(kind="resource"),
+            ContentItem(kind="resource_link"),
+        ),
+        (
+            ContentItem(kind="text"),  # text removed from a text item
+            ContentItem(kind="image"),
+            ContentItem(kind="resource", text="embedded"),
+            ContentItem(kind="resource_link"),
+        ),
+        (
+            ContentItem(kind="text", text="one"),
+            ContentItem(kind="image"),
+            ContentItem(kind="resource"),  # text removed from an embedded text resource
+            ContentItem(kind="resource_link"),
+        ),
+        (
+            ContentItem(kind="text", text="one"),
+            ContentItem(kind="image", text="injected"),  # text added to an image
+            ContentItem(kind="resource", text="embedded"),
+            ContentItem(kind="resource_link"),
+        ),
+    ],
+    ids=["count", "kind", "missing-text", "missing-resource-text", "added-text"],
+)
+def test_a_reshaped_result_is_rejected(items: tuple[ContentItem, ...]) -> None:
+    upstream_result = _upstream_result()
+    checked = tool_result_from_upstream(upstream_result, "c").model_copy(update={"items": items})
+    with pytest.raises(MarkedResultMismatchError):
+        client_result(upstream_result, checked)
+
+
+def test_fixed_templates_match_the_adr() -> None:
+    assert mapping.BLOCKED_CALL_TEMPLATE.format(codes="x.y") == (
+        "Blocked by mcp-security-proxy policy (x.y). The tool was not run."
+    )
+    assert mapping.WITHHELD_RESULT_TEMPLATE.format(codes="x.y") == (
+        "Blocked by mcp-security-proxy policy (x.y). The tool result was withheld."
+    )
+    assert mapping.UPSTREAM_FAILURE_MESSAGE == (
+        "Upstream MCP server failed; the tool did not return a result."
+    )
+
+
+@pytest.mark.anyio
+async def test_stdio_connector_inherits_environment_and_working_directory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, Any] = {}
+
+    @asynccontextmanager
+    async def fake_stdio_client(params: Any, errlog: Any) -> AsyncIterator[Any]:
+        seen["params"] = params
+        seen["errlog"] = errlog
+        yield ("read", "write")
+
+    monkeypatch.setenv("P2_03_SENTINEL_ENV", "inherited")
+    monkeypatch.setattr(upstream, "stdio_client", fake_stdio_client)
+    connect = stdio_connector([sys.executable, "server.py", "--flag"])
+    async with connect() as streams:
+        assert streams == ("read", "write")
+    params = seen["params"]
+    assert (params.command, params.args, params.cwd) == (
+        sys.executable,
+        ["server.py", "--flag"],
+        None,
+    )
+    assert params.env == dict(os.environ)
+    assert params.env["P2_03_SENTINEL_ENV"] == "inherited"
+    assert seen["errlog"] is sys.stderr
+
+
+def test_stdio_connector_rejects_an_empty_command() -> None:
+    with pytest.raises(ValueError, match="empty"):
+        stdio_connector([])
