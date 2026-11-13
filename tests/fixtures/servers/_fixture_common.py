@@ -24,17 +24,29 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import anyio
+import anyio.to_thread
 from mcp.server.lowlevel import NotificationOptions, Server
 from mcp.server.stdio import stdio_server
 
 LOG_ENV = "FIXTURE_INVOCATION_LOG"
 # Seconds to sleep before serving (a slow start-up); requests wait in the stdin pipe.
 STARTUP_DELAY_ENV = "FIXTURE_STARTUP_DELAY"
+
+# Placeholders a handler puts in ``structuredContent`` to get raw non-finite JSON tokens on the
+# wire (see ``serve(raw_non_finite=True)``). The SDK cannot send them itself: its stdout writer
+# uses ``model_dump_json`` (``mcp/server/stdio.py:203``), and pydantic serializes NaN and
+# Infinity as ``null`` by default (``ser_json_inf_nan='null'``,
+# ``pydantic/_internal/_config.py:290``).
+RAW_NAN = "FIXTURE_RAW_NAN"
+RAW_INFINITY = "FIXTURE_RAW_INFINITY"
+RAW_NEG_INFINITY = "FIXTURE_RAW_NEG_INFINITY"
+_RAW_TOKENS = {RAW_NAN: "NaN", RAW_INFINITY: "Infinity", RAW_NEG_INFINITY: "-Infinity"}
 
 
 def _append(record: dict[str, Any]) -> None:
@@ -79,17 +91,46 @@ def log_request(server: str, method: str, protocol: str) -> None:
     )
 
 
-def serve(server: Server[Any], *, tools_changed: bool = False) -> None:
+class _RawNonFiniteStdout:
+    """A stdout for ``stdio_server`` that turns quoted placeholders into raw tokens.
+
+        ``stdio_server`` only calls ``await stdout.write(frame + "
+    ")`` and ``await stdout.flush()``
+        on it (``mcp/server/stdio.py:203-205``). ``"FIXTURE_RAW_NAN"`` (with its quotes) becomes
+        ``NaN``, and likewise ``Infinity`` and ``-Infinity``: tokens that Python's ``json`` and
+        pydantic accept although they are not strict JSON.
+    """
+
+    async def write(self, data: str) -> int:
+        for placeholder, token in _RAW_TOKENS.items():
+            data = data.replace(json.dumps(placeholder), token)
+        await anyio.to_thread.run_sync(_write_stdout, data.encode("utf-8"))
+        return len(data)
+
+    async def flush(self) -> None:
+        return None
+
+
+def _write_stdout(payload: bytes) -> None:
+    sys.stdout.buffer.write(payload)
+    sys.stdout.buffer.flush()
+
+
+def serve(
+    server: Server[Any], *, tools_changed: bool = False, raw_non_finite: bool = False
+) -> None:
     """Serve ``server`` over stdio until stdin closes.
 
     ``Server.run`` serves both protocol eras; the client's first request picks one
     (``mcp/server/lowlevel/server.py:703-730``, ``mcp/server/runner.py:602-646``).
     ``tools_changed`` advertises ``tools.listChanged`` to handshake-era clients; modern-era
     clients see it when ``subscriptions/listen`` is served (``server.py:596-598``).
+    ``raw_non_finite`` sends the ``RAW_*`` placeholders as raw ``NaN`` / ``Infinity`` tokens.
     """
+    stdout = cast("anyio.AsyncFile[str]", _RawNonFiniteStdout()) if raw_non_finite else None
 
     async def main() -> None:
-        async with stdio_server() as (read_stream, write_stream):
+        async with stdio_server(stdout=stdout) as (read_stream, write_stream):
             await server.run(
                 read_stream,
                 write_stream,
