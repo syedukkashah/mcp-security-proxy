@@ -19,6 +19,7 @@ from mcp_security_proxy.core.models import (
     EventType,
     ImpactClass,
     Reason,
+    ResultNote,
     SecurityEvent,
     ToolCall,
     ToolDescriptor,
@@ -27,6 +28,7 @@ from mcp_security_proxy.core.models import (
     TrustStatus,
     Verdict,
     combine_verdicts,
+    marks_results,
     max_impact,
 )
 from mcp_security_proxy.core.protocols import (
@@ -42,6 +44,7 @@ from mcp_security_proxy.core.protocols import (
     RouteDecision,
     Router,
 )
+from mcp_security_proxy.core.structured import canonical_json, lenient_json
 
 __all__ = [
     "SERVER_ID_PATTERN",
@@ -63,6 +66,7 @@ __all__ = [
     "Policy",
     "Reason",
     "ResultMarker",
+    "ResultNote",
     "RouteAction",
     "RouteDecision",
     "Router",
@@ -73,7 +77,10 @@ __all__ = [
     "ToolResult",
     "TrustStatus",
     "Verdict",
+    "canonical_json",
     "combine_verdicts",
+    "lenient_json",
+    "marks_results",
     "max_impact",
     "validate_server_id",
     "validate_tool_name",
