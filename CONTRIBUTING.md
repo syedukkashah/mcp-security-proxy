@@ -35,6 +35,7 @@ Never force-push, rebase shared branches, or delete branches without explicit au
 ## Commits
 
 - Small and atomic: one logical change per commit, and the tree should pass the checks after each.
+  Keep each commit to a few hundred changed lines; put detail the subject can't carry in the body.
 - Conventional-style subject lines: `docs: ...`, `feat: ...`, `fix: ...`, `test: ...`,
   `build: ...`, `ci: ...`, `refactor: ...`, `chore: ...`.
 - No AI co-author attribution: commits never carry a `Co-Authored-By:` trailer naming an AI
@@ -48,6 +49,12 @@ Never force-push, rebase shared branches, or delete branches without explicit au
   `phase-N/integration` → `main`.
 - Fill in the [pull request template](.github/pull_request_template.md), including real command
   output.
+- **Keep pull requests reviewable**, about 1,000 changed lines or less, so a reviewer can read
+  them commit by commit. Larger work, including a phase's `phase-N/integration` → `main` merge,
+  is split into a **stack** of pull requests, each based on the branch of the one before it
+  (`phase-N/pr-01-…` on `main`, `phase-N/pr-02-…` on `pr-01`, and so on). Each pull request in
+  the stack passes the checks on its own, and its description says its place in the stack.
+  Merge the stack in order.
 - **Review is required by convention.** The repository is private on GitHub's free plan, which
   cannot enforce branch protection, so nobody merges their own unreviewed pull request, and
   nothing reaches `main` without the owner's phase approval.
