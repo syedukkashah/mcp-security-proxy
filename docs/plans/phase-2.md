@@ -259,5 +259,12 @@ accepted as recommended.
 |---|---|
 | P2-01 | done (Worker A): `docs/research/S4-mcp-proxy-foundation.md`; merged; worklog `P2-01.md` |
 | P2-02 | done (orchestrator): core, pipeline and CLI contract, ADR-0006, ADR-0007; worklog `P2-02.md` |
-| P2-03, P2-04/05, P2-06 | dispatched in parallel (Workers A, B, C) |
-| P2-07 … P2-10 | not started |
+| P2-03 | done (Worker A): `transport/`, `run`, `policy validate`, marker wiring, re-list on `list_changed`; merged; worklog `P2-03.md`. Follow-up open: startup-failure diagnostics (one Windows flake, see `P2-04-05.md`) |
+| P2-04/05 | done (Worker B): five fixture servers, policies, self-tests, proxy integration tests in both eras; merged; worklog `P2-04-05.md` |
+| P2-06 | done (Worker C): `marking.py`, including embedded text resources (ADR-0007 amendment); merged; worklog `P2-06.md` |
+| P2-07 | in progress (orchestrator): integration done (816 tests pass on 3.11 and 3.12); README, overview, traceability, AGENTS.md updated |
+| P2-08 … P2-10 | not started; P2-08 needs the owner's go-ahead |
+
+Owner instruction during execution (2026-11-13): commits are kept to a few hundred changed lines
+with short subjects; Workers A and B re-split their branches before merging (content verified
+identical).
