@@ -87,6 +87,32 @@ def stdio_connector(command: Sequence[str]) -> Connector:
     return connect
 
 
+def describe_failure(exc: BaseException) -> str:
+    """Types (and MCP error codes) of ``exc`` and, for a group, of its leaf exceptions.
+
+    Never includes exception messages: they may echo upstream content.
+    For example ``ExceptionGroup[MCPError(code=-32000), OSError]``.
+    """
+
+    def one(leaf: BaseException) -> str:
+        name = type(leaf).__name__
+        return f"{name}(code={leaf.code})" if isinstance(leaf, MCPError) else name
+
+    if not isinstance(exc, BaseExceptionGroup):
+        return one(exc)
+    leaves: list[str] = []
+
+    def walk(group: BaseExceptionGroup[BaseException]) -> None:
+        for inner in group.exceptions:
+            if isinstance(inner, BaseExceptionGroup):
+                walk(inner)
+            else:
+                leaves.append(one(inner))
+
+    walk(exc)
+    return f"{type(exc).__name__}[{', '.join(leaves)}]"
+
+
 class _EofSignallingStream:
     """Read-stream wrapper that sets an event when the upstream connection reaches EOF.
 
@@ -186,16 +212,21 @@ class Upstream:
     async def run(self) -> None:
         """Connect, negotiate and hold the session until EOF. Never raises an ``Exception``."""
         why = "connection closed"
+        failure: str | None = None
         try:
             async with anyio.create_task_group() as task_group:
                 task_group.start_soon(self._startup_watchdog, task_group.cancel_scope)
                 await self._connect_and_hold()
                 task_group.cancel_scope.cancel()
         except Exception as exc:
-            why = type(exc).__name__
+            failure = describe_failure(exc)
+            why = failure
         finally:
             if not self._settled.is_set():
-                why = "startup did not complete"
+                # Keep the cause: "did not complete" alone is only for a cancelled startup.
+                why = (
+                    "startup did not complete" if failure is None else f"startup failed: {failure}"
+                )
             self._mark_gone(why)
 
     async def _startup_watchdog(self, scope: anyio.CancelScope) -> None:
@@ -229,7 +260,16 @@ class Upstream:
             if exc.code == CONNECTION_CLOSED:
                 raise
             # The upstream answered ``initialize`` with an error: try the modern era once.
-            await session.discover()
+            try:
+                await session.discover()
+            except Exception as fallback:
+                # Codes and types only: messages may echo upstream content.
+                logger.warning(
+                    "upstream rejected initialize (MCPError code=%d); server/discover failed: %s",
+                    exc.code,
+                    describe_failure(fallback),
+                )
+                raise
 
     async def _hold(self, session: ClientSession, eof: anyio.Event) -> None:
         if session.protocol_version in MODERN_PROTOCOL_VERSIONS:
