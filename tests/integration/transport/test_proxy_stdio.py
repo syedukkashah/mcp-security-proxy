@@ -524,7 +524,15 @@ def test_upstream_crash_gives_fixed_error_then_degraded_serving(era: str, tmp_pa
     assert failures
     assert failures[0]["event_type"] == "result_checked"
     assert failures[0]["tool_name"] == "crash"
-    assert failures[0]["verdict"] == "block"
+    # A failed call is RESULT_CHECKED with its tool name; a failed listing (the degraded
+    # tools/list) is TOOLS_CHECKED with no tool name.
+    for event in failures:
+        assert event["verdict"] == "block"
+        assert event["event_type"] in ("result_checked", "tools_checked")
+        if event["event_type"] == "tools_checked":
+            assert event["tool_name"] is None
+        else:
+            assert event["tool_name"] in ("crash", "echo")
 
 
 # --------------------------------------------------------------------------- mode none
