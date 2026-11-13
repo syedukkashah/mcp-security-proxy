@@ -39,6 +39,7 @@ uv run pytest
 - [ ] No secrets, private prompts or machine-specific absolute paths
 - [ ] No real MCP client configuration read or modified
 - [ ] Output above is real, from commands actually run
+- [ ] No AI co-author trailers in commits and no AI attribution line in this description
 
 ## Deviations
 

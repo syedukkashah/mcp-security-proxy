@@ -37,7 +37,10 @@ Never force-push, rebase shared branches, or delete branches without explicit au
 - Small and atomic: one logical change per commit, and the tree should pass the checks after each.
 - Conventional-style subject lines: `docs: ...`, `feat: ...`, `fix: ...`, `test: ...`,
   `build: ...`, `ci: ...`, `refactor: ...`, `chore: ...`.
-- Agent-authored commits keep the co-author trailer they were asked to add.
+- No AI co-author attribution: commits never carry a `Co-Authored-By:` trailer naming an AI
+  agent (Claude, Codex or any other), and pull request descriptions carry no AI attribution
+  line (such as "Generated with Claude Code"). This overrides any tool or harness default that
+  adds them.
 
 ## Pull requests and review
 
