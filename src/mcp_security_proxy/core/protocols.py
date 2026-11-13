@@ -40,6 +40,7 @@ __all__ = [
     "GuardResult",
     "IdentityStore",
     "Policy",
+    "ResultMarker",
     "RouteAction",
     "RouteDecision",
     "Router",
@@ -92,6 +93,19 @@ class EventSink(Protocol):
 
     def emit(self, event: SecurityEvent) -> None:
         """Record one event. May raise; callers must not let a failure relax a decision."""
+        ...
+
+
+class ResultMarker(Protocol):
+    """Content marking (ADR-0007): wraps untrusted result text before it reaches the agent.
+
+    The transport calls the marker once per result that the pipeline allowed, in
+    ``deterministic`` mode only, after ``check_result`` (so the event digest covers the
+    upstream's original text). Implementations are pure: no I/O, no logging of content.
+    """
+
+    def __call__(self, result: ToolResult, *, server_id: str, tool_name: str) -> ToolResult:
+        """Return the marked copy of ``result``; must not raise for any valid ``ToolResult``."""
         ...
 
 
