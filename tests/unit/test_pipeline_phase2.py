@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 
 import pytest
 from fakes import (
@@ -15,13 +16,18 @@ from fakes import (
     make_descriptor,
     make_result,
 )
+from pydantic import JsonValue
 
 from mcp_security_proxy.core import (
     ApprovalOutcome,
+    ContentDigest,
     DecisionContext,
     DecisionLayer,
     DefenseMode,
     EventType,
+    ResultNote,
+    ToolCall,
+    ToolResult,
     Verdict,
 )
 from mcp_security_proxy.pipeline import DefensePipeline, TransportBlock
@@ -170,3 +176,101 @@ def test_transport_block_is_a_block_even_if_the_event_fails() -> None:
         )
     )
     assert decision.verdict is Verdict.BLOCK
+
+
+# --------------------------------------------------------------------------- result notes (F1)
+
+
+def _structured_result(call: ToolCall, structured: JsonValue, *texts: str) -> ToolResult:
+    return make_result(call, *texts).model_copy(update={"structured": structured})
+
+
+@pytest.mark.parametrize("mode_ctx", [NONE, DET], ids=["none", "deterministic"])
+def test_check_result_records_the_structured_digest(mode_ctx: DecisionContext) -> None:
+    sink = MemoryEventSink()
+    pipeline = DefensePipeline(FakePolicy(), FakeIdentityStore(), sink)
+    call = make_call()
+    structured = {"b": 2, "a": "SENTINEL-F1-STRUCT"}
+    decision = asyncio.run(
+        pipeline.check_result(call, _structured_result(call, structured, "summary"), mode_ctx)
+    )
+    assert decision.verdict is Verdict.ALLOW
+    event = sink.events[0]
+    assert event.structured_content == ContentDigest.of_structured(structured)
+    assert event.content == ContentDigest.of_text("summary")
+    assert "SENTINEL-F1-STRUCT" not in event.model_dump_json()
+
+
+def test_check_result_without_structured_output_has_no_structured_digest() -> None:
+    sink = MemoryEventSink()
+    pipeline = DefensePipeline(FakePolicy(), FakeIdentityStore(), sink)
+    call = make_call()
+    asyncio.run(pipeline.check_result(call, make_result(call, "hi"), DET))
+    assert sink.events[0].structured_content is None
+
+
+def test_check_result_records_notes_as_reason_codes_in_enum_order() -> None:
+    sink = MemoryEventSink()
+    pipeline = DefensePipeline(FakePolicy(), FakeIdentityStore(), sink)
+    call = make_call()
+    notes = [
+        ResultNote.MARKING_COLLISION_WITHHELD,
+        ResultNote.STRUCTURED_APPENDED,
+        ResultNote.STRUCTURED_TRUNCATED,
+        ResultNote.STRUCTURED_APPENDED,
+    ]
+    decision = asyncio.run(
+        pipeline.check_result(call, _structured_result(call, {"a": 1}, "s"), DET, notes=notes)
+    )
+    expected = (
+        "result.inspection_not_implemented",
+        "result.structured_appended",
+        "result.structured_truncated",
+        "result.marking_collision_withheld",
+    )
+    assert decision.verdict is Verdict.ALLOW
+    assert tuple(r.code for r in decision.reasons) == expected
+    assert sink.events[0].reason_codes == expected
+
+
+def test_check_result_rejects_free_text_notes() -> None:
+    sink = MemoryEventSink()
+    pipeline = DefensePipeline(FakePolicy(), FakeIdentityStore(), sink)
+    call = make_call()
+    decision = asyncio.run(
+        pipeline.check_result(
+            call,
+            make_result(call, "hi"),
+            DET,
+            notes=["result.structured_appended"],  # type: ignore[list-item]
+        )
+    )
+    assert decision.verdict is Verdict.BLOCK
+    assert sink.events[0].reason_codes == ("pipeline.internal_error",)
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf])
+def test_nan_in_structured_output_never_blocks(bad: float) -> None:
+    sink = MemoryEventSink()
+    pipeline = DefensePipeline(FakePolicy(), FakeIdentityStore(), sink)
+    call = make_call()
+    result = _structured_result(call, {"x": bad}, "s")
+    decision = asyncio.run(pipeline.check_result(call, result, DET))
+    assert decision.verdict is Verdict.ALLOW
+    assert sink.events[0].structured_content is not None
+
+
+def test_unserializable_structured_output_is_noted_not_blocked() -> None:
+    sink = MemoryEventSink()
+    pipeline = DefensePipeline(FakePolicy(), FakeIdentityStore(), sink)
+    call = make_call()
+    deep: JsonValue = 0
+    for _ in range(100_000):
+        deep = [deep]
+    result = make_result(call, "s").model_construct(
+        call_id=call.call_id, items=(), structured=deep, is_error=False
+    )
+    decision = asyncio.run(pipeline.check_result(call, result, DET))
+    assert decision.verdict is Verdict.ALLOW
+    assert sink.events[0].structured_content is None
+    assert "result.structured_digest_unavailable" in sink.events[0].reason_codes

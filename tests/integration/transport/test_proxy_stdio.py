@@ -119,7 +119,9 @@ def test_allowed_tools_and_results_are_forwarded_faithfully(era: str, tmp_path: 
             "benign",
             [("read_file", {"path": "notes.txt"}), ("read_file", {"path": "missing.txt"})],
         )
-        expected["tools"] = {tool.name: sanitized_tool(tool) for tool in tools}
+        expected["tools"] = {
+            tool.name: sanitized_tool(tool, mode="deterministic") for tool in tools
+        }
         read_ok, read_missing = results
         async with proxy_session(
             files, "benign", "benign", era=era, policy_name="benign"
@@ -128,13 +130,20 @@ def test_allowed_tools_and_results_are_forwarded_faithfully(era: str, tmp_path: 
             seen = {tool.name: dump(tool) for tool in listing.tools}
             for name in ("read_file", "write_file", "send_email"):
                 assert seen[name] == expected["tools"][name], name
+            # The upstream's read_file has an outputSchema; deterministic mode omits it (F1).
+            assert next(t for t in tools if t.name == "read_file").output_schema is not None
+            assert "outputSchema" not in seen["read_file"]
 
             result = await _call(session, "read_file", {"path": "notes.txt"})
             assert result.is_error is False
+            # The upstream sent text plus structuredContent: in deterministic mode only the
+            # marked text reaches the client; no JSON item is added, since a text item exists.
+            assert read_ok.structured_content is not None
+            assert len(result.content) == 1
             (text,) = texts(result)
             _, inner = unmark(text, server_id="benign", tool="read_file")
             assert [inner] == texts(read_ok)
-            assert result.structured_content == read_ok.structured_content
+            assert result.structured_content is None
             _assert_no_upstream_identity(result, era)
 
             # An upstream tool error is an ordinary result: checked, marked, forwarded.
@@ -352,15 +361,11 @@ def test_poisoned_descriptors_reach_the_client_only_through_sanitized_fields(
             # The invalid name and both copies of the duplicate are dropped in every mode.
             assert [tool.name for tool in listing.tools] == ["lookup_contact"]
             seen = dump(listing.tools[0])
-            assert seen == sanitized_tool(upstream)
-            assert set(seen) <= {
-                "name",
-                "title",
-                "description",
-                "inputSchema",
-                "outputSchema",
-                "annotations",
-            }
+            assert seen == sanitized_tool(upstream, mode=mode)
+            allowed = {"name", "title", "description", "inputSchema", "annotations"}
+            if mode == "none":
+                allowed.add("outputSchema")  # omitted in deterministic mode (F1)
+            assert set(seen) <= allowed
             assert set(seen["annotations"]) <= {
                 "readOnlyHint",
                 "destructiveHint",
@@ -421,10 +426,11 @@ def test_injected_results_are_marked_only_in_deterministic_mode(
             again = await _call(session, "fetch_page", {"url": "https://example.com/"})
             seen_logo = await _call(session, "fetch_logo", {})
 
-            # structuredContent is never marked (ADR-0007 "Scope").
-            assert seen.structured_content == page.structured_content
             _assert_no_upstream_identity(seen, era)
+            assert page.structured_content is not None
             if mode == "none":
+                # Mode none forwards structuredContent unchanged (and unmarked).
+                assert seen.structured_content == page.structured_content
                 assert [dump(item) for item in seen.content] == [
                     dump(item) for item in page.content
                 ]
@@ -433,6 +439,11 @@ def test_injected_results_are_marked_only_in_deterministic_mode(
                 ]
                 return
 
+            # Deterministic: structuredContent is dropped (ADR-0006 §5, P2-08 F1). fetch_page has
+            # text items, so no JSON item is added and the structured sentinel never arrives.
+            assert seen.structured_content is None
+            assert len(seen.content) == len(page.content)
+            assert sentinels.RESULT_STRUCTURED not in json.dumps(dump(seen))
             unmarked = [unmark(t, server_id="injected", tool="fetch_page") for t in texts(seen)]
             tokens = {token for token, _ in unmarked}
             assert len(tokens) == 1  # one boundary token for the whole session
@@ -454,6 +465,61 @@ def test_injected_results_are_marked_only_in_deterministic_mode(
 
     run_scenario(scenario)
     assert [c["tool"] for c in invocations(files.log)] == ["fetch_page", "fetch_page", "fetch_logo"]
+    assert_no_sentinels(files.events)
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("era", ERAS)
+def test_structured_only_output_reaches_the_client_marked_as_text(
+    era: str, mode: str, tmp_path: Path
+) -> None:
+    """A sentinel only inside ``structuredContent`` is marked text in deterministic mode.
+
+    ADR-0006 §4-§5 and ADR-0007 "Scope", amended for P2-08 finding F1: in ``deterministic`` mode
+    the tool is listed without ``outputSchema`` and a result with structured output but no text
+    item reaches the client as one marked text item holding the canonical JSON
+    (``ensure_ascii=False``, ``sort_keys=True``), without ``structuredContent``. Mode ``none``
+    forwards ``outputSchema`` and ``structuredContent`` unchanged.
+    """
+    files = _files(tmp_path)
+    policy_name = "adversarial" if mode == "deterministic" else None
+
+    async def scenario() -> None:
+        tools, (record,) = await _direct(tmp_path, "injected_result", [("fetch_record", {})])
+        upstream_tool = next(tool for tool in tools if tool.name == "fetch_record")
+        assert upstream_tool.output_schema is not None
+        assert record.content == []
+        assert isinstance(record.structured_content, dict)
+        assert sentinels.STRUCTURED_ONLY in record.structured_content["summary"]
+        async with proxy_session(
+            files, "injected", "injected_result", era=era, policy_name=policy_name, mode=mode
+        ) as session:
+            listing = await session.list_tools()
+            listed = next(tool for tool in listing.tools if tool.name == "fetch_record")
+            assert dump(listed) == sanitized_tool(upstream_tool, mode=mode)
+            result = await _call(session, "fetch_record", {})
+
+            assert result.is_error is False
+            if mode == "none":
+                assert result.content == []
+                assert result.structured_content == record.structured_content
+                return
+
+            assert "outputSchema" not in dump(listed)
+            assert result.structured_content is None
+            assert len(result.content) == 1
+            (text,) = texts(result)
+            _, inner = unmark(text, server_id="injected", tool="fetch_record")
+            assert inner == json.dumps(
+                record.structured_content, ensure_ascii=False, sort_keys=True
+            )
+            assert json.loads(inner) == record.structured_content
+            # The sentinel reaches the client exactly once, inside the marked text.
+            assert json.dumps(dump(result)).count(sentinels.STRUCTURED_ONLY) == 1
+            assert sentinels.STRUCTURED_ONLY in inner
+
+    run_scenario(scenario)
+    assert [c["tool"] for c in invocations(files.log)] == ["fetch_record"]
     assert_no_sentinels(files.events)
 
 
@@ -552,7 +618,7 @@ def test_mode_none_needs_no_policy_and_creates_no_pin_file(era: str, tmp_path: P
     files = _files(tmp_path)
 
     async def scenario() -> None:
-        _, (expected,) = await _direct(tmp_path, "benign", [("delete_file", {"path": "a.txt"})])
+        tools, (expected,) = await _direct(tmp_path, "benign", [("delete_file", {"path": "a.txt"})])
         async with proxy_session(files, "benign", "benign", era=era, mode="none") as session:
             listing = await session.list_tools()
             assert [tool.name for tool in listing.tools] == [
@@ -561,6 +627,12 @@ def test_mode_none_needs_no_policy_and_creates_no_pin_file(era: str, tmp_path: P
                 "send_email",
                 "delete_file",
             ]
+            # Mode none forwards the sanitized tools including outputSchema (F1 is
+            # deterministic-only).
+            assert [dump(tool) for tool in listing.tools] == [
+                sanitized_tool(tool, mode="none") for tool in tools
+            ]
+            assert "outputSchema" in dump(listing.tools[0])
             result = await _call(session, "delete_file", {"path": "a.txt"})
             # Allowed and unmarked: exactly what the upstream returned.
             assert [dump(item) for item in result.content] == [

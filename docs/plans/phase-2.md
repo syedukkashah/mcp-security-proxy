@@ -263,8 +263,10 @@ accepted as recommended.
 | P2-04/05 | done (Worker B): five fixture servers, policies, self-tests, proxy integration tests in both eras; merged; worklog `P2-04-05.md` |
 | P2-06 | done (Worker C): `marking.py`, including embedded text resources (ADR-0007 amendment); merged; worklog `P2-06.md` |
 | P2-07 | in progress (orchestrator): integration done (816 tests pass on 3.11 and 3.12); README, overview, traceability, AGENTS.md updated |
-| P2-08 | done (orchestrator, owner go-ahead): Claude Code run; blocking, hiding and text marking confirmed; finding F1 (structured output bypassed marking), fixed per owner option 1 (ADR-0006/0007 amendments; Worker A implementing, Worker B tests next); worklog `P2-08.md` |
+| P2-08 | done (orchestrator, owner go-ahead): Claude Code run; blocking, hiding and text marking confirmed; finding F1 (structured output bypassed marking), fixed per owner option 1 (ADR-0006/0007 amendments; implemented by Worker A, tests by Worker B, merged). F1 refinement (owner-approved after two review rounds): append structured data no text item repeats, as marked text, capped at 50,000 characters; closed `ResultNote` reason codes; `structured_content` digest; `marks_results` mode predicate. Contract by the orchestrator (ADR-0004 §6, ADR-0006 §5, ADR-0007); transport and marking by Worker A; integration tests by Worker B; worklog `P2-08.md` |
 | P2-09 … P2-10 | not started |
+
+**Ownership handover (2026-11-13, F1 refinement):** Worker C's task P2-06 is finished. `src/mcp_security_proxy/marking.py` and `tests/unit/test_marking.py` are now owned by **Worker A**, which adds `would_withhold` and keeps one collision check. The orchestrator owns `core/structured.py` and `tests/unit/test_core_structured.py`.
 
 Owner instruction during execution (2026-11-13): commits are kept to a few hundred changed lines
 with short subjects; Workers A and B re-split their branches before merging (content verified

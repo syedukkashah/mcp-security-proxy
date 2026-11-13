@@ -21,6 +21,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
+from mcp_security_proxy.core.structured import lenient_json
+
 __all__ = [
     "ContentDigest",
     "ContentItem",
@@ -139,6 +141,33 @@ class DefenseMode(StrEnum):
 
     NONE = "none"
     DETERMINISTIC = "deterministic"
+
+
+# Every mode must be classified here (P2-08 finding F1). A mode that marks results also converts
+# structured output to marked text; forgetting a new mode would reopen the marking bypass, so
+# ``marks_results`` raises ``KeyError`` for an unclassified mode and a unit test covers all.
+_MARKS_RESULTS: dict[DefenseMode, bool] = {
+    DefenseMode.NONE: False,
+    DefenseMode.DETERMINISTIC: True,
+}
+
+
+def marks_results(mode: DefenseMode) -> bool:
+    """Whether ``mode`` runs content marking and the structured-output conversion (ADR-0007)."""
+    return _MARKS_RESULTS[DefenseMode(mode)]
+
+
+class ResultNote(StrEnum):
+    """What the transport did to an allowed result before marking (ADR-0006 section 5).
+
+    A closed set, so no free text reaches telemetry: ``check_result`` records each note as the
+    reason code that is its value.
+    """
+
+    STRUCTURED_APPENDED = "result.structured_appended"
+    STRUCTURED_DUPLICATE_DROPPED = "result.structured_duplicate_dropped"
+    STRUCTURED_TRUNCATED = "result.structured_truncated"
+    MARKING_COLLISION_WITHHELD = "result.marking_collision_withheld"
 
 
 class EventType(StrEnum):
@@ -284,12 +313,29 @@ class ContentDigest(_Model):
         texts = [item.text for item in result.items if item.text is not None]
         return cls.of_text("\n".join(texts)) if texts else None
 
+    @classmethod
+    def of_structured(cls, value: JsonValue) -> ContentDigest | None:
+        """Digest structured output as ``core.structured.lenient_json`` serializes it.
+
+        ``None`` when ``value`` is ``None`` or cannot be serialized at all. Never raises, so
+        NaN, Infinity or deep nesting from a malicious server cannot turn into a block.
+        """
+        if value is None:
+            return None
+        text = lenient_json(value)
+        return cls.of_text(text) if text is not None else None
+
 
 class SecurityEvent(_Model):
     """One structured telemetry record per pipeline decision (schema version 1).
 
     By design there is no dedicated field for raw payloads (arguments, descriptions, result text
-    or intent); content is represented only by a ``ContentDigest``. Identity metadata
+    or intent); content is represented only by a ``ContentDigest``: ``content`` for result text,
+    ``structured_content`` for structured output, both as the upstream sent them.
+
+    Versioning rule (ADR-0004 section 6): adding an optional field does not change the schema
+    version. Readers must come from the same release: older code rejects newer events, because
+    unknown fields are forbidden. Identity metadata
     (``server_id``, ``tool_name``, ``session_id``) is retained as given, so it is free text that
     originates from the server or client; the transport must validate and bound it (Phase 2).
     """
@@ -309,6 +355,7 @@ class SecurityEvent(_Model):
     latency_ms: float = Field(default=0.0, ge=0.0)
     guard_invocations: int = Field(default=0, ge=0)
     content: ContentDigest | None = None
+    structured_content: ContentDigest | None = None
 
     @field_validator("timestamp")
     @classmethod
