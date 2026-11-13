@@ -48,6 +48,8 @@ from transport_support import (
     unmark,
 )
 
+from mcp_security_proxy.transport.server_side import SERVER_NAME
+
 pytestmark = pytest.mark.integration
 
 MODES = ("deterministic", "none")
@@ -86,11 +88,17 @@ async def _call(session: ClientSession, name: str, arguments: dict[str, Any]) ->
     return result
 
 
-def _assert_no_upstream_identity(result: types.CallToolResult, upstream_name: str) -> None:
-    """Results are rebuilt; the upstream's ``_meta`` serverInfo stamp is dropped (ADR-0006 §5)."""
-    info = (result.meta or {}).get(SERVER_INFO_META_KEY)
-    if info is not None:
-        assert info.get("name") != upstream_name
+def _assert_no_upstream_identity(result: types.CallToolResult, era: str) -> None:
+    """Results are rebuilt; the upstream's ``_meta`` serverInfo stamp is dropped (ADR-0006 §5).
+
+    The SDK stamps every modern-era result with the answering server's identity
+    (``mcp/server/runner.py:396-418``), which must be the proxy; handshake-era results carry
+    no ``_meta`` at all.
+    """
+    if era == HANDSHAKE:
+        assert result.meta is None
+    else:
+        assert (result.meta or {}).get(SERVER_INFO_META_KEY, {}).get("name") == SERVER_NAME
 
 
 def _codes(event: dict[str, Any]) -> set[str]:
@@ -127,7 +135,7 @@ def test_allowed_tools_and_results_are_forwarded_faithfully(era: str, tmp_path: 
             _, inner = unmark(text, server_id="benign", tool="read_file")
             assert [inner] == texts(read_ok)
             assert result.structured_content == read_ok.structured_content
-            _assert_no_upstream_identity(result, "fixture-benign")
+            _assert_no_upstream_identity(result, era)
 
             # An upstream tool error is an ordinary result: checked, marked, forwarded.
             missing = await _call(session, "read_file", {"path": "missing.txt"})
@@ -415,7 +423,7 @@ def test_injected_results_are_marked_only_in_deterministic_mode(
 
             # structuredContent is never marked (ADR-0007 "Scope").
             assert seen.structured_content == page.structured_content
-            _assert_no_upstream_identity(seen, "fixture-injected-result")
+            _assert_no_upstream_identity(seen, era)
             if mode == "none":
                 assert [dump(item) for item in seen.content] == [
                     dump(item) for item in page.content
@@ -466,7 +474,8 @@ def test_resources_and_prompts_are_refused_not_forwarded(era: str, tmp_path: Pat
             assert capabilities.resources is None
             assert capabilities.prompts is None
             info = session.server_info
-            assert info is None or info.name != "fixture-benign"
+            assert info is not None
+            assert info.name == SERVER_NAME
             for request in (
                 session.list_resources(),
                 session.list_resource_templates(),
