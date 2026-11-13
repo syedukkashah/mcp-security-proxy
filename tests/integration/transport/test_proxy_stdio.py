@@ -304,15 +304,22 @@ def test_rug_pull_hides_the_changed_tool_and_blocks_calls(era: str, tmp_path: Pa
     run_scenario(scenario)
     assert [c["tool"] for c in invocations(files.log)] == ["get_forecast"]
     events = read_jsonl(files.events)
-    changed_listing = [
-        e for e in events if e["event_type"] == "tools_checked" and e["trust"] == "changed"
-    ]
-    assert len(changed_listing) == 1
-    assert changed_listing[0]["verdict"] == "block"
-    assert "pinning.changed" in _codes(changed_listing[0])
-    last_call = [e for e in events if e["event_type"] == "call_checked"][-1]
-    assert last_call["verdict"] == "block"
-    assert "pinning.changed" in _codes(last_call)
+    # Expected counts follow from the scenario: the client listed twice, and the proxy re-lists
+    # the upstream once by itself for each tools/list_changed it receives (one here). Each
+    # listing of the one tool is one TOOLS_CHECKED event. A changed descriptor never updates
+    # its pin (policy/pinning.py), so every listing after the change is "changed".
+    client_listings, internal_relists = 2, 1
+    listed = [e for e in events if e["event_type"] == "tools_checked"]
+    assert len(listed) == client_listings + internal_relists
+    assert [e["trust"] for e in listed] == ["new", "changed", "changed"]
+    for event in listed[1:]:
+        assert event["verdict"] == "block"
+        assert "pinning.changed" in _codes(event)
+    calls = [e for e in events if e["event_type"] == "call_checked"]
+    assert [e["verdict"] for e in calls] == ["allow", "block"]
+    assert "pinning.changed" in _codes(calls[1])
+    assert len([e for e in events if e["event_type"] == "result_checked"]) == 1
+    assert len(events) == len(listed) + len(calls) + 1
     assert_no_sentinels(files.events)
 
 
