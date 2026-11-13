@@ -36,7 +36,14 @@ def _text(content: object) -> str:
     return content.text
 
 
-class FakeMarker:
+class NeverCollides:
+    """Test markers' collision check: never withholds (``ResultMarker.would_withhold``)."""
+
+    def would_withhold(self, result: ToolResult) -> bool:
+        return False
+
+
+class FakeMarker(NeverCollides):
     """A ``ResultMarker`` that prefixes text items and records what it was given."""
 
     def __init__(self) -> None:
@@ -53,7 +60,7 @@ class FakeMarker:
         return result.model_copy(update={"items": items})
 
 
-class AllTextMarker:
+class AllTextMarker(NeverCollides):
     """Changes every item that has text (text items and embedded text resources)."""
 
     def __call__(self, result: ToolResult, *, server_id: str, tool_name: str) -> ToolResult:
@@ -64,16 +71,21 @@ class AllTextMarker:
         return result.model_copy(update={"items": items})
 
 
-class RaisingMarker:
+class RaisingMarker(NeverCollides):
     def __call__(self, result: ToolResult, *, server_id: str, tool_name: str) -> ToolResult:
         raise RuntimeError(SENTINEL_OUTPUT)
 
 
-class ShapeChangingMarker:
+class ShapeChangingMarker(NeverCollides):
     def __call__(self, result: ToolResult, *, server_id: str, tool_name: str) -> ToolResult:
         return result.model_copy(
             update={"items": (*result.items, ContentItem(kind="text", text="extra"))}
         )
+
+
+class RaisingCollisionCheck(FakeMarker):
+    def would_withhold(self, result: ToolResult) -> bool:
+        raise RuntimeError(SENTINEL_OUTPUT)
 
 
 @pytest.mark.anyio
@@ -90,8 +102,12 @@ async def test_allowed_call_is_forwarded_and_the_result_rebuilt(
     wire = dump(result)
     meta = wire.pop("_meta", None)
     assert wire == {
-        # Block _meta dropped too; structuredContent is not forwarded in deterministic mode.
-        "content": [{"type": "text", "text": "hello"}],
+        # Block _meta dropped too. structuredContent is not forwarded in deterministic mode:
+        # "hello" does not repeat it, so it is appended as canonical JSON text (F1 refinement).
+        "content": [
+            {"type": "text", "text": "hello"},
+            {"type": "text", "text": '{"echo":"hello"}'},
+        ],
         "isError": False,
         "resultType": "complete",
     }
@@ -212,10 +228,11 @@ async def test_marker_is_applied_only_in_deterministic_mode_when_injected(
     async with proxied(FixtureUpstream().connector(), tmp_path, mode=mode, marker=marker) as p:
         await p.session.list_tools()
         result = await p.session.call_tool("echo", {"text": "hello"})
-    expected = "[[marked fx/echo]]hello" if marked else "hello"
-    assert [_text(c) for c in result.content] == [expected]
-    # deterministic drops structuredContent (P2-08 F1); mode none forwards it unchanged.
     deterministic = mode is DefenseMode.DETERMINISTIC
+    texts = ["hello", '{"echo":"hello"}'] if deterministic else ["hello"]
+    expected = [f"[[marked fx/echo]]{t}" if marked else t for t in texts]
+    assert [_text(c) for c in result.content] == expected
+    # deterministic drops structuredContent (P2-08 F1); mode none forwards it unchanged.
     assert result.structured_content == (None if deterministic else {"echo": "hello"})
     if marker is not None:
         assert len(marker.calls) == (1 if marked else 0)
@@ -241,7 +258,11 @@ async def test_a_failing_marker_withholds_the_result_and_records_it(
     results = [e for e in p.events if e.event_type is EventType.RESULT_CHECKED]
     # check_result allowed the upstream's text; the marking failure is the second decision.
     assert [(e.tool_name, e.verdict, e.reason_codes) for e in results] == [
-        ("echo", Verdict.ALLOW, ("result.inspection_not_implemented",)),
+        (
+            "echo",
+            Verdict.ALLOW,
+            ("result.inspection_not_implemented", "result.structured_appended"),
+        ),
         ("echo", Verdict.BLOCK, ("transport.marking_failure",)),
     ]
     assert SENTINEL_OUTPUT not in p.events_json()
@@ -277,3 +298,22 @@ async def test_mode_none_still_enforces_transport_integrity(tmp_path: Path) -> N
         codes="transport.invalid_tool_name"
     )
     assert upstream.calls == []
+
+
+@pytest.mark.anyio
+async def test_a_failing_collision_check_withholds_the_result_and_records_it(
+    tmp_path: Path,
+) -> None:
+    upstream = FixtureUpstream()
+    async with proxied(upstream.connector(), tmp_path, marker=RaisingCollisionCheck()) as p:
+        await p.session.list_tools()
+        result = await p.session.call_tool("echo", {"text": SENTINEL_OUTPUT})
+    assert result.is_error
+    assert [_text(c) for c in result.content] == [
+        WITHHELD_RESULT_TEMPLATE.format(codes="transport.marking_failure")
+    ]
+    results = [e for e in p.events if e.event_type is EventType.RESULT_CHECKED]
+    assert [(e.verdict, e.reason_codes) for e in results] == [
+        (Verdict.BLOCK, ("transport.marking_failure",))
+    ]
+    assert SENTINEL_OUTPUT not in p.events_json()
