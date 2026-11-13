@@ -16,6 +16,7 @@ only variable part is the list of reason codes, which are stable identifiers we 
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 
 import mcp_types as types
@@ -97,8 +98,13 @@ def descriptor_from_tool(tool: types.Tool, server_id: str) -> ToolDescriptor:
     )
 
 
-def client_tool(descriptor: ToolDescriptor) -> types.Tool:
-    """The sanitized ``Tool`` the client receives, rebuilt from a checked descriptor."""
+def client_tool(descriptor: ToolDescriptor, *, output_schema: bool = True) -> types.Tool:
+    """The sanitized ``Tool`` the client receives, rebuilt from a checked descriptor.
+
+    ``output_schema=False`` (``deterministic`` mode, P2-08 finding F1) omits ``outputSchema``,
+    so the client does not expect ``structuredContent``. The descriptor, and with it the pin
+    fingerprint, keeps the upstream's real schema.
+    """
     hints = descriptor.hints
     annotations = (
         types.ToolAnnotations(
@@ -116,7 +122,7 @@ def client_tool(descriptor: ToolDescriptor) -> types.Tool:
         description=descriptor.description,
         input_schema=dict(descriptor.input_schema),
         output_schema=dict(descriptor.output_schema)
-        if descriptor.output_schema is not None
+        if output_schema and descriptor.output_schema is not None
         else None,
         annotations=annotations,
     )
@@ -165,7 +171,27 @@ def _without_meta(block: types.ContentBlock) -> types.ContentBlock:
     return block.model_copy(update={"meta": None})
 
 
-def client_result(upstream: types.CallToolResult, checked: ToolResult) -> types.CallToolResult:
+def structured_as_text(result: ToolResult) -> tuple[ToolResult, int]:
+    """Move structured output into text, for marking (``deterministic`` mode, P2-08 F1).
+
+    Returns the result with ``structured=None`` and the number of synthesized items: if the
+    result had structured output and no ``text`` item, one ``text`` item with the canonical JSON
+    (``ensure_ascii=False, sort_keys=True``) is appended, else nothing is (0).
+    """
+    if result.structured is None:
+        return result, 0
+    items = result.items
+    synthesized = 0
+    if not any(item.kind == "text" for item in items):
+        text = json.dumps(result.structured, ensure_ascii=False, sort_keys=True)
+        items = (*items, ContentItem(kind="text", text=text))
+        synthesized = 1
+    return result.model_copy(update={"items": items, "structured": None}), synthesized
+
+
+def client_result(
+    upstream: types.CallToolResult, checked: ToolResult, *, synthesized: int = 0
+) -> types.CallToolResult:
     """Rebuild the client's result from the upstream content and the checked (maybe marked) one.
 
     Items align by index with ``upstream.content``. Text blocks become a new ``TextContent``
@@ -174,14 +200,20 @@ def client_result(upstream: types.CallToolResult, checked: ToolResult) -> types.
     every other block is the upstream block without ``_meta``. ``structuredContent`` and
     ``isError`` come from ``checked``. Upstream result ``_meta`` is never copied.
 
+    The last ``synthesized`` items have no upstream block (``structured_as_text``); each must be
+    a ``text`` item with text and becomes a new ``TextContent``.
+
     Raises ``MarkedResultMismatchError`` if ``checked`` does not line up with ``upstream``
     item by item, so a misbehaving marker can never shift text between blocks.
     """
     items: Sequence[ContentItem] = checked.items
-    if len(items) != len(upstream.content):
+    if len(items) != len(upstream.content) + synthesized:
         raise MarkedResultMismatchError("marked result has a different number of items")
     content: list[types.ContentBlock] = []
-    for block, item in zip(upstream.content, items, strict=True):
+    for item in items[len(upstream.content) :]:
+        if item.kind != "text" or item.text is None:
+            raise MarkedResultMismatchError("marked result changed a synthesized text item")
+    for block, item in zip(upstream.content, items[: len(upstream.content)], strict=True):
         expected = _content_item(block)
         if item.kind != expected.kind:
             raise MarkedResultMismatchError("marked result changed an item's kind")
@@ -200,6 +232,11 @@ def client_result(upstream: types.CallToolResult, checked: ToolResult) -> types.
             content.append(types.EmbeddedResource(resource=resource, annotations=block.annotations))
         else:
             content.append(_without_meta(block))
+    content.extend(
+        types.TextContent(text=item.text)
+        for item in items[len(upstream.content) :]
+        if item.text is not None
+    )
     if checked.structured is None:
         return types.CallToolResult(content=content, is_error=checked.is_error)
     return types.CallToolResult(
