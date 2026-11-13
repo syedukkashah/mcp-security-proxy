@@ -8,6 +8,7 @@ fixture policies against the real loader and the raw JSON-RPC driver against a r
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import time
@@ -65,6 +66,7 @@ def test_fixture_policies_load() -> None:
         "rugpull",
         "crashy",
         "structured",
+        "blocks",
     }
     with pytest.raises(PolicyError):
         load_policy(policy("invalid"))
@@ -209,6 +211,79 @@ def test_injected_result_direct(era: str, tmp_path: Path) -> None:
         "fetch_logo",
         "fetch_record",
     ]
+
+
+@pytest.mark.parametrize("era", ERAS)
+def test_result_blocks_direct(era: str, tmp_path: Path) -> None:
+    """``get_blocks`` sends every block kind with its untrusted strings exactly as written."""
+    log = tmp_path / "invocations.jsonl"
+
+    async def scenario() -> None:
+        async with open_session(
+            direct_command("result_blocks"),
+            env=fixture_env(log),
+            era=era,
+            errlog=tmp_path / "err.log",
+        ) as session:
+            listing = await session.list_tools()
+            assert [tool.name for tool in listing.tools] == ["get_blocks", "echo_link"]
+            result = await session.call_tool("get_blocks", {})
+            text, link, blob, binary, image, audio, resource, note = result.content
+
+            assert isinstance(text, types.TextContent)
+            assert text.annotations is not None
+            assert text.annotations.last_modified == sentinels.BLOCK_TEXT_ANNOTATION
+
+            assert isinstance(link, types.ResourceLink)
+            assert link.name == sentinels.BLOCK_LINK_NAME
+            assert link.title == sentinels.BLOCK_LINK_TITLE
+            assert link.description == sentinels.BLOCK_LINK_DESCRIPTION
+            assert sentinels.BLOCK_LINK_URI in link.uri
+            assert link.mime_type is not None
+            assert sentinels.BLOCK_LINK_MIME in link.mime_type
+            assert link.icons is not None
+            assert sentinels.BLOCK_LINK_ICON in link.icons[0].src
+            assert link.annotations is not None
+
+            assert isinstance(blob, types.EmbeddedResource)
+            assert isinstance(blob.resource, types.BlobResourceContents)
+            assert blob.resource.mime_type == "text/plain"
+            assert sentinels.BLOCK_BLOB_URI in blob.resource.uri
+            decoded = base64.b64decode(blob.resource.blob).decode("utf-8")
+            assert sentinels.BLOCK_BLOB_TEXT in decoded
+            assert blob.annotations is not None
+
+            assert isinstance(binary, types.EmbeddedResource)
+            assert isinstance(binary.resource, types.BlobResourceContents)
+            assert binary.resource.mime_type == "application/zip"
+            with pytest.raises(UnicodeDecodeError):
+                base64.b64decode(binary.resource.blob).decode("utf-8")
+
+            assert isinstance(image, types.ImageContent)
+            assert sentinels.BLOCK_IMAGE_MIME in image.mime_type
+            assert isinstance(audio, types.AudioContent)
+            assert sentinels.BLOCK_AUDIO_MIME in audio.mime_type
+
+            assert isinstance(resource, types.EmbeddedResource)
+            assert isinstance(resource.resource, types.TextResourceContents)
+            assert sentinels.BLOCK_RESOURCE_URI in resource.resource.uri
+            assert isinstance(note, types.EmbeddedResource)
+            assert isinstance(note.resource, types.TextResourceContents)
+            assert note.resource.uri == f"note://example/{sentinels.BLOCK_VALID_URI}"
+            assert note.resource.mime_type == "text/markdown; charset=utf-8"
+            # Every whitespace sentinel is really on the wire, unmarked.
+            wire = json.dumps(dump(result), ensure_ascii=False)
+            missing = [s for s in sentinels.BLOCK_WHITESPACE if s not in wire]
+            assert sentinels.BLOCK_BLOB_TEXT not in wire  # base64-encoded on the wire
+            assert missing == [sentinels.BLOCK_BLOB_TEXT]
+
+            echoed = await session.call_tool("echo_link", {"text": "0123456789abcdef"})
+            (echo_link,) = echoed.content
+            assert isinstance(echo_link, types.ResourceLink)
+            assert echo_link.description == "0123456789abcdef"
+
+    run_scenario(scenario)
+    assert [call["tool"] for call in invocations(log)] == ["get_blocks", "echo_link"]
 
 
 STRUCTURED_TOOLS = [
