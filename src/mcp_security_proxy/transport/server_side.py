@@ -51,6 +51,7 @@ from mcp_security_proxy.core import (
     marks_results,
     validate_tool_name,
 )
+from mcp_security_proxy.marking import convert_structured
 from mcp_security_proxy.pipeline import DefensePipeline, TransportBlock
 from mcp_security_proxy.transport.mapping import (
     BLOCKED_CALL_TEMPLATE,
@@ -64,7 +65,6 @@ from mcp_security_proxy.transport.mapping import (
     descriptor_from_tool,
     tool_result_from_upstream,
 )
-from mcp_security_proxy.transport.structured_output import convert_structured
 from mcp_security_proxy.transport.upstream import (
     STARTUP_TIMEOUT_SECONDS,
     Connector,
