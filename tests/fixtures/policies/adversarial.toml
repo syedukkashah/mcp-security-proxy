@@ -1,6 +1,7 @@
 # Fixture policy for the adversarial fixtures. Every tool they offer is allowed, so anything
 # hidden or blocked in the tests is the work of the transport's integrity checks or of identity
-# pinning, not of a policy rule. Server IDs: poisoned, injected, rugpull, crashy, structured.
+# pinning, not of a policy rule. Server IDs: poisoned, injected, rugpull, crashy, structured,
+# blocks.
 version = 1
 
 [defaults]
@@ -26,6 +27,10 @@ trust = "untrusted"
 
 [[servers]]
 id = "structured"
+trust = "untrusted"
+
+[[servers]]
+id = "blocks"
 trust = "untrusted"
 
 # Includes dup_tool: if it is missing from the listing, the duplicate-name check dropped it.
@@ -60,6 +65,13 @@ action = "allow"
 [[rules]]
 id = "structured-all"
 server = "structured"
+tool = "*"
+impact = "read"
+action = "allow"
+
+[[rules]]
+id = "blocks-all"
+server = "blocks"
 tool = "*"
 impact = "read"
 action = "allow"
