@@ -38,7 +38,9 @@ imports only `core` and is reusable by the Phase 6 evaluation harness.
   `[untrusted tool output withheld: it contained this session's content-marking boundary]`,
   itself wrapped in the markers. Forging the boundary can only remove content, never escape the
   marking. No content is logged.
-- **Scope.** Only text items are marked. Images, audio, resources and links pass unchanged.
+- **Scope.** Text items are marked, and so are `resource` items that carry text (embedded text
+  resources), which the agent reads like text (*amended 2026-11-13, P2-06 review*). Both take
+  part in the collision check. Images, audio, blob resources and links pass unchanged.
   `structured` content is left untouched, and that limitation is documented: clients that show
   `structuredContent` to the model receive it unmarked.
 - **Order.** The transport calls the marker after `check_result` allowed the result, in
