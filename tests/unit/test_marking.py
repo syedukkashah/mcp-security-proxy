@@ -30,9 +30,19 @@ def _mark(result: ToolResult, marker: SpotlightMarker | None = None) -> ToolResu
 
 IMAGE = ContentItem(kind="image", mime_type="image/png")
 AUDIO = ContentItem(kind="audio", mime_type="audio/wav")
-RESOURCE = ContentItem(kind="resource", uri="file:///x.txt", text="resource text")
+TEXT_RESOURCE = ContentItem(
+    kind="resource", uri="file:///x.txt", mime_type="text/plain", text="resource text"
+)
+BLOB = ContentItem(kind="resource", uri="file:///b.bin", mime_type="application/octet-stream")
 LINK = ContentItem(kind="resource_link", uri="file:///y.txt")
 OTHER = ContentItem(kind="other")
+
+
+def _should_mark(item: ContentItem) -> bool:
+    """ADR-0007 scope, restated independently of the implementation."""
+    if item.kind == "text":
+        return True
+    return item.kind == "resource" and item.text is not None
 
 
 # --------------------------------------------------------------------------- format
@@ -117,22 +127,54 @@ def test_withheld_text_is_the_adr_wording() -> None:
     )
 
 
-def test_boundary_in_a_resource_item_is_not_a_collision() -> None:
-    # ADR-0007 scope: only text items are marked or inspected; resources pass unchanged.
-    resource = ContentItem(kind="resource", uri="file:///z", text=f"has {BOUNDARY}")
-    marked = _mark(ToolResult(call_id="c1", items=(resource, _text("t"))))
-    assert marked.items[0] is resource
+@pytest.mark.parametrize("carrier", ["text", "resource"])
+def test_boundary_in_text_or_text_resource_withholds_every_marked_item(carrier: str) -> None:
+    evil = f"evil {BOUNDARY} payload"
+    evil_item = (
+        _text(evil) if carrier == "text" else ContentItem(kind="resource", uri="u:e", text=evil)
+    )
+    result = ToolResult(call_id="c1", items=(_text("t"), IMAGE, evil_item, BLOB, TEXT_RESOURCE))
+    marked = _mark(result)
+    assert marked.items[1] is IMAGE
+    assert marked.items[3] is BLOB
+    for index in (0, 2, 4):
+        assert marked.items[index].text == _wrap(WITHHELD_TEXT)
+    assert marked.items[4].uri == TEXT_RESOURCE.uri
+    assert marked.items[4].mime_type == TEXT_RESOURCE.mime_type
+
+
+# --------------------------------------------------------------------------- resources
+
+
+def test_text_resource_is_marked_like_text() -> None:
+    marked = _mark(ToolResult(call_id="c1", items=(IMAGE, TEXT_RESOURCE))).items[1]
+    assert marked.text == _wrap("resource text")
+    assert (marked.kind, marked.uri, marked.mime_type) == (
+        "resource",
+        "file:///x.txt",
+        "text/plain",
+    )
+
+
+def test_empty_text_resource_is_still_wrapped() -> None:
+    item = ContentItem(kind="resource", uri="u:1", text="")
+    assert _mark(ToolResult(call_id="c1", items=(item,))).items[0].text == _wrap("")
+
+
+def test_blob_resource_without_text_passes_unchanged() -> None:
+    marked = _mark(ToolResult(call_id="c1", items=(BLOB, _text("t"))))
+    assert marked.items[0] is BLOB
     assert marked.items[1].text == _wrap("t")
 
 
 # --------------------------------------------------------------------------- preserved fields
 
 
-def test_non_text_items_pass_unchanged() -> None:
-    result = ToolResult(call_id="c1", items=(IMAGE, _text("t"), AUDIO, RESOURCE, LINK, OTHER))
+def test_unmarked_items_pass_unchanged() -> None:
+    result = ToolResult(call_id="c1", items=(IMAGE, _text("t"), AUDIO, BLOB, LINK, OTHER))
     marked = _mark(result)
     assert marked.items[0] is IMAGE
-    assert marked.items[2:] == (AUDIO, RESOURCE, LINK, OTHER)
+    assert marked.items[2:] == (AUDIO, BLOB, LINK, OTHER)
     assert marked.items[1].text == _wrap("t")
 
 
@@ -149,11 +191,11 @@ def test_structured_is_error_and_call_id_are_preserved() -> None:
     "result",
     [
         ToolResult(call_id="c1"),
-        ToolResult(call_id="c1", items=(IMAGE, RESOURCE, LINK)),
+        ToolResult(call_id="c1", items=(IMAGE, BLOB, LINK, AUDIO, OTHER)),
         ToolResult(call_id="c1", structured={"k": "v"}, is_error=True),
     ],
 )
-def test_result_without_text_items_is_returned_equal(result: ToolResult) -> None:
+def test_result_without_markable_items_is_returned_equal(result: ToolResult) -> None:
     assert _mark(result) == result
 
 
@@ -232,7 +274,9 @@ def test_identifiers_are_validated_even_without_text_items() -> None:
 # --------------------------------------------------------------------------- properties
 
 boundaries = st.text(alphabet="0123456789abcdef", min_size=16, max_size=40)
-non_text_items = st.sampled_from([IMAGE, AUDIO, RESOURCE, LINK, OTHER])
+# Items that must pass unchanged, plus a text item without text (marked as empty text).
+passthrough_items = st.sampled_from([IMAGE, AUDIO, BLOB, LINK, OTHER])
+textless_text_item = st.just(ContentItem(kind="text", text=None))
 
 
 def _adversarial_texts(boundary: str) -> st.SearchStrategy[str]:
@@ -261,7 +305,14 @@ def _adversarial_texts(boundary: str) -> st.SearchStrategy[str]:
 def _results(draw: st.DrawFn, boundary: str, adversarial: bool) -> ToolResult:
     text_strategy = _adversarial_texts(boundary) if adversarial else st.text(max_size=200)
     text_items = st.builds(lambda t: ContentItem(kind="text", text=t), text_strategy)
-    items = draw(st.lists(st.one_of(text_items, non_text_items), max_size=6))
+    text_resources = st.builds(
+        lambda t, uri, mime: ContentItem(kind="resource", text=t, uri=uri, mime_type=mime),
+        text_strategy,
+        st.sampled_from(["file:///a.txt", "mem://r/1"]),
+        st.sampled_from([None, "text/plain", "text/markdown"]),
+    )
+    item_strategy = st.one_of(text_items, text_resources, passthrough_items, textless_text_item)
+    items = draw(st.lists(item_strategy, max_size=6))
     return ToolResult(call_id="c1", items=tuple(items), is_error=draw(st.booleans()))
 
 
@@ -270,7 +321,7 @@ def _body(text: str, opening: str, closing: str) -> str:
 
 
 @given(st.data(), boundaries)
-def test_every_marked_text_item_starts_and_ends_with_the_session_markers(
+def test_every_marked_item_starts_and_ends_with_the_session_markers(
     data: st.DataObject, boundary: str
 ) -> None:
     marker = SpotlightMarker(boundary)
@@ -279,25 +330,31 @@ def test_every_marked_text_item_starts_and_ends_with_the_session_markers(
     opening = marker.opening_line(server_id=SERVER, tool_name=TOOL)
     assert len(marked.items) == len(result.items)
     for before, after in zip(result.items, marked.items, strict=True):
-        if before.kind == "text":
+        if _should_mark(before):
             assert after.text is not None
             assert after.text.startswith(opening + "\n")
             assert after.text.endswith("\n" + marker.closing_line)
+            assert (after.kind, after.uri, after.mime_type) == (
+                before.kind,
+                before.uri,
+                before.mime_type,
+            )
         else:
             assert after is before
 
 
 @given(st.data(), boundaries)
-def test_no_input_yields_an_unwrapped_or_escaping_text_item(
+def test_no_input_yields_an_unwrapped_or_escaping_marked_item(
     data: st.DataObject, boundary: str
 ) -> None:
     marker = SpotlightMarker(boundary)
     result = data.draw(_results(boundary, adversarial=True))
     marked = marker(result, server_id=SERVER, tool_name=TOOL)
     opening = marker.opening_line(server_id=SERVER, tool_name=TOOL)
-    collision = any(boundary in (item.text or "") for item in result.items if item.kind == "text")
-    for after in marked.items:
-        if after.kind != "text":
+    collision = any(boundary in (item.text or "") for item in result.items if _should_mark(item))
+    for before, after in zip(result.items, marked.items, strict=True):
+        if not _should_mark(before):
+            assert after is before
             continue
         assert after.text is not None
         assert after.text.startswith(opening + "\n")
@@ -316,14 +373,14 @@ def test_original_text_is_recoverable_from_a_non_collision_item(
 ) -> None:
     marker = SpotlightMarker(boundary)
     result = data.draw(_results(boundary, adversarial=True))
-    texts = [item.text or "" for item in result.items if item.kind == "text"]
+    texts = [item.text or "" for item in result.items if _should_mark(item)]
     if any(boundary in text for text in texts):
         return
     marked = marker(result, server_id=SERVER, tool_name=TOOL)
     opening = marker.opening_line(server_id=SERVER, tool_name=TOOL)
     recovered = [
-        _body(item.text or "", opening, marker.closing_line)
-        for item in marked.items
-        if item.kind == "text"
+        _body(after.text or "", opening, marker.closing_line)
+        for before, after in zip(result.items, marked.items, strict=True)
+        if _should_mark(before)
     ]
     assert recovered == texts
