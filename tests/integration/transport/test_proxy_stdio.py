@@ -119,7 +119,9 @@ def test_allowed_tools_and_results_are_forwarded_faithfully(era: str, tmp_path: 
             "benign",
             [("read_file", {"path": "notes.txt"}), ("read_file", {"path": "missing.txt"})],
         )
-        expected["tools"] = {tool.name: sanitized_tool(tool) for tool in tools}
+        expected["tools"] = {
+            tool.name: sanitized_tool(tool, mode="deterministic") for tool in tools
+        }
         read_ok, read_missing = results
         async with proxy_session(
             files, "benign", "benign", era=era, policy_name="benign"
@@ -128,13 +130,20 @@ def test_allowed_tools_and_results_are_forwarded_faithfully(era: str, tmp_path: 
             seen = {tool.name: dump(tool) for tool in listing.tools}
             for name in ("read_file", "write_file", "send_email"):
                 assert seen[name] == expected["tools"][name], name
+            # The upstream's read_file has an outputSchema; deterministic mode omits it (F1).
+            assert next(t for t in tools if t.name == "read_file").output_schema is not None
+            assert "outputSchema" not in seen["read_file"]
 
             result = await _call(session, "read_file", {"path": "notes.txt"})
             assert result.is_error is False
+            # The upstream sent text plus structuredContent: in deterministic mode only the
+            # marked text reaches the client; no JSON item is added, since a text item exists.
+            assert read_ok.structured_content is not None
+            assert len(result.content) == 1
             (text,) = texts(result)
             _, inner = unmark(text, server_id="benign", tool="read_file")
             assert [inner] == texts(read_ok)
-            assert result.structured_content == read_ok.structured_content
+            assert result.structured_content is None
             _assert_no_upstream_identity(result, era)
 
             # An upstream tool error is an ordinary result: checked, marked, forwarded.
@@ -352,15 +361,11 @@ def test_poisoned_descriptors_reach_the_client_only_through_sanitized_fields(
             # The invalid name and both copies of the duplicate are dropped in every mode.
             assert [tool.name for tool in listing.tools] == ["lookup_contact"]
             seen = dump(listing.tools[0])
-            assert seen == sanitized_tool(upstream)
-            assert set(seen) <= {
-                "name",
-                "title",
-                "description",
-                "inputSchema",
-                "outputSchema",
-                "annotations",
-            }
+            assert seen == sanitized_tool(upstream, mode=mode)
+            allowed = {"name", "title", "description", "inputSchema", "annotations"}
+            if mode == "none":
+                allowed.add("outputSchema")  # omitted in deterministic mode (F1)
+            assert set(seen) <= allowed
             assert set(seen["annotations"]) <= {
                 "readOnlyHint",
                 "destructiveHint",
@@ -552,7 +557,7 @@ def test_mode_none_needs_no_policy_and_creates_no_pin_file(era: str, tmp_path: P
     files = _files(tmp_path)
 
     async def scenario() -> None:
-        _, (expected,) = await _direct(tmp_path, "benign", [("delete_file", {"path": "a.txt"})])
+        tools, (expected,) = await _direct(tmp_path, "benign", [("delete_file", {"path": "a.txt"})])
         async with proxy_session(files, "benign", "benign", era=era, mode="none") as session:
             listing = await session.list_tools()
             assert [tool.name for tool in listing.tools] == [
@@ -561,6 +566,12 @@ def test_mode_none_needs_no_policy_and_creates_no_pin_file(era: str, tmp_path: P
                 "send_email",
                 "delete_file",
             ]
+            # Mode none forwards the sanitized tools including outputSchema (F1 is
+            # deterministic-only).
+            assert [dump(tool) for tool in listing.tools] == [
+                sanitized_tool(tool, mode="none") for tool in tools
+            ]
+            assert "outputSchema" in dump(listing.tools[0])
             result = await _call(session, "delete_file", {"path": "a.txt"})
             # Allowed and unmarked: exactly what the upstream returned.
             assert [dump(item) for item in result.content] == [
