@@ -43,14 +43,14 @@ async def test_client_receives_sanitized_descriptor(
     async with proxied(upstream.connector(), tmp_path, client_era=client_era) as p:
         listed = await p.session.list_tools()
     assert listed.next_cursor is None
-    # No _meta, icons, execution or annotation title: only the descriptor's fields.
+    # No _meta, icons, execution or annotation title: only the descriptor's fields. No
+    # outputSchema either in deterministic mode (P2-08 F1, see test_transport_structured.py).
     assert [dump(t) for t in listed.tools] == [
         {
             "name": "echo",
             "title": "Echo",
             "description": "Echo text back.",
             "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}},
-            "outputSchema": {"type": "object", "properties": {"echo": {"type": "string"}}},
             "annotations": {"readOnlyHint": True},
         }
     ]
