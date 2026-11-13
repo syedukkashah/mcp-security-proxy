@@ -22,8 +22,12 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import queue
 import re
+import subprocess
 import sys
+import threading
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -34,6 +38,11 @@ import anyio
 import mcp_types as types
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp_types import (
+    CLIENT_CAPABILITIES_META_KEY,
+    CLIENT_INFO_META_KEY,
+    PROTOCOL_VERSION_META_KEY,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures"
@@ -281,3 +290,190 @@ def run_scenario(scenario: Callable[[], Awaitable[None]]) -> None:
             await scenario()
 
     anyio.run(bounded)
+
+
+# --------------------------------------------------------------------------- raw processes
+
+
+class ProcessExitedError(RuntimeError):
+    """The raw process ended before it answered a request."""
+
+
+class RawProcess:
+    """Newline-delimited JSON-RPC over a real subprocess, with every stdout line kept.
+
+    A reader thread collects stdout lines, so reads never block the test (pipes on Windows
+    have no non-blocking mode). ``request`` stamps the era: handshake-era requests are plain;
+    modern-era requests carry the 2026-07-28 ``_meta`` envelope that the SDK client adds
+    (``mcp/client/session.py:153-170``) and that the server uses to pick the era
+    (``mcp/server/runner.py:504-517``).
+    """
+
+    def __init__(self, command: Sequence[str], *, env: dict[str, str], stderr: Path) -> None:
+        self._stderr = stderr.open("ab")
+        # A fixed argv (our interpreter, the package and a fixture script), no shell.
+        self.process = subprocess.Popen(  # noqa: S603
+            list(command),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=self._stderr,
+            env=env,
+        )
+        self.stdout_lines: list[bytes] = []
+        self._messages: queue.Queue[dict[str, Any]] = queue.Queue()
+        self._next_id = 1
+        self._era: str | None = None
+        self._reader = threading.Thread(target=self._read, daemon=True)
+        self._reader.start()
+
+    def _read(self) -> None:
+        assert self.process.stdout is not None
+        for line in self.process.stdout:
+            self.stdout_lines.append(line)
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(message, dict):
+                self._messages.put(message)
+
+    def send(self, message: dict[str, Any]) -> None:
+        assert self.process.stdin is not None
+        try:
+            self.process.stdin.write(json.dumps(message).encode("utf-8") + b"\n")
+            self.process.stdin.flush()
+        except OSError as exc:  # a closed pipe: the process has gone
+            code = self.process.wait(timeout=5)
+            raise ProcessExitedError(f"the process exited with code {code}") from exc
+
+    def _stamp(self, params: dict[str, Any] | None) -> dict[str, Any] | None:
+        if self._era != MODERN:
+            return params
+        stamped = dict(params or {})
+        stamped["_meta"] = {
+            PROTOCOL_VERSION_META_KEY: MODERN_VERSION,
+            CLIENT_INFO_META_KEY: {"name": "raw-test-client", "version": "0"},
+            CLIENT_CAPABILITIES_META_KEY: {},
+        }
+        return stamped
+
+    def request(
+        self, method: str, params: dict[str, Any] | None = None, *, timeout: float = REQUEST_TIMEOUT
+    ) -> dict[str, Any]:
+        """Send a request and return its response (``result`` or ``error``)."""
+        request_id = self._next_id
+        self._next_id += 1
+        message: dict[str, Any] = {"jsonrpc": "2.0", "id": request_id, "method": method}
+        stamped = self._stamp(params)
+        if stamped is not None:
+            message["params"] = stamped
+        self.send(message)
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"no response to {method} within {timeout} s")
+            try:
+                received = self._messages.get(timeout=min(remaining, 0.2))
+            except queue.Empty:
+                # Fail fast once the process is gone and its stdout fully drained.
+                if not self._reader.is_alive() and self._messages.empty():
+                    code = self.process.wait(timeout=5)
+                    raise ProcessExitedError(
+                        f"the process exited with code {code} before answering {method}"
+                    ) from None
+                continue
+            if received.get("id") == request_id and ("result" in received or "error" in received):
+                return received
+
+    def connect(self, era: str) -> None:
+        """Open the connection in ``era``.
+
+        Handshake era: ``initialize`` then ``notifications/initialized``. Modern era: nothing to
+        send; the first enveloped request opens a modern connection (S4 Q1).
+        """
+        assert era in ERAS, era
+        self._era = era
+        if era == HANDSHAKE:
+            response = self.request(
+                "initialize",
+                {
+                    "protocolVersion": HANDSHAKE_VERSION,
+                    "capabilities": {},
+                    "clientInfo": {"name": "raw-test-client", "version": "0"},
+                },
+            )
+            assert "result" in response, response
+            self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def close_stdin_and_wait(self, timeout: float = EXIT_TIMEOUT) -> int:
+        """Close the child's stdin and return its exit code (kill it if it does not exit)."""
+        assert self.process.stdin is not None
+        self.process.stdin.close()
+        try:
+            return self.process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self.kill()
+            raise
+        finally:
+            self._reader.join(timeout=5)
+
+    def kill(self) -> None:
+        if self.process.poll() is None:
+            self.process.kill()
+            self.process.wait(timeout=10)
+
+    def close(self) -> None:
+        """Release everything; safe to call more than once."""
+        self.kill()
+        for stream in (self.process.stdin, self.process.stdout):
+            if stream is not None and not stream.closed:
+                stream.close()
+        self._reader.join(timeout=5)
+        self._stderr.close()
+
+
+# --------------------------------------------------------------------------- processes
+
+
+def pid_alive(pid: int) -> bool:
+    """Whether a process with this ID exists, without sending it a signal."""
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        process_query_limited_information = 0x1000
+        still_active = 259
+        access_denied = 5
+        handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+        if not handle:
+            return bool(ctypes.get_last_error() == access_denied)
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == still_active
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    stat = Path(f"/proc/{pid}/stat")
+    try:
+        # A zombie has exited and only awaits reaping by its parent.
+        return stat.read_text(encoding="ascii").rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return True
+
+
+def wait_until_gone(pid: int, timeout: float = EXIT_TIMEOUT) -> bool:
+    """Poll until ``pid`` no longer exists; return whether it went away in time."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not pid_alive(pid):
+            return True
+        time.sleep(0.1)
+    return not pid_alive(pid)
