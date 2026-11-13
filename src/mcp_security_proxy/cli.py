@@ -10,13 +10,24 @@ Nothing in this module writes to stdout during ``run``: stdout belongs to the MC
 """
 
 import argparse
+import logging
 import sys
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
+import platformdirs
+
 from mcp_security_proxy import __version__
-from mcp_security_proxy.core import DefenseMode, validate_server_id
+from mcp_security_proxy.core import DecisionContext, DefenseMode, validate_server_id
+from mcp_security_proxy.pipeline import DefensePipeline
+from mcp_security_proxy.policy.engine import PolicyEngine
+from mcp_security_proxy.policy.loader import PolicyError, load_policy
+from mcp_security_proxy.policy.pinning import JsonPinStore
+from mcp_security_proxy.telemetry import JsonlEventSink, default_events_path
+from mcp_security_proxy.transport import run_stdio
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -105,14 +116,67 @@ def _not_implemented(command: str) -> int:
     return EXIT_NOT_IMPLEMENTED
 
 
+def _default_policy_path() -> Path:
+    return platformdirs.user_config_path("mcp-security-proxy", appauthor=False) / "policy.toml"
+
+
 def _run_command(options: RunOptions) -> int:
-    """Start the proxy. Owned by P2-03 (transport)."""
-    return _not_implemented("run")
+    """Start the proxy (ADR-0006 §3). Owned by P2-03 (transport).
+
+    The policy is loaded and the pin store opened before anything else starts; a missing or
+    invalid policy is one line on stderr and exit 2, and the upstream is never launched. Mode
+    ``none`` needs no policy and never constructs the pin store. Exit 1 after degraded serving.
+    """
+    policy: PolicyEngine | None = None
+    pins: JsonPinStore | None = None
+    if options.mode is DefenseMode.DETERMINISTIC:
+        policy_path = options.policy if options.policy is not None else _default_policy_path()
+        try:
+            # Relative path constraints resolve against the working directory, which the
+            # upstream inherits (cwd=None).
+            policy = PolicyEngine(load_policy(policy_path), root=Path.cwd())
+        except PolicyError as exc:
+            print(f"mcp-security-proxy run: {exc}", file=sys.stderr)
+            return EXIT_USAGE
+        pins = JsonPinStore(options.pins)  # selects the path only; no disk access yet
+
+    # stderr only: stdout carries nothing but MCP frames.
+    logging.basicConfig(
+        stream=sys.stderr, level=logging.WARNING, format="mcp-security-proxy: %(message)s"
+    )
+    session_id = uuid.uuid4().hex  # once per process, never from the client
+    events_path = (
+        options.events
+        if options.events is not None
+        else default_events_path(session_id, datetime.now(UTC))
+    )
+    sink = JsonlEventSink(events_path)
+    try:
+        return run_stdio(
+            server_id=options.server_id,
+            upstream_command=options.upstream,
+            pipeline=DefensePipeline(policy, pins, sink),
+            ctx=DecisionContext(session_id=session_id, mode=options.mode),
+            # Content marking (ADR-0007) is wired in by the orchestrator in P2-07.
+            marker=None,
+            server_version=__version__,
+        )
+    finally:
+        sink.close()
 
 
 def _policy_validate_command(path: Path) -> int:
     """Validate a policy file. Owned by P2-03."""
-    return _not_implemented("policy validate")
+    try:
+        config = load_policy(path)
+    except PolicyError as exc:
+        print(f"mcp-security-proxy policy validate: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    print(
+        f"policy is valid: version {config.version}, {len(config.servers)} server(s), "
+        f"{len(config.rules)} rule(s)"
+    )
+    return EXIT_OK
 
 
 def main(argv: Sequence[str] | None = None) -> int:
