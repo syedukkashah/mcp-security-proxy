@@ -13,8 +13,12 @@ Tool output that contains the session token could forge the closing marker. If a
 of a result contains it, every marked item of that result is replaced by a fixed notice, itself
 wrapped in the markers: forging the boundary can only remove content, never escape the marking.
 
+``would_withhold`` is that single collision check; the transport calls it on the exact result it
+will send, so the event's ``result.marking_collision_withheld`` code matches what happened.
+
 Images, audio, blob resources (``resource`` items without text) and links pass unchanged, and
-``structured`` content is left untouched (a documented limitation of ADR-0007). Marking is a
+``structured`` content is left untouched: the transport turns structured output into a text item
+before marking (ADR-0006 section 5, P2-08 finding F1). Marking is a
 prompt-level mitigation that a model may ignore; it gives no guarantee.
 
 This module is pure: no I/O and no logging. It imports only ``core`` and the standard library,
@@ -101,6 +105,14 @@ class SpotlightMarker:
         """The closing marker line for this session."""
         return self._closing
 
+    def would_withhold(self, result: ToolResult) -> bool:
+        """Whether ``__call__`` would withhold ``result``'s marked items (ADR-0007).
+
+        True if any item that gets marked (a ``text`` item, or a ``resource`` item with text)
+        contains this session's boundary. This is the only collision check: ``__call__`` uses it.
+        """
+        return any(self._boundary in (item.text or "") for item in result.items if _is_marked(item))
+
     def __call__(self, result: ToolResult, *, server_id: str, tool_name: str) -> ToolResult:
         """Return the marked copy of ``result``.
 
@@ -112,10 +124,9 @@ class SpotlightMarker:
         invalid ``server_id`` or ``tool_name``; never for a valid ``ToolResult``.
         """
         opening = self.opening_line(server_id=server_id, tool_name=tool_name)
-        texts = [item.text or "" for item in result.items if _is_marked(item)]
-        if not texts:
+        if not any(_is_marked(item) for item in result.items):
             return result
-        collision = any(self._boundary in text for text in texts)
+        collision = self.would_withhold(result)
 
         def mark(item: ContentItem) -> ContentItem:
             if not _is_marked(item):
