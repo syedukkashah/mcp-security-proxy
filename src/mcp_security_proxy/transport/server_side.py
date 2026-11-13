@@ -90,9 +90,6 @@ ALLOWED_CLIENT_NOTIFICATIONS: Final = frozenset(
 # A single stdio client needs few listen streams; the SDK default is 1024.
 _MAX_LISTEN_STREAMS = 16
 
-# The marker failed or broke the item-by-item contract: withhold, never forward unmarked text.
-_MARKING_FAILED_TEXT = WITHHELD_RESULT_TEMPLATE.format(codes="pipeline.internal_error")
-
 
 class ProxyServer:
     """One proxy session: a client-facing ``Server`` in front of one upstream server."""
@@ -296,12 +293,23 @@ class ProxyServer:
                 checked = self._marker(result, server_id=self._server_id, tool_name=name)
             except Exception as exc:
                 logger.error("content marking failed: %s", type(exc).__name__)
-                return _marking_failed()
+                return await self._marking_failed(name)
         try:
             return client_result(upstream_result, checked)
         except MarkedResultMismatchError:
             logger.error("content marking changed the shape of a result")
-            return _marking_failed()
+            return await self._marking_failed(name)
+
+    async def _marking_failed(self, tool_name: str) -> types.CallToolResult:
+        """Withhold the result and record why; unmarked text is never forwarded."""
+        decision = await self._pipeline.record_transport_block(
+            TransportBlock.MARKING_FAILURE,
+            EventType.RESULT_CHECKED,
+            self._server_id,
+            tool_name,
+            self._ctx,
+        )
+        return blocked_result(decision, WITHHELD_RESULT_TEMPLATE)
 
     # ----------------------------------------------------------------------- failures
 
@@ -311,9 +319,3 @@ class ProxyServer:
             TransportBlock.UPSTREAM_FAILURE, event_type, self._server_id, tool_name, self._ctx
         )
         raise MCPError(INTERNAL_ERROR, UPSTREAM_FAILURE_MESSAGE)
-
-
-def _marking_failed() -> types.CallToolResult:
-    return types.CallToolResult(
-        content=[types.TextContent(text=_MARKING_FAILED_TEXT)], is_error=True
-    )
