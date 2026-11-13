@@ -38,15 +38,18 @@ from transport_harness import (
 )
 
 from mcp_security_proxy.core import (
+    ContentDigest,
     DefenseMode,
     EventType,
     SecurityEvent,
     Verdict,
+    marks_results,
 )
 from mcp_security_proxy.core.structured import canonical_json
-from mcp_security_proxy.marking import SpotlightMarker
+from mcp_security_proxy.marking import WITHHELD_TEXT, SpotlightMarker
 from mcp_security_proxy.policy.engine import PolicyEngine
 from mcp_security_proxy.policy.model import PolicyConfig
+from mcp_security_proxy.transport.mapping import descriptor_from_tool
 from mcp_security_proxy.transport.upstream import Connector, StreamPair
 
 BOUNDARY = "0123456789abcdef"
@@ -246,3 +249,125 @@ async def test_near_duplicates_are_appended(
     _, result, p = await call(tmp_path, connect, client_era=client_era)
     assert len(result.content) == 2
     assert result_event(p).reason_codes == (NOT_INSPECTED, APPENDED)
+
+
+# --------------------------------------------------------------------------- hostile values
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("client_era", ERAS)
+async def test_nan_and_infinity_are_appended_leniently_not_blocked(
+    tmp_path: Path, client_era: Era
+) -> None:
+    connect = raw_upstream(result_json(["summary"], '{"b": Infinity, "a": NaN, "c": -Infinity}'))
+    _, result, p = await call(tmp_path, connect, client_era=client_era)
+    assert not result.is_error
+    assert texts(result) == [marked("summary"), marked('{"a":NaN,"b":Infinity,"c":-Infinity}')]
+    event = result_event(p)
+    assert (event.verdict, event.reason_codes) == (Verdict.ALLOW, (NOT_INSPECTED, APPENDED))
+    assert event.structured_content is not None  # the lenient digest
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("client_era", ERAS)
+async def test_deeply_nested_text_does_not_crash_and_appends(
+    tmp_path: Path, client_era: Era
+) -> None:
+    deep = "[" * 100_000 + "]" * 100_000
+    _, result, p = await call(tmp_path, raw([deep], STRUCTURED), client_era=client_era)
+    assert texts(result) == [marked(deep), marked(COMPACT)]
+    assert result_event(p).reason_codes == (NOT_INSPECTED, APPENDED)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("client_era", ERAS)
+async def test_a_text_over_one_mib_is_not_parsed(tmp_path: Path, client_era: Era) -> None:
+    # It would be a duplicate if it were parsed: JSON allows trailing whitespace.
+    oversized = COMPACT + " " * 1_048_576
+    _, result, p = await call(tmp_path, raw([oversized], STRUCTURED), client_era=client_era)
+    assert texts(result) == [marked(oversized), marked(COMPACT)]
+    assert result_event(p).reason_codes == (NOT_INSPECTED, APPENDED)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("client_era", ERAS)
+async def test_appended_json_is_capped_with_a_notice(tmp_path: Path, client_era: Era) -> None:
+    big = {"blob": "x" * 60_000}
+    full = canonical_json(big)
+    _, result, p = await call(tmp_path, raw(["summary"], big), client_era=client_era)
+    notice = f"\n[structured output truncated: 50000 of {len(full)} characters]"
+    assert texts(result) == [marked("summary"), marked(full[:50_000] + notice)]
+    assert result_event(p).reason_codes == (NOT_INSPECTED, APPENDED, TRUNCATED)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("client_era", ERAS)
+async def test_a_boundary_in_structured_data_triggers_the_collision_rule(
+    tmp_path: Path, client_era: Era
+) -> None:
+    connect = raw(["summary"], {"note": f"x{BOUNDARY}y"})
+    _, result, p = await call(tmp_path, connect, client_era=client_era)
+    # The appended item carries the boundary, so every marked item is withheld, and the event
+    # says so (one collision check, ADR-0007).
+    assert texts(result) == [marked(WITHHELD_TEXT), marked(WITHHELD_TEXT)]
+    event = result_event(p)
+    assert (event.verdict, event.reason_codes) == (
+        Verdict.ALLOW,
+        (NOT_INSPECTED, APPENDED, COLLISION),
+    )
+    assert BOUNDARY not in p.events_json()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("client_era", ERAS)
+async def test_event_digests_describe_the_upstream_result(tmp_path: Path, client_era: Era) -> None:
+    _, _, p = await call(tmp_path, raw(["summary"], STRUCTURED), client_era=client_era)
+    event = result_event(p)
+    assert event.content == ContentDigest.of_text("summary")  # not the appended or marked text
+    assert event.structured_content == ContentDigest.of_structured(STRUCTURED)
+    assert SENTINEL_OUTPUT not in p.events_json()
+
+
+# --------------------------------------------------------------------------- modes and pins
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("client_era", ERAS)
+async def test_mode_none_forwards_schema_and_structured_content_unchanged(
+    tmp_path: Path, client_era: Era
+) -> None:
+    connect = raw(["summary"], STRUCTURED)
+    listed, result, p = await call(tmp_path, connect, client_era=client_era, mode=DefenseMode.NONE)
+    assert listed.tools[0].output_schema == OUTPUT_SCHEMA
+    assert texts(result) == ["summary"]
+    assert result.structured_content == STRUCTURED
+    event = result_event(p)
+    assert event.reason_codes == ("pipeline.defense_disabled",)  # no notes
+    assert event.structured_content == ContentDigest.of_structured(STRUCTURED)
+    assert not (tmp_path / "pins.json").exists()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", list(DefenseMode))
+async def test_every_mode_either_marks_or_forwards_structured_output(
+    tmp_path: Path, mode: DefenseMode
+) -> None:
+    listed, result, _ = await call(tmp_path, raw(["summary"], STRUCTURED), mode=mode)
+    if marks_results(mode):
+        assert listed.tools[0].output_schema is None
+        assert result.structured_content is None
+        assert texts(result) == [marked("summary"), marked(COMPACT)]
+    else:
+        assert listed.tools[0].output_schema == OUTPUT_SCHEMA
+        assert result.structured_content == STRUCTURED
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("client_era", ERAS)
+async def test_the_pin_still_covers_the_real_output_schema(tmp_path: Path, client_era: Era) -> None:
+    await call(tmp_path, raw(["summary"], STRUCTURED), client_era=client_era)
+    pins = json.loads((tmp_path / "pins.json").read_text(encoding="utf-8"))
+    stored = pins["pins"][SERVER_ID][TOOL]["fingerprint"]
+    real = descriptor_from_tool(structured_tool(), SERVER_ID)
+    assert stored == real.fingerprint()
+    assert stored != real.model_copy(update={"output_schema": None}).fingerprint()
