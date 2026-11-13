@@ -1,6 +1,6 @@
 # Phase 2 Plan: MCP stdio Interception Proxy and Content Marking
 
-Status: **draft, awaiting `APPROVED: PHASE 2.`** Nothing is dispatched before that approval.
+Status: **approved 2026-11-13; in progress** (approval record and task status at the end).
 Prepared 2026-11-13. Base: `main` @ `86ef530` (Phase 1 merged via PRs #2 and #3).
 Sources:
 - `docs/project-brief.md` (canonical), capability A (A1–A6) and the content-marking part of H2;
@@ -238,3 +238,16 @@ why.
 6. Agents: A (spike + transport), B (fixtures + integration tests), C (marking), reviewer, all
    Claude Code `claude-opus-5-5`, effort `high`, auto mode.
 7. Pushing `phase-2/integration` and task branches to `origin` so CI (including Windows) runs.
+
+---
+
+## Approval record and status
+
+Approved by the project owner on 2026-11-13 (`APPROVED: PHASE 2`). All decisions in §9 were
+accepted as recommended.
+
+| Task | Status |
+|---|---|
+| P2-01 | dispatched (Worker A, S4 spike) |
+| P2-02 | waiting on P2-01 |
+| P2-03 … P2-10 | not started |
