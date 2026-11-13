@@ -1,4 +1,4 @@
-"""``convert_structured`` on its own (ADR-0006 section 5, F1 refinement steps 1-3)."""
+"""``marking.convert_structured`` (ADR-0006 section 5, F1 refinement steps 1-3)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import pytest
 
 from mcp_security_proxy.core import ContentItem, ResultNote, ToolResult
 from mcp_security_proxy.core.structured import canonical_json
-from mcp_security_proxy.transport.structured_output import (
+from mcp_security_proxy.marking import (
     MAX_APPENDED_CHARACTERS,
     MAX_PARSED_TEXT_CHARACTERS,
     convert_structured,
