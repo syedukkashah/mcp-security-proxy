@@ -99,9 +99,9 @@ class EventSink(Protocol):
 class ResultMarker(Protocol):
     """Content marking (ADR-0007): wraps untrusted result text before it reaches the agent.
 
-    The transport calls ``would_withhold`` on the exact result it will send (after structured
-    output became text and was capped), records the answer through ``check_result``, and then
-    calls the marker, in modes where ``marks_results`` is true. Implementations are pure: no
+    In modes where ``marks_results`` is true, the transport calls ``would_withhold`` on the exact
+    result it will send (after conversion), then the marker, then records the answer through
+    ``check_result`` (ADR-0006 section 5: one event per result). Implementations are pure: no
     I/O, no logging of content.
     """
 
