@@ -99,10 +99,18 @@ class EventSink(Protocol):
 class ResultMarker(Protocol):
     """Content marking (ADR-0007): wraps untrusted result text before it reaches the agent.
 
-    The transport calls the marker once per result that the pipeline allowed, in
-    ``deterministic`` mode only, after ``check_result`` (so the event digest covers the
-    upstream's original text). Implementations are pure: no I/O, no logging of content.
+    The transport calls ``would_withhold`` on the exact result it will send (after structured
+    output became text and was capped), records the answer through ``check_result``, and then
+    calls the marker, in modes where ``marks_results`` is true. Implementations are pure: no
+    I/O, no logging of content.
     """
+
+    def would_withhold(self, result: ToolResult) -> bool:
+        """Whether marking ``result`` would withhold its text for a boundary collision.
+
+        ``__call__`` must use this same check, so the event never disagrees with what happened.
+        """
+        ...
 
     def __call__(self, result: ToolResult, *, server_id: str, tool_name: str) -> ToolResult:
         """Return the marked copy of ``result``; must not raise for any valid ``ToolResult``."""
