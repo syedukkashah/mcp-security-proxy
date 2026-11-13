@@ -7,10 +7,15 @@ Registered request handlers (``Server.__init__``, ``mcp/server/lowlevel/server.p
 advertised for it (``runner.py:208-210``, ``server.py:567-637``). ``Server.run`` serves both
 protocol eras; the client's first request picks one (``runner.py:602-646``).
 
-``tools/list_changed`` reaches handshake-era clients on the standalone channel of the session
-captured from their latest ``tools/*`` request, and modern-era clients on their
-``subscriptions/listen`` streams through an in-memory bus (S4 Q4). Listen requests are narrowed
-to tool-list changes, the only kind the proxy ever publishes.
+When the upstream signals ``tools/list_changed`` (either era), the proxy first re-lists the
+upstream itself and runs ``check_tools(..., complete_for=server_id)``, so pins and the
+pipeline's descriptor cache are current even for clients that never re-list; only then is the
+notification forwarded. Listings are serialized (one at a time, client-driven or internal) and
+bursts of notifications coalesce into one re-list. The notification reaches handshake-era
+clients on the standalone channel of the session captured from their latest ``tools/*``
+request, and modern-era clients on their ``subscriptions/listen`` streams through an in-memory
+bus (S4 Q4). Listen requests are narrowed to tool-list changes, the only kind the proxy ever
+publishes.
 
 Handlers raise ``MCPError`` with fixed texts only: the handshake-era dispatcher would otherwise
 put ``str(exc)`` on the wire (``mcp/shared/jsonrpc_dispatcher.py:777``).
@@ -113,9 +118,11 @@ class ProxyServer:
         self._bus = InMemorySubscriptionBus()
         self._listen = ListenHandler(self._bus, max_subscriptions=_MAX_LISTEN_STREAMS)
         self._legacy_session: ServerSession | None = None
+        self._listing_lock = anyio.Lock()  # one listing at a time, client or internal
+        self._refresh_wanted = anyio.Event()
         self.upstream = Upstream(
             connect,
-            on_tools_changed=self._forward_tools_changed,
+            on_tools_changed=self._upstream_tools_changed,
             client_info=types.Implementation(name=SERVER_NAME, version=server_version),
             startup_timeout=startup_timeout,
         )
@@ -147,6 +154,7 @@ class ProxyServer:
         options = server.create_initialization_options(NotificationOptions(tools_changed=True))
         async with anyio.create_task_group() as task_group:
             task_group.start_soon(self.upstream.run)
+            task_group.start_soon(self._refresh_on_change)
             await server.run(read_stream, write_stream, options)
             upstream_failed = self.upstream.gone
             self.upstream.shutdown()
@@ -160,6 +168,33 @@ class ProxyServer:
         # Handshake era: the standalone channel outlives the request (``runner.py:303-339``).
         if ctx.protocol_version not in MODERN_PROTOCOL_VERSIONS:
             self._legacy_session = ctx.session
+
+    async def _upstream_tools_changed(self) -> None:
+        # Coalesce: every notification that arrives before the worker takes it, or while a
+        # refresh is running, results in exactly one (further) refresh.
+        self._refresh_wanted.set()
+
+    async def _refresh_on_change(self) -> None:
+        """Background worker: re-list, re-check, then notify. Never raises an ``Exception``."""
+        while True:
+            await self._refresh_wanted.wait()
+            self._refresh_wanted = anyio.Event()
+            try:
+                await self._refresh_tools()
+                await self._forward_tools_changed()
+            except Exception as exc:
+                logger.error("tools/list_changed handling failed: %s", type(exc).__name__)
+
+    async def _refresh_tools(self) -> None:
+        try:
+            await self._list_tools()
+        except Exception as exc:
+            # An ``MCPError`` here is an upstream failure that ``_list_tools`` already recorded.
+            if not isinstance(exc, MCPError):
+                logger.error("internal re-list failed: %s", type(exc).__name__)
+            # The cached descriptors may be stale now: forget them all, so a call is evaluated
+            # as an unknown tool instead of against an outdated pin. No events: nothing listed.
+            await self._pipeline.check_tools([], self._ctx, complete_for=self._server_id)
 
     async def _forward_tools_changed(self) -> None:
         await self._bus.publish(ToolsListChanged())
@@ -199,6 +234,10 @@ class ProxyServer:
             raise MCPError(INTERNAL_ERROR, INTERNAL_ERROR_MESSAGE) from None
 
     async def _list_tools(self) -> types.ListToolsResult:
+        async with self._listing_lock:
+            return await self._list_tools_locked()
+
+    async def _list_tools_locked(self) -> types.ListToolsResult:
         try:
             tools = await self.upstream.list_tools()
         except UpstreamError:
