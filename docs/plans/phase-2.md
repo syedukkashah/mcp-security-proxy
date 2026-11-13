@@ -125,7 +125,7 @@ consulting policy or pins, and still emit one event per decision. Every other in
 - **ADR-0007, content marking:** the marking format and its limits.
 
 The roadmap's later ADR numbers (router 0007, result handling 0008, approval channel 0009) shift
-by one. P2-09 updates the roadmap.
+by one. P2-10 updates the roadmap (P2-09 is read-only).
 
 ### Response mapping (Worker A)
 - **BLOCK**, or ESCALATE with no approver: `CallToolResult(isError=True)` with one text item:
@@ -259,10 +259,10 @@ accepted as recommended.
 |---|---|
 | P2-01 | done (Worker A): `docs/research/S4-mcp-proxy-foundation.md`; merged; worklog `P2-01.md` |
 | P2-02 | done (orchestrator): core, pipeline and CLI contract, ADR-0006, ADR-0007; worklog `P2-02.md` |
-| P2-03 | done (Worker A): `transport/`, `run`, `policy validate`, marker wiring, re-list on `list_changed`; merged; worklog `P2-03.md`. Follow-up open: startup-failure diagnostics (one Windows flake, see `P2-04-05.md`) |
+| P2-03 | done (Worker A): `transport/`, `run`, `policy validate`, marker wiring, re-list on `list_changed`; merged; worklog `P2-03.md`. Startup-failure follow-up closed: the proxy-side failure did not reproduce under heavy load, startup now logs the cause (exception types and MCP error codes only), and the test-client timeout flake was fixed by a discover retry (`P2-03.md` §8, `P2-04-05.md`); carried into Phase 3 as a watch item |
 | P2-04/05 | done (Worker B): five fixture servers, policies, self-tests, proxy integration tests in both eras; merged; worklog `P2-04-05.md` |
 | P2-06 | done (Worker C): `marking.py`, including embedded text resources (ADR-0007 amendment); merged; worklog `P2-06.md` |
-| P2-07 | in progress (orchestrator): integration done (816 tests pass on 3.11 and 3.12); README, overview, traceability, AGENTS.md updated |
+| P2-07 | done (orchestrator): integration of all worker branches (947 tests after F1); README, overview, traceability, AGENTS.md updated |
 | P2-08 | done (orchestrator, owner go-ahead): Claude Code run; blocking, hiding and text marking confirmed; finding F1 (structured output bypassed marking), fixed per owner option 1 (ADR-0006/0007 amendments; implemented by Worker A, tests by Worker B, merged). F1 refinement (owner-approved after two review rounds): append structured data no text item repeats, as marked text, capped at 50,000 characters; closed `ResultNote` reason codes; `structured_content` digest; `marks_results` mode predicate. Contract by the orchestrator (ADR-0004 §6, ADR-0006 §5, ADR-0007); transport and marking by Worker A; integration tests by Worker B; worklog `P2-08.md` |
 | P2-09 | in progress: independent reviewer (fresh Claude Code session, Opus 5.5, effort high, read-only) dispatched on `phase-2/integration` @ `019a121`; report `P2-09.md` |
 | P2-10 | not started. Phase 2 is published as 15 stacked pull requests #5 → #19 (owner instruction: small PRs); #4 closed |
