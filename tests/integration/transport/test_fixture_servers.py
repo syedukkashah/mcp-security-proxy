@@ -8,6 +8,8 @@ fixture policies against the real loader and the raw JSON-RPC driver against a r
 
 from __future__ import annotations
 
+import json
+import math
 import time
 from pathlib import Path
 
@@ -39,6 +41,7 @@ from transport_support import (
     wait_until_gone,
 )
 
+from mcp_security_proxy.core import canonical_json, lenient_json
 from mcp_security_proxy.policy.loader import PolicyError, load_policy
 
 pytestmark = pytest.mark.integration
@@ -61,6 +64,7 @@ def test_fixture_policies_load() -> None:
         "injected",
         "rugpull",
         "crashy",
+        "structured",
     }
     with pytest.raises(PolicyError):
         load_policy(policy("invalid"))
@@ -205,6 +209,109 @@ def test_injected_result_direct(era: str, tmp_path: Path) -> None:
         "fetch_logo",
         "fetch_record",
     ]
+
+
+STRUCTURED_TOOLS = [
+    "get_profile",
+    "get_settings",
+    "get_measurements",
+    "get_large_report",
+    "echo_structured",
+]
+APPEND_CAP = 50_000  # ADR-0006 §5 "F1 refinement", step 3
+
+
+@pytest.mark.parametrize("era", ERAS)
+def test_structured_output_direct(era: str, tmp_path: Path) -> None:
+    """Each structured-output tool has the shape the F1-refinement proxy tests rely on."""
+    log = tmp_path / "invocations.jsonl"
+
+    async def scenario() -> None:
+        async with open_session(
+            direct_command("structured_output"),
+            env=fixture_env(log),
+            era=era,
+            errlog=tmp_path / "err.log",
+        ) as session:
+            listing = await session.list_tools()
+            assert [tool.name for tool in listing.tools] == STRUCTURED_TOOLS
+
+            # (a) Summary text; richer structured part whose sentinel the text lacks.
+            profile = await session.call_tool("get_profile", {})
+            (summary,) = texts(profile)
+            assert isinstance(profile.structured_content, dict)
+            assert sentinels.STRUCTURED_EXTRA in profile.structured_content["notes"]
+            assert sentinels.STRUCTURED_EXTRA not in summary
+            with pytest.raises(json.JSONDecodeError):
+                json.loads(summary)  # the text is no JSON, so it cannot be a duplicate
+
+            # (b) The text is the same JSON value, written differently.
+            settings = await session.call_tool("get_settings", {})
+            (text,) = texts(settings)
+            structured = settings.structured_content
+            assert isinstance(structured, dict)
+            assert text != canonical_json(structured)
+            assert canonical_json(json.loads(text)) == canonical_json(structured)
+            assert sentinels.STRUCTURED_DUPLICATE in structured["greeting"]
+
+            # (c) Raw NaN / Infinity tokens arrive as floats; a frame written by the SDK's own
+            # serializer would carry null, which the client parses as None.
+            measurements = await session.call_tool("get_measurements", {})
+            values = measurements.structured_content
+            assert isinstance(values, dict)
+            first, nan, inf, neg_inf = values["values"]
+            assert first == 1.5
+            assert isinstance(nan, float)
+            assert math.isnan(nan)
+            assert (inf, neg_inf, values["peak"]) == (math.inf, -math.inf, math.inf)
+            assert values["label"] == sentinels.STRUCTURED_NON_FINITE
+            with pytest.raises(ValueError, match="not JSON compliant"):
+                canonical_json(values)
+            lenient = lenient_json(values)
+            assert lenient is not None
+            assert '"values":[1.5,NaN,Infinity,-Infinity]' in lenient
+
+            # (d) Canonical JSON over the cap: the head sentinel inside it, the tail outside.
+            report = await session.call_tool("get_large_report", {})
+            assert isinstance(report.structured_content, dict)
+            canonical = canonical_json(report.structured_content)
+            assert len(canonical) > APPEND_CAP
+            assert canonical.index(sentinels.STRUCTURED_HEAD) < APPEND_CAP
+            assert canonical.index(sentinels.STRUCTURED_TAIL) >= APPEND_CAP
+
+            # (e) The argument comes back inside structuredContent only.
+            echoed = await session.call_tool("echo_structured", {"text": "0123456789abcdef"})
+            assert echoed.structured_content == {"echo": "0123456789abcdef"}
+            assert texts(echoed) == ["Echoed the argument."]
+
+    run_scenario(scenario)
+    calls = invocations(log)
+    assert [call["tool"] for call in calls] == STRUCTURED_TOOLS
+    assert {call["protocol"] for call in calls} == {_protocol(era)}
+
+
+@pytest.mark.parametrize("era", ERAS)
+def test_structured_output_sends_raw_non_finite_tokens(era: str, tmp_path: Path) -> None:
+    """The literal stdout frame of get_measurements carries NaN / Infinity, not null."""
+    log = tmp_path / "invocations.jsonl"
+    raw = RawProcess(
+        direct_command("structured_output"), env=fixture_env(log), stderr=tmp_path / "err.log"
+    )
+    try:
+        raw.connect(era)
+        response = raw.request("tools/call", {"name": "get_measurements", "arguments": {}})
+        assert raw.close_stdin_and_wait() == 0
+    finally:
+        raw.close()
+    structured = response["result"]["structuredContent"]
+    assert math.isnan(structured["values"][1])
+    (frame,) = [
+        line for line in raw.stdout_lines if sentinels.STRUCTURED_NON_FINITE.encode() in line
+    ]
+    assert b'"values":[1.5,NaN,Infinity,-Infinity]' in frame
+    assert b'"peak":Infinity' in frame
+    assert b"null" not in frame
+    assert b"FIXTURE_RAW_" not in frame
 
 
 @pytest.mark.parametrize("era", ERAS)
