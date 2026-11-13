@@ -37,7 +37,7 @@ Check the install with `uv --version`. If the command is not found, see
 
 ## 3. Clone
 
-You need access to the private repository `syedukkashah/mcp-security-proxy`.
+The repository is `syedukkashah/mcp-security-proxy` on GitHub.
 
 ```sh
 git clone https://github.com/syedukkashah/mcp-security-proxy.git

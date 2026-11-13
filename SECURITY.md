@@ -2,10 +2,11 @@
 
 ## Status: research prototype, no guarantees
 
-This is a university research prototype. It is currently in Phase 0 (scaffolding) and
-**implements no security feature**: it does not forward, inspect, authorize or block MCP traffic.
-Even when complete it will offer no formal security guarantees, and it can only act on MCP
-traffic that is routed through it. See the threat model and limits in
+This is a university research prototype, under development. Phase 2 proxies MCP **tools** over
+stdio: it applies deterministic policy and tool pinning, blocks prohibited calls before they
+reach the upstream server, marks untrusted result text, and records redacted events. There is no
+prompt-injection guard yet, and content marking is a mitigation a model may ignore. It offers no
+formal security guarantees, and it can only act on MCP traffic that is routed through it. See the threat model and limits in
 [`docs/project-brief.md`](docs/project-brief.md).
 
 ## Supported versions

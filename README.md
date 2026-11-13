@@ -77,7 +77,6 @@ docs/architecture/        architecture overview (planned components)
 docs/decisions/           architecture decision records (ADRs)
 docs/development/         setup and testing guides
 docs/plans/               phase roadmap and phase plans
-docs/prompts/             original project briefs (historical inputs)
 AGENTS.md, CLAUDE.md      instructions for coding agents
 .github/                  CI workflow, PR and issue templates
 ```
