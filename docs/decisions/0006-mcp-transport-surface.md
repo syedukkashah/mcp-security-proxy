@@ -94,6 +94,10 @@ the build instead of silently widening the surface.
 - *Amended 2026-11-13 (P2-08 finding F1).* In `deterministic` mode the client-facing `Tool` also
   **omits `outputSchema`**, so the client does not expect structured results (§5). The pin
   fingerprint still covers the upstream's real `outputSchema`. Mode `none` forwards it.
+- *Known limit (P2-09 m6).* In Phase 2, tool names, titles, descriptions and input schemas
+  (including property descriptions) reach the agent unmarked and uninspected. Pinning detects
+  later changes, not a description that is poisoned from the first listing. Inspecting them is
+  Phase 3 work (guard).
 
 ### 5. Tool calls and results
 
@@ -164,6 +168,42 @@ the build instead of silently widening the surface.
   event's `structured_content` digest still covers the upstream value. In `deterministic` mode
   the values reach the client as text (the lenient JSON form). Accepted for the baseline mode;
   pinned by `test_mode_none_sends_non_finite_numbers_as_null`.
+- *Amended 2026-11-13 (P2-09 M1: untrusted free text in non-text blocks reached the client
+  unmarked).* In every mode where `marks_results(mode)` is true, every string an upstream
+  controls in a result block is either marked, bounded or dropped:
+  1. **Resource links** become text. Mapping renders a `resource_link` block's `name`, `title`,
+     `description`, `uri` and `mimeType` (lines `resource link`, then `name: ...`, and so on for
+     the fields that are present) into the item's `text`, in every mode, so the event's content
+     digest covers them. In marking modes the item is marked like a text item and rebuilt as a
+     `TextContent` at the same position; the link block, its `icons` and `annotations` are not
+     forwarded. Mode `none` forwards the original block.
+  2. **Text blobs** become text resources. An embedded blob resource whose MIME type is
+     `text/*` and whose blob decodes as UTF-8 (strict) is mapped like an embedded text resource
+     (its decoded text is digested, and marked and rebuilt as `TextResourceContents` in marking
+     modes). Other blobs pass as blobs.
+  3. **MIME types** on every forwarded block (image, audio, embedded resources) keep only a
+     `type/subtype` matching `[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}`;
+     parameters are dropped, and any other value becomes `application/octet-stream`.
+  4. **URIs** of forwarded embedded resources must be 1 to 2,048 printable ASCII characters
+     with no whitespace (`0x21`-`0x7E`); any other URI is replaced with
+     `urn:mcp-security-proxy:withheld-uri`.
+  5. `annotations` are dropped from forwarded blocks.
+
+  The synthesized text takes part in the collision check. *Known limit:* a valid URI is still
+  attacker-chosen text (bounded to 2,048 non-space ASCII characters), and image and audio data
+  is forwarded as given.
+- *Amended 2026-11-13 (P2-09 m4: one event per result).* The order of §5's F1 refinement steps
+  4 to 6 changes: after the collision check, the transport **marks and rebuilds first**, then
+  calls `check_result(call, upstream_result, ctx, notes=...)` and sends the prebuilt result only
+  on `ALLOW`. If marking or rebuilding raises anything, the transport records
+  `record_transport_block(MARKING_FAILURE, RESULT_CHECKED, ...)` and does not call
+  `check_result`, so every result has exactly one `result_checked` event, and the client gets
+  the fixed withheld error.
+- *Amended 2026-11-13 (P2-09 m1, m3).* `ProxyServer` raises `ValueError` at construction when
+  `marks_results(mode)` is true and no marker is given, so a marking mode can never run
+  unmarked. The pure result conversion (structured output and the M1 rules that need no SDK
+  types) lives in `marking.py`, which imports only `core`, so Phase 6 evaluation can reuse the
+  exact deterministic result path; `transport` keeps only the SDK-specific mapping and rebuild.
 - An upstream result with `isError=True` is an ordinary result: checked, marked and forwarded.
 - A cancelled call has a `CALL_CHECKED` event and no result event. Phase 2 records no separate
   cancellation event.
@@ -201,7 +241,10 @@ point), resources and prompts, progress forwarding, approvals and elicitation (P
 - The proxy's surface is small and fails closed by construction, and the allowlist test catches
   SDK drift.
 - Clients that rely on resources or prompts from a proxied server lose them in Phase 2. That is
-  documented in the README.
+  documented in the README. An upstream's `InitializeResult.instructions` are not forwarded
+  either (untrusted text; the proxy sends none of its own) (P2-09 O5).
+- Tool pins are checked at listing time only. An upstream that changes behaviour without
+  re-advertising its tools cannot be detected (P2-09 O4).
 - Hiding blocked tools can confuse users; the event log records why, and `policy validate` helps.
 - Full environment inheritance means the proxy does not narrow what the upstream sees. Narrowing
   it is a possible later hardening step, not a Phase 2 goal.
