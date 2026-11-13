@@ -108,6 +108,14 @@ the build instead of silently widening the surface.
 - On `ALLOW`, in `deterministic` mode, apply the injected `ResultMarker` (ADR-0007). Then
   **rebuild** the client result from `content`, `structuredContent` and `isError` only; upstream
   result `_meta` is dropped.
+- *Amended 2026-11-13 (P2-06 review).* The client's content comes from the `ToolResult` the
+  marker returned, never from the original upstream blocks, or marking would be lost. Upstream
+  content block *i* is translated to `ToolResult.items[i]` (one item per block, same order). An
+  embedded text resource becomes `ContentItem(kind="resource", text=..., uri=..., mime_type=...)`.
+  On rebuild, a `text` item becomes a new `TextContent` with the item's text; a `resource` item
+  whose upstream block was an embedded text resource becomes a new embedded `TextResourceContents`
+  with the item's text and the original `uri` and `mimeType`; every other block (image, audio,
+  blob resource, resource link) is passed through as a sanitized copy without `_meta`.
 - An upstream result with `isError=True` is an ordinary result: checked, marked and forwarded.
 - A cancelled call has a `CALL_CHECKED` event and no result event. Phase 2 records no separate
   cancellation event.
