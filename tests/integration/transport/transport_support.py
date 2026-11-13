@@ -39,11 +39,13 @@ import anyio
 import mcp_types as types
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.shared.exceptions import MCPError
 from mcp_types import (
     CLIENT_CAPABILITIES_META_KEY,
     CLIENT_INFO_META_KEY,
     PROTOCOL_VERSION_META_KEY,
 )
+from mcp_types import REQUEST_TIMEOUT as REQUEST_TIMEOUT_CODE
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures"
@@ -63,6 +65,10 @@ MODERN_VERSION = "2026-07-28"
 REQUEST_TIMEOUT = 30.0
 SCENARIO_TIMEOUT = 120.0
 EXIT_TIMEOUT = 20.0
+# The SDK gives every server/discover a fixed 10 s timeout (DISCOVER_TIMEOUT_SECONDS,
+# mcp/client/session.py:68, applied at :748) that read_timeout_seconds cannot raise. Under heavy
+# load the proxy interpreter needs longer than that to start, so open_session retries.
+DISCOVER_ATTEMPTS = 4
 
 # ADR-0006 §5 and §6: fixed texts.
 BLOCKED_NOT_RUN = re.compile(
@@ -282,10 +288,32 @@ async def open_session(
             ) as session,
         ):
             if era == HANDSHAKE:
-                await session.initialize()
+                await session.initialize()  # no timeout of its own (session read timeout)
             else:
-                await session.discover()
+                await _discover(session)
             yield session
+
+
+async def _discover(session: ClientSession) -> None:
+    """``session.discover()``, retried while it times out, up to ``DISCOVER_ATTEMPTS`` times.
+
+    Only ``REQUEST_TIMEOUT`` is retried: it means the server has not answered yet, typically
+    because its interpreter is still starting on a loaded machine. A retry is safe:
+    ``send_discover`` sets ``cancel_on_abandon: False`` (``mcp/client/session.py:749``), so the
+    timed-out request is not cancelled and the server answers it once it is up; the client drops
+    that late answer (``mcp/shared/jsonrpc_dispatcher.py:455-456``, ``:680-682``) and keeps the
+    answer to the retry. ``discover()`` caches only a successful result
+    (``session.py:774-793``). Any other error, including ``METHOD_NOT_FOUND`` or a closed
+    connection, still fails at once, so no assertion about the proxy's behaviour is weakened.
+    """
+    for attempt in range(1, DISCOVER_ATTEMPTS + 1):
+        try:
+            await session.discover()
+        except MCPError as exc:
+            if exc.code != REQUEST_TIMEOUT_CODE or attempt == DISCOVER_ATTEMPTS:
+                raise
+        else:
+            return
 
 
 @dataclass(frozen=True)
