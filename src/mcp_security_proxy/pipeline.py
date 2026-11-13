@@ -112,6 +112,7 @@ class TransportBlock(StrEnum):
     UPSTREAM_FAILURE = "transport.upstream_failure"
     INVALID_TOOL_NAME = "transport.invalid_tool_name"
     DUPLICATE_TOOL_NAME = "transport.duplicate_tool_name"
+    MARKING_FAILURE = "transport.marking_failure"
 
 
 _TRANSPORT_REASONS: dict[TransportBlock, Reason] = {
@@ -126,6 +127,10 @@ _TRANSPORT_REASONS: dict[TransportBlock, Reason] = {
     TransportBlock.DUPLICATE_TOOL_NAME: Reason(
         code=TransportBlock.DUPLICATE_TOOL_NAME.value,
         message="The upstream server listed the tool name more than once; it was blocked.",
+    ),
+    TransportBlock.MARKING_FAILURE: Reason(
+        code=TransportBlock.MARKING_FAILURE.value,
+        message="Content marking failed; the tool result was withheld.",
     ),
 }
 
