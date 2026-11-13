@@ -53,9 +53,14 @@ imports only `core` and is reusable by the Phase 6 evaluation harness.
   structured part was appended and capped), so the event's
   `result.marking_collision_withheld` code always matches what happened. Appended JSON is
   attacker-controlled text and takes part in the check.
-- **Order.** The transport calls the marker after `check_result` allowed the result, in
-  `deterministic` mode only, so the event's content digest identifies the upstream's original
-  text.
+- **Order.** *Amended 2026-11-13 (P2-09 m4):* the transport marks and rebuilds before
+  `check_result`, and passes `check_result` the upstream result as received, so the event's
+  content digest still identifies the upstream's original text and every result has exactly one
+  event (ADR-0006 §5). The marked result is sent only on `ALLOW`.
+- **Non-text blocks.** *Amended 2026-11-13 (P2-09 M1):* resource links and `text/*` blobs are
+  turned into text and marked; MIME types and URIs of other blocks are bounded (ADR-0006 §5).
+  This corrects the claim above that everything the model sees from a tool is marked: it holds
+  for text after this amendment, except bounded URIs and binary image and audio data.
 - `is_error` and `call_id` are preserved.
 
 ## Consequences

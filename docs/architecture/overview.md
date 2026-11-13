@@ -24,7 +24,7 @@
 | `src/mcp_security_proxy/transport/` | Phase 2: MCP stdio proxy on the `mcp` 2.x low-level `Server` and `ClientSession`, both protocol eras ([ADR-0006](../decisions/0006-mcp-transport-surface.md)); the only importer of the SDK |
 | `src/mcp_security_proxy/marking.py` | Phase 2: content marking of untrusted result text ([ADR-0007](../decisions/0007-content-marking.md)) |
 | `examples/policy.example.toml` | Phase 1: annotated example policy |
-| `tests/fixtures/servers/`, `tests/fixtures/policies/` | Phase 2: fixture MCP servers (benign, poisoned description, injected result, rug pull, crashy) and policies |
+| `tests/fixtures/servers/`, `tests/fixtures/policies/` | Phase 2: fixture MCP servers (benign, poisoned description, injected result, structured output, rug pull, crashy) and policies |
 
 The dependency rules in section 5 are enforced by `tests/unit/test_architecture.py`.
 
@@ -108,7 +108,9 @@ Checked by `tests/unit/test_architecture.py` (Phase 1), which parses every modul
 - `core` imports nothing internal.
 - `policy`, `guard`, `router`, `escalation`, `intent` and `telemetry` import only `core`.
 - `pipeline` composes them.
-- `transport` is the **only** importer of `mcp`.
+- `marking` imports only `core`; it holds the pure, SDK-free result conversion, so evaluation
+  can reuse it.
+- `transport` imports `core`, `pipeline` and `marking`, and is the **only** importer of `mcp`.
 - `clients` stands alone and does not import `transport`.
 - `cli` wires everything together.
 - `eval/` lives outside the package and uses **only the public API**, so evaluation reuses

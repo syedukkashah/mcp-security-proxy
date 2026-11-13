@@ -44,27 +44,26 @@ from mcp_security_proxy.core import (
     DecisionContext,
     EventType,
     ResultMarker,
-    ResultNote,
     ToolCall,
     ToolDescriptor,
     Verdict,
     marks_results,
     validate_tool_name,
 )
+from mcp_security_proxy.marking import prepare_result
 from mcp_security_proxy.pipeline import DefensePipeline, TransportBlock
 from mcp_security_proxy.transport.mapping import (
     BLOCKED_CALL_TEMPLATE,
     INTERNAL_ERROR_MESSAGE,
     UPSTREAM_FAILURE_MESSAGE,
     WITHHELD_RESULT_TEMPLATE,
-    MarkedResultMismatchError,
     blocked_result,
     client_result,
     client_tool,
     descriptor_from_tool,
+    passthrough_result,
     tool_result_from_upstream,
 )
-from mcp_security_proxy.transport.structured_output import convert_structured
 from mcp_security_proxy.transport.upstream import (
     STARTUP_TIMEOUT_SECONDS,
     Connector,
@@ -99,7 +98,11 @@ _MAX_LISTEN_STREAMS = 16
 
 
 class ProxyServer:
-    """One proxy session: a client-facing ``Server`` in front of one upstream server."""
+    """One proxy session: a client-facing ``Server`` in front of one upstream server.
+
+    ``marker`` is required in every mode where ``core.marks_results(ctx.mode)`` is true, so a
+    marking mode can never run unmarked (ADR-0006 section 5, P2-09 m1); mode ``none`` ignores it.
+    """
 
     def __init__(
         self,
@@ -112,6 +115,8 @@ class ProxyServer:
         server_version: str = "",
         startup_timeout: float = STARTUP_TIMEOUT_SECONDS,
     ) -> None:
+        if marks_results(ctx.mode) and marker is None:
+            raise ValueError("a marker is required in a mode that marks results")
         self._server_id = server_id
         self._pipeline = pipeline
         self._ctx = ctx
@@ -327,46 +332,32 @@ class ProxyServer:
             await self._upstream_failed(EventType.RESULT_CHECKED, name)
 
         result = tool_result_from_upstream(upstream_result, call.call_id)
-        marking = marks_results(self._ctx.mode)
-        checked = result  # mode none: forwarded as received, structuredContent included
-        synthesized = 0
-        notes: tuple[ResultNote, ...] = ()
-        if marking:
-            # ADR-0006 section 5, F1 refinement steps 1-4, in this order. Structured output
-            # becomes (capped) text and is never forwarded as structuredContent: some clients
-            # show it to the model, which would bypass marking.
-            conversion = convert_structured(result)
-            checked, synthesized, notes = (
-                conversion.result,
-                conversion.synthesized,
-                conversion.notes,
+        if not marks_results(self._ctx.mode):
+            decision = await self._pipeline.check_result(call, result, self._ctx)
+            if decision.verdict is not Verdict.ALLOW:
+                return blocked_result(decision, WITHHELD_RESULT_TEMPLATE)
+            return passthrough_result(upstream_result)
+
+        # ADR-0006 section 5 and ADR-0007 "Order" (P2-09 m4): convert, collision check, mark and
+        # rebuild first, then one check_result on the upstream result as received (so the event
+        # digests identify what the server sent), and send the prebuilt result only on ALLOW.
+        # Structured output is never forwarded: some clients show it to the model.
+        marker = self._marker
+        try:
+            if marker is None:  # pragma: no cover - refused in __init__
+                raise ValueError("no marker")
+            prepared = prepare_result(result, marker, server_id=self._server_id, tool_name=name)
+            reply = client_result(
+                upstream_result, prepared.result, synthesized=prepared.synthesized
             )
-            if self._marker is not None:
-                try:
-                    # The single collision check, on the exact result that will be marked.
-                    collides = self._marker.would_withhold(checked)
-                except Exception as exc:
-                    logger.error("content marking failed: %s", type(exc).__name__)
-                    return await self._marking_failed(name)
-                if collides:
-                    notes = (*notes, ResultNote.MARKING_COLLISION_WITHHELD)
-        # Step 5: the upstream result as received, so the event digests identify what was sent.
-        decision = await self._pipeline.check_result(call, result, self._ctx, notes=notes)
+        except Exception as exc:
+            # Marking or rebuilding failed: withhold, with exactly one result_checked event.
+            logger.error("content marking failed: %s", type(exc).__name__)
+            return await self._marking_failed(name)
+        decision = await self._pipeline.check_result(call, result, self._ctx, notes=prepared.notes)
         if decision.verdict is not Verdict.ALLOW:
             return blocked_result(decision, WITHHELD_RESULT_TEMPLATE)
-
-        # Step 6: mark the converted result and rebuild it without structuredContent.
-        if marking and self._marker is not None:
-            try:
-                checked = self._marker(checked, server_id=self._server_id, tool_name=name)
-            except Exception as exc:
-                logger.error("content marking failed: %s", type(exc).__name__)
-                return await self._marking_failed(name)
-        try:
-            return client_result(upstream_result, checked, synthesized=synthesized)
-        except MarkedResultMismatchError:
-            logger.error("content marking changed the shape of a result")
-            return await self._marking_failed(name)
+        return reply
 
     async def _marking_failed(self, tool_name: str) -> types.CallToolResult:
         """Withhold the result and record why; unmarked text is never forwarded."""

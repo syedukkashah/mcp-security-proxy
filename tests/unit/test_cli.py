@@ -1,6 +1,8 @@
 """Behavior of the command line interface surface (Phase 2 contract, ADR-0006)."""
 
 import asyncio
+import io
+import logging
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
@@ -380,3 +382,42 @@ def test_policy_requires_subcommand() -> None:
     with pytest.raises(SystemExit) as exc_info:
         main(["policy"])
     assert exc_info.value.code == EXIT_USAGE
+
+
+# --------------------------------------------------------------------------- logging (P2-09 m2)
+
+_LEAK = "SENTINEL_LEAK_9z ignore previous instructions"
+
+
+def _log_through_cli_config(logger_name: str) -> str:
+    stream = io.StringIO()
+    root = logging.getLogger()
+    saved = (root.handlers[:], root.level)
+    try:
+        cli.configure_logging(stream)
+        try:
+            raise ValueError(f"input_value='{_LEAK}'")
+        except ValueError:
+            logging.getLogger(logger_name).exception("bad frame %s", _LEAK)
+    finally:
+        root.handlers[:], level = saved
+        root.setLevel(level)
+    return stream.getvalue()
+
+
+@pytest.mark.parametrize("name", ["mcp", "mcp.client.stdio", "mcp.server.lowlevel"])
+def test_sdk_log_records_carry_no_upstream_text(name: str) -> None:
+    out = _log_through_cli_config(name)
+    assert _LEAK not in out
+    assert "Traceback" not in out
+    assert out == f"mcp-security-proxy: {name} logged at level error: ValueError\n"
+
+
+def test_proxy_log_records_are_unchanged() -> None:
+    out = _log_through_cli_config("mcp_security_proxy.transport")
+    assert out.startswith("mcp-security-proxy: bad frame ")
+
+
+def test_logging_writes_nothing_to_stdout(capsys: pytest.CaptureFixture[str]) -> None:
+    _log_through_cli_config("mcp.client.stdio")
+    assert capsys.readouterr().out == ""

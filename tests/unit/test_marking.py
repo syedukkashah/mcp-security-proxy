@@ -42,7 +42,8 @@ def _should_mark(item: ContentItem) -> bool:
     """ADR-0007 scope, restated independently of the implementation."""
     if item.kind == "text":
         return True
-    return item.kind == "resource" and item.text is not None
+    # Embedded text resources, decoded text blobs and rendered links (P2-09 M1).
+    return item.kind in ("resource", "resource_link") and item.text is not None
 
 
 # --------------------------------------------------------------------------- format
@@ -127,11 +128,11 @@ def test_withheld_text_is_the_adr_wording() -> None:
     )
 
 
-@pytest.mark.parametrize("carrier", ["text", "resource"])
-def test_boundary_in_text_or_text_resource_withholds_every_marked_item(carrier: str) -> None:
+@pytest.mark.parametrize("carrier", ["text", "resource", "resource_link"])
+def test_boundary_in_any_marked_item_withholds_every_marked_item(carrier: str) -> None:
     evil = f"evil {BOUNDARY} payload"
     evil_item = (
-        _text(evil) if carrier == "text" else ContentItem(kind="resource", uri="u:e", text=evil)
+        _text(evil) if carrier == "text" else ContentItem(kind=carrier, uri="u:e", text=evil)
     )
     result = ToolResult(call_id="c1", items=(_text("t"), IMAGE, evil_item, BLOB, TEXT_RESOURCE))
     marked = _mark(result)
@@ -159,6 +160,13 @@ def test_text_resource_is_marked_like_text() -> None:
 def test_empty_text_resource_is_still_wrapped() -> None:
     item = ContentItem(kind="resource", uri="u:1", text="")
     assert _mark(ToolResult(call_id="c1", items=(item,))).items[0].text == _wrap("")
+
+
+def test_rendered_resource_link_is_marked_like_text() -> None:
+    link = ContentItem(kind="resource_link", uri="file:///y.txt", text="resource link\nname: y")
+    marked = _mark(ToolResult(call_id="c1", items=(link,))).items[0]
+    assert marked.text == _wrap("resource link\nname: y")
+    assert (marked.kind, marked.uri) == ("resource_link", "file:///y.txt")
 
 
 def test_blob_resource_without_text_passes_unchanged() -> None:
@@ -311,7 +319,13 @@ def _results(draw: st.DrawFn, boundary: str, adversarial: bool) -> ToolResult:
         st.sampled_from(["file:///a.txt", "mem://r/1"]),
         st.sampled_from([None, "text/plain", "text/markdown"]),
     )
-    item_strategy = st.one_of(text_items, text_resources, passthrough_items, textless_text_item)
+    # A rendered resource link (P2-09 M1) is marked like text.
+    link_items = st.builds(
+        lambda t: ContentItem(kind="resource_link", text=t, uri="file:///y.txt"), text_strategy
+    )
+    item_strategy = st.one_of(
+        text_items, text_resources, link_items, passthrough_items, textless_text_item
+    )
     items = draw(st.lists(item_strategy, max_size=6))
     return ToolResult(call_id="c1", items=tuple(items), is_error=draw(st.booleans()))
 

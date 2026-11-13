@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TextIO
 
 import platformdirs
 
@@ -129,6 +130,36 @@ def _default_policy_path() -> Path:
     return platformdirs.user_config_path("mcp-security-proxy", appauthor=False) / "policy.toml"
 
 
+class _SdkLogRedactor(logging.Filter):
+    """Reduce MCP SDK log records to the logger name and exception type (P2-09 m2).
+
+    SDK messages, arguments and tracebacks can carry upstream-controlled text (for example a
+    Pydantic ``input_value``), and clients store server stderr in their logs. The proxy's own
+    loggers already log exception types only, so their records pass unchanged.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.name == "mcp" or record.name.startswith("mcp."):
+            exc = record.exc_info[1] if record.exc_info else None
+            suffix = f": {type(exc).__name__}" if exc is not None else ""
+            record.msg = f"{record.name} logged at level {record.levelname.lower()}{suffix}"
+            record.args = None
+            record.exc_info = None
+            record.exc_text = None
+            record.stack_info = None
+        return True
+
+
+def configure_logging(stream: TextIO) -> None:
+    """Log warnings to ``stream`` (stderr: stdout carries only MCP frames), SDK records redacted."""
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(logging.Formatter("mcp-security-proxy: %(message)s"))
+    handler.addFilter(_SdkLogRedactor())
+    root = logging.getLogger()
+    root.handlers[:] = [handler]
+    root.setLevel(logging.WARNING)
+
+
 def _run_command(options: RunOptions) -> int:
     """Start the proxy (ADR-0006 §3). Owned by P2-03 (transport).
 
@@ -151,10 +182,7 @@ def _run_command(options: RunOptions) -> int:
         pins = JsonPinStore(options.pins)  # selects the path only; no disk access yet
         marker = new_marker()  # fresh session boundary per process (ADR-0007)
 
-    # stderr only: stdout carries nothing but MCP frames.
-    logging.basicConfig(
-        stream=sys.stderr, level=logging.WARNING, format="mcp-security-proxy: %(message)s"
-    )
+    configure_logging(sys.stderr)
     session_id = uuid.uuid4().hex  # once per process, never from the client
     events_path = (
         options.events
