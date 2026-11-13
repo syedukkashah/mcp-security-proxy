@@ -7,7 +7,9 @@ would, so the proxy must fall back to ``discover()`` on the same connection.
 
 ``proxied`` runs ``ProxyServer.serve`` on a second pair of memory streams and drives it with an
 SDK ``ClientSession`` in the requested client era. Leaving the context closes the client's
-stream, which ends ``serve``; its exit code is then on the handle.
+stream, which ends ``serve``; its exit code is then on the handle. A marking mode needs a marker
+(``ProxyServer`` refuses to run without one); tests that are not about marking get
+``PassThroughMarker``, which leaves results unchanged so they can assert on the upstream text.
 """
 
 from __future__ import annotations
@@ -33,7 +35,14 @@ from mcp.shared.message import SessionMessage
 from mcp_types import UNSUPPORTED_PROTOCOL_VERSION, ErrorData, JSONRPCError
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
-from mcp_security_proxy.core import DecisionContext, DefenseMode, ResultMarker, SecurityEvent
+from mcp_security_proxy.core import (
+    DecisionContext,
+    DefenseMode,
+    ResultMarker,
+    SecurityEvent,
+    ToolResult,
+    marks_results,
+)
 from mcp_security_proxy.pipeline import DefensePipeline
 from mcp_security_proxy.policy.engine import PolicyEngine
 from mcp_security_proxy.policy.model import PolicyConfig
@@ -57,6 +66,16 @@ TEXT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {"text": {"type": "string"}},
 }
+
+
+class PassThroughMarker:
+    """A test ``ResultMarker`` that never withholds and returns results unchanged."""
+
+    def would_withhold(self, result: ToolResult) -> bool:
+        return False
+
+    def __call__(self, result: ToolResult, *, server_id: str, tool_name: str) -> ToolResult:
+        return result
 
 
 def tool(name: str, description: str = "A fixture tool.", **extra: Any) -> types.Tool:
@@ -388,6 +407,8 @@ async def proxied(
         JsonPinStore(pins_path or tmp_path / "pins.json") if deterministic else None,
         sink,
     )
+    if marker is None and marks_results(mode):
+        marker = PassThroughMarker()
     proxy = ProxyServer(
         server_id=SERVER_ID,
         pipeline=pipeline,
