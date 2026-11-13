@@ -1,14 +1,18 @@
 """Behavior of the command line interface surface (Phase 2 contract, ADR-0006)."""
 
+import asyncio
 from importlib.metadata import version
 from pathlib import Path
+from typing import Any
 
+import platformdirs
 import pytest
 
 import mcp_security_proxy
 from mcp_security_proxy import cli
 from mcp_security_proxy.cli import EXIT_NOT_IMPLEMENTED, EXIT_USAGE, RunOptions, main
-from mcp_security_proxy.core import DefenseMode
+from mcp_security_proxy.core import DefenseMode, ToolDescriptor, Verdict
+from mcp_security_proxy.marking import SpotlightMarker
 
 
 def test_version(capsys: pytest.CaptureFixture[str]) -> None:
@@ -177,12 +181,156 @@ def test_run_rejects_unknown_mode(captured_run: list[RunOptions]) -> None:
     assert captured_run == []
 
 
-def test_run_stub_is_honest_until_transport_lands(capsys: pytest.CaptureFixture[str]) -> None:
-    # Replaced by P2-03; this test is updated with it.
-    assert main(["run", "--server-id", "fs", "--", "srv"]) == EXIT_NOT_IMPLEMENTED
+# --------------------------------------------------------------------------- run startup (P2-03)
+
+VALID_POLICY = """
+version = 1
+
+[[servers]]
+id = "fs"
+trust = "trusted"
+
+[[rules]]
+id = "read"
+server = "fs"
+tool = "read_file"
+impact = "read"
+action = "allow"
+
+[[rules]]
+id = "no-delete"
+server = "fs"
+tool = "delete_*"
+impact = "high_impact"
+action = "block"
+"""
+
+
+PROBE = (
+    ToolDescriptor(server_id="fs", name="read_file"),
+    ToolDescriptor(server_id="fs", name="delete_all"),
+)
+
+
+@pytest.fixture
+def transport_calls(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Replace the transport entry point; record its arguments instead of serving stdio.
+
+    While "serving", the fake checks ``PROBE`` through the pipeline it was given, so tests can
+    see which policy, pin store and event sink the command wired in.
+    """
+    calls: list[dict[str, Any]] = []
+
+    def fake_run_stdio(**kwargs: Any) -> int:
+        checked = asyncio.run(kwargs["pipeline"].check_tools(PROBE, kwargs["ctx"]))
+        calls.append({**kwargs, "probe": [decision.verdict for _, decision in checked]})
+        return 0
+
+    monkeypatch.setattr(cli, "run_stdio", fake_run_stdio)
+    return calls
+
+
+def _run_argv(tmp_path: Path, *extra: str) -> list[str]:
+    return [
+        "run",
+        "--server-id",
+        "fs",
+        "--events",
+        str(tmp_path / "events.jsonl"),
+        "--pins",
+        str(tmp_path / "pins.json"),
+        *extra,
+        "--",
+        "never-launched-upstream",
+    ]
+
+
+def test_run_with_missing_policy_fails_closed_before_starting(
+    tmp_path: Path, transport_calls: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = tmp_path / "missing.toml"
+    assert main(_run_argv(tmp_path, "--policy", str(missing))) == EXIT_USAGE == 2
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert "not implemented yet" in captured.err
+    assert captured.err == f"mcp-security-proxy run: Cannot read policy: {missing}\n"
+    assert transport_calls == []  # the upstream is never launched
+    assert not (tmp_path / "pins.json").exists()
+    assert not (tmp_path / "events.jsonl").exists()
+
+
+def test_run_with_invalid_policy_fails_closed_before_starting(
+    tmp_path: Path, transport_calls: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    policy = tmp_path / "policy.toml"
+    policy.write_text('version = 1\n[[rules]]\nid = "SENTINEL_RULE"\n', encoding="utf-8")
+    assert main(_run_argv(tmp_path, "--policy", str(policy))) == EXIT_USAGE
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert len(captured.err.splitlines()) == 1
+    assert captured.err.startswith("mcp-security-proxy run: Invalid policy schema at: ")
+    assert "SENTINEL_RULE" not in captured.err
+    assert transport_calls == []
+
+
+def test_run_uses_the_default_policy_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    transport_calls: list[dict[str, Any]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    expected = platformdirs.user_config_path("mcp-security-proxy", appauthor=False) / "policy.toml"
+    assert cli._default_policy_path() == expected
+    # Never read the real user configuration in a test: point the default at tmp_path.
+    monkeypatch.setattr(cli, "_default_policy_path", lambda: tmp_path / "default.toml")
+    assert main(_run_argv(tmp_path)) == EXIT_USAGE
+    assert str(tmp_path / "default.toml") in capsys.readouterr().err
+    assert transport_calls == []
+
+
+def test_run_wires_policy_pins_events_and_the_marker(
+    tmp_path: Path, transport_calls: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    policy = tmp_path / "policy.toml"
+    policy.write_text(VALID_POLICY, encoding="utf-8")
+    assert main(_run_argv(tmp_path, "--policy", str(policy))) == 0
+    (call,) = transport_calls
+    assert call["server_id"] == "fs"
+    assert call["upstream_command"] == ("never-launched-upstream",)
+    assert isinstance(call["marker"], SpotlightMarker)  # content marking (ADR-0007)
+    ctx = call["ctx"]
+    assert ctx.mode is DefenseMode.DETERMINISTIC
+    assert len(ctx.session_id) == 32
+    # The pipeline enforced the loaded policy, pinned to --pins and recorded to --events.
+    assert call["probe"] == [Verdict.ALLOW, Verdict.BLOCK]
+    assert (tmp_path / "pins.json").exists()
+    assert len((tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()) == 2
+    assert capsys.readouterr().out == ""
+    # The event sink is closed once the session is over: a late decision cannot be recorded,
+    # so the pipeline fails closed.
+    late = asyncio.run(call["pipeline"].check_tools(PROBE[:1], ctx))
+    assert [decision.verdict for _, decision in late] == [Verdict.BLOCK]
+
+
+def test_run_returns_the_transport_exit_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    policy = tmp_path / "policy.toml"
+    policy.write_text(VALID_POLICY, encoding="utf-8")
+    monkeypatch.setattr(cli, "run_stdio", lambda **kwargs: 1)
+    assert main(_run_argv(tmp_path, "--policy", str(policy))) == 1
+
+
+def test_run_mode_none_needs_no_policy_and_never_touches_the_pin_store(
+    tmp_path: Path, transport_calls: list[dict[str, Any]]
+) -> None:
+    argv = _run_argv(tmp_path, "--mode", "none", "--policy", str(tmp_path / "missing.toml"))
+    assert main(argv) == 0
+    (call,) = transport_calls
+    assert call["ctx"].mode is DefenseMode.NONE
+    assert call["marker"] is None  # no marking in mode none (ADR-0006 §7)
+    assert call["probe"] == [Verdict.ALLOW, Verdict.ALLOW]
+    assert not (tmp_path / "pins.json").exists()
+    assert (tmp_path / "events.jsonl").exists()  # events are still recorded in mode none
 
 
 # --------------------------------------------------------------------------- policy validate
@@ -193,6 +341,39 @@ def test_policy_validate_dispatches_path(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(cli, "_policy_validate_command", lambda path: seen.append(path) or 0)
     assert main(["policy", "validate", "p.toml"]) == 0
     assert seen == [Path("p.toml")]
+
+
+def test_policy_validate_accepts_a_valid_policy(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    policy = tmp_path / "policy.toml"
+    policy.write_text(VALID_POLICY, encoding="utf-8")
+    assert main(["policy", "validate", str(policy)]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "policy is valid: version 1, 1 server(s), 2 rule(s)\n"
+    assert captured.err == ""
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (None, "Cannot read policy: "),
+        ("version = [", "Invalid policy TOML syntax"),
+        ("version = 2\n", "Invalid policy schema at: version"),
+    ],
+    ids=["missing", "syntax", "schema"],
+)
+def test_policy_validate_rejects_an_invalid_policy(
+    tmp_path: Path, content: str | None, message: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    policy = tmp_path / "policy.toml"
+    if content is not None:
+        policy.write_text(content, encoding="utf-8")
+    assert main(["policy", "validate", str(policy)]) == EXIT_USAGE
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith(f"mcp-security-proxy policy validate: {message}")
+    assert len(captured.err.splitlines()) == 1
 
 
 def test_policy_requires_subcommand() -> None:

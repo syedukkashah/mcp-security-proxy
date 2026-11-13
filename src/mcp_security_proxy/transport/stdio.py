@@ -1,0 +1,68 @@
+"""Production entry: serve the client over the proxy's stdio, upstream over ``stdio_client``.
+
+Order (ADR-0006 §3): the caller has already loaded the policy, opened the pin store and
+configured logging to stderr. ``stdio_server()`` is entered **before** the upstream starts, so
+nothing written afterwards can reach stdout except MCP frames: while it is active, fd 1 points at
+stderr and frames go to a private duplicate of the original stdout
+(``mcp/server/stdio.py:162-211``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from functools import partial
+
+import anyio
+from mcp.server.stdio import stdio_server
+
+from mcp_security_proxy.core import DecisionContext, ResultMarker
+from mcp_security_proxy.pipeline import DefensePipeline
+from mcp_security_proxy.transport.server_side import ProxyServer
+from mcp_security_proxy.transport.upstream import stdio_connector
+
+__all__ = ["run_stdio", "serve_stdio"]
+
+
+async def serve_stdio(
+    *,
+    server_id: str,
+    upstream_command: Sequence[str],
+    pipeline: DefensePipeline,
+    ctx: DecisionContext,
+    marker: ResultMarker | None,
+    server_version: str = "",
+) -> int:
+    """Run one proxy session over this process's stdio; return the exit code."""
+    proxy = ProxyServer(
+        server_id=server_id,
+        pipeline=pipeline,
+        ctx=ctx,
+        connect=stdio_connector(upstream_command),
+        marker=marker,
+        server_version=server_version,
+    )
+    async with stdio_server() as (read_stream, write_stream):
+        return await proxy.serve(read_stream, write_stream)
+
+
+def run_stdio(
+    *,
+    server_id: str,
+    upstream_command: Sequence[str],
+    pipeline: DefensePipeline,
+    ctx: DecisionContext,
+    marker: ResultMarker | None,
+    server_version: str = "",
+) -> int:
+    """Blocking wrapper around ``serve_stdio`` for the command line."""
+    return anyio.run(
+        partial(
+            serve_stdio,
+            server_id=server_id,
+            upstream_command=upstream_command,
+            pipeline=pipeline,
+            ctx=ctx,
+            marker=marker,
+            server_version=server_version,
+        )
+    )
