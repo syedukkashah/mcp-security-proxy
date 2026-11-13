@@ -157,6 +157,13 @@ the build instead of silently widening the surface.
   Codex falls back to 10,000 bytes; S3). The markers survive in Claude Code's file, so this is
   not a marking bypass, but the client may truncate. Output grows only when the server did not
   already repeat the structured data in its text.
+- *Known limit (non-finite numbers).* The SDK's stdio server writes messages with
+  `model_dump_json`, and Pydantic serializes NaN and Infinity as `null`
+  (`mcp/server/stdio.py:203`). In mode `none`, "forwarded unchanged" therefore does not hold
+  literally for non-finite numbers in `structuredContent`: the client receives `null`. The
+  event's `structured_content` digest still covers the upstream value. In `deterministic` mode
+  the values reach the client as text (the lenient JSON form). Accepted for the baseline mode;
+  pinned by `test_mode_none_sends_non_finite_numbers_as_null`.
 - An upstream result with `isError=True` is an ordinary result: checked, marked and forwarded.
 - A cancelled call has a `CALL_CHECKED` event and no result event. Phase 2 records no separate
   cancellation event.
