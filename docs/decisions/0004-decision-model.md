@@ -50,6 +50,8 @@ We will define the shared vocabulary in `src/mcp_security_proxy/core/`, which im
    - guard invocation count;
    - an optional `ContentDigest` (length and SHA-256).
 
+   *Amended 2026-11-13 (Phase 2, F1):* a second optional digest, `structured_content`, covers a result's structured output: the length in characters and SHA-256 of the UTF-8 bytes of `core.lenient_json(structured)` (canonical: sorted keys, compact separators, no ASCII escaping; NaN and Infinity allowed only as a fallback), taken from the upstream result as received. **Versioning rule:** adding an optional field does not change the schema version; readers must come from the same release, because unknown fields are forbidden and older code rejects newer events.
+
    It has no dedicated field for raw payloads (arguments, descriptions, result text, intent); content appears only as a digest. Identity metadata (server ID, tool name, session ID) is kept as given, so it is free text that originates from the server or client. Phase 2 must validate and bound these identifiers at the transport boundary.
 
 7. **Interfaces.**

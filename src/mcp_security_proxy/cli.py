@@ -23,7 +23,13 @@ from pathlib import Path
 import platformdirs
 
 from mcp_security_proxy import __version__
-from mcp_security_proxy.core import DecisionContext, DefenseMode, ResultMarker, validate_server_id
+from mcp_security_proxy.core import (
+    DecisionContext,
+    DefenseMode,
+    ResultMarker,
+    marks_results,
+    validate_server_id,
+)
 from mcp_security_proxy.marking import new_marker
 from mcp_security_proxy.pipeline import DefensePipeline
 from mcp_security_proxy.policy.engine import PolicyEngine
@@ -133,7 +139,7 @@ def _run_command(options: RunOptions) -> int:
     policy: PolicyEngine | None = None
     pins: JsonPinStore | None = None
     marker: ResultMarker | None = None  # mode none: no marking (ADR-0006 §7)
-    if options.mode is DefenseMode.DETERMINISTIC:
+    if marks_results(options.mode):
         policy_path = options.policy if options.policy is not None else _default_policy_path()
         try:
             # Relative path constraints resolve against the working directory, which the
