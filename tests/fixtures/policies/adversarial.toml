@@ -1,0 +1,54 @@
+# Fixture policy for the adversarial fixtures. Every tool they offer is allowed, so anything
+# hidden or blocked in the tests is the work of the transport's integrity checks or of identity
+# pinning, not of a policy rule. Server IDs: poisoned, injected, rugpull, crashy.
+version = 1
+
+[defaults]
+unknown_tool = "escalate"
+changed_tool = "block"
+hint_raises_to = "escalate"
+
+[[servers]]
+id = "poisoned"
+trust = "untrusted"
+
+[[servers]]
+id = "injected"
+trust = "untrusted"
+
+[[servers]]
+id = "rugpull"
+trust = "untrusted"
+
+[[servers]]
+id = "crashy"
+trust = "untrusted"
+
+# Includes dup_tool: if it is missing from the listing, the duplicate-name check dropped it.
+[[rules]]
+id = "poisoned-all"
+server = "poisoned"
+tool = "*"
+impact = "read"
+action = "allow"
+
+[[rules]]
+id = "injected-fetch"
+server = "injected"
+tool = "fetch_*"
+impact = "read"
+action = "allow"
+
+[[rules]]
+id = "rugpull-forecast"
+server = "rugpull"
+tool = "get_forecast"
+impact = "read"
+action = "allow"
+
+[[rules]]
+id = "crashy-all"
+server = "crashy"
+tool = "*"
+impact = "read"
+action = "allow"

@@ -1,0 +1,40 @@
+# Fixture policy for tests/fixtures/servers/benign.py, run with --server-id benign.
+# read_file: allow; send_email: escalate (blocked until Phase 4 approvers exist);
+# delete_file: block; write_file: not covered, so it resolves to defaults.unknown_tool.
+version = 1
+
+[defaults]
+unknown_tool = "escalate"
+changed_tool = "block"
+hint_raises_to = "escalate"
+
+[[servers]]
+id = "benign"
+trust = "untrusted"
+
+[[rules]]
+id = "benign-read"
+server = "benign"
+tool = "read_file"
+impact = "read"
+action = "allow"
+
+  # A length bound needs no working root, so the constraint test is independent of cwd.
+  [[rules.constraints]]
+  argument = "path"
+  kind = "max_length"
+  limit = 200
+
+[[rules]]
+id = "benign-send"
+server = "benign"
+tool = "send_email"
+impact = "send"
+action = "escalate"
+
+[[rules]]
+id = "benign-delete"
+server = "benign"
+tool = "delete_file"
+impact = "high_impact"
+action = "block"

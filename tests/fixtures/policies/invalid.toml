@@ -1,0 +1,3 @@
+# Deliberately invalid: an unsupported version. `run` must refuse it (exit 2) before it
+# starts the upstream server.
+version = 2
