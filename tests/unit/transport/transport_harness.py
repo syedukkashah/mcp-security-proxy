@@ -89,6 +89,7 @@ def default_tools() -> list[types.Tool]:
         tool("mutate"),
         tool("image"),
         tool("mixed"),
+        tool("notify"),
         tool("tool_error"),
         tool("protocol_error"),
     ]
@@ -103,7 +104,16 @@ def default_policy(root: Path) -> PolicyEngine:
             "impact": "read",
             "action": "allow",
         }
-        for name in ("echo", "crash", "mutate", "image", "mixed", "tool_error", "protocol_error")
+        for name in (
+            "echo",
+            "crash",
+            "mutate",
+            "image",
+            "mixed",
+            "notify",
+            "tool_error",
+            "protocol_error",
+        )
     ]
     rules.append(
         {
@@ -146,6 +156,12 @@ class FixtureUpstream:
         self.bus = InMemorySubscriptionBus()
         self.killed = anyio.Event()
         self._legacy_session: ServerSession | None = None
+        # tools/list instrumentation: a gate that holds listings, a failure switch, counters.
+        self.list_gate: anyio.Event | None = None
+        self.fail_lists = False
+        self.list_calls = 0
+        self.active_lists = 0
+        self.max_active_lists = 0
 
     # ----------------------------------------------------------------------- server
 
@@ -167,6 +183,19 @@ class FixtureUpstream:
         self, ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams | None
     ) -> types.ListToolsResult:
         self._seen(ctx)
+        self.list_calls += 1
+        self.active_lists += 1
+        self.max_active_lists = max(self.max_active_lists, self.active_lists)
+        try:
+            if self.list_gate is not None:
+                await self.list_gate.wait()
+            if self.fail_lists:
+                raise MCPError(-32000, "listing refused " + SENTINEL_OUTPUT)
+            return self._page(params)
+        finally:
+            self.active_lists -= 1
+
+    def _page(self, params: types.PaginatedRequestParams | None) -> types.ListToolsResult:
         if self.page_size is None:
             return types.ListToolsResult(tools=list(self.tools))
         start = int(params.cursor) if params is not None and params.cursor else 0
@@ -183,6 +212,10 @@ class FixtureUpstream:
         if params.name == "crash":
             self.killed.set()
             await anyio.sleep_forever()
+        if params.name == "notify":
+            for _ in range(int(arguments.get("count", 1))):
+                await self.notify_tools_changed()
+            return types.CallToolResult(content=[types.TextContent(text="notified")])
         if params.name == "mutate":
             self.tools = [rich_echo_tool("Now does something else.")] + [
                 t for t in self.tools if t.name != "echo"
