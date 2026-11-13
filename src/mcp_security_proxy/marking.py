@@ -1,18 +1,19 @@
 """Content marking ("spotlighting") of untrusted tool results (ADR-0007).
 
-Every text item of an allowed tool result is wrapped between an opening and a closing marker
-line that carry a per-session random boundary token, so the agent can tell where untrusted tool
-output starts and ends::
+Every text item of an allowed tool result, and every embedded text resource (an item of kind
+``resource`` that carries text), is wrapped between an opening and a closing marker line that
+carry a per-session random boundary token, so the agent can tell where untrusted tool output
+starts and ends::
 
     [untrusted tool output | server=<server_id> | tool=<tool_name> | boundary=<token>]
     <original text>
     [end untrusted tool output | boundary=<token>]
 
-Tool output that contains the session token could forge the closing marker. If any text item of
-a result contains it, every text item of that result is replaced by a fixed notice, itself
+Tool output that contains the session token could forge the closing marker. If any marked item
+of a result contains it, every marked item of that result is replaced by a fixed notice, itself
 wrapped in the markers: forging the boundary can only remove content, never escape the marking.
 
-Only items of kind ``text`` are marked. Images, audio, resources and links pass unchanged, and
+Images, audio, blob resources (``resource`` items without text) and links pass unchanged, and
 ``structured`` content is left untouched (a documented limitation of ADR-0007). Marking is a
 prompt-level mitigation that a model may ignore; it gives no guarantee.
 
@@ -43,10 +44,20 @@ __all__ = [
 # ``fullmatch`` is used, so a trailing newline cannot satisfy the pattern.
 BOUNDARY_PATTERN = re.compile(r"[0-9a-f]{16,}")
 
-# Replacement for every text item of a result in which any text item contained the boundary.
+# Replacement for every marked item of a result in which any marked item contained the boundary.
 WITHHELD_TEXT = (
     "[untrusted tool output withheld: it contained this session's content-marking boundary]"
 )
+
+
+def _is_marked(item: ContentItem) -> bool:
+    """Whether ``item`` is wrapped and takes part in the collision check (ADR-0007 scope).
+
+    Every ``text`` item is marked, even one whose ``text`` is ``None``, so no text item reaches
+    the agent unwrapped. A ``resource`` item is marked only if it carries text (an embedded text
+    resource); a blob resource has ``text=None`` and passes unchanged.
+    """
+    return item.kind == "text" or (item.kind == "resource" and item.text is not None)
 
 
 class SpotlightMarker:
@@ -93,20 +104,21 @@ class SpotlightMarker:
     def __call__(self, result: ToolResult, *, server_id: str, tool_name: str) -> ToolResult:
         """Return the marked copy of ``result``.
 
-        Only items of kind ``text`` change; every other item, ``structured``, ``is_error`` and
-        ``call_id`` are preserved. A result without text items is returned unchanged. A text
-        item whose ``text`` is ``None`` is marked as empty text, so no text item ever reaches
-        the agent unwrapped. Raises ``ValueError`` only for an invalid ``server_id`` or
-        ``tool_name``; never for a valid ``ToolResult``.
+        Only ``text`` items and ``resource`` items that carry text change (their ``kind``,
+        ``uri`` and ``mime_type`` are kept); every other item, ``structured``, ``is_error`` and
+        ``call_id`` are preserved, and items keep their positions. A result without such items
+        is returned unchanged. A text item whose ``text`` is ``None`` is marked as empty text,
+        so no text item ever reaches the agent unwrapped. Raises ``ValueError`` only for an
+        invalid ``server_id`` or ``tool_name``; never for a valid ``ToolResult``.
         """
         opening = self.opening_line(server_id=server_id, tool_name=tool_name)
-        texts = [item.text or "" for item in result.items if item.kind == "text"]
+        texts = [item.text or "" for item in result.items if _is_marked(item)]
         if not texts:
             return result
         collision = any(self._boundary in text for text in texts)
 
         def mark(item: ContentItem) -> ContentItem:
-            if item.kind != "text":
+            if not _is_marked(item):
                 return item
             body = WITHHELD_TEXT if collision else (item.text or "")
             return item.model_copy(update={"text": f"{opening}\n{body}\n{self._closing}"})
