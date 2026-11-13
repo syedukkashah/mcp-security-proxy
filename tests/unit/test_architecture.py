@@ -26,6 +26,7 @@ ALLOWED_INTERNAL: dict[str, set[str]] = {
     "escalation": {"core"},
     "intent": {"core"},
     "pipeline": {"core"},
+    "marking": {"core"},
     "transport": {"core", "pipeline"},
     "clients": {"core"},
 }
