@@ -29,6 +29,7 @@ from mcp_security_proxy.core import (
     DefenseMode,
     ResultMarker,
     marks_results,
+    uses_guard,
     validate_server_id,
 )
 from mcp_security_proxy.marking import new_marker
@@ -167,6 +168,14 @@ def _run_command(options: RunOptions) -> int:
     invalid policy is one line on stderr and exit 2, and the upstream is never launched. Mode
     ``none`` needs no policy and never constructs the pin store. Exit 1 after degraded serving.
     """
+    if uses_guard(options.mode):
+        # Planned (Phase 3, P3-03): the guard is not wired into the proxy yet.
+        print(
+            f"mcp-security-proxy run: mode {options.mode.value} needs the local guard, "
+            "which is not available yet (planned)",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
     policy: PolicyEngine | None = None
     pins: JsonPinStore | None = None
     marker: ResultMarker | None = None  # mode none: no marking (ADR-0006 §7)

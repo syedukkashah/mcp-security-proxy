@@ -178,7 +178,7 @@ def test_run_rejects_invalid_server_id(
 
 def test_run_rejects_unknown_mode(captured_run: list[RunOptions]) -> None:
     with pytest.raises(SystemExit) as exc_info:
-        main(["run", "--server-id", "fs", "--mode", "adaptive", "--", "srv"])
+        main(["run", "--server-id", "fs", "--mode", "paranoid", "--", "srv"])
     assert exc_info.value.code == EXIT_USAGE
     assert captured_run == []
 
@@ -421,3 +421,20 @@ def test_proxy_log_records_are_unchanged() -> None:
 def test_logging_writes_nothing_to_stdout(capsys: pytest.CaptureFixture[str]) -> None:
     _log_through_cli_config("mcp.client.stdio")
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("mode", ["always", "adaptive"])
+def test_run_refuses_guard_modes_until_the_guard_is_wired(
+    mode: str,
+    tmp_path: Path,
+    transport_calls: list[dict[str, Any]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(_run_argv(tmp_path, "--mode", mode)) == EXIT_USAGE
+    assert capsys.readouterr().err == (
+        f"mcp-security-proxy run: mode {mode} needs the local guard, "
+        "which is not available yet (planned)\n"
+    )
+    assert transport_calls == []
+    assert not (tmp_path / "pins.json").exists()
+    assert not (tmp_path / "events.jsonl").exists()
