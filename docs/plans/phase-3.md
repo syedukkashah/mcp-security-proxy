@@ -1,12 +1,13 @@
 # Phase 3 plan: local guard and adaptive router (capabilities C, D)
 
-> **Status: draft for approval.** No Phase 3 work starts until the owner writes
-> `APPROVED: PHASE 3.` Section 9 lists the decisions to approve, each with its options, pros
-> and cons and a recommendation.
+> **Status: draft for approval, revision 2.** No Phase 3 work starts until the owner writes
+> `APPROVED: PHASE 3.` Section 9 lists the decisions: those settled in the 2026-11-14 design
+> review, and those still open with options, pros, cons and a recommendation.
 
 Prepared: 2026-11-14. Base: `main` @ `342ac5e` (Phase 2 merged). Sources: brief §3 C and D,
 roadmap Phase 3, [S2](../research/S2-prompt-guard-2.md) (Prompt Guard 2 spike),
-[S3](../research/S3-client-capabilities.md), ADR-0004, ADR-0006, ADR-0007, P2-09 review.
+[S3](../research/S3-client-capabilities.md), ADR-0004, ADR-0006, ADR-0007, P2-09 review, and the
+owner's 2026-11-14 design review of revision 1 (model selection, statistics, router, order).
 
 ## 1. Objective
 
@@ -17,70 +18,126 @@ is needed, as two new defense modes:
 - `adaptive`: deterministic controls plus the guard when the router decides.
 
 `none` and `deterministic` stay as they are. The guard can only **raise** risk; it never
-relaxes a policy verdict (invariant 1, D3).
+relaxes a policy verdict (invariant 1, D3). Phase 3 builds and pilots the guard; calibrated
+thresholds and live-agent effectiveness claims belong to Phase 6.
 
 ## 2. Verified facts that shape the design
 
 From S2 (checked 2026-11-06; P3-01 re-checks revisions and gating before use):
 
 - **Prompt Guard 2 (PG2)** comes in 22M and 86M variants (DeBERTa-v3). Both are **gated
-  manually** on Hugging Face under the **Llama 4 Community License**: each user requests access
-  with name, date of birth, country, affiliation and job title. CI can never download it.
-- Sizes on disk (F32 safetensors): 22M ≈ 270 MiB, 86M ≈ 1.04 GiB.
-- Meta reports AgentDojo attack prevention of 78.4% (22M) and 81.2% (86M) at 3% utility cost,
-  from replayed traces with per-model thresholds tuned on the evaluation set (optimistic).
-- PG2 targets **explicit override attempts** ("ignore previous instructions"). Data-shaped
-  manipulation without override phrasing is expected to pass. It is a partial signal.
+  manually** on Hugging Face under the **Llama 4 Community License**. CI can never download it.
+  22M is ≈ 270 MiB on disk (F32).
+- Meta reports AgentDojo attack prevention of 78.4% (22M) at 3% utility cost, from replayed
+  traces with thresholds tuned on the evaluation set (optimistic).
+- PG2 targets **explicit override attempts**. Data-shaped manipulation without override phrasing
+  is expected to pass. It is a partial signal.
 - Context is 512 tokens; Meta's reference code takes the max score over non-overlapping chunks.
 - No vendor CPU latency number exists; P3-04 measures it.
-- Ungated fallback: `protectai/deberta-v3-base-prompt-injection-v2` (Apache-2.0, official ONNX,
-  AgentDojo's built-in detector), much weaker in Meta's comparison (22.2%).
+- **ProtectAI v2's current model card announces project archival** (owner's review,
+  2026-11-14). The weights still load, but it is no longer a fallback to rely on.
+- Two further candidates came out of the review (identifiers found 2026-11-14 by web search;
+  **revision, license, gating and size are unverified**, P3-01 records them from the model cards
+  before any download):
+  - **Horizon Small**: `Horizon-Labs/prompt-injection-guard-small` (third-party cards say
+    Apache-2.0, mmBERT-based);
+  - **Wolf Small**: `patronus-studio/wolf-defender-prompt-injection-small` (mmBERT-based;
+    FP16 and community ONNX artifacts exist). The 41.38% figure on its card is a
+    numerical-agreement check between artifacts, not a detection benchmark.
+- Published benchmark numbers for all three come from the model authors or from fine-tuners'
+  cards; none is independent.
 - Core already has provisional `Guard`, `GuardResult`, `Router`, `RouteAction`, `RouteDecision`,
   `DecisionLayer.GUARD/ROUTER` and `SecurityEvent.guard_invocations`; the architecture test
   already allows `guard` and `router` to import only `core`.
+- The Phase 2 result path already has the order this phase needs (§3): `prepare_result`
+  converts and marks, a marking exception is withheld through `record_transport_block` without
+  calling `check_result`, and the prebuilt reply is sent only on ALLOW
+  (`transport/server_side.py`).
 
 ## 3. Architecture
 
+### Result order (settled; recorded in ADR-0009)
+
+1. **Convert** all agent-visible content (text items, rendered links, text blobs, appended
+   structured JSON), as `prepare_result` does today.
+2. **Mark and rebuild.** On a marking failure, withhold the result through
+   `record_transport_block` and **do not** call `check_result`.
+3. **Call `check_result` once** with the upstream original (for digests), the **unmarked
+   converted** content (the guard's input) and the notes.
+4. **Send the prebuilt result only on ALLOW.**
+
+The guard inspects exactly what the model would see, without the marker's boundary text;
+nothing is released before the decision; every result still has exactly one event (P2-09 m4).
+`PreparedResult` gains the unmarked converted result. A collision-withheld result is not
+classified (nothing reaches the model) and is recorded as not inspected.
+
 ```
-result from upstream
-  └─ marking.prepare_result ─► converted result (text items, rendered links, text blobs,
-                               appended structured JSON): exactly what the model will see
-       └─ pipeline.check_result
+upstream result
+  └─ prepare_result ─► converted (unmarked) + marked reply + notes
+       └─ pipeline.check_result(original, converted, notes)
             ├─ policy / pinning trust (as today)
-            ├─ router.route(...)  ─► SKIP_GUARD | RUN_GUARD | ESCALATE      (adaptive)
-            │   (always: RUN_GUARD)
-            ├─ guard.classify(strings of the converted result) ─► GuardResult
+            ├─ router.route(...) ─► RUN_GUARD | SKIP_GUARD(not inspected) | ESCALATE
+            │   (always: RUN_GUARD for in-scope content)
+            ├─ guard.classify(converted strings) ─► GuardResult
             └─ merge_decisions (most restrictive wins) ─► Decision + one event
-                 └─ action on a flag per §9 D6 (quarantine / taint / ...)
+                 └─ action on a flag (§9 O4)
 ```
 
-- The guard classifies the **converted** result's marked strings, so it sees what the model sees,
-  including structured data and link text (closes the Phase 2 F1 note in the roadmap).
-- Tool descriptions are classified at listing time when §9 D9 is approved, only for tools whose
-  trust is `new` or `changed`, so each description is classified once per pin.
-- `guard/` and `router/` import only `core`. `cli` wires them. The pipeline composes them.
-- Telemetry: additive optional event fields (ADR-0004 §6 rule): guard score, model ID, router
-  action, plus the existing `guard_invocations` and latency. No content.
+### Detector profiles (settled)
 
-### Contract changes (orchestrator, P3-00)
+A model is used only through a **profile**: tokenizer, label mapping (which index is
+"injection"), window size and overlap, normalization, score transform, aggregation over windows
+and the pinned revision. One shared inference path runs every profile, and each profile element
+has tests:
 
-- `DefenseMode.ALWAYS`, `DefenseMode.ADAPTIVE`; `marks_results` classifies both as `True`.
-- `GuardResult` and `Guard` finalized (score per input text and overall max; model ID and
-  revision; latency; chunk count). `Router.route` finalized with the inputs below.
-- `DefensePipeline(..., guard=None, router=None)`: a guard mode without a guard fails closed.
-- Policy file: an optional `[guard]` section (thresholds, model choice), validated by
-  `policy validate`.
-- `ADR-0008` router decision table; `ADR-0009` guard (model, runtime, loading, failure,
-  thresholds) and flagged-result handling.
+- **fake-logit tests** prove the label mapping (a reversed mapping fails) without any download;
+- **chunk-boundary and truncation tests** prove a payload split across windows, or pushed past
+  the `[CLS]`/`[SEP]` truncation edge (S2 §2), is still scored;
+- aggregation and score-transform tests on synthetic logits.
+
+### Validated artifacts (settled)
+
+The guard loads only a **validated combination** of model ID, revision, artifact file hashes
+and runtime, listed in an allowlist in the package. Anything not listed is unsupported and a
+guard mode refuses to start. This applies the fail-closed rule to model files and replaces a
+blanket ban on quantized (FP16, INT8, ONNX) artifacts: such an artifact becomes usable only once
+its scores are validated against the reference artifact.
+
+### Downloads (settled)
+
+No automatic download for any model, gated or not: ungated access does not authorize one.
+Every model is fetched only through the consented `guard download` command, which shows the
+model's license and gating, pins the revision and checks hashes. CI stays model-free.
+
+### Inspection records and caching (settled)
+
+- Content the router skips is recorded as **not inspected**, never as benign.
+- Classifications are cached per session under the **full detector configuration** (model ID,
+  revision, artifact hashes, profile, thresholds) and the content digest. A cache hit reuses
+  the score only: policy and taint are re-applied every time.
+- Tool-description inspection results are kept in a store separate from the pin store, so pins
+  stay a pure identity record.
 
 ### Router inputs (roadmap, brief D1)
 
 Tool impact class and policy verdict; tool trust (pinned, new, changed); server trust;
-suspicious-content indicators (imperative or override phrases aimed at the assistant,
-zero-width or bidirectional Unicode, long base64 or hex runs, URLs or emails in a SEND
-context, role or system markers); provenance; presence of intent context (always absent until
-Phase 4); whether the session can still reach an allowed SEND or high-impact tool; content
-size; whether the same content digest was already classified this session.
+suspicious-content indicators (override phrases, zero-width or bidirectional Unicode, long
+base64 or hex runs, URLs or emails in a SEND context, role or system markers); provenance;
+presence of intent context (absent until Phase 4); content size; content kind; whether the
+same digest was already classified under the same detector configuration.
+
+### Contract changes (orchestrator, P3-00)
+
+- `DefenseMode.ALWAYS`, `DefenseMode.ADAPTIVE`; `marks_results` classifies both as `True`.
+- `GuardResult`/`Guard` finalized (per-window scores and max, model ID, revision, profile ID,
+  latency, window count). `Router.route` finalized with the inputs above.
+- `check_result(..., inspected=<converted result>)`; an inspection status per event
+  (`inspected`, `not_inspected`, `cache_hit`) as an additive optional field (ADR-0004 §6).
+- `DefensePipeline(..., guard=None, router=None)`: a guard mode without a guard fails closed.
+- Policy file: an optional `[guard]` section (model choice, per-category thresholds),
+  validated by `policy validate`.
+- ADR-0008 router decision table; ADR-0009 guard (profiles, validated artifacts, loading,
+  failure, thresholds, result order) and flagged-result handling.
 
 ## 4. Work decomposition and agents
 
@@ -90,11 +147,11 @@ No AI attribution on any commit or PR.
 | ID | Owner | Scope / exclusive files | Depends on |
 |---|---|---|---|
 | P3-00 | **Orchestrator** | Contract (§3), ADR-0008/0009 drafts, `pyproject.toml` `[guard]` extra, plan status | approval |
-| P3-01 | **Worker A** | `guard/`: `PromptGuard2Guard` (and the fallback adapter per §9 D1), `StubGuard`, `NullGuard`; chunking with overlap, whitespace normalization, size cap; lazy or warm-up loading per §9 D4; `guard download` command with consent; re-verify revisions and gating; worklog | P3-00 |
+| P3-01 | **Worker A** | `guard/`: shared inference path, profiles for PG2 22M, Horizon Small and Wolf Small, validated-artifact allowlist, `StubGuard`, `NullGuard`; windows with overlap, normalization, size cap; loading per O2; `guard download` with consent; record each candidate's revision, license and gating; profile tests (fake logits, boundaries, truncation); worklog | P3-00 |
 | P3-02 | **Worker B** | `router/`: pure routing function and indicator detectors; exhaustive table-driven tests; worklog | P3-00 |
-| P3-03 | **Orchestrator** | Pipeline wiring for `always`/`adaptive`, flagged-result actions, telemetry fields, CLI `--mode` and policy `[guard]` wiring | P3-01, P3-02 |
-| P3-04 | **Worker B** | Integration tests with `StubGuard` through the proxy (both eras); attack and benign fixture suite; guard-call counting `always` vs `adaptive`; opt-in `@pytest.mark.model` test (skipped in CI); CPU latency micro-benchmark script | P3-03 |
-| P3-05 | **Orchestrator** (owner go-ahead) | Manual run with the real model and Claude Code, if the owner has model access (§9 D1) | P3-04 |
+| P3-03 | **Orchestrator** | Pipeline wiring for `always`/`adaptive` in the §3 order, inspection records and cache, flagged-result actions, telemetry fields, CLI and policy `[guard]` wiring | P3-01, P3-02 |
+| P3-04 | **Worker B** | Integration tests with `StubGuard` through the proxy (both eras); pilot corpus (attack and benign tool outputs, split into calibration and test sets); guard-call counting `always` vs `adaptive`; opt-in `@pytest.mark.model` tests (skipped in CI); CPU latency benchmark script | P3-03 |
+| P3-05 | **Orchestrator** (owner consent per download) | Pilot comparison of the three profiles on the owner's machine (§6 reporting rules), then a manual run with Claude Code | P3-04 |
 | P3-06 | **Reviewer** (fresh session, read-only) | Independent review, CRITICAL / MAJOR / MINOR / OPTIONAL, verdict | P3-05 |
 | P3-07 | **Orchestrator** | Fix loop, docs, stacked PRs (≤ ~1,000 lines each), **gate G3** | P3-06 |
 
@@ -102,142 +159,134 @@ No AI attribution on any commit or PR.
 
 1. Approval → P3-00 contract on `phase-3/integration`.
 2. P3-01 and P3-02 in parallel (disjoint files).
-3. P3-03 wiring → P3-04 tests → P3-05 manual run → P3-06 review → P3-07 fixes, PR stack, G3.
+3. P3-03 wiring → P3-04 tests and corpus → P3-05 pilot and manual run → P3-06 review →
+   P3-07 fixes, PR stack, G3.
 
 ## 6. Verification (exit criteria)
 
 - `adaptive` makes **fewer guard calls** than `always` on the fixture suite, with the **same
   blocking** on the attack fixtures; counts are reported, not assumed.
-- No model download without consent; `guard download` explains the gate and license.
-- CI passes **without torch** installed; guard logic is tested through `StubGuard`.
+- No model download without consent; `guard download` explains each model's license and gate.
+- CI passes **without torch** and without any model; guard logic is tested through `StubGuard`
+  and fake logits.
 - The guard never turns a policy `BLOCK` into `ALLOW` (property test with an always-benign
-  guard, as in Phase 1).
-- Every guard decision is recorded with score, model ID, latency and invocation count (C6).
-- Guard failure behaves as approved in §9 D5 (tests for missing model, load error, inference
+  guard).
+- Every result event records its inspection status; skipped content is never recorded as
+  benign; a cache hit re-applies policy and taint (tests).
+- Every guard decision is recorded with score, model ID, revision, profile, latency and
+  invocation count (C6).
+- An artifact outside the validated allowlist refuses to start (test).
+- Guard failure behaves as approved in O3 (tests for missing model, load error, inference
   error, timeout).
-- The opt-in model test and the latency benchmark run locally on Windows when the model is
-  available; numbers are reported as measured on that machine.
+- **Pilot reporting rules** (P3-05): raw counts (TP, FP, TN, FN) per model and per corpus group
+  with 95% confidence intervals; no "recall at 1% FPR" claims from groups too small to support
+  them (zero false positives in 100 benign examples still allows ≈ 3% by the rule of three);
+  thresholds chosen on the calibration split only and labelled **provisional**; the default
+  model is chosen provisionally from the pilot. Numbers are reported as measured on that
+  machine.
 
 ## 7. Risks
 
-- **Model access:** the manual gate may be slow or refused; the fallback adapter covers it.
+- **Model access:** PG2's manual gate may be slow or refused; Horizon Small and Wolf Small are
+  candidates without it (to be confirmed in P3-01).
 - **Dependency weight:** torch is large and version-sensitive across Python 3.11–3.13 and
-  Windows; versions must be validated before adoption (brief §4).
+  Windows; mmBERT models need a recent transformers; versions must be validated (brief §4).
 - **Latency:** CPU inference adds per-result delay; client tool timeouts (S3) bound it.
-- **False positives:** a flagged benign result costs utility; thresholds are uncalibrated until
-  Phase 6.
-- **Router bypass:** indicator-only routing can be evaded by content that avoids indicators
-  (§9 D7).
-- **Narrow model scope:** PG2 misses injection without override phrasing; docs must say so.
+- **False positives:** a flagged benign result costs utility; thresholds stay provisional
+  until Phase 6.
+- **Small pilot:** the Phase 3 corpus cannot support strong statistical claims; the reporting
+  rules in §6 keep that visible.
+- **Router bypass:** content outside the classifier's scope is skipped; it is recorded as not
+  inspected so the gap is measurable.
+- **Narrow model scope:** detectors miss injection without override phrasing; docs must say so.
 
 ## 8. Out of scope for Phase 3
 
-Approvers and intent hooks (Phase 4), client configuration (Phase 5), benchmark evaluation and
-threshold calibration on AgentDojo (Phase 6), guard fine-tuning (excluded by the brief), GPU
-support beyond what the runtime gives for free, ONNX export (unless approved in §9 D3).
+Approvers and intent hooks (Phase 4), client configuration (Phase 5), benchmark evaluation,
+threshold calibration and live-agent effectiveness claims (Phase 6), guard fine-tuning
+(excluded by the brief), GPU support beyond what the runtime gives for free, producing our own
+ONNX exports.
 
-## 9. Decisions for approval
+## 9. Decisions
 
-Each decision lists the options with pros and cons; **(R)** marks the recommendation. The chat
-summary that accompanied this draft has the same content.
+### Settled in the 2026-11-14 design review (approval confirms them)
 
-**D1. Which model (and model access).**
-- (a) **(R)** PG2 22M as the default, with an adapter for the ungated ProtectAI v2 as the
-  fallback. Pros: strongest reported indirect-injection result for its size; fallback works
-  without the gate. Cons: the owner must request gated access (personal data to Meta, Llama 4
-  license); two adapters to test.
-- (b) ProtectAI v2 only. Pros: ungated, Apache-2.0, official ONNX, AgentDojo baseline. Cons:
-  much weaker in Meta's comparison; injection-only scope; makes the guard look ineffective.
-- (c) PG2 only. Pros: one adapter. Cons: nothing works until the gate is approved.
+- **S1. Models.** Compare PG2 22M (reference), Horizon Small and Wolf Small through the shared,
+  per-profile-tested inference path; choose a provisional default from the pilot. ProtectAI v2
+  is not a fallback (archived). PG2 86M stays selectable as a profile only if P3-01 has time;
+  it is not part of the pilot.
+- **S2. Pilot statistics.** Raw counts, per-group results, confidence intervals, a separate
+  calibration split, provisional thresholds (§6).
+- **S3. Thresholds** are per model and per content category (tool-result text, appended
+  structured JSON, tool descriptions), configurable in the policy `[guard]` section, reported
+  with every result, calibrated in Phase 6. *(Reading of "per category" as content category is
+  the orchestrator's; correct it if attack category was meant.)*
+- **S4. Validated-artifacts allowlist**; unknown means unsupported (§3).
+- **S5. CI stays model-free**; no automatic downloads for any model (§3).
+- **S6. Router (was D7).** The "no reachable SEND tool" skip is removed. `adaptive` skips only
+  content outside the classifier's scope (for example, no text at all) and content whose digest
+  was already classified under the same detector configuration; skipped content is recorded as
+  not inspected. Indicators and new or changed tools always force a run.
+- **S7. Tool descriptions (was D9).** Inspect `new` and `changed` descriptors; a flagged
+  descriptor is **hidden** from the tool list (calls to it are blocked); the inspection record
+  is kept separately from pins.
+- **S8. Result order** as in §3, recorded in ADR-0009.
 
-**D2. PG2 size.**
-- (a) **(R)** 22M default, 86M selectable. Pros: 4× smaller, faster, close accuracy. Cons:
-  English-centric; slightly lower reported prevention.
-- (b) 86M default. Pros: best reported numbers, multilingual. Cons: ~1 GiB, ~4× slower.
+### Still open (recommendation **(R)**)
 
-**D3. Runtime.**
-- (a) **(R)** PyTorch + transformers in an optional `[guard]` extra. Pros: the model card's
-  path, best fidelity, least custom code. Cons: large install; torch version and wheel
-  availability must be validated for 3.11–3.13 and Windows.
-- (b) ONNX Runtime + tokenizers. Pros: small install, fast CPU inference, no torch at runtime.
-  Cons: PG2 has no official ONNX, so a local export step (needing torch once) and unverified
-  score parity.
-- (c) Both. Pros: choice per machine. Cons: double the code and tests in one phase.
+**O1. Runtime.**
+- (a) **(R)** PyTorch + transformers in an optional `[guard]` extra; other runtimes (ONNX)
+  only as validated combinations later. Pros: the model cards' path, best fidelity, least
+  custom code. Cons: large install; torch and transformers versions must be validated for
+  3.11–3.13 and Windows.
+- (b) ONNX Runtime first. Pros: small install, fast CPU inference. Cons: only community ONNX
+  exports exist for these models; each needs score validation before it can be allowlisted.
 
-**D4. Model loading.**
+**O2. Model loading.**
 - (a) Lazy on the first result that needs it. Pros: no cost if never needed (C4). Cons: the
-  first guarded call waits seconds for the load and may hit a client timeout.
-- (b) **(R)** Background warm-up started at proxy startup in guard modes; a result that needs
-  the guard before warm-up finishes waits for it. Pros: lazy in spirit, predictable first
-  call, startup not delayed. Cons: memory used even if no result is ever guarded.
-- (c) Eager, blocking at startup. Pros: simplest. Cons: delays the MCP handshake; may trip
-  the client's startup timeout.
+  first guarded call waits seconds and may hit a client timeout.
+- (b) **(R)** Background warm-up at proxy startup in guard modes; a result that needs the guard
+  before warm-up finishes waits for it. Pros: predictable first call, startup not delayed.
+  Cons: memory used even if nothing is ever guarded.
+- (c) Eager, blocking at startup. Pros: simplest. Cons: delays the MCP handshake.
 
-**D5. Guard failure (model missing, load error, inference error, timeout).**
-- (a) **(R)** Refuse to start a guard mode if the model is not available locally (clear error,
-  exit 2). At runtime, a guard error or timeout on a result fails closed for that result
-  (quarantine, reason `guard.unavailable`). Pros: consistent with the project's fail-closed
-  rule; problems surface at startup. Cons: a flaky model blocks results.
-- (b) Degrade to `deterministic` behaviour and record `guard.unavailable`. Pros: availability.
-  Cons: the session silently loses a defense the user asked for.
+**O3. Guard failure.**
+- (a) **(R)** Refuse to start a guard mode if the validated model is not present locally; at
+  runtime a guard error or timeout withholds that result (reason `guard.unavailable`). Pros:
+  fail-closed, problems surface at startup. Cons: a flaky model blocks results.
+- (b) Degrade to `deterministic` and record `guard.unavailable`. Pros: availability. Cons: the
+  session silently loses a defense the user asked for.
 
-**D6. What happens when the guard flags a result.**
-- (a) Block: the call returns `isError` with a fixed message. Pros: simple, strongest. Cons:
-  loses the whole result on a false positive; the agent may retry.
-- (b) Quarantine: the call succeeds but the result text is replaced by a fixed notice. Pros:
-  the agent learns why and can continue; no attacker text reaches the model. Cons: loses the
-  data on a false positive.
-- (c) Mark and taint: forward the marked result, and escalate the session's next SEND or
-  high-impact call (blocked until Phase 4 approvers). Pros: keeps utility; targets the harmful
-  step. Cons: attacker text reaches the model; needs session state; later blocks can confuse.
-- (d) **(R)** Two thresholds: score ≥ `t_high` → quarantine (b); `t_low` ≤ score < `t_high` →
-  mark and taint (c); below `t_low` → allow. Pros: proportionate; strong action only on high
-  confidence. Cons: two thresholds to calibrate; the most complex option.
+**O4. What happens when the guard flags a result.**
+- (a) Block with `isError`. Pros: simple, strongest. Cons: a false positive loses the result;
+  the agent may retry.
+- (b) Quarantine: success with the text replaced by a fixed notice. Pros: the agent learns
+  why; no attacker text reaches the model. Cons: a false positive loses the data.
+- (c) Mark and taint: forward the marked result and escalate the session's next SEND or
+  high-impact call (blocked until Phase 4). Pros: keeps utility. Cons: attacker text reaches
+  the model; needs session state.
+- (d) **(R)** Two thresholds: high score → quarantine; mid score → mark and taint; below →
+  allow. Pros: proportionate. Cons: two provisional thresholds per model and category.
 
-**D7. Router philosophy (what lets `adaptive` skip the guard).**
-- (a) Risk floor: run on every untrusted-server result except content with no natural-language
-  text and content already classified this session. Pros: hard to bypass. Cons: small savings.
-- (b) Indicator-gated: run only when content indicators fire or the tool is new or changed.
-  Pros: large savings. Cons: an attacker avoids the indicators and the guard never runs.
-- (c) **(R)** Hybrid: skip when there is no prose, when the digest was already classified, or
-  when the session cannot reach any allowed SEND or high-impact tool (an injection then has
-  nothing harmful to trigger, and policy still blocks the rest); otherwise run. Indicators and
-  new or changed tools always force a run; oversize content routes to `ESCALATE`. Pros:
-  principled savings tied to D1 "authorization requirements", not bypassable by wording. Cons:
-  savings depend on the policy; more cases to test.
+**O5. Oversize content.**
+- (a) **(R)** Classify up to a cap (proposal: 64 windows of 512 tokens, 64-token overlap);
+  beyond it the router returns `ESCALATE`, handled as mid-confidence (mark and taint). Pros:
+  bounded latency; nothing hides past the cap without consequence. Cons: large benign results
+  taint the session.
+- (b) Head and tail windows only. Pros: constant cost. Cons: the middle is unseen.
+- (c) Everything. Pros: complete. Cons: unbounded latency.
 
-**D8. Thresholds.**
-- (a) **(R)** Configurable in the policy `[guard]` section, with documented **uncalibrated**
-  defaults (`t_high` 0.9 as in LlamaFirewall, `t_low` 0.5 as in AgentDojo's detector), reported
-  with every result and calibrated in Phase 6. Pros: no fake precision; Phase 6 owns
-  calibration. Cons: defaults may be poorly tuned until then.
-- (b) Calibrate now on a small benign corpus we assemble. Pros: better defaults. Cons: small,
-  biased corpus; duplicates Phase 6 work.
+**O6. Default mode.**
+- (a) **(R)** Keep `deterministic` the default; `always` and `adaptive` are opt-in. Pros: works
+  with no model or extra installed. Cons: users must opt in.
+- (b) `adaptive` default. Pros: strongest by default. Cons: fails to start without a model.
 
-**D9. Guard on tool descriptions.**
-- (a) **(R)** Yes, for `new` or `changed` tools only (once per pin); a flagged description makes
-  the tool `ESCALATE` (listed, calls blocked until Phase 4). Pros: addresses tool poisoning (the
-  P2-09 m6 gap) at almost no cost. Cons: a false positive disables a tool until re-pinned.
-- (b) Results only. Pros: simpler. Cons: descriptions stay uninspected.
-
-**D10. Oversize content (beyond the chunk cap).**
-- (a) **(R)** Classify up to a cap (proposal: 64 chunks of 512 tokens with 64-token overlap);
-  beyond it the router returns `ESCALATE`, treated as mid-confidence (mark and taint). Pros:
-  bounded latency; a huge result cannot hide past the cap without consequence. Cons: large
-  benign results get tainted.
-- (b) Classify the head and tail windows only. Pros: constant cost. Cons: the middle is unseen.
-- (c) Classify everything. Pros: complete. Cons: unbounded latency; denial of service.
-
-**D11. Default mode.**
-- (a) **(R)** Keep `deterministic` as the default; `always` and `adaptive` are opt-in. Pros:
-  works with no model or extra installed. Cons: users must opt in to the guard.
-- (b) `adaptive` default. Pros: strongest by default. Cons: fails to start without the model.
-
-**D12. Process.** Agents as in §4; stacked PRs of about 1,000 lines or less; pushing
+**O7. Process.** Agents as in §4; stacked PRs of about 1,000 lines or less; pushing
 `phase-3/integration` and task branches so CI runs.
 
 ---
 
 ## Approval record and status
 
-Awaiting `APPROVED: PHASE 3.` and the §9 decisions.
+- 2026-11-14: revision 1 drafted. Owner's design review settled S1–S8.
+- Awaiting `APPROVED: PHASE 3.` and choices on O1–O7.
