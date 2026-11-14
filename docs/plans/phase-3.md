@@ -162,8 +162,8 @@ No AI attribution on any commit or PR.
 
 | ID | Owner | Scope / exclusive files | Depends on |
 |---|---|---|---|
-| P3-00 | **Orchestrator** | Contract (§3), ADR-0008/0009 drafts, `pyproject.toml` `[guard]` extra, plan status | approval |
-| P3-01 | **Worker A** | `guard/`: shared inference path, profiles for PG2 22M, Horizon Small and Wolf Small, validated-artifact allowlist, `StubGuard`, `NullGuard`; windows with overlap, normalization, size cap; loading per O2; `guard download` with consent; record each candidate's revision, license and gating; profile tests (fake logits, boundaries, truncation); worklog | P3-00 |
+| P3-00 | **Orchestrator** | Contract (§3), ADR-0008/0009 drafts, plan status | approval |
+| P3-01 | **Worker A** | `guard/`: shared inference path, profiles for PG2 22M, Horizon Small and Wolf Small, validated-artifact allowlist, `StubGuard`, `NullGuard`; windows with overlap, normalization, size cap; loading per O2; `guard download` with consent; the `[guard]` extra in `pyproject.toml`/`uv.lock` after validating versions (brief §4); record each candidate's revision, license and gating; profile tests (fake logits, boundaries, truncation); worklog | P3-00 |
 | P3-02 | **Worker B** | `router/`: pure routing function and indicator detectors; exhaustive table-driven tests; worklog | P3-00 |
 | P3-03 | **Orchestrator** | Pipeline wiring for `always`/`adaptive` in the §3 order, inspection records and cache, flagged-result actions, telemetry fields, CLI and policy `[guard]` wiring | P3-01, P3-02 |
 | P3-04 | **Worker B** | Integration tests with `StubGuard` through the proxy (both eras); pilot corpus in separate groups (attack and benign tool outputs; attack and benign tool metadata), each split into calibration and test sets; guard-call counting `always` vs `adaptive`; opt-in `@pytest.mark.model` tests (skipped in CI); CPU latency benchmark script | P3-03 |
@@ -326,7 +326,7 @@ ONNX exports.
 
 | Task | Owner | Status |
 |---|---|---|
-| P3-00 contract | Orchestrator | in progress |
+| P3-00 contract | Orchestrator | done: core types, fail-closed guard modes, ADR-0008 (proposed), ADR-0009 |
 | P3-01 guard | Worker A | not started |
 | P3-02 router | Worker B | not started |
 | P3-03 wiring | Orchestrator | not started |
