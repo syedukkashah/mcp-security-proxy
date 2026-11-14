@@ -1,313 +1,586 @@
 # Phase 3 plan: local guard and adaptive router (capabilities C, D)
 
-> **Status: approved 2026-11-14** (owner: `approved: phase 3`). Section 9 records the
-> decisions: S1–S8 settled in the design review, O1–O7 taken as recommended.
+> **Status: development stopped (2026-11-14), revision 3 awaiting owner review.** The owner
+> approved revision 2 earlier the same day (approval record below). After that, the owner
+> stopped Phase 3 development and asked for this revision. **That earlier approval does not
+> cover these amendments and does not authorize resuming work.** Nothing in this plan is
+> implemented, dispatched, downloaded, pushed or merged until the owner gives fresh explicit
+> authorization.
 
-Prepared: 2026-11-14. Base: `main` @ `342ac5e` (Phase 2 merged). Sources: brief §3 C and D,
-roadmap Phase 3, [S2](../research/S2-prompt-guard-2.md) (Prompt Guard 2 spike),
-[S3](../research/S3-client-capabilities.md), ADR-0004, ADR-0006, ADR-0007, P2-09 review, and the
-owner's 2026-11-14 design review of revision 1 (model selection, statistics, router, order).
+Prepared: 2026-11-14. Base: `main` @ `342ac5e` (Phase 2 merged). Sources: brief §3 C, D, E, H,
+§4, §5, §7, §9; roadmap Phase 3; [S2](../research/S2-prompt-guard-2.md);
+[S3](../research/S3-client-capabilities.md) C5, X5, G5; ADR-0004, ADR-0006, ADR-0007; P2-09
+finding m4; the Phase 2 result path (`marking.prepare_result`,
+`transport/server_side.py` `_call_tool`); the owner's design reviews of 2026-11-14.
+
+Contents: 1 Objective · 2 Facts · 3 Architecture · 4 Decisions explained · 5 Work and owners ·
+6 Execution order · 7 Exit criteria · 8 Risks and residual risk · 9 Out of scope ·
+10 Decision table · 11 Brief amendments · 12 Existing work affected · 13 Owner questions ·
+Approval record.
 
 ## 1. Objective
 
-Add optional local prompt-injection inference that only runs when a deterministic router says it
-is needed, as two new defense modes:
+Add optional local prompt-injection inference as two opt-in defense modes:
 
-- `always`: deterministic controls plus the guard on every result;
-- `adaptive`: deterministic controls plus the guard when the router decides.
+- `always`: policy, pinning, content marking, plus the guard on every inspectable result and
+  tool descriptor;
+- `adaptive`: the same, but a deterministic router decides when result inference is needed.
 
-`none` and `deterministic` stay as they are. The guard can only **raise** risk; it never
-relaxes a policy verdict (invariant 1, D3). Phase 3 builds and pilots the guard; calibrated
-thresholds and live-agent effectiveness claims belong to Phase 6.
+`none` and `deterministic` keep their Phase 2 behaviour; `deterministic` stays the default. The
+guard can only make a decision more restrictive (brief D3, invariant 1). No guard model is an
+authorization engine or a trust oracle: policy stays authoritative.
+
+Phase 3 builds this, tests it without models in CI, and runs a **bounded pilot** that gives a
+provisional model default and provisional thresholds. Calibration and live-agent effectiveness
+claims belong to Phase 6.
 
 ## 2. Verified facts that shape the design
 
-From S2 (checked 2026-11-06; P3-01 re-checks revisions and gating before use):
+From S2 (checked 2026-11-06), S3 and the owner's reviews. Anything marked *unverified* is
+checked in P3-01 before use.
 
-- **Prompt Guard 2 (PG2)** comes in 22M and 86M variants (DeBERTa-v3). Both are **gated
-  manually** on Hugging Face under the **Llama 4 Community License**. CI can never download it.
-  22M is ≈ 270 MiB on disk (F32).
-- Meta reports AgentDojo attack prevention of 78.4% (22M) at 3% utility cost, from replayed
-  traces with thresholds tuned on the evaluation set (optimistic).
-- PG2 targets **explicit override attempts**. Data-shaped manipulation without override phrasing
-  is expected to pass. It is a partial signal.
-- Context is 512 tokens; Meta's reference code takes the max score over non-overlapping chunks.
-- No vendor CPU latency number exists; P3-04 measures it.
-- **ProtectAI v2's current model card announces project archival** (owner's review,
-  2026-11-14). The weights still load, but it is no longer a fallback to rely on.
-- Two further candidates came out of the review (identifiers found 2026-11-14 by web search;
-  **revision, license, gating and size are unverified**, P3-01 records them from the model cards
-  before any download):
-  - **Horizon Small**: `Horizon-Labs/prompt-injection-guard-small` (third-party cards say
-    Apache-2.0, mmBERT-based);
-  - **Wolf Small**: `patronus-studio/wolf-defender-prompt-injection-small` (mmBERT-based;
-    FP16 and community ONNX artifacts exist). The 41.38% figure on its card is a
-    numerical-agreement check between artifacts, not a detection benchmark.
-- Most published numbers come from the model authors or from fine-tuners' cards. An independent
-  preprint (cited in the owner's review) includes PG2, but its Horizon and Wolf results concern
-  larger checkpoints, not the Small models piloted here. P3-01 records the citation.
-- Core already has provisional `Guard`, `GuardResult`, `Router`, `RouteAction`, `RouteDecision`,
-  `DecisionLayer.GUARD/ROUTER` and `SecurityEvent.guard_invocations`; the architecture test
-  already allows `guard` and `router` to import only `core`.
-- The Phase 2 result path already has the order this phase needs (§3): `prepare_result`
-  converts and marks, a marking exception is withheld through `record_transport_block` without
-  calling `check_result`, and the prebuilt reply is sent only on ALLOW
+- **PG2 22M** (`meta-llama/Llama-Prompt-Guard-2-22M`, revision
+  `11614a155199674a0a95e6602d6ab0417b790ed0`): DeBERTa-v3, 512-token context, ≈ 270 MiB F32,
+  **gated manually** under the Llama 4 Community License (the access form asks for personal
+  data). Meta's reference code takes the maximum score over non-overlapping 512-token chunks;
+  Meta's production scanner truncates instead and runs a whitespace pre-pass. PG2 targets
+  explicit override attempts; data-shaped manipulation is expected to pass.
+- **Horizon Small** (`Horizon-Labs/prompt-injection-guard-small`) and **Wolf Small**
+  (`patronus-studio/wolf-defender-prompt-injection-small`): identifiers from a 2026-11-14 web
+  search; both described as mmBERT-based. Revision, license, gating, file hashes, label
+  mapping, windowing and aggregation are *unverified*. Both publish ONNX artifacts in their
+  own repositories; those are candidates for later validation, not trusted equivalents.
+- **Wolf Small's 41.38% figure** is the agreement of its original dynamic INT8 artifacts on one
+  non-VNNI x86 test setup. It is not a detection score and not a statement about every Wolf
+  artifact.
+- **ProtectAI v2**'s current model card announces project archival. Its existing weights still
+  load; it is a historical baseline (AgentDojo's built-in detector), not a fallback.
+- Published numbers come from model authors or fine-tuners, except an independent preprint
+  (cited in the owner's review; P3-01 records the citation) that covers PG2 but larger Horizon
+  and Wolf checkpoints than the Small models piloted here.
+- No vendor CPU latency figures exist for these models.
+- **Client timeouts (S3):** Codex `startup_timeout_sec` 10 s and `tool_timeout_sec` 60 s by
+  default; Claude Code `MCP_TIMEOUT` 30 s for startup, per-server `timeout` or a very long
+  default for tool calls; Gemini CLI 600 s per server. The proxy cannot see these settings.
+- **Phase 2 result path:** `prepare_result` converts and marks before the single
+  `check_result`; a marking exception goes through `record_transport_block` without
+  `check_result`; the prebuilt reply is sent only on ALLOW (P2-09 m4). On a marking collision,
+  `SpotlightMarker` replaces the text of marked items with a fixed notice and keeps every
+  other block.
+- The proxy already forwards `notifications/tools/list_changed` to clients that asked for it
   (`transport/server_side.py`).
 
 ## 3. Architecture
 
-### Result order (settled; recorded in ADR-0009)
-
-1. **Convert** all agent-visible content (text items, rendered links, text blobs, appended
-   structured JSON), as `prepare_result` does today.
-2. **Mark and rebuild.** On a marking failure, withhold the result through
-   `record_transport_block` and **do not** call `check_result`.
-3. **Call `check_result` once** with the upstream original (for digests), the **unmarked
-   converted** content (the guard's input) and the notes.
-4. **Send the prebuilt result only on ALLOW.**
-
-The guard inspects exactly what the model would see, without the marker's boundary text;
-nothing is released before the decision; every result still has exactly one event (P2-09 m4).
-`PreparedResult` gains the unmarked converted result. On a marking collision the marker
-replaces the text of every marked item with a fixed notice and keeps the other blocks
-(`marking.py`, `SpotlightMarker.__call__`): the withheld text is not classified, and remaining
-content the classifier cannot read (images, audio, binary blobs) is recorded as not inspected.
+### 3.1 Components and ownership
 
 ```
-upstream result
-  └─ prepare_result ─► converted (unmarked) + marked reply + notes
-       └─ pipeline.check_result(original, converted, notes)
-            ├─ policy / pinning trust (as today)
-            ├─ router.route(...) ─► RUN_GUARD | SKIP_GUARD(not inspected) | ESCALATE
-            │   (always: RUN_GUARD for in-scope content)
-            ├─ guard.classify(converted strings) ─► GuardResult
-            └─ merge_decisions (most restrictive wins) ─► Decision + one event
-                 └─ action on a flag (§9 O4)
+cli ──► guard/ (registry, profiles, runtime, download, doctor, validate)   imports core only
+    ──► router/ (pure decision table, indicators)                          imports core only
+    ──► pipeline (check_tools / check_call / check_result, taint, caches, records)
+    ──► transport (candidate selection, marking, fixed responses)
 ```
 
-### Detector profiles (settled)
+`guard/` and `router/` import only `core` (architecture test). `torch` and `transformers` are
+imported lazily inside `guard/` functions, so the base install, CI and `deterministic` mode
+never load them.
 
-A model is used only through a **profile**: tokenizer, label mapping (which index is
-"injection"), window size and overlap, normalization, score transform, aggregation over windows
-and the pinned revision. Window settings and aggregation come from each profile, never from a
-global default, so no model is silently scored with another model's method. One shared
-inference path runs every profile, and each profile element has tests:
+### 3.2 Result path in guard modes (one event per result)
 
-- **fake-logit tests** prove the label mapping (a reversed mapping fails) without any download;
-- **chunk-boundary and truncation tests** prove a payload split across windows, or pushed past
-  the `[CLS]`/`[SEP]` truncation edge (S2 §2), is still scored;
-- aggregation and score-transform tests on synthetic logits.
+1. **Convert** the upstream result as Phase 2 does (text items, rendered links, decoded text
+   resources, structured output appended as text; non-text blocks handled per §4.9).
+2. **Select the bounded candidate** (§4.9): the leading part of the converted text that fits
+   the profile's per-result budget, with truncation metadata. Pure and model-free.
+3. **Mark and rebuild** the candidate response, including the fixed truncation notice, before
+   any decision. On failure: `record_transport_block` (marking failure), no `check_result`.
+4. **`check_result` once** with: the upstream original (audit digests), the **unmarked
+   candidate** (the guard's input), and the conversion and truncation notes. Inside, in order:
+   policy and trust as today; if the candidate has no inspectable text → `not_inspected`;
+   valid cache entry → `cache_hit`; otherwise `always` runs the guard and `adaptive` asks the
+   router; then thresholds and taint (§4.8). One event records everything.
+5. **Release** the prebuilt candidate only on ALLOW. Otherwise return one of a closed set of
+   **fixed responses** (withheld, quarantined, guard unavailable), built from constant text and
+   reason codes. Choosing and building a fixed response cannot fail in a way that needs a
+   second event, so the m4 invariant holds.
 
-### Validated artifacts (settled)
+Audit fields keep the original and the delivered content apart: `content` and
+`structured_content` digest what the upstream sent; `delivered_content` digests what the
+agent received; `coverage` says whether the delivery was complete or truncated. No raw text is
+ever logged.
 
-The guard loads only a **validated combination** of model ID, revision, artifact file hashes
-and runtime, listed in an allowlist in the package. Anything not listed is unsupported and a
-guard mode refuses to start. This applies the fail-closed rule to model files and replaces a
-blanket ban on quantized (FP16, INT8, ONNX) artifacts: such an artifact becomes usable only once
-its scores are validated against the reference artifact.
+### 3.3 Listing path in guard modes
 
-### Downloads (settled)
+`check_tools` pins as today, then needs a **valid inspection record** for each descriptor
+(§4.12) before showing it. Missing records are classified within the listing deadline;
+descriptors still without a completed, passing record are hidden for this listing and calls to
+them by name are blocked. When pending inspections complete, the proxy can send
+`tools/list_changed` to clients that asked for it (§13 Q5).
 
-No automatic download for any model, gated or not: ungated access does not authorize one.
-Every model is fetched only through the consented `guard download` command, which shows the
-model's license and gating, pins the revision and checks hashes. CI stays model-free.
+### 3.4 Contract amendments (P3-00b, orchestrator)
 
-### Inspection records and caching (settled)
+The P3-00 contract already on `phase-3/integration` (§12) needs these changes, made only after
+authorization:
 
-Every result and descriptor gets one inspection status:
+- `InspectionStatus` becomes `inspected | cache_hit | not_inspected`; incomplete coverage moves
+  to a separate `Coverage` enum (`complete | truncated`) on result events, so "partial
+  inspection" no longer exists: what is released is always fully inspected or not inspected.
+- `GuardResult.complete` is kept as a guard self-check: `complete=False` means the guard could
+  not cover its whole input, which the pipeline treats as a failure, never as a score.
+- New optional event fields (ADR-0004 §6 additive rule): `coverage`, `delivered_content`,
+  `session_tainted`, `readiness_wait_ms`, `guard_latency_ms`.
+- `check_result(..., inspected=<unmarked candidate>, synthesized=n)` stays; truncation is
+  reported through new `ResultNote` members (`result.output_truncated`,
+  `result.non_text_withheld`).
+- `RouteAction.ESCALATE` is redefined as "run the guard and apply the mid-confidence floor"
+  (ADR-0008).
+- A guard configuration model (thresholds per category, budgets, deadlines, oversize policy,
+  non-text policy) validated by `policy validate` under an optional `[guard]` policy section.
 
-- `inspected`: the guard ran on it now;
-- `cache_hit`: a valid previous classification of the same content digest under the same
-  **full detector configuration** (model ID, revision, artifact hashes, profile, thresholds)
-  is reused; policy and taint are re-applied every time;
-- `not_inspected`: no applicable classification exists (the router skipped it, or it is
-  content the classifier cannot read). Never recorded as benign.
-- `partial`: the guard ran but stopped at the window cap (O5); the event records that coverage
-  was incomplete.
+## 4. Decisions explained
 
-A rule that forces inspection (indicators, new or changed tools, a descriptor without a valid
-record) is satisfied by a valid `cache_hit`: the key covers the exact content and detector
-configuration, so re-running would return the same score. Classifications are cached per
-session for results; descriptor inspection records are kept in a store separate from the pin
-store, so pins stay a pure identity record.
+Each subsection gives the choice, why, its limits, and the tests that verify it.
 
-### Router inputs (roadmap, brief D1)
+### 4.1 Models: a three-candidate comparison
 
-Tool impact class and policy verdict; tool trust (pinned, new, changed); server trust;
-suspicious-content indicators (override phrases, zero-width or bidirectional Unicode, long
-base64 or hex runs, URLs or emails in a SEND context, role or system markers); provenance;
-presence of intent context (absent until Phase 4); content size; content kind; whether the
-same digest was already classified under the same detector configuration.
+**Choice.** Pilot PG2 22M (reference), Horizon Small and Wolf Small through one shared inference
+path driven by explicit, tested **profiles**. ProtectAI v2 is a historical baseline only. PG2
+86M and Wolf Edge are outside the pilot and are not added because time appears available.
 
-### Contract changes (orchestrator, P3-00)
+**Profile contents:** model and tokenizer revisions; preprocessing and normalization; the
+malicious-class index; window size, overlap and special-token allowance; score transform;
+document aggregation (Wolf's own method is preserved, not replaced by maximum); artifact
+identity and supported runtime; a profile version. Three models are three profiles, not three
+repository IDs.
 
-- `DefenseMode.ALWAYS`, `DefenseMode.ADAPTIVE`; `marks_results` classifies both as `True`.
-- `GuardResult`/`Guard` finalized: the profile's aggregate score (the value thresholds apply
-  to), the maximum window score kept separately for analysis, model ID, revision, profile ID,
-  latency, windows scored and whether coverage was complete. `Router.route` finalized with the
-  inputs above.
-- `check_result(..., inspected=<converted result>)`; an inspection status per event
-  (`inspected`, `cache_hit`, `not_inspected`, `partial`) as an additive optional field
-  (ADR-0004 §6).
-- `DefensePipeline(..., guard=None, router=None)`: a guard mode without a guard fails closed.
-- Policy file: an optional `[guard]` section (model choice, per-category thresholds),
-  validated by `policy validate`.
-- ADR-0008 router decision table; ADR-0009 guard (profiles, validated artifacts, loading,
-  failure, thresholds, result order) and flagged-result handling.
+**Why.** We need evidence on our own interception inputs (tool results and tool metadata), not
+a choice from unrelated leaderboards.
 
-## 4. Work decomposition and agents
+**Limits.** Each profile can miss attacks and flag benign content; the pilot is small (§4.2).
 
-All workers are Claude Code, `claude-opus-5-5`, effort `high`, auto mode, in Orca worktrees.
-No AI attribution on any commit or PR.
+**Tests.** Fake-logit tests that fail when a label mapping is reversed; window boundary and
+special-token truncation tests per profile; aggregation and transform tests on synthetic
+logits; a profile-version test that fails when a profile changes without a version bump.
 
-| ID | Owner | Scope / exclusive files | Depends on |
-|---|---|---|---|
-| P3-00 | **Orchestrator** | Contract (§3), ADR-0008/0009 drafts, plan status | approval |
-| P3-01 | **Worker A** | `guard/`: shared inference path, profiles for PG2 22M, Horizon Small and Wolf Small, validated-artifact allowlist, `StubGuard`, `NullGuard`; windows with overlap, normalization, size cap; loading per O2; `guard download` with consent; the `[guard]` extra in `pyproject.toml`/`uv.lock` after validating versions (brief §4); record each candidate's revision, license and gating; profile tests (fake logits, boundaries, truncation); worklog | P3-00 |
-| P3-02 | **Worker B** | `router/`: pure routing function and indicator detectors; exhaustive table-driven tests; worklog | P3-00 |
-| P3-03 | **Orchestrator** | Pipeline wiring for `always`/`adaptive` in the §3 order, inspection records and cache, flagged-result actions, telemetry fields, CLI and policy `[guard]` wiring | P3-01, P3-02 |
-| P3-04 | **Worker B** | Integration tests with `StubGuard` through the proxy (both eras); pilot corpus in separate groups (attack and benign tool outputs; attack and benign tool metadata), each split into calibration and test sets; guard-call counting `always` vs `adaptive`; opt-in `@pytest.mark.model` tests (skipped in CI); CPU latency benchmark script | P3-03 |
-| P3-05 | **Orchestrator** (owner consent per download) | Pilot comparison of the three profiles on the owner's machine (§6 reporting rules), then a manual run with Claude Code | P3-04 |
-| P3-06 | **Reviewer** (fresh session, read-only) | Independent review, CRITICAL / MAJOR / MINOR / OPTIONAL, verdict | P3-05 |
-| P3-07 | **Orchestrator** | Fix loop, docs, stacked PRs (≤ ~1,000 lines each), **gate G3** | P3-06 |
+### 4.2 Pilot: limited evidence, provisional default
 
-## 5. Execution order
+**Choice.** A bounded pilot of roughly 100–200 examples if practical, in four groups: benign
+metadata, malicious metadata, benign results, malicious results. Sources: existing fixtures
+and appropriately licensed public examples, with each source's license recorded. This is
+evaluation material, not a training set (brief §5); no fine-tuning. Calibration examples are
+kept apart from final test examples.
 
-1. Approval → P3-00 contract on `phase-3/integration`.
-2. P3-01 and P3-02 in parallel (disjoint files).
-3. P3-03 wiring → P3-04 tests and corpus → P3-05 pilot and manual run → P3-06 review →
-   P3-07 fixes, PR stack, G3.
+**Reported:** TP, FP, TN, FN per model and per group; 95% confidence intervals (Wilson, or
+Clopper–Pearson for zero counts); load time, warm latency per window and per result, peak
+process memory; exact model, tokenizer, profile, runtime and hardware details.
 
-## 6. Verification (exit criteria)
+**Why.** Enough to choose a provisional default and catch broken profiles, not to certify one.
 
-- `adaptive` makes **fewer guard calls** than `always` on the fixture suite, with the **same
-  blocking** on the attack fixtures; counts are reported, not assumed.
-- No model download without consent; `guard download` explains each model's license and gate.
-- CI passes **without torch** and without any model; guard logic is tested through `StubGuard`
-  and fake logits.
-- The guard never turns a policy `BLOCK` into `ALLOW` (property test with an always-benign
-  guard).
-- Every result event records its inspection status; skipped content is never recorded as
-  benign; a cache hit re-applies policy and taint (tests).
-- Every guard decision is recorded with score, model ID, revision, profile, latency and
-  invocation count (C6).
-- An artifact outside the validated allowlist refuses to start (test).
-- Guard failure behaves as approved in O3 (tests for missing model, load error, inference
-  error, timeout).
-- **Pilot reporting rules** (P3-05): raw counts (TP, FP, TN, FN) per model and per corpus group
-  with 95% confidence intervals; no "recall at 1% FPR" claims from groups too small to support
-  them (zero false positives in 100 benign examples still allows ≈ 3% by the rule of three);
-  thresholds chosen on the calibration split only and labelled **provisional**; the default
-  model is chosen provisionally from the pilot. The metadata group is reported separately from
-  tool outputs. Per model, also report load time, warm latency per window and per result, and
-  peak process memory. Numbers are reported as measured on that machine.
+**Limits.** No "recall at 1% FPR" claim is possible: zero false positives in 100 independent
+benign examples still allows ≈ 3% (one-sided 95% upper bound). Thresholds and the default
+stay provisional until Phase 6.
 
-## 7. Risks
+**Tests.** The pilot runner is unit-tested on fake guards (counting, splits, interval maths);
+the pilot itself is a reported measurement, not a CI test.
 
-- **Model access:** PG2's manual gate may be slow or refused; Horizon Small and Wolf Small are
-  candidates without it (to be confirmed in P3-01).
-- **Dependency weight:** torch is large and version-sensitive across Python 3.11–3.13 and
-  Windows; mmBERT models need a recent transformers; versions must be validated (brief §4).
-- **Latency:** CPU inference adds per-result delay; client tool timeouts (S3) bound it.
-- **False positives:** a flagged benign result costs utility; thresholds stay provisional
-  until Phase 6.
-- **Small pilot:** the Phase 3 corpus cannot support strong statistical claims; the reporting
-  rules in §6 keep that visible.
-- **Router bypass:** content outside the classifier's scope is skipped; it is recorded as not
-  inspected so the gap is measurable.
-- **Narrow model scope:** detectors miss injection without override phrasing; docs must say so.
+### 4.3 O1: reference runtime
 
-## 8. Out of scope for Phase 3
+**Choice.** PyTorch + `transformers` on CPU, FP32, in an optional `[guard]` extra whose versions
+are validated on Python 3.11–3.13 and Windows/Linux before adoption (brief §4). **No ONNX
+support in Phase 3** unless separately authorized.
 
-Approvers and intent hooks (Phase 4), client configuration (Phase 5), benchmark evaluation,
-threshold calibration and live-agent effectiveness claims (Phase 6), guard fine-tuning
-(excluded by the brief), GPU support beyond what the runtime gives for free, producing our own
-ONNX exports.
+**Why.** Establish reference behaviour before export and quantization differences enter.
 
-## 9. Decisions
+**Limits.** A large optional install; CPU latency unknown until measured.
 
-### Settled in the 2026-11-14 design review (approval confirms them)
+**Tests.** CI without the extra (importing `mcp_security_proxy.guard` must not import torch);
+an opt-in `@pytest.mark.model` local test with the real runtime.
 
-- **S1. Models.** Compare PG2 22M (reference), Horizon Small and Wolf Small through the shared,
-  per-profile-tested inference path; choose a provisional default from the pilot. ProtectAI v2
-  is not a fallback (archived). PG2 86M stays selectable as a profile only if P3-01 has time;
-  it is not part of the pilot.
-- **S2. Pilot statistics.** Raw counts, per-group results, confidence intervals, a separate
-  calibration split, provisional thresholds (§6).
-- **S3. Thresholds** are per model and per content category (tool-result text, appended
-  structured JSON, tool descriptions), configurable in the policy `[guard]` section, reported
-  with every result, calibrated in Phase 6. *(Reading of "per category" as content category is
-  the orchestrator's; correct it if attack category was meant.)*
-- **S4. Validated-artifacts allowlist**; unknown means unsupported (§3).
-- **S5. CI stays model-free**; no automatic downloads for any model (§3).
-- **S6. Router (was D7).** The "no reachable SEND tool" skip is removed. In `adaptive`:
-  content outside the classifier's scope (for example, no text at all) is `not_inspected`;
-  content with a valid previous classification is a `cache_hit` (policy and taint re-applied);
-  everything else the router decides on. Indicators and new or changed tools force inspection,
-  which a valid `cache_hit` satisfies (§3).
-- **S7. Tool metadata (was D9).** Inspect a descriptor whenever there is no valid inspection
-  record for the current descriptor fingerprint and detector configuration. That includes
-  tools pinned before a guard mode was first enabled, not only `new` and `changed` ones. The
-  inspection covers every agent-visible metadata string: title, description, and the
-  descriptions (and other free-text fields) inside the input and output schemas. A flagged
-  descriptor is **hidden** from the tool list (calls to it are blocked); the inspection record
-  is kept separately from pins.
-- **S8. Result order** as in §3, recorded in ADR-0009.
+### 4.4 Model registry and validated artifacts
 
-### Still open (recommendation **(R)**)
+**Choice.** An explicit registry in package source lists supported profiles and **validated
+deployment combinations**: model ID and immutable revision; SHA-256 of every required model,
+tokenizer and configuration file; profile version; runtime and dependency version ranges;
+precision; platform and CPU constraints. A guard mode refuses to start on any combination not
+in the registry. Known-bad combinations (for example Wolf's original dynamic INT8 artifacts on
+non-VNNI x86) are rejected specifically; there is no blanket INT8 ban, and Phase 3 registers no
+INT8 artifacts anyway.
 
-**O1. Runtime.**
-- (a) **(R)** PyTorch + transformers in an optional `[guard]` extra; other runtimes (ONNX)
-  only as validated combinations later. Pros: the model cards' path, best fidelity, least
-  custom code. Cons: large install; torch and transformers versions must be validated for
-  3.11–3.13 and Windows.
-- (b) ONNX Runtime first. Pros: small install, fast CPU inference; Horizon and Wolf publish
-  ONNX artifacts in their own model repositories. Cons: PG2 has only community exports; every
-  ONNX artifact still needs score validation against the reference before it can be
-  allowlisted.
+**What each check proves.** Matching hashes prove we loaded the expected files. Numerical
+validation checks deployment fidelity (the scores match a reference). **Neither proves that the
+classifier detects attacks reliably**; only evaluation (pilot, Phase 6) speaks to that.
 
-**O2. Model loading.**
-- (a) Lazy on the first result that needs it. Pros: no cost if never needed (C4). Cons: the
-  first guarded call waits seconds and may hit a client timeout.
-- (b) **(R)** Background warm-up at proxy startup in guard modes; a result that needs the guard
-  before warm-up finishes waits for it. Pros: predictable first call, startup not delayed.
-  Cons: memory used even if nothing is ever guarded.
-- (c) Eager, blocking at startup. Pros: simplest. Cons: delays the MCP handshake.
+**How an artifact becomes validated, without circularity.** Validation never happens through
+production loading:
+1. A candidate entry exists in source with status `candidate` (hashes from the publisher's
+   metadata).
+2. The explicit `guard validate PROFILE` command loads the candidate in a validation-only path
+   (never handed to the pipeline), checks hashes, runs fixed probe texts to confirm the label
+   mapping, compares against reference outputs where a reference exists (for the reference
+   runtime: the model card's published examples, if any, and stability across the supported
+   dependency range), and writes a report.
+3. A reviewed code change moves the entry to `validated`, citing the report.
+4. Production loading accepts only `validated` entries.
 
-**O3. Guard failure.**
-- (a) **(R)** Refuse to start a guard mode if the validated model is not present locally; at
-  runtime a guard error or timeout withholds that result (reason `guard.unavailable`). Pros:
-  fail-closed, problems surface at startup. Cons: a flaky model blocks results.
-- (b) Degrade to `deterministic` and record `guard.unavailable`. Pros: availability. Cons: the
-  session silently loses a defense the user asked for.
+A locally produced report never changes what production trusts by itself.
 
-**O4. What happens when the guard flags a result.**
-- (a) Block with `isError`. Pros: simple, strongest. Cons: a false positive loses the result;
-  the agent may retry.
-- (b) Quarantine: success with the text replaced by a fixed notice. Pros: the agent learns
-  why; no attacker text reaches the model. Cons: a false positive loses the data.
-- (c) Mark and taint: forward the marked result and escalate the session's next SEND or
-  high-impact call (blocked until Phase 4). Pros: keeps utility. Cons: attacker text reaches
-  the model; needs session state.
-- (d) **(R)** Two thresholds: high score → quarantine; mid score → mark and taint; below →
-  allow. Pros: proportionate. Cons: two provisional thresholds per model and category.
+**Tests.** Unknown model, wrong revision, wrong hash, unsupported runtime version and
+known-bad combination each refuse to start; a `candidate` entry refuses production loading but
+is accepted by `guard validate`.
 
-**O5. Oversize content.**
-- (a) **(R)** Classify up to a cap of windows per result, using each profile's own window size
-  and overlap (proposal: 64 windows); beyond it the event records `partial` coverage and the
-  result is handled as mid-confidence (mark and taint), unless the scored part already
-  crossed the high threshold. Pros: bounded latency; nothing hides past the cap without
-  consequence. Cons: large benign results taint the session.
-- (b) Head and tail windows only. Pros: constant cost. Cons: the middle is unseen.
-- (c) Everything. Pros: complete. Cons: unbounded latency.
+### 4.5 Downloads and `guard doctor`
 
-**O6. Default mode.**
-- (a) **(R)** Keep `deterministic` the default; `always` and `adaptive` are opt-in. Pros: works
-  with no model or extra installed. Cons: users must opt in.
-- (b) `adaptive` default. Pros: strongest by default. Cons: fails to start without a model.
+**Downloads.** Nothing is downloaded implicitly, gated or not. `guard download PROFILE` shows
+the license and access requirements (PG2: manual Meta approval, Llama 4 license, personal data
+requested) and exits without `--accept-license`; with it, fetches only the registry's files at
+the pinned revision, verifies hashes and deletes on mismatch. The user's existing Hugging Face
+login or `HF_TOKEN` is used without being printed. Runtime loading is local-files-only.
 
-**O7. Process.** Agents as in §4; stacked PRs of about 1,000 lines or less; pushing
-`phase-3/integration` and task branches so CI runs.
+**`guard doctor`** is read-only. Static checks (default): selected profile and registry entry;
+missing or mismatched files; installed dependency versions from package metadata (without
+importing torch); platform and relevant CPU constraints (reported as unknown where they cannot
+be read); and an overall verdict: ready, or why not. `guard doctor --self-test` additionally,
+and only when asked, loads the model offline and classifies fixed probe texts. It never
+downloads, repairs files, edits configuration or contacts any inference API. Exit 0 ready,
+1 not ready, 2 usage error.
+
+**Owner:** Worker A (P3-01). **Tests:** each failure state reported with a fixed message;
+static mode never imports torch or touches the network (enforced with mocks); `--self-test`
+covered by the opt-in model test.
+
+### 4.6 O2: background warm-up and deadlines
+
+**Choice.** Before launching the upstream, a guard mode runs the static availability checks
+(registry, files, dependency versions) and refuses to start on failure. Model loading then runs
+in the background; the MCP handshake is not blocked by it. Any operation that needs inspection
+waits for readiness **within a bounded deadline** or fails closed.
+
+**Budgets** (policy `[guard]`; proposed defaults, revised from pilot measurements):
+
+| Setting | Covers | Proposed default |
+|---|---|---|
+| `listing_deadline_s` | readiness wait + metadata inspection during `tools/list` | 8 s (inside Codex's 10 s startup default) |
+| `readiness_timeout_s` | waiting for warm-up during a tool call | 20 s |
+| `inspection_timeout_s` | tokenization + inference for one result | 10 s |
+| `request_deadline_s` | optional total from receiving `tools/call` to delivery; unset by default | unset |
+| `delivery_margin_s` | reserved for marking, response building and delivery | 1 s |
+
+When `request_deadline_s` is set, the guard's deadline is the smaller of
+`inspection_timeout_s` and the time left after upstream execution minus the margin; with too
+little time left the result is withheld (`guard.deadline`). The proxy does not know the
+client's timeout; the docs give a table, from S3, for aligning these settings with Codex,
+Claude Code and Gemini CLI client settings (for example: upstream time + readiness +
+inspection + margin must stay under Codex's 60 s default).
+
+**Limits.** A short client timeout can still expire first; a fast warm-up alone does not
+guarantee timely responses.
+
+**Tests.** Readiness wait expiring at listing and at call time (fake guard with a delay);
+budget arithmetic; the handshake completes while warm-up is pending.
+
+### 4.7 O3: guard failure and cancellation
+
+**Choice.** Missing artifacts or an unsupported combination refuse guard-mode startup. At
+runtime, load failure, inference error, invalid output (wrong type, out-of-range score,
+`complete=False`), readiness timeout or inspection timeout **withholds** the affected result
+or hides the affected descriptor, with fixed reason codes (`guard.unavailable`,
+`guard.invalid_output`, `guard.timeout`, `guard.busy`). Never a downgrade to `deterministic`.
+
+**Cancellation.** Inference runs on one dedicated worker thread with a bounded queue (proposal:
+4 pending requests; beyond that, `guard.busy`). A timed-out request stops waiting and is
+withheld at once; the in-flight inference cannot be interrupted, runs to completion, and its
+output is discarded. Nothing is released on timeout, because release happens only after an
+ALLOW decision on the prebuilt candidate.
+
+**Tests.** Each failure kind → withheld with its reason code and one event; queue overflow;
+a timed-out request never releases content even when its inference later finishes;
+concurrency tests with several calls in flight.
+
+### 4.8 O4: two thresholds and session taint
+
+**Choice.** Thresholds per profile and per content category (`tool_result`, `structured`,
+`tool_metadata`), provisional:
+
+- below `low`: normal guarded release;
+- `low ≤ score < high`: **marked release plus session taint**;
+- `score ≥ high`: **quarantine**.
+
+A router `ESCALATE` (ADR-0008) applies the mid-confidence floor: release with taint unless the
+score reaches `high`. Tool metadata uses its own rule (§4.12), because descriptors cannot be
+marked.
+
+**Quarantine** removes all attacker-controlled content: the response is one fixed notice
+(`isError` true, like other withheld results; reason `guard.quarantined`); no text items,
+structured output, resources, images or other blocks from the upstream are forwarded.
+
+**Taint.**
+- Set by any mid-confidence result; persists for the proxy process; is never cleared by
+  blocking a call.
+- Affects every later call whose impact is **`send` or `high_impact`** (§13 Q1 asks whether
+  `write` is added): policy `ALLOW` becomes `ESCALATE`, which is `BLOCK` until Phase 4
+  approvers exist (brief E3). Policy `BLOCK` and `ESCALATE` stay as they are: taint is merged
+  upward, and deterministic policy still applies.
+- Visible in telemetry (`session_tainted`, reason `guard.session_tainted`) and in the fixed
+  blocked-call message.
+- Phase 4 may allow one specifically approved call; approval never clears taint. Not
+  implemented now.
+- **Reset.** Restarting the proxy clears taint, but the malicious content may still be in the
+  agent's conversation. The documented safe reset is a **fresh agent session**; a proxy-only
+  restart loses taint tracking while contaminated context may remain.
+
+**Residual risk, stated plainly.** The mid-confidence path deliberately forwards possibly
+malicious content to the model. Taint only constrains actions through this proxy; it cannot
+protect other MCP connections, the agent's native tools (shell, file edits) or the integrity of
+the agent's answers.
+
+**Tests.** Each threshold band per category; quarantine drops every block type; taint
+persists across later calls and after a blocked call; taint never lowers a policy verdict
+(property test); telemetry and fixed messages carry the taint.
+
+### 4.9 O5: release only the inspected portion
+
+**Choice.** Policy `oversize = "truncate" | "withhold"`, default `truncate`; withholding is also
+the fallback whenever a suitable bounded candidate cannot be built. This replaces the old rule
+"oversize becomes medium risk".
+
+**Truncate.**
+1. Build the candidate from converted content: text items in order, up to the profile's
+   character budget (`max_candidate_chars`, set so its token count normally fits the profile's
+   window cap); a text item that does not fit is cut at a character boundary; later items are
+   omitted.
+2. Classify exactly that unmarked candidate. If its token count still exceeds the window cap
+   (dense text such as base64 or CJK), the guard reports `complete=False` and the result is
+   **withheld** (`guard.coverage_incomplete`); the candidate is never cut again after scoring.
+3. Apply the normal thresholds to the candidate's score.
+4. Deliver the candidate plus a prominent fixed notice (outside the untrusted-content markers)
+   saying the output is incomplete, with character counts only.
+5. Record `coverage: truncated`, the original digest and the delivered digest.
+
+**Boundaries.**
+- The structured-output item is all-or-nothing: if it does not fit, it is omitted with a notice,
+  so chopped JSON is never presented as structured output (marking modes never forward
+  `structuredContent` anyway, ADR-0006 §5).
+- Descriptors are never truncated: a descriptor whose metadata exceeds the budget is hidden and
+  blocked (`guard.tool_incomplete`).
+- Images, audio and binary blocks are outside a text classifier's scope. Their treatment is a
+  separate setting (`non_text = "withhold" | "forward"`, §13 Q2). With `forward` they are
+  recorded as `not_inspected`, and the docs do not claim that nothing uninspected is forwarded.
+- An inference failure stays a failure (§4.7), never a truncation success.
+- Windows and overlap come from the profile; the total budget is explicit per profile, because
+  a larger window does not cost the same CPU across models.
+
+**Limits.** Omitted text is not delivered; that is the whole claim. The classifier can still
+miss attacks in the retained text, and truncation can remove qualifications and change
+meaning, which costs correctness and utility.
+
+**Tests.** The released candidate equals the classified text exactly; dense-token input
+withholds; structured item all-or-nothing; descriptor over budget hidden; notice present and
+outside the markers; `oversize = "withhold"` path; non-text policy both ways.
+
+### 4.10 Result order and the one-event rule
+
+As §3.2. **Tests:** exactly one `result_checked` event for every outcome (release, tainted
+release, quarantine, withheld, timeout, guard failure, oversize truncate and withhold, cache
+hit, not inspected); a marking failure produces one `record_transport_block` event and no
+`check_result`; fixed responses are constants (a test asserts no upstream content flows into
+them).
+
+### 4.11 Router and caching
+
+**Choice.**
+- The "no reachable SEND or high-impact tool" skip is removed: one proxy cannot see the agent's
+  other tools.
+- "No prose" is not a safety test: JSON strings, URLs, code comments and schema fields can carry
+  instructions. Content is `not_inspected` only when it has no text at all, or when the
+  `adaptive` router skips it under ADR-0008.
+- Statuses: inspected now; valid cached classification; not inspected (out of scope or skipped
+  by the router); and, separately, coverage `complete` or `truncated`.
+- **Cache:** per session, bounded (LRU), keyed by the digest of the exact unmarked candidate,
+  the category and the guard's `config_id`. Only complete classifications are stored, so a
+  truncated candidate's entry (a different digest) never stands in for the full content. Every
+  hit re-applies current thresholds, policy and taint; a cached benign score never overrides a
+  policy restriction.
+- **Precedence** in `check_result` and listing: policy/trust → no text (`not_inspected`) →
+  valid cache entry (`cache_hit`) → `always`: run; `adaptive`: router table (ADR-0008).
+  A forced-inspection rule (indicator, new or changed tool) is satisfied by a valid cache hit,
+  because the key covers the exact content and detector configuration.
+- **Both modes use the cache**, so the `always` vs `adaptive` comparison counts router skips
+  and cache hits separately and the reported savings are attributable. Savings are reported as
+  measured, even if modest (ADR-0008 open question 1).
+
+**Tests.** Precedence table tests; the cache key changes with any of content, category or
+`config_id`; a truncated candidate never hits the full-content entry; a cache hit after taint
+still blocks the restricted call; savings counters.
+
+### 4.12 Tool metadata inspection
+
+**Choice.**
+- Inspection records live in their own store, separate from identity pins, persisted across
+  sessions, keyed by server, tool name, descriptor fingerprint and `config_id`. Only completed
+  inspections are recorded (passed or flagged); failures are not recorded and are retried.
+- A descriptor is inspected whenever no valid record exists for its current fingerprint and
+  detector configuration, including tools pinned before a guard mode was first used, and after
+  restarts or model changes.
+- Every agent-visible metadata string is covered: title, description, and descriptions, titles,
+  enum values, defaults and other free-text fields inside the input and output schemas.
+- Flagged (score ≥ `low` for `tool_metadata`, §13 Q3), failed, timed-out or incompletely
+  inspected descriptors are hidden, and direct calls by name are blocked
+  (`guard.tool_flagged`, `guard.tool_inspection_failed`, `guard.tool_incomplete`).
+- Pinning proves continuity, not benignness: a pin never substitutes for a completed
+  inspection.
+
+**Why separate stores.** Pins are an identity record (rug-pull detection); inspection records
+are detector outputs that must be invalidated when the detector changes.
+
+**Tests.** A tool pinned before guard mode is inspected; a model change invalidates records;
+re-pinning does not clear a flag; every metadata string reaches the guard; hidden tools cannot
+be called by name; a restart reuses valid records.
+
+### 4.13 O6: default mode
+
+`deterministic` stays the default; `always` and `adaptive` are opt-in. `none` and
+`deterministic` behaviour is unchanged; any change to them needs its own documented approval.
+**Tests:** the existing Phase 2 suite passes unchanged.
+
+### 4.14 O7: process
+
+- Explicit owners and exclusive file scopes per task (§5).
+- Contract amendments (P3-00b) are reviewed and committed before any dependent worker starts.
+- Separate task branches and worktrees; small commits (≤ ~300–400 lines); no AI attribution.
+- Required checks per task: `ruff format --check`, `ruff check`, `mypy`, `pytest` on 3.12 and
+  3.11; CI on Ubuntu 3.11–3.13 and Windows 3.12, without the `[guard]` extra and without models.
+- Integration by the orchestrator, then an independent read-only review (P3-07).
+- Reviewable stacked PRs of about 1,000 lines or less.
+- **Owner approval before final integration.** Pushing, opening PRs and merging each need the
+  owner's explicit go-ahead at that time; "same as Phase 2" is not blanket authorization.
+
+## 5. Work decomposition and owners (proposed)
+
+All workers: Claude Code, `claude-opus-5-5`, effort `high`, auto mode, Orca worktrees.
+
+| ID | Owner | Scope / exclusive files | Acceptance (summary) | Depends on |
+|---|---|---|---|---|
+| P3-00b | Orchestrator | Contract amendments (§3.4) in `core/`, guard config model, ADR-0008/0009 finalized, plan status | Reviewed; existing tests green; architecture test green | owner authorization |
+| P3-01 | Worker A | `guard/**`: profiles, **registry**, windows and scoring, runtime, warm-up thread and bounded queue, `StubGuard`; `guard download`, `guard doctor`, `guard validate` subcommands in `cli.py`; `[guard]` extra in `pyproject.toml`/`uv.lock`; `tests/unit/guard/**`; worklog | §4.1, §4.3–§4.7 tests; CI green without torch; no network in tests | P3-00b |
+| P3-02 | Worker B | `router/**`: table and indicators; `tests/unit/router/**`; worklog | ADR-0008 table fully tested; bounded-time detectors | P3-00b |
+| P3-03 | Worker C | Integration: `pipeline.py` (guard path, thresholds, **taint**, result cache, **inspection-record store**, telemetry fields), `marking.py`/`transport/**` (**candidate selection and truncation**, non-text policy, fixed responses), policy `[guard]` section, CLI mode wiring; tests | §4.8–§4.12 tests; one event per result in every outcome | P3-01, P3-02 |
+| P3-04 | Worker B | Integration tests through the proxy with `StubGuard` (both eras); pilot corpus (four groups, calibration/test split, licenses recorded); pilot runner; latency and memory benchmark script; opt-in model tests | Exit criteria §7 measurable; runner unit-tested | P3-03 |
+| P3-05 | Orchestrator, with the owner | Downloads (owner consent per model), `guard validate` per profile, registry updates by reviewed change, pilot run and report, manual run with Claude Code | Report per §4.2; no unobserved claims | P3-04, owner consent |
+| P3-06 | Orchestrator | Docs: operator guide (deadlines table, reset procedure, residual risk), README modes, roadmap Phase 3 update | Docs match behaviour | P3-05 |
+| P3-07 | Reviewer (fresh, read-only) | Independent review, CRITICAL/MAJOR/MINOR/OPTIONAL, verdict | Report | P3-06 |
+| P3-08 | Orchestrator | Fix loop, stacked PRs, gate G3 with owner approval | Owner approves integration | P3-07 |
+
+Worker C writes only during P3-03, after Workers A and B have finished their packages, so there
+are never more than three concurrent writers.
+
+## 6. Execution order
+
+1. Owner reviews this revision and answers §13; fresh authorization.
+2. P3-00b contract amendments.
+3. P3-01 and P3-02 in parallel.
+4. P3-03 integration → P3-04 tests, corpus, runner.
+5. P3-05 downloads, validation, pilot (owner present for consent and gated access).
+6. P3-06 docs → P3-07 review → P3-08 fixes, PRs, G3.
+
+## 7. Exit criteria
+
+- CI passes without torch and without models; guard behaviour is tested with `StubGuard` and
+  fake logits.
+- No download without explicit consent; `guard doctor` static mode is read-only (tested).
+- Guard modes refuse to start on missing artifacts or unregistered combinations (tested).
+- The guard never turns a policy `BLOCK` into `ALLOW`, and taint never lowers a verdict
+  (property tests).
+- Exactly one event per result in every outcome (§4.10); original and delivered digests and
+  coverage recorded; no raw content in telemetry.
+- What is released is exactly what was classified (truncation tests).
+- Quarantine forwards no upstream block of any kind.
+- Descriptors without a valid, passing inspection record are hidden and not callable.
+- Timeouts and guard failures withhold; nothing is released after a timeout.
+- `adaptive` and `always` guard-call counts, router skips and cache hits are reported on the
+  fixture suite, with the same blocking on attack fixtures; savings reported as measured.
+- Pilot report per §4.2 with the provisional default and thresholds, labelled provisional.
+- Existing `none` and `deterministic` tests pass unchanged.
+
+## 8. Risks and residual risk
+
+- **Detection is partial:** every candidate misses some attacks and flags some benign content;
+  PG2 targets explicit override phrasing.
+- **Mid-confidence forwarding:** possibly malicious content reaches the model; taint limits only
+  proxied actions (§4.8).
+- **Truncation changes meaning** and costs utility (§4.9).
+- **Model access:** PG2's manual gate may be slow or refused (§13 Q6).
+- **Dependency weight and drift:** torch/transformers versions must be revalidated when bumped.
+- **Timeouts:** client timeouts the proxy cannot see may expire first (§4.6).
+- **Small pilot:** wide confidence intervals; provisional thresholds.
+- **Non-text blocks:** forwarded uninspected if `non_text = "forward"`.
+- **No formal guarantees** (brief §5).
+
+## 9. Out of scope for Phase 3
+
+Approvers and intent hooks (Phase 4); client configuration (Phase 5); calibration and live-agent
+effectiveness claims (Phase 6); fine-tuning and training datasets (brief §5); ONNX or other
+non-reference runtimes and INT8 artifacts; PG2 86M and Wolf Edge; GPU support beyond what the
+runtime gives for free.
+
+## 10. Decision table
+
+| # | Choice | Reason | Trade-off | Verification |
+|---|---|---|---|---|
+| 1 | Three profiles: PG2 22M (reference), Horizon Small, Wolf Small; ProtectAI v2 historical only | Evidence on our inputs | Three profiles to build and test | Profile tests; pilot |
+| 2 | Bounded pilot, CIs, provisional default | Honest small-sample evidence | No strong claims until Phase 6 | Runner tests; report |
+| 3 | PyTorch + transformers reference runtime, no ONNX | Reference behaviour first | Heavy optional install | CI without extra; opt-in test |
+| 4 | Registry of validated combinations; validation by explicit command + reviewed change | Fail closed on model files; no circularity | Every bump needs revalidation | Refusal tests |
+| 5 | Consented downloads; read-only `guard doctor` | No implicit downloads; diagnosable | Manual steps for users | Mocked download and doctor tests |
+| 6 | Background warm-up; explicit deadlines | Handshake not blocked | Operators must align timeouts | Deadline tests |
+| 7 | Failures withhold; bounded queue; late outputs discarded | Fail closed | A flaky model blocks results | Failure and concurrency tests |
+| 8 | Two thresholds; quarantine drops all blocks; persistent taint on send/high-impact | Proportionate response | Mid band forwards content | Band, quarantine, taint tests |
+| 9 | Truncate to an inspected candidate (default) or withhold | Release only what was inspected | Meaning and utility loss | Exact-equality tests |
+| 10 | Convert → candidate → mark → one check → fixed responses | Keeps m4 | More transport logic | One-event tests |
+| 11 | No-text-only skip; full-config cache in both modes; cache hit satisfies forced inspection | Honest statuses, attributable savings | Modest savings likely | Precedence and cache tests |
+| 12 | Separate persistent inspection records; hide flagged, failed or incomplete descriptors | Pins ≠ benignness | False positives hide tools | Record tests |
+| 13 | `deterministic` default | Works without the extra | Guard is opt-in | Phase 2 suite unchanged |
+| 14 | Phase 2 workflow; owner approval for push, PR and merge | Reviewable, controlled | Slower | Process |
+
+## 11. Proposed brief amendments
+
+**None are required.** Checked against the brief:
+- C4 "lazy where appropriate": background warm-up only in opt-in guard modes, after static
+  checks, fits "where appropriate".
+- §5 excludes a new training dataset and fine-tuning: the pilot corpus is evaluation material
+  and nothing is trained.
+- D2 and D3 are satisfied by the router (no wording-based skips) and upward-only merging.
+- E3 is satisfied: tainted restricted calls are blocked while no approver exists.
+- §5 "no formal guarantees": §8 states the residual risks.
+
+Brief §7 (connected services such as Notion) is **unchanged**; no wording change is proposed.
+
+## 12. Existing work affected (not modified by this revision)
+
+- **Commits on `phase-3/integration`** (pushed to `origin` before development was stopped):
+  `4f9a425` core contract, `69fa405` pipeline fail-closed guard modes, `5e5f1e9` CLI refusal of
+  guard modes, plus documentation commits. Affected by §3.4: `InspectionStatus.PARTIAL`
+  (replaced by `Coverage`), new event fields, `RouteAction.ESCALATE` semantics, and a guard
+  configuration model. The fail-closed pipeline and CLI behaviour stay valid as written.
+- **ADR-0008 and ADR-0009** were drafted after the approval; this revision rewrites them as
+  **Proposed** (ADR-0009 had been marked Accepted).
+- **Orca run `run_1cca65358d74`:** Worker A (`p3-guard`, dispatch `ctx_1379a5bce9af`) was
+  started by a command the owner then rejected; it was stopped before making any commit or file
+  change, and its clean worktree is retained (it can be released). Worker B was never started.
+
+## 13. Questions that need the owner
+
+1. **Taint scope:** restrict `send` and `high_impact` calls (recommended), or also `write`?
+   Adding `write` blocks file edits through MCP after any mid-confidence result.
+2. **Non-text blocks in guard modes:** `withhold` (recommended: multimodal agents can read text
+   in images, and a text classifier cannot inspect them) or `forward` as `not_inspected`?
+3. **Descriptor threshold:** hide at `score ≥ low` (recommended: descriptions are read as
+   instructions and cannot be marked) or only at `≥ high`?
+4. **ADR-0008 open question 1:** add any skip for very short or letter-free text in `adaptive`
+   (default: no)?
+5. **Listing after warm-up:** send `tools/list_changed` when pending descriptor inspections
+   complete (recommended), or leave hidden tools hidden until the client re-lists?
+6. **Model access for the pilot:** will you request PG2 access (Meta's form asks for personal
+   data and Llama 4 license acceptance) and consent to downloading the three models in P3-05?
+   Without PG2 the pilot runs with two candidates and no reference.
 
 ---
 
@@ -321,16 +594,24 @@ ONNX exports.
   given, so each takes its **(R)** option: O1 (a) PyTorch + transformers extra, O2 (b)
   background warm-up, O3 (a) refuse to start / withhold on error, O4 (d) two thresholds,
   O5 (a) window cap with `partial`, O6 (a) `deterministic` default, O7 as in §4.
+- 2026-11-14: P3-00 contract implemented and pushed to `origin/phase-3/integration`.
+- 2026-11-14: **development stopped by the owner**, pending review of revision 3. The approval
+  above does not cover revision 3 and does not authorize resuming. Revision 3 replaces the old
+  O5 rule ("oversize becomes medium risk") with §4.9, redefines inspection statuses, and adds
+  the registry, `guard doctor`, deadlines, quarantine and taint details, and the process rules
+  in §4.14.
 
 ### Status
 
 | Task | Owner | Status |
 |---|---|---|
-| P3-00 contract | Orchestrator | done: core types, fail-closed guard modes, ADR-0008 (proposed), ADR-0009 |
-| P3-01 guard | Worker A | not started |
+| P3-00 contract | Orchestrator | done before the stop; amendments pending (P3-00b) |
+| P3-00b contract amendments | Orchestrator | not started (needs authorization) |
+| P3-01 guard | Worker A | stopped before any change; worktree retained |
 | P3-02 router | Worker B | not started |
-| P3-03 wiring | Orchestrator | not started |
+| P3-03 integration | Worker C | not started |
 | P3-04 tests, corpus | Worker B | not started |
-| P3-05 pilot, manual run | Orchestrator | not started |
-| P3-06 review | Reviewer | not started |
-| P3-07 fixes, PRs, G3 | Orchestrator | not started |
+| P3-05 pilot, manual run | Orchestrator, owner | not started |
+| P3-06 docs | Orchestrator | not started |
+| P3-07 review | Reviewer | not started |
+| P3-08 fixes, PRs, G3 | Orchestrator | not started |
