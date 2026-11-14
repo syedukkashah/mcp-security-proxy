@@ -7,14 +7,22 @@ an arbitrary (even invalid) value, and can raise, so tests can drive every pipel
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from mcp_security_proxy.core import (
     ApprovalOutcome,
+    ContentCategory,
     ContentItem,
     Decision,
     DecisionContext,
     DecisionLayer,
+    GuardResult,
+    GuardThresholds,
     ImpactClass,
     Reason,
+    RouteAction,
+    RouteDecision,
+    RouteRequest,
     SecurityEvent,
     ToolCall,
     ToolDescriptor,
@@ -167,3 +175,53 @@ class FailingSink:
     def emit(self, event: SecurityEvent) -> None:
         self.attempts.append(event)
         raise self.error
+
+
+class FakeGuard:
+    """Returns a fixed score (or raises) and records every classification request (Phase 3)."""
+
+    def __init__(
+        self, score: float = 0.0, *, error: Exception | None = None, config_id: str = "fake-v1"
+    ) -> None:
+        self.score = score
+        self.error = error
+        self._config_id = config_id
+        self.requests: list[tuple[tuple[str, ...], ContentCategory]] = []
+
+    @property
+    def config_id(self) -> str:
+        return self._config_id
+
+    async def classify(self, texts: Sequence[str], category: ContentCategory) -> GuardResult:
+        self.requests.append((tuple(texts), category))
+        if self.error is not None:
+            raise self.error
+        return GuardResult(
+            score=self.score,
+            max_window_score=self.score,
+            windows=1,
+            complete=True,
+            profile_id="fake",
+            model_id="fake/model",
+            revision="0" * 40,
+        )
+
+
+class FakeRouter:
+    """Returns a fixed action and records every request (Phase 3)."""
+
+    def __init__(self, action: RouteAction = RouteAction.RUN_GUARD) -> None:
+        self.action = action
+        self.requests: list[RouteRequest] = []
+
+    def route(self, request: RouteRequest) -> RouteDecision:
+        self.requests.append(request)
+        return RouteDecision(
+            action=self.action,
+            reasons=(Reason(code="router.fake", message="Fixed decision from a test fake."),),
+        )
+
+
+def all_thresholds(low: float = 0.5, high: float = 0.9) -> dict[ContentCategory, GuardThresholds]:
+    """The same thresholds for every content category."""
+    return {category: GuardThresholds(low=low, high=high) for category in ContentCategory}

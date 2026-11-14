@@ -24,6 +24,9 @@ Invariants enforced here:
 * Blocks decided by the transport (an upstream failure, an invalid or duplicate tool name) are
   recorded through ``record_transport_block``, so every decision, wherever it is made, has one
   emission attempt.
+* Guard modes (``always``, ``adaptive``; Phase 3, ADR-0009) fail closed: every check in such a
+  mode is ``BLOCK`` (``pipeline.internal_error``) when the guard, or in ``adaptive`` the router,
+  is missing. Until guard inspection is wired (P3-03) every check in a guard mode blocks.
 
 Nothing sensitive is logged: exceptions are logged by type only (their messages may echo
 content), reason messages are fixed templates, and ``ctx.intent`` is never read.
@@ -33,13 +36,14 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from enum import StrEnum
 
 from mcp_security_proxy.core import (
     ApprovalOutcome,
     Approver,
+    ContentCategory,
     ContentDigest,
     Decision,
     DecisionContext,
@@ -47,10 +51,13 @@ from mcp_security_proxy.core import (
     DefenseMode,
     EventSink,
     EventType,
+    Guard,
+    GuardThresholds,
     IdentityStore,
     Policy,
     Reason,
     ResultNote,
+    Router,
     SecurityEvent,
     ToolCall,
     ToolDescriptor,
@@ -59,6 +66,7 @@ from mcp_security_proxy.core import (
     Verdict,
     combine_verdicts,
     max_impact,
+    uses_guard,
 )
 
 __all__ = ["DefensePipeline", "TransportBlock", "merge_decisions"]
@@ -240,7 +248,26 @@ class DefensePipeline:
         *,
         approver: Approver | None = None,
         clock: Callable[[], datetime] | None = None,
+        guard: Guard | None = None,
+        router: Router | None = None,
+        thresholds: Mapping[ContentCategory, GuardThresholds] | None = None,
+        server_trusted: bool = False,
     ) -> None:
+        """Wire one session's layers.
+
+        ``guard``, ``router``, ``thresholds`` and ``server_trusted`` serve the guard modes
+        (ADR-0008, ADR-0009). A guard needs thresholds for every ``ContentCategory``; a missing
+        category raises ``ValueError`` here rather than leaving content unjudged later.
+        """
+        if guard is not None:
+            given = thresholds if thresholds is not None else {}
+            missing = [category.value for category in ContentCategory if category not in given]
+            if missing:
+                raise ValueError(f"guard thresholds missing for: {', '.join(missing)}")
+        self._guard = guard
+        self._router = router
+        self._thresholds = dict(thresholds) if thresholds is not None else {}
+        self._server_trusted = server_trusted
         self._policy = policy
         self._identity_store = identity_store
         self._sink = sink
@@ -283,6 +310,7 @@ class DefensePipeline:
             if ctx.mode is DefenseMode.NONE:
                 decision = _disabled()
             else:
+                self._require_guard_path(ctx)
                 cached = self._tools.get((call.server_id, call.tool_name))
                 descriptor, trust = cached if cached is not None else (None, None)
                 decision = _validated_decision(
@@ -306,6 +334,8 @@ class DefensePipeline:
         ctx: DecisionContext,
         *,
         notes: Collection[ResultNote] = (),
+        inspected: ToolResult | None = None,
+        synthesized: int = 0,
     ) -> Decision:
         """Decide whether a result may reach the agent; one event with content digests.
 
@@ -314,6 +344,10 @@ class DefensePipeline:
         sent. ``notes`` are what the transport will do to the result before marking (ADR-0006
         section 5); each is recorded as an extra reason code. Anything that is not a
         ``ResultNote`` fails closed.
+
+        Guard modes (ADR-0009 result order): ``inspected`` is the converted, **unmarked**
+        result the agent would see, and ``synthesized`` the number of items appended at its end
+        from structured output (category ``structured``). Both are ignored in other modes.
 
         Phase 2 has no content inspection, so the decision is an explicit ``ALLOW`` whose reason
         says so. The event carries only digests, never content.
@@ -334,6 +368,7 @@ class DefensePipeline:
             if ctx.mode is DefenseMode.NONE:
                 decision = _disabled()
             else:
+                self._require_guard_path(ctx)
                 cached = self._tools.get((call.server_id, call.tool_name))
                 trust = cached[1] if cached is not None else None
                 decision = Decision(
@@ -383,6 +418,17 @@ class DefensePipeline:
             raise MissingDependencyError("no policy configured")
         return self._policy
 
+    def _require_guard_path(self, ctx: DecisionContext) -> None:
+        """Raise unless ``ctx.mode`` needs no guard, or its guard path is fully configured."""
+        if not uses_guard(ctx.mode):
+            return
+        if self._guard is None:
+            raise MissingDependencyError("no guard configured")
+        if ctx.mode is DefenseMode.ADAPTIVE and self._router is None:
+            raise MissingDependencyError("no router configured")
+        # P3-03 replaces this with guard inspection; until then a guard mode never allows.
+        raise MissingDependencyError("guard inspection is not wired yet")
+
     def _require_identity_store(self) -> IdentityStore:
         if self._identity_store is None:
             raise MissingDependencyError("no identity store configured")
@@ -397,6 +443,7 @@ class DefensePipeline:
                 # Baseline: no pinning, no policy, and nothing cached for check_call.
                 decision = _disabled()
             else:
+                self._require_guard_path(ctx)
                 key = (descriptor.server_id, descriptor.name)
                 checked = self._require_identity_store().check(descriptor)
                 if not isinstance(checked, TrustStatus):
