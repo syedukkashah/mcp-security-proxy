@@ -1,8 +1,7 @@
 # Phase 3 plan: local guard and adaptive router (capabilities C, D)
 
-> **Status: draft for approval, revision 2.** No Phase 3 work starts until the owner writes
-> `APPROVED: PHASE 3.` Section 9 lists the decisions: those settled in the 2026-11-14 design
-> review, and those still open with options, pros, cons and a recommendation.
+> **Status: approved 2026-11-14** (owner: `approved: phase 3`). Section 9 records the
+> decisions: S1–S8 settled in the design review, O1–O7 taken as recommended.
 
 Prepared: 2026-11-14. Base: `main` @ `342ac5e` (Phase 2 merged). Sources: brief §3 C and D,
 roadmap Phase 3, [S2](../research/S2-prompt-guard-2.md) (Prompt Guard 2 spike),
@@ -318,4 +317,20 @@ ONNX exports.
 - 2026-11-14: revision 2 follow-up review: metadata inspection without a valid record (S7),
   per-profile windows and aggregation, distinct inspection statuses, metadata group and
   resource measurements in the pilot, wording fixes.
-- Awaiting `APPROVED: PHASE 3.` and choices on O1–O7.
+- 2026-11-14: approved by the project owner (`approved: phase 3`). No O1–O7 choices were
+  given, so each takes its **(R)** option: O1 (a) PyTorch + transformers extra, O2 (b)
+  background warm-up, O3 (a) refuse to start / withhold on error, O4 (d) two thresholds,
+  O5 (a) window cap with `partial`, O6 (a) `deterministic` default, O7 as in §4.
+
+### Status
+
+| Task | Owner | Status |
+|---|---|---|
+| P3-00 contract | Orchestrator | in progress |
+| P3-01 guard | Worker A | not started |
+| P3-02 router | Worker B | not started |
+| P3-03 wiring | Orchestrator | not started |
+| P3-04 tests, corpus | Worker B | not started |
+| P3-05 pilot, manual run | Orchestrator | not started |
+| P3-06 review | Reviewer | not started |
+| P3-07 fixes, PRs, G3 | Orchestrator | not started |
