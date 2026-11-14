@@ -19,11 +19,12 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
 from mcp_security_proxy.core.structured import lenient_json
 
 __all__ = [
+    "ContentCategory",
     "ContentDigest",
     "ContentItem",
     "Decision",
@@ -31,8 +32,12 @@ __all__ = [
     "DecisionLayer",
     "DefenseMode",
     "EventType",
+    "GuardThresholds",
     "ImpactClass",
+    "InspectionStatus",
     "Reason",
+    "ResultNote",
+    "RouteAction",
     "SecurityEvent",
     "ToolCall",
     "ToolDescriptor",
@@ -41,7 +46,9 @@ __all__ = [
     "TrustStatus",
     "Verdict",
     "combine_verdicts",
+    "marks_results",
     "max_impact",
+    "uses_guard",
 ]
 
 NonEmptyStr = Annotated[str, Field(min_length=1)]
@@ -135,12 +142,15 @@ class DefenseMode(StrEnum):
     """Which defenses a session runs (overview §7; ADR-0006).
 
     ``NONE`` is the evaluation baseline: no policy, no identity pinning, no content marking, but
-    events are still recorded. ``DETERMINISTIC`` is policy, pinning and content marking. Phase 3
-    adds ``always`` and ``adaptive``.
+    events are still recorded. ``DETERMINISTIC`` is policy, pinning and content marking.
+    ``ALWAYS`` adds the local guard on every inspectable result and tool descriptor; ``ADAPTIVE``
+    adds it where the router decides (Phase 3, ADR-0008, ADR-0009).
     """
 
     NONE = "none"
     DETERMINISTIC = "deterministic"
+    ALWAYS = "always"
+    ADAPTIVE = "adaptive"
 
 
 # Every mode must be classified here (P2-08 finding F1). A mode that marks results also converts
@@ -149,12 +159,27 @@ class DefenseMode(StrEnum):
 _MARKS_RESULTS: dict[DefenseMode, bool] = {
     DefenseMode.NONE: False,
     DefenseMode.DETERMINISTIC: True,
+    DefenseMode.ALWAYS: True,
+    DefenseMode.ADAPTIVE: True,
+}
+
+# Same rule for the guard: an unclassified mode raises instead of silently skipping inspection.
+_USES_GUARD: dict[DefenseMode, bool] = {
+    DefenseMode.NONE: False,
+    DefenseMode.DETERMINISTIC: False,
+    DefenseMode.ALWAYS: True,
+    DefenseMode.ADAPTIVE: True,
 }
 
 
 def marks_results(mode: DefenseMode) -> bool:
     """Whether ``mode`` runs content marking and the structured-output conversion (ADR-0007)."""
     return _MARKS_RESULTS[DefenseMode(mode)]
+
+
+def uses_guard(mode: DefenseMode) -> bool:
+    """Whether ``mode`` runs the local guard (ADR-0009); such a mode fails closed without one."""
+    return _USES_GUARD[DefenseMode(mode)]
 
 
 class ResultNote(StrEnum):
@@ -168,6 +193,35 @@ class ResultNote(StrEnum):
     STRUCTURED_DUPLICATE_DROPPED = "result.structured_duplicate_dropped"
     STRUCTURED_TRUNCATED = "result.structured_truncated"
     MARKING_COLLISION_WITHHELD = "result.marking_collision_withheld"
+
+
+class InspectionStatus(StrEnum):
+    """Whether, and how, the guard looked at a result or descriptor (ADR-0009).
+
+    ``NOT_INSPECTED`` means no applicable classification exists; it is never evidence that the
+    content is benign.
+    """
+
+    INSPECTED = "inspected"  # the guard ran on it now, over all of it
+    CACHE_HIT = "cache_hit"  # a valid earlier score under the same detector configuration
+    NOT_INSPECTED = "not_inspected"  # skipped by the router, or nothing the guard can read
+    PARTIAL = "partial"  # the guard ran but stopped at the window cap
+
+
+class ContentCategory(StrEnum):
+    """What kind of agent-visible text the guard classifies; thresholds are set per category."""
+
+    TOOL_RESULT = "tool_result"  # result text items, rendered links, text resources
+    STRUCTURED = "structured"  # structured output appended as text (ADR-0006 section 5)
+    TOOL_METADATA = "tool_metadata"  # a descriptor's title, description and schema text
+
+
+class RouteAction(StrEnum):
+    """What the adaptive router decided for one piece of content (ADR-0008)."""
+
+    SKIP_GUARD = "skip_guard"  # recorded as not inspected
+    RUN_GUARD = "run_guard"
+    ESCALATE = "escalate"  # run the guard and treat the outcome as at least mid-confidence
 
 
 class EventType(StrEnum):
@@ -248,6 +302,24 @@ class ToolResult(_Model):
 
 
 # --------------------------------------------------------------------------- decisions
+
+
+class GuardThresholds(_Model):
+    """Score thresholds for one guard profile and content category (ADR-0009).
+
+    ``score >= high`` is high confidence (quarantine); ``low <= score < high`` is mid
+    confidence (mark and taint); below ``low`` the guard adds nothing. Provisional until
+    calibrated (Phase 6).
+    """
+
+    low: float = Field(ge=0.0, le=1.0)
+    high: float = Field(ge=0.0, le=1.0)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> GuardThresholds:
+        if self.low > self.high:
+            raise ValueError("low must not exceed high")
+        return self
 
 
 class Reason(_Model):
@@ -331,7 +403,9 @@ class SecurityEvent(_Model):
 
     By design there is no dedicated field for raw payloads (arguments, descriptions, result text
     or intent); content is represented only by a ``ContentDigest``: ``content`` for result text,
-    ``structured_content`` for structured output, both as the upstream sent them.
+    ``structured_content`` for structured output, both as the upstream sent them. Guard modes
+    (Phase 3) add ``inspection``, ``route``, ``guard_profile`` (which names the model and
+    revision) and ``guard_score`` (the profile's aggregate score); never any text.
 
     Versioning rule (ADR-0004 section 6): adding an optional field does not change the schema
     version. Readers must come from the same release: older code rejects newer events, because
@@ -356,6 +430,10 @@ class SecurityEvent(_Model):
     guard_invocations: int = Field(default=0, ge=0)
     content: ContentDigest | None = None
     structured_content: ContentDigest | None = None
+    inspection: InspectionStatus | None = None
+    route: RouteAction | None = None
+    guard_profile: NonEmptyStr | None = None
+    guard_score: float | None = Field(default=None, ge=0.0, le=1.0)
 
     @field_validator("timestamp")
     @classmethod

@@ -10,6 +10,7 @@ from mcp_security_proxy.core.identifiers import (
     validate_tool_name,
 )
 from mcp_security_proxy.core.models import (
+    ContentCategory,
     ContentDigest,
     ContentItem,
     Decision,
@@ -17,9 +18,12 @@ from mcp_security_proxy.core.models import (
     DecisionLayer,
     DefenseMode,
     EventType,
+    GuardThresholds,
     ImpactClass,
+    InspectionStatus,
     Reason,
     ResultNote,
+    RouteAction,
     SecurityEvent,
     ToolCall,
     ToolDescriptor,
@@ -30,6 +34,7 @@ from mcp_security_proxy.core.models import (
     combine_verdicts,
     marks_results,
     max_impact,
+    uses_guard,
 )
 from mcp_security_proxy.core.protocols import (
     ApprovalOutcome,
@@ -40,9 +45,9 @@ from mcp_security_proxy.core.protocols import (
     IdentityStore,
     Policy,
     ResultMarker,
-    RouteAction,
     RouteDecision,
     Router,
+    RouteRequest,
 )
 from mcp_security_proxy.core.structured import canonical_json, lenient_json
 
@@ -51,6 +56,7 @@ __all__ = [
     "TOOL_NAME_PATTERN",
     "ApprovalOutcome",
     "Approver",
+    "ContentCategory",
     "ContentDigest",
     "ContentItem",
     "Decision",
@@ -61,14 +67,17 @@ __all__ = [
     "EventType",
     "Guard",
     "GuardResult",
+    "GuardThresholds",
     "IdentityStore",
     "ImpactClass",
+    "InspectionStatus",
     "Policy",
     "Reason",
     "ResultMarker",
     "ResultNote",
     "RouteAction",
     "RouteDecision",
+    "RouteRequest",
     "Router",
     "SecurityEvent",
     "ToolCall",
@@ -82,6 +91,7 @@ __all__ = [
     "lenient_json",
     "marks_results",
     "max_impact",
+    "uses_guard",
     "validate_server_id",
     "validate_tool_name",
 ]

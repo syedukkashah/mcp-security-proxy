@@ -129,5 +129,9 @@ def test_every_defense_mode_has_a_marking_decision() -> None:
     # Fails when a new mode (Phase 3: always, adaptive) is added without deciding whether it
     # marks results; an unclassified mode would forward structuredContent unmarked.
     decided = {mode: marks_results(mode) for mode in DefenseMode}
-    assert decided[DefenseMode.NONE] is False
-    assert decided[DefenseMode.DETERMINISTIC] is True
+    assert decided == {
+        DefenseMode.NONE: False,
+        DefenseMode.DETERMINISTIC: True,
+        DefenseMode.ALWAYS: True,
+        DefenseMode.ADAPTIVE: True,
+    }

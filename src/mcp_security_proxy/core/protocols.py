@@ -9,8 +9,8 @@ local and deterministic, so they are synchronous. Guard inference (Phase 3) and 
 (Phase 4) can take a long time, so they are ``async``; the pipeline's public methods are
 therefore ``async`` as well.
 
-``Guard``, ``Router`` and ``Approver`` (and their result types) are **provisional**: Phase 1
-only exercises them through test fakes, and Phases 3 and 4 may refine them through an ADR.
+``Guard`` and ``Router`` were finalized for Phase 3 (ADR-0008, ADR-0009). ``Approver`` stays
+**provisional** until Phase 4.
 """
 
 from __future__ import annotations
@@ -22,14 +22,19 @@ from typing import Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from mcp_security_proxy.core.models import (
+    ContentCategory,
     Decision,
     DecisionContext,
+    ImpactClass,
+    NonEmptyStr,
     Reason,
+    RouteAction,
     SecurityEvent,
     ToolCall,
     ToolDescriptor,
     ToolResult,
     TrustStatus,
+    Verdict,
 )
 
 __all__ = [
@@ -43,6 +48,7 @@ __all__ = [
     "ResultMarker",
     "RouteAction",
     "RouteDecision",
+    "RouteRequest",
     "Router",
 ]
 
@@ -125,48 +131,81 @@ class _Model(BaseModel):
 
 
 class GuardResult(_Model):
-    """Provisional (Phase 3): output of a prompt-injection classifier."""
+    """One classification by the local guard (Phase 3, ADR-0009). Never carries text.
+
+    ``score`` is the profile's aggregate over all windows of all input texts, the value the
+    thresholds apply to. ``max_window_score`` is kept separately for analysis; for a profile that
+    aggregates by maximum the two are equal. ``complete`` is false when the window cap stopped
+    scoring before the end (inspection status ``partial``).
+    """
 
     score: float = Field(ge=0.0, le=1.0)
-    malicious: bool
-    model_id: str
+    max_window_score: float = Field(ge=0.0, le=1.0)
+    windows: int = Field(ge=0)
+    complete: bool
+    profile_id: NonEmptyStr
+    model_id: NonEmptyStr
+    revision: NonEmptyStr
     latency_ms: float = Field(default=0.0, ge=0.0)
 
 
 class Guard(Protocol):
-    """Provisional (Phase 3): a local prompt-injection classifier."""
+    """A local prompt-injection classifier behind a validated detector profile (ADR-0009).
 
-    async def classify(self, texts: Sequence[str]) -> GuardResult:
-        """Classify untrusted text. May only ever raise risk, never lower a policy verdict."""
+    It may only ever raise risk, never lower a policy verdict. Implementations load only an
+    allowlisted model artifact, never download anything, and never log input text.
+    """
+
+    @property
+    def config_id(self) -> str:
+        """Stable identifier of the full detector configuration: profile, model ID, revision,
+        artifact hashes and runtime. Part of every cache key, so a changed configuration never
+        reuses an old score."""
+        ...
+
+    async def classify(self, texts: Sequence[str], category: ContentCategory) -> GuardResult:
+        """Classify the agent-visible strings of one result or descriptor.
+
+        Raises on any failure (model missing, load error, inference error); the pipeline then
+        fails closed. An empty ``texts`` is a caller error: such content is not inspected.
+        """
         ...
 
 
-class RouteAction(StrEnum):
-    """Provisional (Phase 3): what the adaptive router decided."""
+class RouteRequest(_Model):
+    """Everything the router may look at for one piece of content (ADR-0008).
 
-    SKIP_GUARD = "skip_guard"
-    RUN_GUARD = "run_guard"
-    ESCALATE = "escalate"
+    ``texts`` are the unmarked, agent-visible strings the guard would classify. ``intent`` is
+    never passed, only whether it is present; its absence is never evidence of authorization.
+    """
+
+    server_id: NonEmptyStr
+    tool_name: NonEmptyStr
+    category: ContentCategory
+    texts: tuple[str, ...]
+    impact: ImpactClass | None
+    policy_verdict: Verdict
+    tool_trust: TrustStatus | None
+    server_trusted: bool
+    intent_present: bool
 
 
 class RouteDecision(_Model):
-    """Provisional (Phase 3): the router's decision and its reasons."""
+    """The router's decision and its reasons."""
 
     action: RouteAction
     reasons: tuple[Reason, ...] = Field(min_length=1)
 
 
 class Router(Protocol):
-    """Provisional (Phase 3): decides whether guard inference is needed for a result."""
+    """Decides, in ``adaptive`` mode, whether guard inference is needed (ADR-0008).
 
-    def route(
-        self,
-        call: ToolCall,
-        result: ToolResult,
-        ctx: DecisionContext,
-        policy_decision: Decision,
-    ) -> RouteDecision:
-        """Return the routing decision for a returned tool result."""
+    Pure, deterministic and fast: no I/O, no model, no logging of text. The pipeline consults
+    it only when no valid cached classification exists and the content has text to classify.
+    """
+
+    def route(self, request: RouteRequest) -> RouteDecision:
+        """Return the routing decision for one result's or descriptor's text."""
         ...
 
 
