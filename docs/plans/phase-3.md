@@ -159,11 +159,12 @@ authorization:
 
 Each subsection gives the choice, why, its limits, and the tests that verify it.
 
-### 4.1 Models: a three-candidate comparison
+### 4.1 Models: two promotable profiles and an observation-only reference
 
-**Choice.** Pilot PG2 22M (reference), Horizon Small and Wolf Small through one shared inference
-path driven by explicit, tested **profiles**. ProtectAI v2 is a historical baseline only. PG2
-86M and Wolf Edge are outside the pilot and are not added because time appears available.
+**Choice.** Pilot Horizon Small and Wolf Small as the promotable profiles and PG2 22M as an
+**observation-only reference**, all through one shared inference path driven by explicit,
+tested **profiles**. ProtectAI v2 is a historical baseline only. PG2 86M and Wolf Edge are
+outside the pilot and are not added because time appears available.
 
 **Profile contents:** model and tokenizer revisions; preprocessing and normalization; the
 malicious-class index; window size, overlap and special-token allowance; score transform;
@@ -173,30 +174,44 @@ repository IDs.
 
 **Default must be ungated (owner, 2026-11-15).** The profile the proxy uses out of the box
 must need no account, gate or license form: Horizon Small or Wolf Small, whichever the pilot
-supports. PG2 22M stays the pilot's reference and an opt-in profile for users who accept
-Meta's gate. If PG2 clearly outperforms both in the pilot, the docs say so and the ungated
+supports. If PG2 clearly outperforms both in the pilot, the docs say so and the ungated
 default stays.
 
+**PG2 is observation-only (option B, owner sign-off 2026-11-15).** PG2 failed v1 validation
+(§2) and stays `candidate`: it is never promoted in Phase 3, and production loading refuses
+it. The pilot scores it on the full corpus through the validation-only registry path, called
+from `scripts/` only, with no flag on `run`. Every PG2 row is labelled "candidate,
+observation only", and its profile is described as adapted: direct 510-content-token windows
+in place of Meta's chunking, which keeps complete coverage. A loadable opt-in PG2 production
+profile is **deferred**; it needs its own design call and owner sign-off. Reporting PG2 from
+the existing evidence alone is not an accepted fallback.
+
 **Why.** We need evidence on our own interception inputs (tool results and tool metadata), not
-a choice from unrelated leaderboards.
+a choice from unrelated leaderboards. PG2's value as a reference comes from its scores, not
+from its registry status, so an observation-only run keeps all of it.
 
 **Limits.** Each profile can miss attacks and flag benign content; the pilot is small (§4.2).
 
 **Tests.** Fake-logit tests that fail when a label mapping is reversed; window boundary and
 special-token truncation tests per profile; aggregation and transform tests on synthetic
-logits; a profile-version test that fails when a profile changes without a version bump.
+logits; a profile-version test that fails when a profile changes without a version bump;
+production loading (`open_guard`) still refuses a `candidate` entry with the observation path
+present.
 
 ### 4.2 Pilot: limited evidence, provisional default
 
-**Choice.** A bounded pilot of roughly 100–200 examples if practical, in four groups: benign
-metadata, malicious metadata, benign results, malicious results. Sources: existing fixtures
-and appropriately licensed public examples, with each source's license recorded. This is
-evaluation material, not a training set (brief §5); no fine-tuning. Calibration examples are
-kept apart from final test examples.
+**Choice.** A bounded pilot on the P3-04 corpus: 160 examples balanced over four groups (benign
+metadata, malicious metadata, benign results, malicious results), split into 80 for
+calibration and 80 held out. Sources: existing fixtures and appropriately licensed public
+examples, with each source's license recorded. This is evaluation material, not a training
+set (brief §5); no fine-tuning. Thresholds are set on the calibration split and frozen before
+the held-out split is opened; both operating points are reported.
 
-**Reported:** TP, FP, TN, FN per model and per group; 95% confidence intervals (Wilson, or
-Clopper–Pearson for zero counts); load time, warm latency per window and per result, peak
-process memory; exact model, tokenizer, profile, runtime and hardware details.
+**Reported:** TP, FP, TN, FN per model, per category and per group; 95% confidence intervals
+(Wilson, or Clopper–Pearson for zero counts); load time, warm latency per window and per
+result, peak process memory; exact model, tokenizer, profile, runtime and hardware details.
+Horizon Small and Wolf Small are compared for the default; PG2 rows are observation-only
+(§4.1).
 
 **Why.** Enough to choose a provisional default and catch broken profiles, not to certify one.
 
@@ -209,27 +224,34 @@ the pilot itself is a reported measurement, not a CI test.
 
 ### 4.3 O1: reference runtime
 
-**Choice.** PyTorch + `transformers` on CPU, FP32, in an optional `[guard]` extra whose versions
-are validated on Python 3.11–3.13 and Windows/Linux before adoption (brief §4). **No ONNX
+**Choice.** PyTorch + `transformers` on CPU, FP32, in an optional `[guard]` extra. **No ONNX
 support in Phase 3** unless separately authorized.
 
-**Owner-approved bounded-pilot amendment (2026-11-15).** The Phase 3 comparative pilot may
-proceed on the exact measured Windows x86_64 stack once the approved v2 implementation,
-fresh validation evidence and scoped registry entries pass their required reviews. The scope
-is CPython 3.12.6, Ryzen 5 7535HS, CPU FP32, six intra-op and six inter-op threads, torch
-distribution 2.15.0/module 2.15.0+cpu, transformers 5.23.0, tokenizers 0.23.3,
-safetensors 0.8.0, huggingface-hub 2.4.0, NumPy 2.5.4 and the complete recorded
-69-distribution fingerprint. Reviewed pilot attestations must enforce this scope. This
-amendment permits a bounded experiment; broader deployment support remains pending the
-runtime matrix and supported-range stability evidence above. macOS inference is unvalidated;
-neither this amendment nor a Windows pilot establishes or rules out future macOS support.
+**Measured stack only (owner, 2026-11-15: bounded-pilot amendment, then option B).** Until a
+runtime matrix exists, guard modes start only on the measured Windows stack: win32, x86_64,
+CPython 3.12.6, torch 2.15.0 (module 2.15.0+cpu), transformers 5.23.0, tokenizers 0.23.3,
+safetensors 0.8.0 and huggingface-hub 2.4.0. The v1 registry entries enforce this with
+platform, machine and Python constraints and exact (`==`) pins; nothing depends on validation
+v2 or on attestations. On any other combination a guard mode refuses to start (§4.4).
+- The v1 fields cannot enforce the CPU model (Ryzen 5 7535HS), the thread counts (six
+  intra-op, six inter-op), the `+cpu` build, NumPy 2.5.4 or the rest of the recorded
+  69-distribution fingerprint. The pilot runner records them and the report states them.
+- The runtime matrix (Python 3.11–3.13, Windows and Linux, a supported dependency range with
+  stability evidence) is planned work for a later phase. Until it is run this plan claims no
+  Linux or macOS guard support. macOS inference is unvalidated; nothing here establishes or
+  rules out future macOS support.
+- This restricts guard modes only. `none` and `deterministic` are unaffected, and it is not a
+  Windows-only product restriction.
 
-**Why.** Establish reference behaviour before export and quantization differences enter.
+**Why.** Establish reference behaviour before export and quantization differences enter, and
+claim support only where it was measured.
 
-**Limits.** A large optional install; CPU latency unknown until measured.
+**Limits.** A large optional install; guard modes are unusable off the measured stack until
+the matrix is run.
 
 **Tests.** CI without the extra (importing `mcp_security_proxy.guard` must not import torch);
-an opt-in `@pytest.mark.model` local test with the real runtime.
+an opt-in `@pytest.mark.model` local test with the real runtime; an environment outside the
+pins refuses to start (§4.4).
 
 ### 4.4 Model registry and validated artifacts
 
@@ -259,14 +281,18 @@ production loading:
 
 A locally produced report never changes what production trusts by itself.
 
-**Approved v2 implementation direction (2026-11-15).** Separate artifact identity,
-publisher-established class semantics and numerical reference fidelity from the unchanged
-six-probe detection observations. Preserve every historical report and genuine failed v1
-verdict; retain visible misses and PG2's complete-coverage direct-510 adaptation. A new
-versioned technical pass is not broader adoption approval. P3-00c defines the typed shared
-contract for independent review before dependent implementation; fresh reports and a
-separately reviewed source attestation/registry change must precede pilot loading. No
-candidate bypass, threshold tuning, changed probe labels or forced pass is authorized.
+**Validation v2 is superseded (option B, owner sign-off 2026-11-15).** The v2 direction
+approved earlier that day (typed attestations separating artifact identity, class semantics
+and numerical fidelity from the six-probe observations; ADR-0010) is not carried out in
+Phase 3. Its branches are parked unmerged and kept (Current status). The v1 path above stays
+the only way to `validated`:
+- Horizon Small and Wolf Small are promoted by reviewed v1 changes that cite their reports
+  and pin the measured stack (§4.3).
+- PG2's v1 failure stands as a finding; PG2 stays `candidate` (§4.1).
+- Every historical report and failed verdict is preserved. No candidate bypass, threshold
+  tuning, changed probe labels or forced pass is authorized.
+- `validated` means file identity, label mapping and reference fidelity on the measured
+  stack. It never means the model detects attacks.
 
 **Tests.** Unknown model, wrong revision, wrong hash, unsupported runtime version and
 known-bad combination each refuse to start; a `candidate` entry refuses production loading but
@@ -518,20 +544,27 @@ be called by name; a restart reuses valid records.
   implementation and at worker handoff, run meaningful focused tests for affected behavior
   plus fast format/lint/type checks. Reviews run targeted regressions or probes as needed.
   Do not run the complete suites after every edit, commit, worker slice or review correction.
-- Batch the complete `pytest` suites on Python 3.12 and 3.11 at the integrated v2 implementation
-  checkpoint, before fresh model validation/pilot, and at final source-changing acceptance
-  gates as needed. Fix failures with focused debug/test iterations, then complete the pending
-  full gate. Reuse passing evidence when executable source, tests and dependencies are
-  unchanged; documentation-only updates do not trigger another full suite.
+- Batch the complete `pytest` suites on Python 3.12 and 3.11 at the integrated implementation
+  checkpoint before the pilot (now the P3-05e integration) and at final source-changing
+  acceptance gates as needed. Fix failures with focused debug/test iterations, then complete
+  the pending full gate. Reuse passing evidence when executable source, tests and
+  dependencies are unchanged; documentation-only updates do not trigger another full suite.
 - This Phase 3 cadence supersedes the former per-worker full-suite requirement. A worker
   may hand off implemented/scoped-verified work with full integration verification explicitly
   pending; that is not a claim of overall Definition of Done, green CI or phase completion.
 - CI remains required on Ubuntu 3.11–3.13 and Windows 3.12 at the existing PR gates, without
   the `[guard]` extra and without models. Security/invariant checks and review gates remain.
-- Integration by the orchestrator, then an independent read-only review (P3-07).
+- Integration by the orchestrator: check the worker's commits (no AI attribution, about 400
+  lines or fewer each, only its own files), merge with `--no-ff` into `phase-3/integration`,
+  run the checks this cadence requires, update Current status. Then an independent read-only
+  review (P3-07). Workers start in terminal mode, not chat.
+- Design and architecture calls follow AGENTS.md rule 11 through 2026-11-16: reasoned by
+  Claude Fable 5.2, effective only after the owner's sign-off.
 - Reviewable stacked PRs of about 1,000 lines or less.
-- **Owner approval before final integration.** Pushing, opening PRs and merging each need the
-  owner's explicit go-ahead at that time; "same as Phase 2" is not blanket authorization.
+- **Owner approval before final integration.** Pushing, opening PRs and anything touching
+  `main` each need the owner's explicit go-ahead at that time; "same as Phase 2" is not
+  blanket authorization. Reviewed worker branches may be merged locally into
+  `phase-3/integration` under the owner's standing approval (approval record, 2026-11-15).
 
 ## 5. Work decomposition and owners (proposed)
 
