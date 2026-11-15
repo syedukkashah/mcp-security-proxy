@@ -833,10 +833,11 @@ class DefensePipeline:
         ``tool_name=None`` when the name itself failed validation, so untrusted text never
         reaches telemetry. The decision is ``BLOCK`` whether or not the event was recorded.
         """
+        block = TransportBlock(block)
         decision = _blocked(
             _TRANSPORT_REASONS[TransportBlock(block)],
             DecisionLayer.GUARD
-            if block is TransportBlock.REQUEST_DEADLINE
+            if uses_guard(ctx.mode) and block is TransportBlock.REQUEST_DEADLINE
             else DecisionLayer.PIPELINE,
         )
         if call_id is not None:

@@ -24,6 +24,7 @@ put ``str(exc)`` on the wire (``mcp/shared/jsonrpc_dispatcher.py:777``).
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from collections import Counter
 from dataclasses import replace
@@ -324,6 +325,7 @@ class ProxyServer:
             raise MCPError(INTERNAL_ERROR, INTERNAL_ERROR_MESSAGE) from None
 
     async def _call_tool(self, params: types.CallToolRequestParams) -> types.CallToolResult:
+        received_at = time.monotonic()  # proxy-owned; before readiness or any other await
         try:
             name = validate_tool_name(params.name)
         except ValueError:
@@ -347,10 +349,21 @@ class ProxyServer:
             # Await readiness BEFORE the final policy/taint check. The upstream call below
             # then starts sending without an intervening readiness wait.
             try:
-                await self.upstream.prepare_call()
+                budget = self._pipeline.request_budget(received_at)
+                if budget is None:
+                    await self.upstream.prepare_call()
+                elif budget <= 0:
+                    return await self._deadline_failed(call, EventType.CALL_CHECKED)
+                else:
+                    with anyio.fail_after(budget):
+                        await self.upstream.prepare_call()
+            except TimeoutError:
+                return await self._deadline_failed(call, EventType.CALL_CHECKED)
             except UpstreamError:
                 await self._upstream_failed(EventType.CALL_CHECKED, name)
-        decision = await self._pipeline.check_call(call, self._ctx)
+            decision = await self._pipeline.check_call(call, self._ctx, received_at=received_at)
+        else:
+            decision = await self._pipeline.check_call(call, self._ctx)
         if decision.verdict is not Verdict.ALLOW:
             return blocked_result(decision, BLOCKED_CALL_TEMPLATE)
 
@@ -358,9 +371,24 @@ class ProxyServer:
         arguments = dict(call.arguments) if params.arguments is not None else None
         try:
             if uses_guard(self._ctx.mode):
-                upstream_result = await self.upstream.call_tool(name, arguments, prepared=True)
+                budget = self._pipeline.request_budget(received_at)
+                if budget is None:
+                    upstream_result = await self.upstream.call_tool(name, arguments, prepared=True)
+                elif budget <= 0:
+                    return await self._deadline_failed(call, EventType.RESULT_CHECKED)
+                else:
+                    # Synchronous context entry: no task scheduling or await between the
+                    # final taint check and starting the send (unlike wait_for/create_task).
+                    with anyio.fail_after(budget):
+                        upstream_result = await self.upstream.call_tool(
+                            name, arguments, prepared=True
+                        )
             else:
                 upstream_result = await self.upstream.call_tool(name, arguments)
+        except TimeoutError:
+            if not uses_guard(self._ctx.mode):
+                raise
+            return await self._deadline_failed(call, EventType.RESULT_CHECKED)
         except UpstreamError:
             await self._upstream_failed(EventType.RESULT_CHECKED, name)
 
@@ -428,6 +456,19 @@ class ProxyServer:
         if decision.verdict is not Verdict.ALLOW:
             return blocked_result(decision, WITHHELD_RESULT_TEMPLATE)
         return reply
+
+    async def _deadline_failed(self, call: ToolCall, event_type: EventType) -> types.CallToolResult:
+        """A readiness timeout is one call event; an already sent call has one result event."""
+        decision = await self._pipeline.record_transport_block(
+            TransportBlock.REQUEST_DEADLINE,
+            event_type,
+            self._server_id,
+            call.tool_name,
+            self._ctx,
+            call_id=call.call_id,
+            delivery_digest=guard_delivery_digest,
+        )
+        return guard_blocked_result(decision)
 
     async def _marking_failed(
         self, tool_name: str, original: ToolResult | None = None

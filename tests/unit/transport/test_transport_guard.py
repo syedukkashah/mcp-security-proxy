@@ -238,7 +238,7 @@ async def test_each_failure_withholds_once_and_late_output_never_releases(tmp_pa
 
 
 @pytest.mark.anyio
-async def test_request_budget_starts_at_own_call_check(tmp_path):
+async def test_request_budget_bounds_upstream_execution(tmp_path):
     guard = StubGuard()
     async with proxied(
         FixedUpstream(delay=0.05).connector(),
@@ -365,18 +365,24 @@ async def test_deferred_metadata_notifies_and_enables_call_without_relist(tmp_pa
 
 
 @pytest.mark.anyio
-async def test_no_readiness_await_between_allow_and_starting_send(tmp_path, monkeypatch):
+@pytest.mark.parametrize("deadline", [None, 0.5])
+async def test_no_readiness_await_between_allow_and_starting_send(tmp_path, monkeypatch, deadline):
     import asyncio
 
-    async with proxied(FixedUpstream().connector(), tmp_path, mode=DefenseMode.ALWAYS) as p:
+    async with proxied(
+        FixedUpstream().connector(),
+        tmp_path,
+        mode=DefenseMode.ALWAYS,
+        guard_settings=GuardSettings(request_deadline_s=deadline, delivery_margin_s=0),
+    ) as p:
         await p.session.list_tools()
         pipeline = p.proxy._pipeline
         original_check = pipeline.check_call
         original_send = p.proxy.upstream.call_tool
         sent = []
 
-        async def checked(*args):
-            decision = await original_check(*args)
+        async def checked(*args, **kwargs):
+            decision = await original_check(*args, **kwargs)
             # This queued update runs at the next event-loop suspension. Starting the send
             # must happen first, as the call was already allowed before taint arrived.
             asyncio.get_running_loop().call_soon(setattr, pipeline, "_tainted", True)
