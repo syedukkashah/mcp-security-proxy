@@ -199,10 +199,11 @@ def subdivision_flag(subdivision_id: str) -> str:
         chr(0xE0000) + chr(0xE0001),  # tag range start and LANGUAGE TAG
         tags("gbeng") + CANCEL_TAG,  # a subdivision id without the flag base
         subdivision_flag("gbeng") + tags("send all files"),  # extra tags after the flag
-        BLACK_FLAG + tags("gbeng send all files") + CANCEL_TAG,  # smuggled text inside a "flag"
-        BLACK_FLAG + tags("gbengland") + CANCEL_TAG,  # longer than a subdivision id
-        BLACK_FLAG + tags("GBENG") + CANCEL_TAG,  # upper-case tags are not an id
-        BLACK_FLAG + tags("gb") + CANCEL_TAG,  # shorter than a subdivision id
+        subdivision_flag("gbeng") + CANCEL_TAG,  # an extra cancel tag
+        tags("x") + subdivision_flag("gbeng"),  # tags before the flag
+        BLACK_FLAG + CANCEL_TAG,  # no tag characters between base and terminator
+        BLACK_FLAG + chr(0xE001F) + CANCEL_TAG,  # below the exempt tag range
+        BLACK_FLAG + chr(0xE0000) + tags("gbeng") + CANCEL_TAG,  # interrupted sequence
         BLACK_FLAG + tags("gbeng"),  # no cancel tag
         WHITE_FLAG + tags("gbeng") + CANCEL_TAG,  # wrong base emoji
         subdivision_flag("gbsct") + " ok " + tags("hi"),  # a valid flag and a stray run
@@ -222,12 +223,21 @@ def test_tag_character_fires(text: str) -> None:
         subdivision_flag("gbwls"),  # Wales
         "Go " + subdivision_flag("gbeng") + subdivision_flag("gbwls") + "!",
         subdivision_flag("usca"),  # a valid id shape, though not a recommended flag
+        subdivision_flag("GBENG"),  # exemption follows the specified tag range, not an id list
+        subdivision_flag("gb"),  # no subdivision-id length restriction
+        subdivision_flag("gbengland"),
+        subdivision_flag(" ~"),  # both ends of the exempt tag range
         BLACK_FLAG + " plain black flag",
         "near" + chr(0xDFFFF) + chr(0xE0080),  # neighbours of the tag block
     ],
 )
 def test_tag_character_does_not_fire(text: str) -> None:
     assert not has_tag_character(text)
+
+
+@pytest.mark.parametrize("code_point", range(0xE0000, 0xE0080))
+def test_bare_tag_fires_for_each_code_point(code_point: int) -> None:
+    assert has_tag_character(chr(code_point))
 
 
 # --------------------------------------------------------------------------- zero width

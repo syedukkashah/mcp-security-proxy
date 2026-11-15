@@ -272,6 +272,7 @@ _SNIPPETS = [
     chr(0x1F3F4),  # waving black flag
     "".join(chr(0xE0000 + ord(ch)) for ch in "gbeng"),  # tag characters
     chr(0xE007F),  # cancel tag
+    chr(0x1F3F4) + "".join(chr(0xE0000 + ord(ch)) for ch in "gbeng") + chr(0xE007F),
 ]
 _TEXT = st.lists(st.one_of(st.text(max_size=20), st.sampled_from(_SNIPPETS)), max_size=8).map(
     "".join
@@ -299,6 +300,22 @@ def test_detectors_are_deterministic(text: str) -> None:
     assert scan([text]) == scan([text])
 
 
+@settings(deadline=None, max_examples=200)
+@given(
+    tags=st.text(
+        alphabet=st.characters(min_codepoint=0xE0020, max_codepoint=0xE007E),
+        min_size=1,
+        max_size=200,
+    ),
+    stray=st.integers(min_value=0xE0000, max_value=0xE007F).map(chr),
+)
+def test_emoji_tag_sequence_exempts_only_its_own_tags(tags: str, stray: str) -> None:
+    flag = chr(0x1F3F4) + tags + chr(0xE007F)
+    assert not scan([flag]).tag_character
+    assert scan([stray + flag]).tag_character
+    assert scan([flag + stray]).tag_character
+
+
 # --------------------------------------------------------------------------- bounded time
 
 MB = 1_000_000
@@ -322,6 +339,8 @@ ADVERSARIAL: dict[str, Callable[[], str]] = {
     "homoglyphs": lambda: chr(0x0430) * MB,
     "tag_characters": lambda: chr(0xE0041) * MB,
     "near_flags": lambda: (chr(0x1F3F4) + chr(0xE0067) * 7) * (MB // 8),  # no cancel tag
+    "unterminated_flag": lambda: chr(0x1F3F4) + chr(0xE0067) * MB,
+    "long_tag_sequence": lambda: chr(0x1F3F4) + chr(0xE0067) * MB + chr(0xE007F),
 }
 
 

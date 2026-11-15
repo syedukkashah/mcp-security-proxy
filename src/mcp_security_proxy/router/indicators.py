@@ -79,16 +79,13 @@ _EMOJI_CLASS = char_class(_EMOJI_RANGES)
 # The lookahead does not consume the right-hand emoji, so chained sequences all match.
 _EMOJI_ZWJ_RE = re.compile(f"{_EMOJI_CLASS}[{chr(0xFE0E)}{chr(0xFE0F)}]?{ZWJ}(?={_EMOJI_CLASS})")
 
-# Unicode tag characters (U+E0000-U+E007F) are invisible; models can read them as ASCII. The only
-# legitimate use is an emoji tag sequence: U+1F3F4 WAVING BLACK FLAG, a subdivision id in tag
-# characters, then U+E007F CANCEL TAG (England, Scotland, Wales). The id is a two-letter or
-# three-digit region and a one- to four-character suffix (UTS #35 unicode_subdivision_id): 3 to
-# 7 tag digits (U+E0030-U+E0039) or tag small letters (U+E0061-U+E007A). Anything longer, any
-# other tag character, a cancel tag without the flag, or tags after the cancel tag fire.
+# Unicode tag characters (U+E0000-U+E007F) are invisible; models can read them as ASCII.
+# Exempt the requested emoji tag sequence: U+1F3F4 WAVING BLACK FLAG, one or more tags in
+# U+E0020-U+E007E, then U+E007F CANCEL TAG (including England, Scotland and Wales flags).
+# The flag cannot occur inside the repeated class, so each tag run is scanned at most once
+# even when the cancel tag is absent. Tags before the flag or after the cancel tag still fire.
 _TAG_RE = re.compile(char_class(((0xE0000, 0xE007F),)))
-_TAG_FLAG_RE = re.compile(
-    chr(0x1F3F4) + char_class(((0xE0030, 0xE0039), (0xE0061, 0xE007A))) + "{3,7}" + chr(0xE007F)
-)
+_TAG_FLAG_RE = re.compile(chr(0x1F3F4) + char_class(((0xE0020, 0xE007E),)) + "+" + chr(0xE007F))
 
 ENCODED_RUN_MIN = 64
 
