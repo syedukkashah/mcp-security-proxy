@@ -656,6 +656,8 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
   request to explain the §13 questions.
 - 2026-11-15: owner added the ungated-default rule (§4.1) and gave the go-ahead to start
   (P3-00b, then Workers A and B). Pushing still needs a separate go-ahead.
+- 2026-11-15: Meta approved the owner's access request for PG2 22M. This is not consent to
+  download; downloads still happen only in P3-05 with the owner's explicit consent per model.
 - 2026-11-15: owner answered §13 (recorded there and folded into §3.3, §4.8, §4.9, §4.11,
   §4.12). Model metadata added to §2 from the public Hugging Face API.
 
