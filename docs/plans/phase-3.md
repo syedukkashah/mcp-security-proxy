@@ -660,6 +660,14 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
   download; downloads still happen only in P3-05 with the owner's explicit consent per model.
 - 2026-11-15: owner answered §13 (recorded there and folded into §3.3, §4.8, §4.9, §4.11,
   §4.12). Model metadata added to §2 from the public Hugging Face API.
+- 2026-11-15: owner approved the two local merges of P3-02b (`a79a498`) and corrected,
+  independently reviewed P3-03 (`da0a01d`) into `phase-3/integration`. They landed as
+  `04dbe45` and `d4c2522`. This approval does not cover pushes, PRs or later merges.
+- 2026-11-15: owner explicitly approved downloading and testing all three planned profiles
+  and their stated terms: Horizon Small and Wolf Small (Apache-2.0), and PG2 22M (Llama 4,
+  gated access previously approved). Optional local runtime dependencies are included.
+  Actual downloads, artifact validation and the measured comparison remain P3-05 work after
+  the P3-04 corpus and runner; no model is declared validated by this consent.
 
 ### Status
 
@@ -668,15 +676,30 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
 | P3-00 contract | Orchestrator | done before the stop; amendments pending (P3-00b) |
 | P3-00b contract amendments | Orchestrator | done (`c99efe5`, `fa4b2c2`; 1070 tests pass) |
 | P3-01 guard | Worker A | done, merged (`a65bbd2`); all profiles `candidate` until P3-05 |
-| P3-02 router | Worker B | done, merged (`1e84eef`); P3-02b indicator amendments (ADR-0008 `99a0e40`) running |
-| P3-03 integration | Worker C | running (worktree `p3-integration`) |
-| P3-04 tests, corpus | Worker B | not started |
+| P3-02 router | Worker B | done, merged (`1e84eef`); P3-02b amendments reviewed and merged (`04dbe45`) |
+| P3-03 integration | Worker C, then Codex | done, merged (`d4c2522`); R1-R3 corrections independently approved at `da0a01d` |
+| P3-04 tests, corpus | Codex worker | ready: build the corpus, pilot runner and benchmarks on the combined revision |
 | P3-05 pilot, manual run | Orchestrator, owner | not started |
 | P3-06 docs | Orchestrator | not started |
 | P3-07 review | Reviewer | not started |
 | P3-08 fixes, PRs, G3 | Orchestrator | not started |
 
-## Handoff (if the orchestrator changes)
+### Codex continuation record
+
+Codex took over Orca run `run_1cca65358d74` at the owner's request. The original Claude
+orchestrator session remains read-only reference. Router work was preserved through
+`a79a498`; integration work, including all five predecessor commits, was preserved through
+`da0a01d`. The initial focused review found incorrect delivered digests, incomplete total
+deadline enforcement and implicit narrowed-taint telemetry. All three were corrected and
+independently re-reviewed: 55 focused verification cases passed with no new actionable finding.
+The implementation worker reported 1,820 passing tests and two optional-model skips on each
+of Python 3.12 and 3.11 before the merges. Combined-revision validation is separate.
+
+The remaining sequence is P3-04, then the consented three-model P3-05 pilot, P3-06 docs,
+P3-07 final independent phase review and P3-08. Model choice and thresholds remain provisional;
+the default must remain ungated. No push or PR is authorized by the pilot request.
+
+## Original handoff (historical; superseded by the continuation record above)
 
 The owner has authorized Codex to take over if the Claude session's usage limit runs out
 (2026-11-15). A successor orchestrator should start here.
