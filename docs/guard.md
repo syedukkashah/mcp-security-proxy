@@ -156,3 +156,129 @@ is launched. `guard doctor` names every reason.
   other platforms and version ranges. The base proxy (`none`, `deterministic`) is unaffected.
 - No ONNX and no INT8 artifacts in Phase 3. Wolf's dynamic INT8 artifacts on x86 CPUs without
   AVX-512 VNNI are registered as a known-bad combination.
+
+## 6. Running a guard mode
+
+```sh
+uv run mcp-security-proxy policy validate policy.toml
+uv run mcp-security-proxy run --server-id fs --policy policy.toml --mode adaptive -- <upstream command> [args...]
+```
+
+The same commands work in PowerShell. In a guard mode, `run` does these steps in order and exits
+with code 2 at the first failure, before the upstream server is launched:
+
+1. load and validate the policy, including its `[guard]` section;
+2. open and read the tool inspection-record store (`--inspections PATH`, default
+   `<user state dir>/inspections.json`); a corrupt store prints
+   `cannot read tool inspection records`;
+3. run the guard's static checks (registry entry, environment, files present with registered
+   sizes and a matching manifest);
+4. launch the upstream server and start the model warm-up in a background thread. The MCP
+   handshake does not wait for the model; every inspection waits for it within the deadlines
+   in section 7.1. Warm-up first verifies every file's SHA-256; a mismatch is a load failure,
+   and inspections then withhold with `guard.unavailable`.
+
+Never point a client's real configuration at the proxy while it is a prototype.
+
+## 7. The `[guard]` policy section
+
+The optional `[guard]` section of the policy file is parsed into `core.GuardSettings`. Unknown
+keys and out-of-range values are rejected, and `policy validate` checks the section. Only the
+guard modes read it. Example (values are illustrations, not recommendations):
+
+```toml
+[guard]
+profile = "horizon-small"
+taint_impacts = ["write", "send", "high_impact"]
+oversize = "truncate"
+non_text = "withhold"
+request_deadline_s = 55
+
+[guard.thresholds.tool_metadata]
+low = 0.5
+high = 0.9
+
+[[guard.source_exemptions]]
+server_id = "docs"            # adaptive mode only; see section 7.2
+
+[[guard.tool_exemptions]]
+server_id = "fs"
+tool_name = "read_file"
+fingerprint = "<64 lowercase hex characters>"
+```
+
+| Setting | Default (from `core/models.py`) | Allowed values and meaning |
+|---|---|---|
+| `profile` | unset: the registry default (`horizon-small`) | a registered profile ID |
+| `thresholds` | none; the profile's provisional defaults apply: `low = 0.5`, `high = 0.9` for every category | `[guard.thresholds.<category>]` with `low` and `high` in 0–1, `low <= high`; categories `tool_result`, `structured`, `tool_metadata`. Each category given overrides the profile default for that category only. |
+| `taint_impacts` | `["write", "send", "high_impact"]` | the default or exactly `["send", "high_impact"]` (section 10) |
+| `oversize` | `"truncate"` | `"truncate"` or `"withhold"` (section 8) |
+| `non_text` | `"withhold"` | `"withhold"` or `"forward"` (section 8) |
+| `listing_deadline_s` | `8.0` | `> 0` seconds |
+| `readiness_timeout_s` | `20.0` | `> 0` seconds |
+| `inspection_timeout_s` | `10.0` | `> 0` seconds |
+| `request_deadline_s` | unset (no total deadline) | `> 0` seconds |
+| `delivery_margin_s` | `1.0` | `>= 0` seconds |
+| `max_pending` | `4` | `>= 1` requests waiting behind the one being classified |
+| `cache_entries` | `1024` | `>= 0` per-session cache entries; `0` disables the cache |
+| `source_exemptions` | none | `[[guard.source_exemptions]]` with `server_id` and optional `tool_name` |
+| `tool_exemptions` | none | `[[guard.tool_exemptions]]` with `server_id`, `tool_name` and `fingerprint` |
+
+Thresholds and deadlines are **provisional** defaults, to be revised from the pilot and Phase 6
+calibration. Lowering `low` or `high` makes the guard more restrictive (more taint, more
+quarantine, more hidden tools); raising them lets more content through unflagged.
+
+### 7.1 Deadlines and client timeouts
+
+| Setting | Bounds | When it expires |
+|---|---|---|
+| `listing_deadline_s` | how long a `tools/list` waits for metadata inspections | the listing is returned without the pending tools (section 11) |
+| `readiness_timeout_s` | waiting for model warm-up, per inspection | withheld, `guard.timeout` |
+| `inspection_timeout_s` | classifying one result (all its categories) | withheld, `guard.timeout` |
+| `request_deadline_s` | from receiving `tools/call` to delivery, including the upstream call | withheld, `guard.deadline` |
+| `delivery_margin_s` | time reserved before `request_deadline_s` for marking and sending | (shortens the guard's share) |
+| `max_pending` | requests queued behind the one being classified | withheld, `guard.busy` |
+
+With `request_deadline_s` set, each guard step ends at the smaller of its own limit and the time
+left before the request deadline minus `delivery_margin_s`. A request that times out stops
+waiting at once; the inference already running cannot be interrupted, finishes, and its output
+is discarded. Nothing is released after a timeout.
+
+The proxy cannot see the client's own timeouts. Defaults recorded in
+[S3](research/S3-client-capabilities.md) (checked 2026-11-06):
+
+| Client | Server startup | Tool call |
+|---|---|---|
+| Codex CLI | `startup_timeout_sec`, 10 s | `tool_timeout_sec`, 60 s |
+| Claude Code | `MCP_TIMEOUT`, 30 s | per-server `timeout` or `MCP_TOOL_TIMEOUT`; about 28 h when unset (30 min idle for stdio) |
+| Gemini CLI | not recorded in S3 | per-server `timeout`, 600 s |
+
+Keep `listing_deadline_s` below the client's startup timeout (the 8 s default fits Codex's 10 s).
+For a call, upstream time + readiness wait + inspection + `delivery_margin_s` must stay below the
+client's tool timeout; setting `request_deadline_s` a little below it (for example 55 s for
+Codex) makes the proxy withhold cleanly instead of the client giving up first. The first calls
+after start can wait up to `readiness_timeout_s` for warm-up.
+
+### 7.2 Exemptions and their security consequences
+
+**Source exemptions** (`source_exemptions`) bypass result inspection for a whole server or one
+named tool. They are a bypass, never a benign verdict: exempted content is recorded as
+`not_inspected` (`router.operator_exemption`, `guard.source_exempted`) and reaches the agent
+unclassified (still content-marked). Limits, from the code:
+
+- they apply **only in `adaptive` mode** (router row 5). In `always` mode every inspectable result
+  is classified and source exemptions have no effect;
+- they never skip content with an injection indicator, or from a tool that is new, changed or of
+  unknown trust: those router rows come first (section 9);
+- they never cover tool metadata;
+- exempted content cannot taint the session, so an injection from an exempted source is not
+  detected at all. Exempt only sources whose content you would accept without inspection.
+
+**Tool exemptions** (`tool_exemptions`) approve one exact descriptor despite a guard finding:
+one server, one tool name and its complete descriptor fingerprint (SHA-256, the `fingerprint`
+field of the tool's record in the inspection store or pin store). In both guard modes an
+exempted descriptor is shown with state `exempted` and is not inspected; any record already
+stored stays in the store and its score still appears in telemetry. Any change to the
+descriptor changes its fingerprint and voids the exemption; re-pinning cannot create one; an
+exemption never bypasses policy. An exempted descriptor whose text is malicious reaches the
+agent unmarked, because descriptors cannot be marked.
