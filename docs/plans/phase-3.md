@@ -723,7 +723,7 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
 | P3-00 contract | Orchestrator | done before the stop; amendments pending (P3-00b) |
 | P3-00b contract amendments | Orchestrator | done (`c99efe5`, `fa4b2c2`; 1070 tests pass) |
 | P3-00c validation v2 contract | Codex worker | independently approved at `95fec54`; dependent implementation gate cleared; local merge needs owner approval |
-| P3-05d registry/runtime identity | Codex worker | implementation dispatched from reviewed `95fec54`; no promotion or pilot execution |
+| P3-05d registry/runtime identity | Codex worker, independent reviewer | implemented at `10a8976`; 355 focused tests and static checks passed; independent review dispatched; no promotion or pilot execution |
 | P3-01 guard | Worker A | done, merged (`a65bbd2`); all profiles `candidate` until P3-05 |
 | P3-02 router | Worker B | done, merged (`1e84eef`); P3-02b amendments reviewed and merged (`04dbe45`) |
 | P3-03 integration | Worker C, then Codex | done, merged (`d4c2522`); R1-R3 corrections independently approved at `da0a01d` |
@@ -754,8 +754,11 @@ it does not authorize contract changes, a later phase or any Git integration act
   support remains pending runtime-matrix validation, including no current macOS claim.
 - [x] P3-00c: close R1-R4 and obtain independent re-review approval at exact `95fec54`.
 - [ ] P3-00c: owner approval for local integration of the reviewed contract branch.
-- [ ] P3-05: implement and review only approved contract amendments, if authorized; otherwise
-  retain the existing failed PG2 gate and resolve the evaluation path with the owner.
+- [x] P3-05d: implement registry authorization, configuration identities, PG2 provenance and
+  static runtime observation at `10a8976`; 355 focused tests and static checks passed.
+- [ ] P3-05d: independently review the registry/runtime slice before dependent implementation.
+- [ ] P3-05: complete and review validator/reference fixtures, loading/backend, doctor and CLI
+  wiring for the approved v2 contract; preserve the historical failed PG2 report.
 - [ ] P3-05: once the v2 implementation batch is integrated, run full Python 3.12/3.11 suites
   before fresh model validation/pilot; intermediate workers use focused checks (§4.14).
 - [ ] P3-05: enforce the approved exact pilot scope, produce fresh validation evidence
@@ -771,7 +774,13 @@ it does not authorize contract changes, a later phase or any Git integration act
 - [ ] P3-08: run final combined checks and CI; prepare reviewable stacked PRs.
 - [ ] P3-08: obtain explicit approval for each push, PR and merge, then owner gate G3 sign-off.
 
-Current focus: registry/runtime identity implementation from independently approved `95fec54`.
+Current focus: independent registry/runtime identity review at exact `10a8976`, based on
+approved contract `95fec54`. The implementation worker finished with a clean tree and seven
+atomic conventional commits whose full bodies contain no AI attribution. Real source
+authorization/specification catalogs remain empty and every model remains a candidate.
+PG2 profile version 2 changes its fingerprint; later fresh validation must bind the new
+identity while preserving earlier manifests/reports. No historical model storage was changed.
+Full integrated v2 verification remains pending under the owner's batched test cadence.
 For the original contract, the author reported 2,137 passing tests and five optional-model skips;
 the 3.12 full run preceded a test-only one-ULP assertion correction, followed by focused
 passing runs on both versions. The reviewer independently verified 32 focused tests and 21
@@ -810,8 +819,9 @@ contract/pilot decisions persist; each later push, PR and merge still needs expl
 | P3-04 combined checks | `task_a4d443639a6e` / `ctx_2e5f3720d9cd`: succeeded; no further rerun without a source change or unresolved gap. |
 | P3-00c contract author | Initial task succeeded at `6927085`; correction `task_bdcf3862df39` / `ctx_173b400a025b` succeeded at `95fec54`. |
 | P3-00c independent review | `task_7cabcd01e330` / `ctx_e9412164d146`: approved exact `95fec54`, R1-R4 resolved; no new actionable findings. |
-| Registry/runtime identity | `task_3d958a6ca90c` / `ctx_b94eedaa9654` in `p3-v2-registry`: dispatched from `95fec54`; exclusive source/test scope and no concrete authorization records. |
-| Validator/reference fixtures | Pending reviewed contract and registry/runtime interfaces. |
+| Registry/runtime identity author | `task_3d958a6ca90c` / `ctx_b94eedaa9654` in `p3-v2-registry`: succeeded at `10a8976`; 355 focused tests and static checks passed; full integration verification pending. |
+| Registry/runtime identity review | `task_9aebb51489bb` / `ctx_9e21c2552346`: ready for independent read-only review at exact `10a8976`; focused regressions/probes, no full suites or source edits. |
+| Validator/reference fixtures | Pending independent registry/runtime review; contract gate already cleared at `95fec54`. |
 | Loading/backend, doctor, CLI | Pending their reviewed shared interfaces; separate owners with no overlapping writes. |
 | Full v2 integration verification | Pending completed implementation batch; both full Python suites run here, rather than at every worker handoff (§4.14). |
 | Fresh v2 evidence, promotion and pilot | Pending reviewed implementation and scoped authorization; preserve historical failures. |
