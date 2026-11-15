@@ -106,9 +106,14 @@ async def test_binary_payload_is_removed_from_every_field(tmp_path):
             {"type": "audio", "data": payload, "mimeType": "audio/wav"},
             {"type": "resource", "resource": {"uri": "urn:binary", "blob": payload}},
             {"type": "resource", "resource": {"uri": "urn:copy", "text": payload}},
+            {
+                "type": "resource",
+                "resource": {"uri": "urn:decoded", "mimeType": "text/plain", "blob": payload},
+            },
+            {"type": "text", "text": "BINARY-PRIVATE-DATA"},
             {"type": "text", "text": payload},
         ],
-        structured={"attachment": {"data": payload}},
+        structured={"attachment": {"data": payload, "decoded": "BINARY-PRIVATE-DATA"}},
     )
     guard = StubGuard()
     async with proxied(
@@ -122,10 +127,13 @@ async def test_binary_payload_is_removed_from_every_field(tmp_path):
         result = await p.session.call_tool("echo", {})
     assert bodies(result) == ["safe"]
     wire = result.model_dump_json()
-    assert all(secret not in wire for secret in (payload, "PRIVATE-META", "PRIVATE-ATTACHMENT"))
+    assert all(
+        secret not in wire
+        for secret in (payload, "BINARY-PRIVATE-DATA", "PRIVATE-META", "PRIVATE-ATTACHMENT")
+    )
     assert (
         sum(isinstance(b, types.TextContent) and b.text == NON_TEXT_NOTICE for b in result.content)
-        == 6
+        == 8
     )
     assert "result.non_text_withheld" in events(p)[0].reason_codes
     assert [texts for texts, cat in guard.calls if cat is ContentCategory.TOOL_RESULT] == [

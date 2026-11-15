@@ -110,6 +110,10 @@ def without_binary_duplicates(
         ):
             payloads.add(block.resource.blob)
     payloads.discard("")
+    # A blob carrying the same bytes under a text MIME type is a duplicate too, even after
+    # conversion has decoded it. Include its UTF-8 spelling when one exists.
+    decoded = {text for payload in payloads if (text := decode_text_blob("text/plain", payload))}
+    payloads.update(decoded)
 
     def contains(value: object) -> bool:
         pending = [value]
