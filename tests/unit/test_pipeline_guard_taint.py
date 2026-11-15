@@ -79,15 +79,51 @@ def test_taint_persists_across_calls_and_blocks(impact):
 
 def test_operator_can_narrow_scope_and_new_pipeline_is_untainted():
     async def run():
-        pipeline, _, _ = build(
+        pipeline, _, sink = build(
             guard_settings=GuardSettings(taint_impacts={ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
         )
         await pipeline.check_tools([make_descriptor()], CTX)
         await taint(pipeline)
         assert (await pipeline.check_call(make_call(), CTX)).verdict is Verdict.ALLOW
+        event = sink.events[-1]
+        assert event.session_tainted is True
+        assert event.impact is ImpactClass.WRITE
+        assert "guard.taint_scope_narrowed" in event.reason_codes
+        assert "guard.session_tainted" not in event.reason_codes
         fresh, _, _ = build()
         await fresh.check_tools([make_descriptor()], CTX)
         assert (await fresh.check_call(make_call(), CTX)).verdict is Verdict.ALLOW
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("impact", [ImpactClass.SEND, ImpactClass.HIGH_IMPACT])
+def test_narrowed_scope_is_auditable_and_still_restricts_send_and_high_impact(impact):
+    async def run():
+        pipeline, _, sink = build(
+            impact=impact,
+            guard_settings=GuardSettings(taint_impacts={ImpactClass.SEND, ImpactClass.HIGH_IMPACT}),
+        )
+        await pipeline.check_tools([make_descriptor()], CTX)
+        await taint(pipeline)
+        assert (await pipeline.check_call(make_call(), CTX)).verdict is Verdict.BLOCK
+        assert "guard.taint_scope_narrowed" in sink.events[-1].reason_codes
+        assert "guard.session_tainted" in sink.events[-1].reason_codes
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("mode", [DefenseMode.NONE, DefenseMode.DETERMINISTIC])
+def test_narrowed_scope_reason_does_not_change_non_guard_events(mode):
+    async def run():
+        pipeline, _, sink = build(
+            guard_settings=GuardSettings(taint_impacts={ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
+        )
+        await pipeline.check_tools([make_descriptor()], CTX)
+        await taint(pipeline)
+        decision = await pipeline.check_call(make_call(), CTX.model_copy(update={"mode": mode}))
+        assert decision.verdict is Verdict.ALLOW
+        assert "guard.taint_scope_narrowed" not in sink.events[-1].reason_codes
 
     asyncio.run(run())
 

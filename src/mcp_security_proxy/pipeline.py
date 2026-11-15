@@ -218,6 +218,11 @@ GUARD_SESSION_TAINTED = Reason(
     code="guard.session_tainted",
     message="The session is tainted; this call requires explicit approval.",
 )
+GUARD_TAINT_SCOPE_NARROWED = Reason(
+    code="guard.taint_scope_narrowed",
+    message="Operator configuration limits session taint to send and high-impact calls; "
+    "write calls are excluded.",
+)
 _TOOL_REASONS = {
     state: Reason(code=f"guard.tool_{suffix}", message=message)
     for state, suffix, message in (
@@ -673,6 +678,14 @@ class DefensePipeline:
                     )
         except Exception as exc:
             decision = _internal_error(exc, "check_call")
+        if (
+            uses_guard(ctx.mode)
+            and self._tainted
+            and ImpactClass.WRITE not in self._guard_settings.taint_impacts
+        ):
+            decision = decision.model_copy(
+                update={"reasons": (*decision.reasons, GUARD_TAINT_SCOPE_NARROWED)}
+            )
         if (
             uses_guard(ctx.mode)
             and decision.verdict is Verdict.ALLOW
