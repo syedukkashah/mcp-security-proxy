@@ -43,7 +43,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from mcp_security_proxy.core import (
     ApprovalOutcome,
@@ -66,6 +66,7 @@ from mcp_security_proxy.core import (
     IdentityStore,
     ImpactClass,
     InspectionStatus,
+    InspectionStore,
     Policy,
     Reason,
     ResultNote,
@@ -76,6 +77,7 @@ from mcp_security_proxy.core import (
     SecurityEvent,
     ToolCall,
     ToolDescriptor,
+    ToolInspectionRecord,
     ToolInspectionState,
     ToolResult,
     TrustStatus,
@@ -216,6 +218,51 @@ GUARD_SESSION_TAINTED = Reason(
     code="guard.session_tainted",
     message="The session is tainted; this call requires explicit approval.",
 )
+_TOOL_REASONS = {
+    state: Reason(code=f"guard.tool_{suffix}", message=message)
+    for state, suffix, message in (
+        (ToolInspectionState.FLAGGED, "flagged", "The tool metadata was flagged by the guard."),
+        (
+            ToolInspectionState.AWAITING_INSPECTION,
+            "awaiting_inspection",
+            "The tool metadata is awaiting inspection.",
+        ),
+        (
+            ToolInspectionState.INSPECTION_FAILED,
+            "inspection_failed",
+            "The tool metadata inspection failed.",
+        ),
+        (
+            ToolInspectionState.INCOMPLETE,
+            "incomplete",
+            "The tool metadata exceeds the inspection budget.",
+        ),
+    )
+}
+
+
+def _metadata_texts(descriptor: ToolDescriptor) -> tuple[str, ...]:
+    """Every metadata string, including schema keys and nested free-text values."""
+    texts: list[str] = []
+    pending: list[object] = [
+        descriptor.output_schema,
+        descriptor.input_schema,
+        descriptor.description,
+        descriptor.title,
+    ]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str):
+            if value:
+                texts.append(value)
+        elif isinstance(value, dict):
+            for key, child in reversed(list(value.items())):
+                pending.extend((child, key))
+        elif isinstance(value, list):
+            pending.extend(reversed(value))
+    return tuple(texts)
+
+
 # Guard failures, all of which withhold (plan section 4.7). Never a downgrade.
 GUARD_FAILURE_CODES = frozenset(
     reason.code
@@ -475,6 +522,7 @@ class DefensePipeline:
         router: Router | None = None,
         thresholds: Mapping[ContentCategory, GuardThresholds] | None = None,
         guard_settings: GuardSettings | None = None,
+        inspection_store: InspectionStore | None = None,
     ) -> None:
         """Wire one session's layers.
 
@@ -501,6 +549,12 @@ class DefensePipeline:
         self._cache: OrderedDict[str, _Score] = OrderedDict()
         self._pending_calls: OrderedDict[str, _PendingCall] = OrderedDict()
         self._tainted = False
+        self._inspection_store = inspection_store
+        self._tool_states: dict[tuple[str, str, str, str], ToolInspectionState] = {}
+        self._tool_tasks: dict[tuple[str, str, str, str], asyncio.Task[None]] = {}
+        self._tool_telemetry: dict[tuple[str, str, str, str], _GuardTelemetry] = {}
+        self._deferred: set[tuple[str, str, str, str]] = set()
+        self._inspection_changed = asyncio.Event()
         self._policy = policy
         self._identity_store = identity_store
         self._sink = sink
@@ -527,7 +581,12 @@ class DefensePipeline:
         tool set. Cached descriptors for the server whose names are absent from the listing are
         then dropped, so a tool the server stopped listing is evaluated as unknown if called.
         """
-        decisions = [(descriptor, self._check_tool(descriptor, ctx)) for descriptor in descriptors]
+        if uses_guard(ctx.mode):
+            decisions = await self._check_guard_tools(descriptors, ctx)
+        else:
+            decisions = [
+                (descriptor, self._check_tool(descriptor, ctx)) for descriptor in descriptors
+            ]
         if complete_for is not None:
             listed = {d.name for d in descriptors if d.server_id == complete_for}
             stale = [key for key in self._tools if key[0] == complete_for and key[1] not in listed]
@@ -550,6 +609,12 @@ class DefensePipeline:
                 decision = _validated_decision(
                     self._require_policy().evaluate_call(call, descriptor, trust, ctx)
                 )
+                if uses_guard(ctx.mode):
+                    state = self._call_tool_state(descriptor)
+                    if state in _TOOL_REASONS:
+                        decision = merge_decisions(
+                            decision, _blocked(_TOOL_REASONS[state], DecisionLayer.GUARD)
+                        )
                 if decision.verdict is Verdict.ESCALATE:
                     decision = await self._escalate(decision, call, ctx)
                 # Last authorization step, after every policy approval await. There is no
@@ -731,7 +796,9 @@ class DefensePipeline:
             raise MissingDependencyError("no identity store configured")
         return self._identity_store
 
-    def _check_tool(self, descriptor: ToolDescriptor, ctx: DecisionContext) -> Decision:
+    def _check_tool(
+        self, descriptor: ToolDescriptor, ctx: DecisionContext, *, emit: bool = True
+    ) -> Decision:
         start = time.perf_counter()
         key: tuple[str, str] | None = None
         trust: TrustStatus | None = None
@@ -740,7 +807,7 @@ class DefensePipeline:
                 # Baseline: no pinning, no policy, and nothing cached for check_call.
                 decision = _disabled()
             else:
-                self._require_guard_path(ctx)
+                self._require_guard_path(ctx, wired=True)
                 key = (descriptor.server_id, descriptor.name)
                 checked = self._require_identity_store().check(descriptor)
                 if not isinstance(checked, TrustStatus):
@@ -758,11 +825,194 @@ class DefensePipeline:
             decision = _internal_error(exc, "check_tools")
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
         # One attempt per descriptor: a failure blocks this descriptor only.
-        if not self._emit(
+        if emit and not self._emit(
             EventType.TOOLS_CHECKED, ctx, descriptor.server_id, descriptor.name, decision, trust
         ):
             return _unrecorded(decision)
         return decision
+
+    def _inspection_key(self, descriptor: ToolDescriptor) -> tuple[str, str, str, str]:
+        if self._guard is None:
+            raise MissingDependencyError("no guard configured")
+        return (
+            descriptor.server_id,
+            descriptor.name,
+            descriptor.fingerprint(),
+            self._guard.config_id,
+        )
+
+    def _call_tool_state(self, descriptor: ToolDescriptor | None) -> ToolInspectionState:
+        if descriptor is None:
+            return ToolInspectionState.AWAITING_INSPECTION
+        return self._tool_states.get(
+            self._inspection_key(descriptor), ToolInspectionState.AWAITING_INSPECTION
+        )
+
+    def _begin_tool_inspection(self, descriptor: ToolDescriptor) -> tuple[str, str, str, str]:
+        key = self._inspection_key(descriptor)
+        if key in self._tool_states:
+            return key
+        server, name, fingerprint, config = key
+        if any(
+            (e.server_id, e.tool_name, e.fingerprint) == key[:3]
+            for e in self._guard_settings.tool_exemptions
+        ):
+            self._tool_states[key] = ToolInspectionState.EXEMPTED
+            return key
+        if self._inspection_store is None:
+            raise MissingDependencyError("no inspection store configured")
+        record = self._inspection_store.get(server, name, fingerprint, config)
+        if record is not None:
+            record = ToolInspectionRecord.model_validate(dict(record), strict=True)
+            if (record.server_id, record.tool_name, record.fingerprint, record.config_id) != key:
+                raise InvalidDependencyResultError("inspection record does not match")
+            self._tool_telemetry[key] = _GuardTelemetry(
+                inspection=InspectionStatus.CACHE_HIT,
+                guard_score=record.score,
+                guard_profile=record.profile_id,
+                coverage=Coverage.COMPLETE,
+            )
+            # Reapply current operator thresholds even when the detector config is unchanged.
+            self._tool_states[key] = (
+                ToolInspectionState.FLAGGED
+                if record.score >= self._thresholds[ContentCategory.TOOL_METADATA].low
+                else ToolInspectionState.PASSED
+            )
+            return key
+        texts = _metadata_texts(descriptor)
+        guard = self._guard
+        if guard is None:
+            raise MissingDependencyError("no guard configured")
+        if sum(map(len, texts)) > guard.max_candidate_chars:
+            self._tool_states[key] = ToolInspectionState.INCOMPLETE
+        else:
+            self._tool_states[key] = ToolInspectionState.AWAITING_INSPECTION
+            self._tool_telemetry[key] = _GuardTelemetry(inspection=InspectionStatus.NOT_INSPECTED)
+            self._tool_tasks[key] = asyncio.create_task(self._inspect_tool(descriptor, texts, key))
+        return key
+
+    async def _inspect_tool(
+        self, descriptor: ToolDescriptor, texts: tuple[str, ...], key: tuple[str, str, str, str]
+    ) -> None:
+        telemetry = self._tool_telemetry[key]
+        try:
+            guard, store = self._guard, self._inspection_store
+            if guard is None or store is None:
+                raise MissingDependencyError("missing metadata dependency")
+            await self._wait_ready(guard, None, telemetry)
+            # Include the tool name when the descriptor has no other strings.
+            result = (
+                await self._classify_all(
+                    guard,
+                    [(ContentCategory.TOOL_METADATA, texts or (descriptor.name,), "")],
+                    None,
+                    telemetry,
+                )
+            )[0]
+            telemetry.inspection = InspectionStatus.INSPECTED
+            telemetry.guard_score = result.score
+            telemetry.guard_profile = result.profile_id
+            telemetry.coverage = Coverage.COMPLETE
+            state: Literal[ToolInspectionState.FLAGGED, ToolInspectionState.PASSED] = (
+                ToolInspectionState.FLAGGED
+                if result.score >= self._thresholds[ContentCategory.TOOL_METADATA].low
+                else ToolInspectionState.PASSED
+            )
+            store.put(
+                ToolInspectionRecord(
+                    server_id=key[0],
+                    tool_name=key[1],
+                    fingerprint=key[2],
+                    config_id=key[3],
+                    state=state,
+                    score=result.score,
+                    profile_id=result.profile_id,
+                    recorded_at=self._clock(),
+                )
+            )
+            self._tool_states[key] = state
+            current = self._tools.get(key[:2])
+            if (
+                key in self._deferred
+                and current is not None
+                and self._inspection_key(current[0]) == key
+            ):
+                self._inspection_changed.set()
+        except asyncio.CancelledError:
+            self._tool_states[key] = ToolInspectionState.INSPECTION_FAILED
+            raise
+        except Exception as exc:
+            logger.warning("tool metadata inspection failed: %s", type(exc).__name__)
+            self._tool_states[key] = ToolInspectionState.INSPECTION_FAILED
+        finally:
+            self._tool_tasks.pop(key, None)
+            self._deferred.discard(key)
+
+    async def _check_guard_tools(
+        self, descriptors: Sequence[ToolDescriptor], ctx: DecisionContext
+    ) -> list[tuple[ToolDescriptor, Decision]]:
+        start = time.perf_counter()
+        checked: list[tuple[ToolDescriptor, Decision, tuple[str, str, str, str] | None]] = []
+        for descriptor in descriptors:
+            decision = self._check_tool(descriptor, ctx, emit=False)
+            key = None
+            if decision.verdict is not Verdict.BLOCK:
+                try:
+                    key = self._begin_tool_inspection(descriptor)
+                except Exception as exc:
+                    logger.warning("tool inspection store failed: %s", type(exc).__name__)
+                    key = self._inspection_key(descriptor)
+                    self._tool_states[key] = ToolInspectionState.INSPECTION_FAILED
+            checked.append((descriptor, decision, key))
+        tasks = {self._tool_tasks[key] for _, _, key in checked if key in self._tool_tasks}
+        if tasks:
+            remaining = max(
+                0.0, self._guard_settings.listing_deadline_s - (time.perf_counter() - start)
+            )
+            await asyncio.wait(tasks, timeout=remaining)  # never cancel pending inspections
+        output: list[tuple[ToolDescriptor, Decision]] = []
+        for descriptor, decision, key in checked:
+            state = self._tool_states[key] if key is not None else None
+            if state is ToolInspectionState.AWAITING_INSPECTION:
+                self._deferred.add(key)  # type: ignore[arg-type]
+            if state in _TOOL_REASONS:
+                decision = merge_decisions(
+                    decision, _blocked(_TOOL_REASONS[state], DecisionLayer.GUARD)
+                )
+            telemetry = (
+                self._tool_telemetry.get(key, _GuardTelemetry())
+                if key is not None
+                else _GuardTelemetry()
+            )
+            telemetry.tool_inspection = state
+            telemetry.session_tainted = self._tainted
+            decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
+            cached = self._tools.get((descriptor.server_id, descriptor.name))
+            if not self._emit(
+                EventType.TOOLS_CHECKED,
+                ctx,
+                descriptor.server_id,
+                descriptor.name,
+                decision,
+                cached[1] if cached else None,
+                guard=telemetry,
+            ):
+                decision = _unrecorded(decision)
+            output.append((descriptor, decision))
+        return output
+
+    async def wait_tools_changed(self) -> None:
+        """Consume one coalesced notification after deferred current metadata completes."""
+        await self._inspection_changed.wait()
+        self._inspection_changed.clear()
+
+    async def close(self) -> None:
+        """Cancel session-owned metadata work before the transport exits."""
+        tasks = tuple(self._tool_tasks.values())
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _escalate(self, decision: Decision, call: ToolCall, ctx: DecisionContext) -> Decision:
         """Resolve an ``ESCALATE`` policy decision; anything but explicit approval blocks."""

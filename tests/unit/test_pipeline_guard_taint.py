@@ -6,13 +6,16 @@ import pytest
 from fakes import (
     FakeApprover,
     FakeIdentityStore,
+    FakeInspectionStore,
     FakePolicy,
     all_thresholds,
     make_call,
     make_decision,
+    make_descriptor,
     make_result,
 )
-from hypothesis import given, strategies as st
+from hypothesis import given
+from hypothesis import strategies as st
 
 from mcp_security_proxy.core import (
     ApprovalOutcome,
@@ -33,7 +36,13 @@ def build(impact=ImpactClass.WRITE, verdict=Verdict.ALLOW, **kwargs):
     policy = FakePolicy(call_result=make_decision(verdict, impact=impact))
     sink = MemoryEventSink()
     pipeline = DefensePipeline(
-        policy, FakeIdentityStore(), sink, guard=StubGuard(), thresholds=all_thresholds(), **kwargs
+        policy,
+        FakeIdentityStore(),
+        sink,
+        guard=StubGuard(),
+        thresholds=all_thresholds(),
+        inspection_store=FakeInspectionStore(),
+        **kwargs,
     )
     return pipeline, policy, sink
 
@@ -49,6 +58,7 @@ async def taint(pipeline):
 def test_taint_persists_across_calls_and_blocks(impact):
     async def run():
         pipeline, policy, sink = build(impact)
+        await pipeline.check_tools([make_descriptor()], CTX)
         assert (await pipeline.check_call(make_call(), CTX)).verdict is Verdict.ALLOW
         await taint(pipeline)
         for _ in range(3):
@@ -72,9 +82,11 @@ def test_operator_can_narrow_scope_and_new_pipeline_is_untainted():
         pipeline, _, _ = build(
             guard_settings=GuardSettings(taint_impacts={ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
         )
+        await pipeline.check_tools([make_descriptor()], CTX)
         await taint(pipeline)
         assert (await pipeline.check_call(make_call(), CTX)).verdict is Verdict.ALLOW
         fresh, _, _ = build()
+        await fresh.check_tools([make_descriptor()], CTX)
         assert (await fresh.check_call(make_call(), CTX)).verdict is Verdict.ALLOW
 
     asyncio.run(run())
@@ -91,6 +103,7 @@ def test_taint_after_policy_await_blocks_every_later_call():
                 return ApprovalOutcome.APPROVED
 
         pipeline, policy, _ = build(verdict=Verdict.ESCALATE, approver=DelayedApprover())
+        await pipeline.check_tools([make_descriptor()], CTX)
         waiting = asyncio.create_task(pipeline.check_call(make_call(), CTX))
         await entered.wait()
         await taint(pipeline)
@@ -113,6 +126,7 @@ def test_approval_authorizes_only_one_call_and_leaves_taint():
     async def run():
         approver = FakeApprover()
         pipeline, _, _ = build(approver=approver)
+        await pipeline.check_tools([make_descriptor()], CTX)
         await taint(pipeline)
         assert (await pipeline.check_call(make_call(), CTX)).verdict is Verdict.ALLOW
         assert len(approver.requests) == 1
@@ -126,6 +140,7 @@ def test_approval_authorizes_only_one_call_and_leaves_taint():
 def test_taint_never_lowers_a_policy_verdict(verdict, impact):
     async def run():
         pipeline, _, _ = build(impact, verdict)
+        await pipeline.check_tools([make_descriptor()], CTX)
         # Benign inference establishes that a low score cannot lower authorization.
         call = make_call()
         result = make_result(call, "benign")

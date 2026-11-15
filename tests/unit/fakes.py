@@ -26,6 +26,7 @@ from mcp_security_proxy.core import (
     SecurityEvent,
     ToolCall,
     ToolDescriptor,
+    ToolInspectionRecord,
     ToolResult,
     TrustStatus,
     Verdict,
@@ -144,6 +145,23 @@ class FakeIdentityStore:
 
     def repin(self, descriptor: ToolDescriptor) -> None:
         self.repinned.append(descriptor)
+
+
+class FakeInspectionStore:
+    """In-memory records keyed by exact identity and detector configuration."""
+
+    def __init__(self) -> None:
+        self.records: dict[tuple[str, str, str, str], ToolInspectionRecord] = {}
+
+    def get(
+        self, server_id: str, tool_name: str, fingerprint: str, config_id: str
+    ) -> ToolInspectionRecord | None:
+        return self.records.get((server_id, tool_name, fingerprint, config_id))
+
+    def put(self, record: ToolInspectionRecord) -> None:
+        self.records[(record.server_id, record.tool_name, record.fingerprint, record.config_id)] = (
+            record
+        )
 
 
 class FakeApprover:
