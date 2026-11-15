@@ -70,7 +70,7 @@ def parser(kind: str) -> argparse.ArgumentParser:
     )
     p.add_argument("--output", type=Path, required=True)
     p.add_argument(
-        "--samples", type=int, default=3, help="Warm samples per benchmark workload (1â€“30)"
+        "--samples", type=int, default=3, help="Warm samples per benchmark workload (1-30)"
     )
     p.add_argument("--inference-timeout", type=float, default=120)
     p.add_argument("--load-timeout", type=float, default=600)
@@ -222,7 +222,7 @@ def main(kind: str, argv: list[str] | None = None) -> int:
         not math.isfinite(v) or not 0 < v <= 7200
         for v in (args.inference_timeout, args.load_timeout, args.process_timeout)
     ):
-        p.error("samples must be 1â€“30 and timeouts finite, positive, at most 7200 seconds")
+        p.error("samples must be 1-30 and timeouts finite, positive, at most 7200 seconds")
     if args.child:
         print(json.dumps(child_run(kind, args), ensure_ascii=True, allow_nan=False))
         return 0
