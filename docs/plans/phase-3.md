@@ -1,11 +1,8 @@
 # Phase 3 plan: local guard and adaptive router (capabilities C, D)
 
-> **Status: development stopped (2026-11-14), revision 3 awaiting owner review.** The owner
-> approved revision 2 earlier the same day (approval record below). After that, the owner
-> stopped Phase 3 development and asked for this revision. **That earlier approval does not
-> cover these amendments and does not authorize resuming work.** Nothing in this plan is
-> implemented, dispatched, downloaded, pushed or merged until the owner gives fresh explicit
-> authorization.
+> **Status: revision 3 approved 2026-11-15** (`APPROVED: PHASE 3`). The §13 questions are
+> still open; work that depends on them waits for the owner's answers. Pushing, opening PRs
+> and merging each still need the owner's explicit go-ahead (§4.14).
 
 Prepared: 2026-11-14. Base: `main` @ `342ac5e` (Phase 2 merged). Sources: brief §3 C, D, E, H,
 §4, §5, §7, §9; roadmap Phase 3; [S2](../research/S2-prompt-guard-2.md);
@@ -600,6 +597,9 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
   O5 rule ("oversize becomes medium risk") with §4.9, redefines inspection statuses, and adds
   the registry, `guard doctor`, deadlines, quarantine and taint details, and the process rules
   in §4.14.
+
+- 2026-11-15: **revision 3 approved by the project owner** (`APPROVED: PHASE 3`), with a
+  request to explain the §13 questions. P3-00b starts once they are answered.
 
 ### Status
 
