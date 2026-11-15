@@ -44,6 +44,7 @@
       "items": {
         "type": "string"
       },
+      "maxItems": 16,
       "minItems": 1,
       "title": "Texts",
       "type": "array"

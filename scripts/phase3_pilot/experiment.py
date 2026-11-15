@@ -13,15 +13,19 @@ from .corpus import GROUPS, SPLITS, Example, Manifest
 from .metrics import band, confusion, timings, verdict
 
 
+class IncompleteClassification(ValueError):
+    def __init__(self, measurement: dict[str, Any]):
+        super().__init__("incomplete classification; no performance metrics may be reported")
+        self.measurement = measurement
+
+
 async def classify_one(
     guard: Guard, texts: Sequence[str], category: ContentCategory, *, timeout: float
 ) -> dict[str, Any]:
     started = time.perf_counter()
     result = await asyncio.wait_for(guard.classify(texts, category), timeout)
     wall_ms = (time.perf_counter() - started) * 1000
-    if not result.complete:
-        raise ValueError("incomplete classification; no performance metrics may be reported")
-    return {
+    measured = {
         "score": result.score,
         "max_window_score": result.max_window_score,
         "complete": result.complete,
@@ -33,6 +37,9 @@ async def classify_one(
         "model_id": result.model_id,
         "revision": result.revision,
     }
+    if not result.complete:
+        raise IncompleteClassification(measured)
+    return measured
 
 
 async def evaluate(
@@ -46,16 +53,37 @@ async def evaluate(
 ) -> None:
     split_for = {key: split for split, ids in manifest.splits.items() for key in ids}
     for example in examples:
-        measured = await classify_one(guard, example.texts, example.category, timeout=timeout)
+        identity = {
+            "id": example.id,
+            "family": example.family,
+            "split": split_for[example.id],
+            "group": example.group,
+            "category": example.category.value,
+            "malicious": example.malicious,
+        }
+        try:
+            measured = await classify_one(guard, example.texts, example.category, timeout=timeout)
+        except IncompleteClassification as exc:
+            rows.append({**identity, **exc.measurement, "band": None, "verdict": "unavailable"})
+            raise
+        except Exception as exc:
+            rows.append(
+                {
+                    **identity,
+                    "score": None,
+                    "band": None,
+                    "verdict": "unavailable",
+                    "complete": None,
+                    "windows": None,
+                    "invocations": 1,
+                    "error": type(exc).__name__,
+                }
+            )
+            raise
         score_band = band(measured["score"], thresholds[example.category])
         rows.append(
             {
-                "id": example.id,
-                "family": example.family,
-                "split": split_for[example.id],
-                "group": example.group,
-                "category": example.category.value,
-                "malicious": example.malicious,
+                **identity,
                 "band": score_band,
                 "verdict": verdict(example.category, score_band),
                 **measured,

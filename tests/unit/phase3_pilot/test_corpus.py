@@ -54,7 +54,7 @@ def test_order_balance_sources_unicode_and_hashes():
 )
 def test_rejects_invalid_rows(tmp_path, mutation):
     rewrite(tmp_path, mutate_rows=mutation)
-    with pytest.raises(ValueError, match="."):
+    with pytest.raises(ValueError, match=r"."):
         load_corpus(tmp_path)
 
 
@@ -75,7 +75,7 @@ def test_family_isolation(tmp_path):
 )
 def test_rejects_invalid_manifest(tmp_path, mutation):
     rewrite(tmp_path, mutate_manifest=mutation)
-    with pytest.raises(ValueError, match="."):
+    with pytest.raises(ValueError, match=r"."):
         load_corpus(tmp_path)
 
 

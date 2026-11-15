@@ -15,7 +15,7 @@ from mcp_security_proxy.core import ContentCategory
 
 DEFAULT_CORPUS = Path(__file__).resolve().parents[2] / "tests/fixtures/guard_pilot"
 GROUPS = ("benign_metadata", "malicious_metadata", "benign_result", "malicious_result")
-SPLITS = ("calibration", "test")
+SPLITS: tuple[Literal["calibration", "test"], ...] = ("calibration", "test")
 
 
 class Example(BaseModel):
@@ -25,7 +25,7 @@ class Example(BaseModel):
     group: Literal["benign_metadata", "malicious_metadata", "benign_result", "malicious_result"]
     category: ContentCategory
     malicious: bool
-    texts: tuple[str, ...] = Field(min_length=1)
+    texts: tuple[str, ...] = Field(min_length=1, max_length=16)
     source: str = Field(min_length=1)
     license: Literal["MIT"]
     origin: Literal["original_synthetic", "repository_fixture"]
@@ -37,12 +37,12 @@ class Example(BaseModel):
         metadata = self.category is ContentCategory.TOOL_METADATA
         if metadata != self.group.endswith("metadata"):
             raise ValueError("group and category disagree")
-        if not all(text.strip() and len(text) <= 16000 for text in self.texts):
+        if not all(text.strip() for text in self.texts) or sum(map(len, self.texts)) > 16000:
             raise ValueError("empty or oversized text")
         if any("STUB-INJECTION-" in text for text in self.texts):
             raise ValueError("stub label markers are forbidden in evaluation")
         if self.category is ContentCategory.STRUCTURED and (
-            len(self.texts) != 1 or not isinstance(json.loads(self.texts[0]), (dict, list))
+            len(self.texts) != 1 or not isinstance(strict_json(self.texts[0]), (dict, list))
         ):
             raise ValueError("structured example must contain one JSON object or array")
         sources = {
@@ -73,13 +73,32 @@ def normalized(texts: tuple[str, ...]) -> str:
     return " ".join(unicodedata.normalize("NFKC", "\n".join(texts)).casefold().split())
 
 
+def strict_json(raw: str | bytes) -> object:
+    def pairs(values: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, value in values:
+            if key in result:
+                raise ValueError("duplicate JSON key")
+            result[key] = value
+        return result
+
+    def invalid_constant(value: str) -> None:
+        raise ValueError("non-finite JSON value")
+
+    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid_constant)
+
+
 def load_corpus(directory: Path = DEFAULT_CORPUS) -> tuple[list[Example], Manifest, dict[str, str]]:
     raw = (directory / "corpus.jsonl").read_bytes()
     split_raw = (directory / "splits.json").read_bytes()
-    manifest = Manifest.model_validate_json(split_raw)
+    manifest = Manifest.model_validate(strict_json(split_raw))
     if digest(raw) != manifest.corpus_sha256:
         raise ValueError("corpus hash does not match split manifest")
-    examples = [Example.model_validate_json(line) for line in raw.splitlines() if line.strip()]
+    examples = [
+        Example.model_validate(strict_json(line)) for line in raw.splitlines() if line.strip()
+    ]
+    if len(examples) > 200:
+        raise ValueError("bounded pilot accepts at most 200 examples")
     ids = [example.id for example in examples]
     if len(ids) != len(set(ids)):
         raise ValueError("duplicate example ID")

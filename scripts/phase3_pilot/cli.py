@@ -19,7 +19,7 @@ from mcp_security_proxy.core import ContentCategory, GuardSettings, GuardThresho
 from mcp_security_proxy.guard.loading import open_guard
 from mcp_security_proxy.guard.registry import REGISTRY
 
-from .corpus import DEFAULT_CORPUS, SPLITS, digest, load_corpus
+from .corpus import DEFAULT_CORPUS, SPLITS, digest, load_corpus, strict_json
 from .experiment import aggregate_rows, benchmark, classify_one, evaluate
 from .measurement import peak_memory, runtime_details
 from .metrics import timings
@@ -32,13 +32,15 @@ class FrozenThresholds(BaseModel):
     profiles: dict[str, dict[ContentCategory, GuardThresholds]]
 
 
-def thresholds_for(profile: str, path: Path | None) -> tuple[dict, dict]:
+def thresholds_for(
+    profile: str, path: Path | None
+) -> tuple[dict[ContentCategory, GuardThresholds], dict[str, Any]]:
     if path is None:
         values = REGISTRY.get(profile).profile.default_thresholds
         provenance = {"source": "fixed_profile_defaults", "provisional": True}
     else:
         raw = path.read_bytes()
-        frozen = FrozenThresholds.model_validate_json(raw)
+        frozen = FrozenThresholds.model_validate(strict_json(raw))
         for key, categories in frozen.profiles.items():
             REGISTRY.get(key)  # Reject misspelled/unregistered profiles, even unused ones.
             if set(categories) != set(ContentCategory):
@@ -200,6 +202,10 @@ def readable(report: dict[str, Any]) -> str:
                     f"TPR={c['tpr']['rate']} FPR={c['fpr']['rate']} "
                     f"CI95 TPR={c['tpr']['ci95']} FPR={c['fpr']['ci95']}"
                 )
+                lines.append(
+                    f"    warm result: {metrics['warm_result']}; "
+                    f"single-window: {metrics['single_window']}"
+                )
             else:
                 lines.append(f"  {name}: {metrics}")
     return "\n".join(lines) + "\n"
@@ -210,6 +216,8 @@ def main(kind: str, argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     if len(set(args.profiles)) != len(args.profiles):
         p.error("profiles must be unique")
+    if args.output.suffix.lower() != ".json":
+        p.error("output must have a .json extension (summary uses .txt)")
     if not 1 <= args.samples <= 30 or any(
         not math.isfinite(v) or not 0 < v <= 7200
         for v in (args.inference_timeout, args.load_timeout, args.process_timeout)
@@ -220,7 +228,10 @@ def main(kind: str, argv: list[str] | None = None) -> int:
         return 0
     # Validate all inputs before spending any model load time.
     try:
-        _, _, hashes = load_corpus(args.corpus)
+        examples, manifest, hashes = load_corpus(args.corpus)
+        threshold_hash = (
+            digest(args.thresholds.read_bytes()) if args.thresholds is not None else None
+        )
     except (OSError, ValueError) as exc:
         p.error(str(exc))
     report: dict[str, Any] = {
@@ -238,13 +249,16 @@ def main(kind: str, argv: list[str] | None = None) -> int:
             "flag_at_low": "score >= low: metadata hidden, results tainted or quarantined",
             "high_band": "positive at score >= high (result quarantine operating point)",
         },
-        "limitations": "Synthetic dependent examples; descriptive Wilson intervals; no safety claim. "
+        "limitations": "Synthetic dependent examples; descriptive intervals; no safety claim. "
         "No held-out optimization. Default selection is provisional and must remain ungated.",
         "runner_sha256": {
             path.name: digest(path.read_bytes())
             for path in sorted(Path(__file__).parent.glob("*.py"))
         },
     }
+    expected_ids = [
+        e.id for e in examples if args.split == "all" or e.id in manifest.splits[args.split]
+    ]
     module = "scripts.guard_pilot" if kind == "pilot" else "scripts.guard_benchmark"
     for profile in args.profiles:
         child_args = [
@@ -267,6 +281,19 @@ def main(kind: str, argv: list[str] | None = None) -> int:
             if path is not None:
                 child_args.extend([option, str(path.resolve())])
         model = run_isolated(module, child_args, timeout=args.process_timeout)
+        if model["status"] == "succeeded" and (
+            model.get("hashes") != hashes
+            or model.get("ordered_ids") != expected_ids
+            or (
+                threshold_hash is not None
+                and model.get("threshold_provenance", {}).get("sha256") != threshold_hash
+            )
+        ):
+            model.update(
+                status="failed",
+                metrics=None,
+                error={"type": "InputChanged", "message": "child inputs differ from parent"},
+            )
         model["profile"] = profile
         report["models"].append(model)
     summary = readable(report)

@@ -13,6 +13,27 @@ from typing import Any
 from mcp_security_proxy.guard.environment import detect_environment
 
 
+def cpu_model() -> str | None:
+    try:
+        if sys.platform == "win32":
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
+            ) as key:
+                return str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).strip()
+        if sys.platform.startswith("linux"):
+            from pathlib import Path
+
+            for line in Path("/proc/cpuinfo").read_text().splitlines():
+                name, _, value = line.partition(":")
+                if name.strip() == "model name":
+                    return value.strip()
+        return platform.processor() or None
+    except (ImportError, OSError, ValueError):
+        return None
+
+
 def peak_memory() -> dict[str, Any]:
     """Peak resident bytes for this process, including interpreter/model, not child processes."""
     try:
@@ -72,6 +93,7 @@ def runtime_details() -> dict[str, Any]:
         "environment": env,
         "os": platform.platform(),
         "processor": platform.processor() or None,
+        "cpu_model": cpu_model(),
         "logical_cpus": os.cpu_count(),
         "python_implementation": platform.python_implementation(),
         "dependencies": sorted(
