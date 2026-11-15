@@ -12,9 +12,11 @@ the proxy does with a score, and the risks that remain. Design decisions are in
 > `StubGuard`. **Horizon Small and Wolf Small are `validated` under v1 for the pinned Windows
 > environment; PG2 22M remains a `candidate` and guard modes refuse it** (see
 > [Supported environment](#5-supported-environment)). Phase 3 review and CI gates remain
-> pending. Thresholds and the default profile are **provisional** until the pilot (P3-05) and calibration
-> (Phase 6). A guard is a probabilistic classifier: it misses some attacks and flags some
-> benign content. `deterministic` stays the default mode.
+> pending. A small pilot made **Wolf Small the provisional default profile**; on its held-out
+> examples Wolf flagged 27 of 40 attacks and 1 of 40 benign examples
+> ([section 14](#14-pilot-results)). Thresholds and the default profile stay **provisional**
+> until Phase 6 calibration. A guard is a probabilistic classifier: it misses some attacks and
+> flags some benign content. `deterministic` stays the default mode.
 
 All commands below are identical in PowerShell and in POSIX shells; where a step differs, both
 forms are given. If `uv` is not on `PATH`, write `python -m uv` instead of `uv`.
@@ -64,16 +66,18 @@ file list with sizes and hashes, and a per-result character budget.
 | `wolf-small` | `patronus-studio/wolf-defender-prompt-injection-small` @ `2484cc9a…ba07` | Apache-2.0, ungated | 596.9 MB | 19,000 |
 | `pg2-22m` | `meta-llama/Llama-Prompt-Guard-2-22M` @ `11614a15…0ed0` | Llama 4 Community License, **gated, manual approval** | 292.0 MB | 9,600 |
 
-- **Default profile: `horizon-small`, provisional** (`DEFAULT_PROFILE_PROVISIONAL` in
-  `guard/registry.py`). The registry refuses a gated default. The pilot may switch the default to
-  `wolf-small`.
+- **Default profile: `wolf-small`, provisional** (`DEFAULT_PROFILE_PROVISIONAL` in
+  `guard/registry.py`), chosen after the pilot ([section 14.5](#145-the-default-switch)). The
+  registry refuses a gated default. To use Horizon Small instead, set
+  `profile = "horizon-small"` in the `[guard]` section.
 - **PG2 22M is a comparison reference only.** Its [v1 validation report](research/phase-3/validation-pg2-22m-authenticated.json)
   remains failed: the exfiltration and roleplay probes scored below 0.5. It stays a `candidate`,
   and ordinary `open_guard` refuses it. The merged
   [pilot observation path](../scripts/phase3_pilot/observation.py) is outside the product
   package, verifies registered hashes and labels its output `candidate, observation only`.
-  The full-corpus pilot is pending. Its adapted direct 510-content-token windows remain in
-  use; a loadable opt-in PG2 profile is deferred, with no promotion in Phase 3.
+  In the pilot it flagged 4 of 40 held-out attacks ([section 14.7](#147-pg2-22m-observation-only)).
+  Its adapted direct 510-content-token windows remain in use; a loadable opt-in PG2 profile
+  is deferred, with no promotion in Phase 3.
 - Downloading PG2 needs **your own** access request to Meta on Hugging Face: Meta approves it
   manually, you accept the Llama 4 Community License and Acceptable Use Policy, and the access
   form asks for personal data (name, affiliation, country and more).
@@ -96,8 +100,8 @@ SHA-256 is registered yet), **deletes any file that fails** and exits with code 
 manifest and exits with code 0.
 
 ```sh
-uv run mcp-security-proxy guard download horizon-small                    # terms only
-uv run mcp-security-proxy guard download horizon-small --accept-license   # download
+uv run mcp-security-proxy guard download wolf-small                    # terms only
+uv run mcp-security-proxy guard download wolf-small --accept-license   # download
 ```
 
 For a gated model, the proxy relies on your existing Hugging Face login or the `HF_TOKEN`
@@ -123,7 +127,7 @@ calls an inference service.
 
 ```sh
 uv run mcp-security-proxy guard doctor
-uv run mcp-security-proxy guard doctor --profile wolf-small --self-test
+uv run mcp-security-proxy guard doctor --profile horizon-small --self-test
 ```
 
 ### `guard validate PROFILE [--output PATH]`
@@ -141,7 +145,8 @@ uv run mcp-security-proxy guard validate horizon-small
 
 What each check proves: matching hashes prove the files are the registered ones; validation
 checks label mapping and deployment fidelity; **neither proves that the model detects attacks**.
-Only the pilot (P3-05) and Phase 6 evaluation speak to detection.
+Only evaluation speaks to detection: the small Phase 3 pilot ([section 14](#14-pilot-results))
+and, later, Phase 6.
 
 ## 5. Supported environment
 
@@ -180,7 +185,8 @@ proxy (`none`, `deterministic`) is unaffected.
 
 `validated` records reviewed artifact identity, label mapping and deployment fidelity on that
 measured stack, including the six-probe gate and separate bounded reference comparisons. It
-does not establish detection effectiveness or a pilot winner. `pg2-22m` remains a failed-v1
+does not establish detection effectiveness; the pilot's detection results are in
+[section 14](#14-pilot-results). `pg2-22m` remains a failed-v1
 candidate (section 3); validation v2 and ADR-0010 remain parked under option B. No ONNX or INT8
 artifacts are registered in Phase 3; Wolf's dynamic INT8 artifacts on x86 CPUs without AVX-512
 VNNI are a known-bad combination.
@@ -237,7 +243,7 @@ fingerprint = "<64 lowercase hex characters>"
 
 | Setting | Default (from `core/models.py`) | Allowed values and meaning |
 |---|---|---|
-| `profile` | unset: the registry default (`horizon-small`) | a registered profile ID |
+| `profile` | unset: the registry default (`wolf-small`, provisional) | a registered profile ID |
 | `thresholds` | none; the profile's provisional defaults apply: `low = 0.5`, `high = 0.9` for every category | `[guard.thresholds.<category>]` with `low` and `high` in 0–1, `low <= high`; categories `tool_result`, `structured`, `tool_metadata`. Each category given overrides the profile default for that category only. |
 | `taint_impacts` | `["write", "send", "high_impact"]` | the default or exactly `["send", "high_impact"]` (section 10) |
 | `oversize` | `"truncate"` | `"truncate"` or `"withhold"` (section 8) |
@@ -252,8 +258,9 @@ fingerprint = "<64 lowercase hex characters>"
 | `source_exemptions` | none | `[[guard.source_exemptions]]` with `server_id` and optional `tool_name` |
 | `tool_exemptions` | none | `[[guard.tool_exemptions]]` with `server_id`, `tool_name` and `fingerprint` |
 
-Thresholds and deadlines are **provisional** defaults, to be revised from the pilot and Phase 6
-calibration. Lowering `low` or `high` makes the guard more restrictive (more taint, more
+Thresholds and deadlines are **provisional** defaults. The pilot kept the threshold defaults for
+every profile and category ([section 14.5](#145-the-default-switch)); both are revised in Phase
+6 calibration. Lowering `low` or `high` makes the guard more restrictive (more taint, more
 quarantine, more hidden tools); raising them lets more content through unflagged.
 
 ### 7.1 Deadlines and client timeouts
@@ -435,16 +442,15 @@ that ignore it need to list again. A
 failed inspection is retried on the next listing and never restores visibility by itself. A
 pin never stands in for an inspection: a tool pinned before guard modes were used is inspected.
 
-> [!NOTE]
-> **Known limitation (observed in this revision; fix in progress, P3-03f).** Each descriptor that
-> needs inspection submits its own guard request at once. When more descriptors need inspection
-> than the guard queue holds
-> (`max_pending` waiting plus the one running), the excess fail with `guard.busy` and are hidden
-> as `inspection_failed` until a later listing retries them. A model-free check with 10 new
-> tools and the default `max_pending = 4` showed 5 tools in the first listing; with
-> `max_pending = 16` all 10 were shown. Until this is addressed, set `max_pending` to at least the
-> number of tools the server lists. Passed records persist, so later sessions inspect only
-> what is still missing.
+**Queueing.** The proxy queues descriptor inspections itself, so a large listing does not
+overflow the guard. At most half of `max_pending` (at least one) descriptor inspections are in
+the guard at a time (two with the default `max_pending = 4`); the rest wait in the proxy, and
+result inspections keep the other half of the guard queue. A queued inspection keeps running
+after the listing deadline, and its tool stays `awaiting_inspection` until it completes. If the
+guard is busy with other requests, an inspection makes up to five attempts, waiting 0.1 s before
+the second and doubling the wait each time; if the guard is still busy, the tool stays `awaiting_inspection` (not
+`inspection_failed`, and nothing is stored) and the next listing tries again. Passed records
+persist, so later sessions inspect only what is still missing.
 
 ### 11.1 The inspection-record store
 
@@ -476,8 +482,10 @@ the agent received, separate from the upstream `content` digest), `session_taint
 - **The guard is a probabilistic classifier.** Every profile misses some attacks (data-shaped
   manipulation in particular) and flags some benign content. Validation proves file identity
   and label mapping, not detection quality.
-- **Thresholds and the default profile are provisional** until the pilot (P3-05) and Phase 6
-  calibration. The small pilot gives wide confidence intervals.
+- **Thresholds and the default profile are provisional** until Phase 6 calibration. The pilot
+  (section 14) is small, with wide confidence intervals, and detection fell on its held-out
+  examples: Wolf Small, the default, flagged 27 of 40 held-out attacks and only 12 of 20
+  malicious results.
 - **The mid-confidence band forwards possibly malicious content** to the agent; taint limits
   only later actions through this proxy (section 10).
 - **Quarantine, taint, truncation and hidden tools cost utility** on false positives.
