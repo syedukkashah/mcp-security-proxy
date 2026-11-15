@@ -70,10 +70,13 @@ and runtimes vary; no CPU latency figures exist; client timeouts are outside the
     `ESCALATE` below `high`: marked release plus **session taint**. `score ≥ high`:
     **quarantine**, one fixed notice and no upstream block of any kind.
 13. **Taint.** Persists for the proxy process and is never cleared by a block. Every later call
-    with impact `send` or `high_impact` has policy `ALLOW` raised to `ESCALATE` (`BLOCK` until
-    Phase 4); deterministic policy still applies. Recorded as `session_tainted` and
-    `guard.session_tainted`. The safe reset is a fresh agent session; a proxy restart alone
-    loses taint while contaminated context may remain.
+    with impact `write`, `send` or `high_impact` (operators may explicitly narrow this to `send`
+    and `high_impact`) has policy `ALLOW` raised to `ESCALATE` (`BLOCK` until Phase 4);
+    deterministic policy still applies. Calls waiting to be dispatched check taint immediately
+    before dispatch, serialized with taint updates; calls already sent cannot be recalled.
+    Recorded as `session_tainted` and `guard.session_tainted`. Clearing taint requires a fresh
+    agent session; a proxy-only restart is not a safe reset. Phase 4 approval authorizes one
+    call and leaves taint active.
 14. **Oversize.** `oversize = "truncate"` (default) or `"withhold"`. Truncation releases exactly
     the classified candidate plus a fixed notice; a candidate the guard cannot fully cover is
     withheld; the structured item is all-or-nothing; descriptors are never truncated.
