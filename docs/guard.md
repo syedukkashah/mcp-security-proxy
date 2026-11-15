@@ -11,7 +11,7 @@ the proxy does with a score, and the risks that remain. Design decisions are in
 > **Research prototype.** The guard modes are implemented and tested in CI with fake model
 > backends and `StubGuard`, without real models. **In this revision every registry entry is a
 > `candidate`, so `always` and `adaptive` refuse to start on every system** until a reviewed
-> change promotes a profile (see [Supported environment](#supported-environment)). Thresholds
+> change promotes a profile (see [Supported environment](#5-supported-environment)). Thresholds
 > and the default profile are **provisional** until the pilot (P3-05) and calibration
 > (Phase 6). A guard is a probabilistic classifier: it misses some attacks and flags some
 > benign content. `deterministic` stays the default mode.
@@ -34,8 +34,8 @@ The guard can only make a decision more restrictive: it never turns a policy `BL
 `ALLOW` and never lowers a tool's impact class. A guard mode never falls back to
 `deterministic`: when the guard is missing, fails or times out, content is withheld.
 
-`none` and `deterministic` do not read the `[guard]` section, do not need the `[guard]` extra and
-never import `torch` or `transformers`.
+`none` and `deterministic` ignore the `[guard]` section (`policy validate` still checks it), do
+not need the `[guard]` extra and never import `torch` or `transformers`.
 
 ## 2. Installing the `[guard]` extra
 
