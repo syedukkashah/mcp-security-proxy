@@ -13,10 +13,11 @@ import pytest
 from guard_fakes import FILES, GOOD_ENV, ProbeBackend, install, synthetic_registry
 
 from mcp_security_proxy.guard.environment import Environment
-from mcp_security_proxy.guard.profiles import Profile
+from mcp_security_proxy.guard.profiles import HashSource, Profile
 from mcp_security_proxy.guard.registry import (
     REGISTRY,
     EntryStatus,
+    Registry,
     UnknownProfileError,
     UnsupportedEnvironmentError,
 )
@@ -62,7 +63,16 @@ def test_candidate_passes_validation_and_report_is_complete(tmp_path: Path) -> N
 
 
 def test_unknown_hashes_are_computed_and_listed_for_review(tmp_path: Path) -> None:
-    profile = REGISTRY.get("pg2-22m").profile  # no SHA-256 registered at all
+    pg2 = REGISTRY.get("pg2-22m")  # PG2 now registers hashes: model a profile without any
+    unknown = tuple(
+        f.model_copy(update={"sha256": None, "sha256_source": HashSource.UNKNOWN})
+        for f in pg2.profile.files
+    )
+    profile = pg2.profile.model_copy(update={"files": unknown})
+    registry = Registry(
+        [REGISTRY.get("horizon-small"), pg2.model_copy(update={"profile": profile})],
+        default_profile="horizon-small",
+    )
     directory = tmp_path / "pg2-22m" / profile.revision
     directory.mkdir(parents=True)
     for file in profile.files:  # right sizes, fake content: git blob ids will not match
@@ -70,9 +80,11 @@ def test_unknown_hashes_are_computed_and_listed_for_review(tmp_path: Path) -> No
     report = run_validation(
         "pg2-22m",
         models_dir=tmp_path,
+        registry=registry,
         env=GOOD_ENV,
         backend_factory=lambda profile, directory: ProbeBackend(),
     )
+    assert {f["registered_sha256"] for f in report["files"]} == {None}
     assert report["verdict"] == "failed"
     assert "model files are missing or do not match the registry" in report["problems"]
     assert report["load_ms"] is None  # never loaded after a file problem

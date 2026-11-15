@@ -182,7 +182,7 @@ def test_doctor_static_reports_not_ready_without_loading(
     out = capsys.readouterr().out
     assert "profile:      horizon-small (default, provisional)" in out
     assert "verdict:      not ready" in out
-    assert "candidate, not validated" in out
+    assert "platform is not supported by this guard profile" in out
     assert not models.exists()  # read-only: nothing created
 
 

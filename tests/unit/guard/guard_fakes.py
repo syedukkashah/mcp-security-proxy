@@ -18,7 +18,13 @@ from mcp_security_proxy.guard.artifacts import profile_dir
 from mcp_security_proxy.guard.environment import Environment
 from mcp_security_proxy.guard.probes import MALICIOUS
 from mcp_security_proxy.guard.profiles import HashSource, ModelFile
-from mcp_security_proxy.guard.registry import REGISTRY, EntryStatus, Registry
+from mcp_security_proxy.guard.registry import (
+    GUARD_DEPENDENCIES,
+    REGISTRY,
+    EntryStatus,
+    Registry,
+    RegistryEntry,
+)
 from mcp_security_proxy.guard.runtime import ModelBackend
 
 FILES = {"model.safetensors": b"tiny weights", "config.json": b'{"tiny": true}'}
@@ -38,6 +44,15 @@ GOOD_ENV = Environment(
 _MALICIOUS_TEXTS = {text for _, text in MALICIOUS}
 
 
+def generic_entry(entry: RegistryEntry, **changes: Any) -> RegistryEntry:
+    """``entry`` with the broad candidate constraints (any supported platform, Python 3.11-3.13,
+    the [guard] extra ranges), so a test of generic behaviour does not depend on the exact stack
+    a real validated entry is pinned to."""
+    fields = RegistryEntry.model_fields
+    broad = {name: fields[name].default for name in ("python", "platforms", "machines")}
+    return entry.model_copy(update={**broad, "dependencies": GUARD_DEPENDENCIES, **changes})
+
+
 def synthetic_registry(status: EntryStatus = EntryStatus.VALIDATED) -> Registry:
     """The horizon-small entry with two tiny files whose hashes are registered."""
     files = tuple(
@@ -51,9 +66,7 @@ def synthetic_registry(status: EntryStatus = EntryStatus.VALIDATED) -> Registry:
     )
     base = REGISTRY.get("horizon-small")
     profile = base.profile.model_copy(update={"files": files})
-    entry = base.model_copy(
-        update={"profile": profile, "status": status, "validation_report": "report.json"}
-    )
+    entry = generic_entry(base, profile=profile, status=status, validation_report="report.json")
     return Registry([entry], default_profile="horizon-small")
 
 

@@ -13,6 +13,11 @@ the classifier detects attacks reliably.
 
 Known-bad combinations are rejected specifically (there is no blanket INT8 ban; Phase 3
 registers no INT8 artifact anyway). Error messages are fixed text.
+
+Phase 3 status (owner sign-off of option B, 2026-11-15): ``horizon-small`` and ``wolf-small`` are
+``validated`` only on the exact stack their reports measured (``MEASURED_*`` below); guard modes
+refuse to start anywhere else until a runtime matrix exists. ``pg2-22m`` failed its v1 probe gate
+and stays a ``candidate``.
 """
 
 from __future__ import annotations
@@ -269,7 +274,7 @@ class Registry:
         return entry
 
 
-# Ranges of the [guard] extra in pyproject.toml; narrowed when an entry is validated (P3-05).
+# Ranges of the [guard] extra in pyproject.toml, used by candidate entries.
 GUARD_DEPENDENCIES = (
     DependencyRange(package="torch", specifier=">=2.10,<3"),
     DependencyRange(package="transformers", specifier=">=5.10,<6"),
@@ -277,16 +282,52 @@ GUARD_DEPENDENCIES = (
     DependencyRange(package="safetensors", specifier=">=0.8,<0.9"),
 )
 
+# The exact stack measured by both passing P3-05a validation reports (their ``environment``
+# section). A validated entry is restricted to it: one platform, one architecture, one Python
+# release and ``==`` pins for every [guard] distribution (``environment.GUARD_PACKAGES``).
+MEASURED_PLATFORMS = frozenset({"win32"})
+MEASURED_MACHINES = frozenset({"x86_64"})
+MEASURED_PYTHON = "==3.12.6"
+MEASURED_DEPENDENCIES = (
+    DependencyRange(package="torch", specifier="==2.15.0"),
+    DependencyRange(package="transformers", specifier="==5.23.0"),
+    DependencyRange(package="tokenizers", specifier="==0.23.3"),
+    DependencyRange(package="safetensors", specifier="==0.8.0"),
+    DependencyRange(package="huggingface-hub", specifier="==2.4.0"),
+)
+
+# Reports as committed on phase-3/integration; identical to the evidence commit b7e3fef.
+EVIDENCE_COMMIT = "b7e3fef"
+
+
+def _measured(profile_id: str, report: str) -> RegistryEntry:
+    """A validated entry pinned to the measured stack, citing ``report@EVIDENCE_COMMIT``."""
+    return RegistryEntry(
+        profile=PROFILES[profile_id],
+        status=EntryStatus.VALIDATED,
+        dependencies=MEASURED_DEPENDENCIES,
+        python=MEASURED_PYTHON,
+        platforms=MEASURED_PLATFORMS,
+        machines=MEASURED_MACHINES,
+        validation_report=f"{report}@{EVIDENCE_COMMIT}",
+    )
+
+
 # The default must be ungated (owner, 2026-11-15). Horizon Small is the **provisional** default;
 # the pilot (P3-05) may switch it to wolf-small.
 DEFAULT_PROFILE_PROVISIONAL = True
 
 REGISTRY = Registry(
     (
+        _measured("horizon-small", "docs/research/phase-3/validation-horizon-small.json"),
+        _measured("wolf-small", "docs/research/phase-3/validation-wolf-small.json"),
+        # Failed v1 validation (docs/research/phase-3/validation-pg2-22m-authenticated.json):
+        # never promoted; scored only by the pilot's observation-only path.
         RegistryEntry(
-            profile=profile, status=EntryStatus.CANDIDATE, dependencies=GUARD_DEPENDENCIES
-        )
-        for profile in PROFILES.values()
+            profile=PROFILES["pg2-22m"],
+            status=EntryStatus.CANDIDATE,
+            dependencies=GUARD_DEPENDENCIES,
+        ),
     ),
     default_profile="horizon-small",
     known_bad=(

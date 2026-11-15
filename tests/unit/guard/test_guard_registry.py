@@ -1,8 +1,10 @@
-"""Registry refusals, config IDs and known-bad combinations."""
+"""Registry refusals, config IDs and known-bad combinations (generic mechanics; the promoted
+entries themselves are covered in ``test_guard_promotion.py``)."""
 
 from __future__ import annotations
 
 import pytest
+from guard_fakes import generic_entry
 from pydantic import ValidationError
 
 from mcp_security_proxy.guard.catalog import PROFILES
@@ -47,8 +49,9 @@ def _env(**changes: object) -> Environment:
 
 
 def _validated(profile_id: str = "horizon-small", **changes: object) -> RegistryEntry:
-    return REGISTRY.get(profile_id).model_copy(
-        update={"status": EntryStatus.VALIDATED, "validation_report": "report.json", **changes}
+    return generic_entry(
+        REGISTRY.get(profile_id),
+        **{"status": EntryStatus.VALIDATED, "validation_report": "report.json", **changes},
     )
 
 
@@ -56,9 +59,8 @@ def _registry(*entries: RegistryEntry, known_bad: tuple[KnownBadCombination, ...
     return Registry(entries, default_profile="horizon-small", known_bad=known_bad)
 
 
-def test_all_entries_start_as_candidates_with_an_ungated_provisional_default() -> None:
+def test_three_fp32_entries_with_an_ungated_provisional_default() -> None:
     assert REGISTRY.profile_ids == ("horizon-small", "pg2-22m", "wolf-small")
-    assert {REGISTRY.get(p).status for p in REGISTRY.profile_ids} == {EntryStatus.CANDIDATE}
     assert REGISTRY.default_profile == "horizon-small"
     assert REGISTRY.get(None).profile.license.gated == "no"
     assert DEFAULT_PROFILE_PROVISIONAL
@@ -90,8 +92,8 @@ def test_unknown_model_and_wrong_revision_are_refused() -> None:
 
 def test_candidate_refused_in_production_but_accepted_for_validation() -> None:
     with pytest.raises(NotValidatedError, match="candidate"):
-        REGISTRY.require_loadable("horizon-small", _env(), production=True)
-    entry = REGISTRY.require_loadable("horizon-small", _env(), production=False)
+        REGISTRY.require_loadable("pg2-22m", _env(), production=True)
+    entry = REGISTRY.require_loadable("pg2-22m", _env(), production=False)
     assert entry.status is EntryStatus.CANDIDATE
 
 
@@ -151,7 +153,7 @@ def test_required_cpu_flags() -> None:
 
 
 def test_known_bad_wolf_int8_on_x86_without_vnni_is_refused() -> None:
-    wolf_int8 = REGISTRY.get("wolf-small").model_copy(update={"precision": Precision.INT8_DYNAMIC})
+    wolf_int8 = generic_entry(REGISTRY.get("wolf-small"), precision=Precision.INT8_DYNAMIC)
     registry = Registry(
         [REGISTRY.get("horizon-small"), wolf_int8],
         default_profile="horizon-small",
