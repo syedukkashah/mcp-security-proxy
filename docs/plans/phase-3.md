@@ -706,7 +706,7 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
 |---|---|---|
 | P3-00 contract | Orchestrator | done before the stop; amendments pending (P3-00b) |
 | P3-00b contract amendments | Orchestrator | done (`c99efe5`, `fa4b2c2`; 1070 tests pass) |
-| P3-00c validation v2 contract | Codex worker | decisions 2 and 3 approved; typed contract work includes exact-stack pilot scope |
+| P3-00c validation v2 contract | Codex worker | implemented at `6927085`; independent shared-contract review running before dependent implementation |
 | P3-01 guard | Worker A | done, merged (`a65bbd2`); all profiles `candidate` until P3-05 |
 | P3-02 router | Worker B | done, merged (`1e84eef`); P3-02b amendments reviewed and merged (`04dbe45`) |
 | P3-03 integration | Worker C, then Codex | done, merged (`d4c2522`); R1-R3 corrections independently approved at `da0a01d` |
@@ -750,14 +750,40 @@ it does not authorize contract changes, a later phase or any Git integration act
 - [ ] P3-08: run final combined checks and CI; prepare reviewable stacked PRs.
 - [ ] P3-08: obtain explicit approval for each push, PR and merge, then owner gate G3 sign-off.
 
-Current focus: approved P3-00c typed v2 contract, with 32 focused tests observed passing and
-broader checks in progress; the new contract is not yet committed or independently approved.
+Current focus: independent review of the P3-00c typed v2 contract at `6927085`.
+The author reported 2,137 passing tests and five optional-model skips on each Python version;
+the 3.12 full run preceded a test-only one-ULP assertion correction, followed by focused
+passing runs on both versions. The review checks this provenance and contract boundaries.
 The bounded pilot scope is approved. The existing PG2 gate remains failed until reviewed changes;
 no numerical agreement, local report or checklist item bypasses it. No two-model substitute
 is authorized. No Windows-only restriction is introduced globally; macOS guard
 inference is unvalidated, even though the registry can represent Darwin and ARM64/x86_64.
 Broader deployment support remains a deferred gate pending its runtime matrix; completion of
 the exact-stack pilot cannot satisfy that separate gate.
+
+### Worker supervision and pending handoffs
+
+The owner requested ongoing supervision of all active, pending and newly deployed Phase 3
+workers. The coordinator handles completion/blocker messages, verifies reported evidence,
+assigns exclusive file ownership and dispatches each dependent task only after its review
+gate clears. The original Claude session remains read-only. Model consent and approved
+contract/pilot decisions persist; each later push, PR and merge still needs explicit approval.
+
+| Work | Current assignment or handoff gate |
+|---|---|
+| P3-04 combined checks | `task_a4d443639a6e` / `ctx_2e5f3720d9cd`: succeeded; no further rerun without a source change or unresolved gap. |
+| P3-00c contract author | `task_afa924014a0a` / `ctx_76acb799d69b`: succeeded at `6927085`; available for scoped review corrections. |
+| P3-00c independent review | `task_f0e9089b4c03` / `ctx_d957de284d0d`: running, read-only; dependent implementation waits. |
+| Registry/runtime identity | Pending contract approval; assign exclusive owner and matching tests before dispatch. |
+| Validator/reference fixtures | Pending reviewed contract and registry/runtime interfaces. |
+| Loading/backend, doctor, CLI | Pending their reviewed shared interfaces; separate owners with no overlapping writes. |
+| Fresh v2 evidence, promotion and pilot | Pending reviewed implementation and scoped authorization; preserve historical failures. |
+| P3-06 through P3-08 | Pending their phase-plan prerequisites, final independent review and owner Git/gate approvals. |
+
+The redundant old P3-04 reviewer assignment `ctx_91cf721b6b81` was deliberately fenced as
+abandoned after coordinator re-review, owner-approved merge and successful combined checks.
+Its possibly live terminal/history were retained; no process stop or deletion was claimed.
+This settles an unused assignment, not a successful worker review or a new source approval.
 
 ### Codex continuation record
 
