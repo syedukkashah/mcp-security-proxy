@@ -122,6 +122,8 @@ def test_result_notes_are_a_closed_set_of_reason_codes() -> None:
         "result.structured_duplicate_dropped",
         "result.structured_truncated",
         "result.marking_collision_withheld",
+        "result.output_truncated",
+        "result.non_text_withheld",
     }
 
 

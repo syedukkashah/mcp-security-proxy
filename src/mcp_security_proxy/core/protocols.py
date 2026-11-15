@@ -32,6 +32,7 @@ from mcp_security_proxy.core.models import (
     SecurityEvent,
     ToolCall,
     ToolDescriptor,
+    ToolInspectionRecord,
     ToolResult,
     TrustStatus,
     Verdict,
@@ -42,8 +43,12 @@ __all__ = [
     "Approver",
     "EventSink",
     "Guard",
+    "GuardBusyError",
+    "GuardError",
     "GuardResult",
+    "GuardUnavailableError",
     "IdentityStore",
+    "InspectionStore",
     "Policy",
     "ResultMarker",
     "RouteAction",
@@ -136,7 +141,8 @@ class GuardResult(_Model):
     ``score`` is the profile's aggregate over all windows of all input texts, the value the
     thresholds apply to. ``max_window_score`` is kept separately for analysis; for a profile that
     aggregates by maximum the two are equal. ``complete`` is false when the window cap stopped
-    scoring before the end (inspection status ``partial``).
+    scoring before the end of the input; the pipeline treats that as a failure (the input is
+    withheld), never as a score, so released content is always fully classified.
     """
 
     score: float = Field(ge=0.0, le=1.0)
@@ -149,11 +155,23 @@ class GuardResult(_Model):
     latency_ms: float = Field(default=0.0, ge=0.0)
 
 
+class GuardError(Exception):
+    """A guard could not classify. The message is fixed text and never contains input."""
+
+
+class GuardUnavailableError(GuardError):
+    """The model is missing, failed to load, or failed during inference."""
+
+
+class GuardBusyError(GuardError):
+    """The bounded inference queue is full; the request was refused without waiting."""
+
+
 class Guard(Protocol):
     """A local prompt-injection classifier behind a validated detector profile (ADR-0009).
 
-    It may only ever raise risk, never lower a policy verdict. Implementations load only an
-    allowlisted model artifact, never download anything, and never log input text.
+    It may only ever raise risk, never lower a policy verdict. Implementations load only a
+    validated registry artifact, never download anything, and never log input text.
     """
 
     @property
@@ -163,11 +181,29 @@ class Guard(Protocol):
         reuses an old score."""
         ...
 
+    @property
+    def max_candidate_chars(self) -> int:
+        """Character budget for one result's candidate (oversize policy, ADR-0009 section 14).
+
+        Chosen so a candidate of this size normally fits the profile's window cap; a denser
+        candidate makes ``classify`` return ``complete=False`` and the result is withheld.
+        """
+        ...
+
+    async def wait_ready(self) -> None:
+        """Return once the model is loaded; raise ``GuardUnavailableError`` if loading failed.
+
+        The caller bounds the wait with its own deadline.
+        """
+        ...
+
     async def classify(self, texts: Sequence[str], category: ContentCategory) -> GuardResult:
         """Classify the agent-visible strings of one result or descriptor.
 
-        Raises on any failure (model missing, load error, inference error); the pipeline then
-        fails closed. An empty ``texts`` is a caller error: such content is not inspected.
+        Raises ``GuardBusyError`` when the queue is full and ``GuardUnavailableError`` (or any
+        other exception) on failure; the pipeline then fails closed. The caller bounds the call
+        with its own deadline; a cancelled call's inference may finish later and is discarded.
+        An empty ``texts`` is a caller error: such content is not inspected.
         """
         ...
 
@@ -186,7 +222,7 @@ class RouteRequest(_Model):
     impact: ImpactClass | None
     policy_verdict: Verdict
     tool_trust: TrustStatus | None
-    server_trusted: bool
+    exempted: bool  # an operator-authorized source exemption covers this server or tool
     intent_present: bool
 
 
@@ -201,11 +237,29 @@ class Router(Protocol):
     """Decides, in ``adaptive`` mode, whether guard inference is needed (ADR-0008).
 
     Pure, deterministic and fast: no I/O, no model, no logging of text. The pipeline consults
-    it only when no valid cached classification exists and the content has text to classify.
+    it only in ``adaptive`` mode, when no valid cached classification exists and the content has
+    text to classify. There is no trusted-server skip: only an operator exemption skips.
     """
 
     def route(self, request: RouteRequest) -> RouteDecision:
         """Return the routing decision for one result's or descriptor's text."""
+        ...
+
+
+class InspectionStore(Protocol):
+    """Completed tool-descriptor inspections, kept apart from identity pins (ADR-0009)."""
+
+    def get(
+        self, server_id: str, tool_name: str, fingerprint: str, config_id: str
+    ) -> ToolInspectionRecord | None:
+        """The record for this exact descriptor and detector configuration, if one exists.
+
+        Raises on an unreadable or corrupt store rather than guessing.
+        """
+        ...
+
+    def put(self, record: ToolInspectionRecord) -> None:
+        """Store a completed inspection, replacing any record for the same key."""
         ...
 
 

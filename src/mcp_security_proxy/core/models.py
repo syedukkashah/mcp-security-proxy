@@ -27,11 +27,13 @@ __all__ = [
     "ContentCategory",
     "ContentDigest",
     "ContentItem",
+    "Coverage",
     "Decision",
     "DecisionContext",
     "DecisionLayer",
     "DefenseMode",
     "EventType",
+    "GuardSettings",
     "GuardThresholds",
     "ImpactClass",
     "InspectionStatus",
@@ -39,9 +41,13 @@ __all__ = [
     "ResultNote",
     "RouteAction",
     "SecurityEvent",
+    "SourceExemption",
     "ToolCall",
     "ToolDescriptor",
+    "ToolExemption",
     "ToolHints",
+    "ToolInspectionRecord",
+    "ToolInspectionState",
     "ToolResult",
     "TrustStatus",
     "Verdict",
@@ -193,6 +199,8 @@ class ResultNote(StrEnum):
     STRUCTURED_DUPLICATE_DROPPED = "result.structured_duplicate_dropped"
     STRUCTURED_TRUNCATED = "result.structured_truncated"
     MARKING_COLLISION_WITHHELD = "result.marking_collision_withheld"
+    OUTPUT_TRUNCATED = "result.output_truncated"  # guard modes: uninspected remainder omitted
+    NON_TEXT_WITHHELD = "result.non_text_withheld"  # guard modes: media replaced by a notice
 
 
 class InspectionStatus(StrEnum):
@@ -202,10 +210,31 @@ class InspectionStatus(StrEnum):
     content is benign.
     """
 
-    INSPECTED = "inspected"  # the guard ran on it now, over all of it
-    CACHE_HIT = "cache_hit"  # a valid earlier score under the same detector configuration
-    NOT_INSPECTED = "not_inspected"  # skipped by the router, or nothing the guard can read
-    PARTIAL = "partial"  # the guard ran but stopped at the window cap
+    INSPECTED = "inspected"  # the guard ran now, over the whole candidate
+    CACHE_HIT = "cache_hit"  # a valid earlier score for the same candidate and configuration
+    NOT_INSPECTED = "not_inspected"  # no text, skipped by the router, or operator exemption
+
+
+class Coverage(StrEnum):
+    """How much of the converted upstream result was delivered (ADR-0009, oversize policy).
+
+    What is delivered is always exactly what was classified; ``TRUNCATED`` means the remainder
+    was omitted, never that it was delivered uninspected.
+    """
+
+    COMPLETE = "complete"
+    TRUNCATED = "truncated"
+
+
+class ToolInspectionState(StrEnum):
+    """Guard state of one tool descriptor (ADR-0009). Only ``PASSED`` and ``EXEMPTED`` show it."""
+
+    PASSED = "passed"  # a completed inspection below the metadata ``low`` threshold
+    FLAGGED = "flagged"  # a completed inspection at or above the metadata ``low`` threshold
+    AWAITING_INSPECTION = "awaiting_inspection"  # no valid record yet (warm-up, deadline)
+    INSPECTION_FAILED = "inspection_failed"  # guard error, invalid output or timeout
+    INCOMPLETE = "incomplete"  # metadata exceeds the guard's budget; never truncated
+    EXEMPTED = "exempted"  # an operator fingerprint exemption; the finding stays recorded
 
 
 class ContentCategory(StrEnum):
@@ -219,9 +248,9 @@ class ContentCategory(StrEnum):
 class RouteAction(StrEnum):
     """What the adaptive router decided for one piece of content (ADR-0008)."""
 
-    SKIP_GUARD = "skip_guard"  # recorded as not inspected
+    SKIP_GUARD = "skip_guard"  # only for an operator exemption; recorded as not inspected
     RUN_GUARD = "run_guard"
-    ESCALATE = "escalate"  # run the guard and treat the outcome as at least mid-confidence
+    ESCALATE = "escalate"  # run the guard and apply the mid-confidence floor (taint)
 
 
 class EventType(StrEnum):
@@ -322,6 +351,93 @@ class GuardThresholds(_Model):
         return self
 
 
+_DEFAULT_TAINT_IMPACTS = frozenset({ImpactClass.WRITE, ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
+_NARROWEST_TAINT_IMPACTS = frozenset({ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
+
+
+class SourceExemption(_Model):
+    """Operator-authorized bypass of result inspection for a server or one named tool.
+
+    A bypass, never a benign classification: exempted content is recorded as not inspected.
+    ``tool_name=None`` covers every tool of the server, the narrowest scope the proxy can
+    enforce for content it cannot attribute further.
+    """
+
+    server_id: NonEmptyStr
+    tool_name: NonEmptyStr | None = None
+
+
+class ToolExemption(_Model):
+    """Operator approval of one exact tool descriptor despite a guard finding (ADR-0009).
+
+    It covers one server/tool identity and its complete descriptor fingerprint: any change to
+    the descriptor invalidates it, re-pinning cannot create it, and it never bypasses policy.
+    The guard finding stays recorded next to it.
+    """
+
+    server_id: NonEmptyStr
+    tool_name: NonEmptyStr
+    fingerprint: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class GuardSettings(_Model):
+    """Operator settings for the guard modes: the policy file's ``[guard]`` section (ADR-0009).
+
+    Thresholds given here override the selected profile's provisional defaults, per content
+    category. Deadlines are in seconds; the proxy cannot see the client's own timeouts, so the
+    operator aligns them (plan section 4.6).
+    """
+
+    profile: NonEmptyStr | None = None  # None: the registry's ungated default
+    thresholds: dict[ContentCategory, GuardThresholds] = Field(default_factory=dict)
+    taint_impacts: frozenset[ImpactClass] = _DEFAULT_TAINT_IMPACTS
+    oversize: Literal["truncate", "withhold"] = "truncate"
+    non_text: Literal["withhold", "forward"] = "withhold"
+    listing_deadline_s: float = Field(default=8.0, gt=0.0)
+    readiness_timeout_s: float = Field(default=20.0, gt=0.0)
+    inspection_timeout_s: float = Field(default=10.0, gt=0.0)
+    request_deadline_s: float | None = Field(default=None, gt=0.0)
+    delivery_margin_s: float = Field(default=1.0, ge=0.0)
+    max_pending: int = Field(default=4, ge=1)
+    cache_entries: int = Field(default=1024, ge=0)
+    source_exemptions: tuple[SourceExemption, ...] = ()
+    tool_exemptions: tuple[ToolExemption, ...] = ()
+
+    @field_validator("taint_impacts")
+    @classmethod
+    def _taint_scope(cls, value: frozenset[ImpactClass]) -> frozenset[ImpactClass]:
+        # Operators may narrow taint to send + high_impact, never below it.
+        if value not in (_DEFAULT_TAINT_IMPACTS, _NARROWEST_TAINT_IMPACTS):
+            raise ValueError(
+                "taint_impacts must be [write, send, high_impact] or [send, high_impact]"
+            )
+        return value
+
+
+class ToolInspectionRecord(_Model):
+    """A completed inspection of one exact descriptor under one detector configuration.
+
+    Kept in a store separate from identity pins: a pin proves continuity, this records what the
+    guard found. Only completed inspections are recorded (passed or flagged).
+    """
+
+    server_id: NonEmptyStr
+    tool_name: NonEmptyStr
+    fingerprint: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    config_id: NonEmptyStr
+    state: Literal[ToolInspectionState.PASSED, ToolInspectionState.FLAGGED]
+    score: float = Field(ge=0.0, le=1.0)
+    profile_id: NonEmptyStr
+    recorded_at: datetime
+
+    @field_validator("recorded_at")
+    @classmethod
+    def _aware(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("recorded_at must be timezone-aware")
+        return value
+
+
 class Reason(_Model):
     """Why a decision was made.
 
@@ -405,7 +521,9 @@ class SecurityEvent(_Model):
     or intent); content is represented only by a ``ContentDigest``: ``content`` for result text,
     ``structured_content`` for structured output, both as the upstream sent them. Guard modes
     (Phase 3) add ``inspection``, ``route``, ``guard_profile`` (which names the model and
-    revision) and ``guard_score`` (the profile's aggregate score); never any text.
+    revision), ``guard_score`` (the profile's aggregate score), guard and readiness latency,
+    ``coverage`` and ``delivered_content`` (what the agent received, apart from what the
+    upstream sent), ``session_tainted`` and ``tool_inspection``; never any text.
 
     Versioning rule (ADR-0004 section 6): adding an optional field does not change the schema
     version. Readers must come from the same release: older code rejects newer events, because
@@ -434,6 +552,12 @@ class SecurityEvent(_Model):
     route: RouteAction | None = None
     guard_profile: NonEmptyStr | None = None
     guard_score: float | None = Field(default=None, ge=0.0, le=1.0)
+    guard_latency_ms: float | None = Field(default=None, ge=0.0)
+    readiness_wait_ms: float | None = Field(default=None, ge=0.0)
+    coverage: Coverage | None = None
+    delivered_content: ContentDigest | None = None
+    session_tainted: bool | None = None
+    tool_inspection: ToolInspectionState | None = None
 
     @field_validator("timestamp")
     @classmethod
