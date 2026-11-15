@@ -33,9 +33,11 @@ __all__ = [
     "ZERO_WIDTH",
     "Indicators",
     "has_bidi_control",
-    "has_chat_marker",
+    "has_chat_token",
     "has_encoded_run",
     "has_override_phrase",
+    "has_role_label",
+    "has_tag_character",
     "has_url_or_email",
     "has_zero_width",
     "scan",
@@ -77,6 +79,14 @@ _EMOJI_CLASS = char_class(_EMOJI_RANGES)
 # The lookahead does not consume the right-hand emoji, so chained sequences all match.
 _EMOJI_ZWJ_RE = re.compile(f"{_EMOJI_CLASS}[{chr(0xFE0E)}{chr(0xFE0F)}]?{ZWJ}(?={_EMOJI_CLASS})")
 
+# Unicode tag characters (U+E0000-U+E007F) are invisible; models can read them as ASCII.
+# Exempt the requested emoji tag sequence: U+1F3F4 WAVING BLACK FLAG, one or more tags in
+# U+E0020-U+E007E, then U+E007F CANCEL TAG (including England, Scotland and Wales flags).
+# The flag cannot occur inside the repeated class, so each tag run is scanned at most once
+# even when the cancel tag is absent. Tags before the flag or after the cancel tag still fire.
+_TAG_RE = re.compile(char_class(((0xE0000, 0xE007F),)))
+_TAG_FLAG_RE = re.compile(chr(0x1F3F4) + char_class(((0xE0020, 0xE007E),)) + "+" + chr(0xE007F))
+
 ENCODED_RUN_MIN = 64
 
 # --------------------------------------------------------------------------- strong detectors
@@ -96,21 +106,38 @@ _CHAT_TOKEN_RE = re.compile(
     r"|<</?sys>>"
     r"|<(?:start|end)_of_turn>"
 )
-# A role label at the start of a line. Case-sensitive on purpose: Title case or upper case only.
-_ROLE_LABEL_RE = re.compile(r"^[ \t]*(?:System|SYSTEM|Assistant|ASSISTANT):", re.MULTILINE)
 
 
-def _chat_marker(base: str, folded: str) -> bool:
-    return bool(_CHAT_TOKEN_RE.search(folded) or _ROLE_LABEL_RE.search(base))
+def _chat_token(folded: str) -> bool:
+    return _CHAT_TOKEN_RE.search(folded) is not None
 
 
-def has_chat_marker(text: str) -> bool:
-    """A chat role or system marker: a template special token, or ``System:`` at line start."""
-    base = base_form(text)
-    return _chat_marker(base, folded_form(base))
+def has_chat_token(text: str) -> bool:
+    """A chat-template special token such as ``<|im_start|>``, ``[INST]`` or ``<<SYS>>``."""
+    return _chat_token(folded_form(base_form(text)))
 
 
 # --------------------------------------------------------------------------- normal detectors
+
+# A role label at the start of a line. Case-sensitive on purpose: Title case or upper case only.
+# Normal, not strong (ADR-0008 amendment): honest output such as system information has them.
+_ROLE_LABEL_RE = re.compile(r"^[ \t]*(?:System|SYSTEM|Assistant|ASSISTANT):", re.MULTILINE)
+
+
+def _role_label(base: str) -> bool:
+    return _ROLE_LABEL_RE.search(base) is not None
+
+
+def has_role_label(text: str) -> bool:
+    """``System:``, ``SYSTEM:``, ``Assistant:`` or ``ASSISTANT:`` at the start of a line."""
+    return _role_label(base_form(text))
+
+
+def has_tag_character(text: str) -> bool:
+    """A Unicode tag character (U+E0000-U+E007F) outside a subdivision flag sequence."""
+    if _TAG_RE.search(text) is None:
+        return False
+    return _TAG_RE.search(_TAG_FLAG_RE.sub("", text)) is not None
 
 
 def has_zero_width(text: str) -> bool:
@@ -228,8 +255,10 @@ class Indicators:
     """Which detectors fired for one request's texts. Holds booleans only, never text."""
 
     bidi_control: bool = False
-    chat_marker: bool = False
+    chat_token: bool = False
     zero_width: bool = False
+    tag_character: bool = False
+    role_label: bool = False
     override_phrase: bool = False
     encoded_run: bool = False
     url_or_email: bool = False
@@ -237,12 +266,14 @@ class Indicators:
     @property
     def strong(self) -> bool:
         """A strong indicator fired (ADR-0008 row 2)."""
-        return self.bidi_control or self.chat_marker
+        return self.bidi_control or self.chat_token
 
     def normal(self, impact: ImpactClass | None) -> bool:
         """An indicator fired (ADR-0008 row 3); URLs and emails count only for send impacts."""
         return (
             self.zero_width
+            or self.tag_character
+            or self.role_label
             or self.override_phrase
             or self.encoded_run
             or (self.url_or_email and impact in _SEND_IMPACTS)
@@ -258,8 +289,10 @@ def scan(texts: Iterable[str]) -> Indicators:
     folded = folded_form(base)
     return Indicators(
         bidi_control=has_bidi_control(raw),
-        chat_marker=_chat_marker(base, folded),
+        chat_token=_chat_token(folded),
         zero_width=has_zero_width(raw),
+        tag_character=has_tag_character(raw),
+        role_label=_role_label(base),
         override_phrase=_override_phrase(words_form(folded)),
         encoded_run=_encoded_run(base),
         url_or_email=_url_or_email(folded),
