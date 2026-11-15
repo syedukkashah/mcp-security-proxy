@@ -1,0 +1,158 @@
+# Local guard: operator guide
+
+This guide covers the optional local prompt-injection guard that Phase 3 adds to the proxy: the
+defense modes that use it, installing and checking a model, the `[guard]` policy section, what
+the proxy does with a score, and the risks that remain. Design decisions are in
+[ADR-0008](decisions/0008-adaptive-router.md) (router) and
+[ADR-0009](decisions/0009-local-guard.md) (guard); the plan is
+[`plans/phase-3.md`](plans/phase-3.md).
+
+> [!WARNING]
+> **Research prototype.** The guard modes are implemented and tested in CI with fake model
+> backends and `StubGuard`, without real models. **In this revision every registry entry is a
+> `candidate`, so `always` and `adaptive` refuse to start on every system** until a reviewed
+> change promotes a profile (see [Supported environment](#supported-environment)). Thresholds
+> and the default profile are **provisional** until the pilot (P3-05) and calibration
+> (Phase 6). A guard is a probabilistic classifier: it misses some attacks and flags some
+> benign content. `deterministic` stays the default mode.
+
+All commands below are identical in PowerShell and in POSIX shells; where a step differs, both
+forms are given. If `uv` is not on `PATH`, write `python -m uv` instead of `uv`.
+
+## 1. Defense modes
+
+`run --mode` selects one of four modes (`core.DefenseMode`). The guard modes are opt-in.
+
+| Mode | What runs | Guard |
+|---|---|---|
+| `none` | Nothing is enforced: the evaluation baseline. Events are still recorded. | no |
+| `deterministic` (default) | Policy, tool-identity pinning and content marking (Phase 2). | no |
+| `always` | `deterministic` plus the guard on every inspectable result and every tool descriptor. | yes |
+| `adaptive` | Like `always`, but a deterministic router decides per result whether the guard runs (section 9). Tool descriptors are always inspected. | yes |
+
+The guard can only make a decision more restrictive: it never turns a policy `BLOCK` into
+`ALLOW` and never lowers a tool's impact class. A guard mode never falls back to
+`deterministic`: when the guard is missing, fails or times out, content is withheld.
+
+`none` and `deterministic` do not read the `[guard]` section, do not need the `[guard]` extra and
+never import `torch` or `transformers`.
+
+## 2. Installing the `[guard]` extra
+
+The model runtime is PyTorch plus `transformers`, CPU only, FP32, in an optional extra. CI never
+installs it.
+
+```sh
+uv sync --extra guard
+```
+
+On the measured Windows x86_64 machine with Python 3.12.6, the extra installed `torch 2.15.0+cpu`,
+`transformers 5.23.0`, `tokenizers 0.23.3`, `safetensors 0.8.0` and `huggingface_hub 2.4.0`, and
+grew the virtual environment from 127 MB to 791 MB, **about 660 MB**
+([P3-01 worklog](worklogs/phase-3/P3-01.md), section 2). Model files come on top (section 3).
+To return to the base install, run `uv sync --locked`.
+
+## 3. Models and licenses
+
+A model is used only through a versioned **profile** (`guard/catalog.py`): pinned model and
+tokenizer revision, label mapping, window size and overlap, score transform, aggregation,
+file list with sizes and hashes, and a per-result character budget.
+
+| Profile | Model (pinned revision) | License and access | Download size | Character budget |
+|---|---|---|---|---|
+| `horizon-small` | `Horizon-Labs/prompt-injection-guard-small` @ `2efc2ed5…2b85` | Apache-2.0, ungated | 597.0 MB | 16,000 |
+| `wolf-small` | `patronus-studio/wolf-defender-prompt-injection-small` @ `2484cc9a…ba07` | Apache-2.0, ungated | 596.9 MB | 19,000 |
+| `pg2-22m` | `meta-llama/Llama-Prompt-Guard-2-22M` @ `11614a15…0ed0` | Llama 4 Community License, **gated, manual approval** | 292.0 MB | 9,600 |
+
+- **Default profile: `horizon-small`, provisional** (`DEFAULT_PROFILE_PROVISIONAL` in
+  `guard/registry.py`). The registry refuses a gated default. The pilot may switch the default to
+  `wolf-small`.
+- **PG2 22M is a comparison reference only.** It failed the fixed-probe validation (plan,
+  approval record of 2026-11-15) and stays a `candidate`, so guard modes never load it. Under the
+  owner's option B sign-off it is scored in the pilot for comparison and is never promoted;
+  a loadable opt-in PG2 profile is deferred.
+- Downloading PG2 needs **your own** access request to Meta on Hugging Face: Meta approves it
+  manually, you accept the Llama 4 Community License and Acceptable Use Policy, and the access
+  form asks for personal data (name, affiliation, country and more).
+- Wolf's repository also ships optional pickle-format files (`joblib`, `.pt`). The profile never
+  lists, fetches or loads them; only the safetensors classifier and `POOLING.json` are used.
+
+Model files live in a proxy-owned directory, `<user data dir>/guard/models/<profile>/<revision>/`,
+never in the shared Hugging Face cache. Loading is local-files-only, safetensors only, with
+`trust_remote_code=False`.
+
+## 4. Commands
+
+### `guard download PROFILE [--accept-license]`
+
+Nothing is ever downloaded implicitly. Without `--accept-license` the command prints the profile,
+model, revision, files, size, license, access requirements and registry status, downloads
+nothing and exits with code 2. With it, the command fetches only the profile's listed files at
+the pinned revision, verifies each against the registry (SHA-256, or the git blob ID where no
+SHA-256 is registered yet), **deletes any file that fails** and exits with code 1, or writes a
+manifest and exits with code 0.
+
+```sh
+uv run mcp-security-proxy guard download horizon-small                    # terms only
+uv run mcp-security-proxy guard download horizon-small --accept-license   # download
+```
+
+For a gated model, the proxy relies on your existing Hugging Face login or the `HF_TOKEN`
+environment variable; it never reads, passes or prints a token. Never commit a token.
+
+```sh
+export HF_TOKEN=<your token>       # POSIX shells
+```
+
+```powershell
+$env:HF_TOKEN = "<your token>"     # PowerShell, current session only
+```
+
+### `guard doctor [--profile PROFILE] [--self-test]`
+
+Read-only diagnosis of one profile (default: the registry default). Static checks: registry entry
+and status, platform, CPU architecture, Python and dependency versions read from package metadata
+(without importing `torch`), known-bad combinations, the manifest and every file's size and
+SHA-256. It ends with `verdict: ready` (exit 0) or `verdict: not ready` and the reasons (exit 1).
+`--self-test` additionally loads the model offline and scores six fixed probe texts; it never runs
+without the flag. `guard doctor` never downloads, repairs, deletes or edits anything and never
+calls an inference service.
+
+```sh
+uv run mcp-security-proxy guard doctor
+uv run mcp-security-proxy guard doctor --profile wolf-small --self-test
+```
+
+### `guard validate PROFILE [--output PATH]`
+
+Loads a downloaded profile on a **validation-only path** that is never handed to the proxy:
+hashes every file, loads the model, scores the fixed probes to confirm the label mapping, records
+load time, probe latency and peak process memory, and writes a JSON report (default:
+`<user data dir>/guard/validation/<profile>-<UTC timestamp>.json`). Exit 0 when the verdict is
+`passed`, 1 when it failed or the environment is refused. **It never changes the registry**: an
+entry becomes `validated` only through a reviewed code change that cites a report.
+
+```sh
+uv run mcp-security-proxy guard validate horizon-small
+```
+
+What each check proves: matching hashes prove the files are the registered ones; validation
+checks label mapping and deployment fidelity; **neither proves that the model detects attacks**.
+Only the pilot (P3-05) and Phase 6 evaluation speak to detection.
+
+## 5. Supported environment
+
+A guard mode starts only when its profile's registry entry has status `validated` and the machine
+matches that entry's platform, CPU architecture, Python version and dependency versions, with no
+known-bad combination (`Registry.require_loadable`). Anything else refuses to start: `run` prints
+`local guard is unavailable; run guard doctor` and exits with code 2 before the upstream server
+is launched. `guard doctor` names every reason.
+
+- **This revision:** all three entries are `candidate`; guard modes refuse to start everywhere.
+- **Planned (P3-05 promotion under option B):** Horizon Small and Wolf Small become `validated`
+  through reviewed changes, pinned to the exact measured stack: Windows (`win32`), x86_64,
+  CPython 3.12.6 and exact package versions. Guard modes will then start only on that stack.
+- **Linux and macOS guard support is planned, not available**, until a runtime matrix validates
+  other platforms and version ranges. The base proxy (`none`, `deterministic`) is unaffected.
+- No ONNX and no INT8 artifacts in Phase 3. Wolf's dynamic INT8 artifacts on x86 CPUs without
+  AVX-512 VNNI are registered as a known-bad combination.
