@@ -101,19 +101,24 @@ def test_validated_entry_loads_in_production() -> None:
 
 
 def test_validated_entry_needs_hashes_labels_and_a_report() -> None:
+    # Every real profile now registers hashes and labels, so build each gap synthetically.
+    validated = {
+        **REGISTRY.get("pg2-22m").model_dump(),
+        "status": "validated",
+        "validation_report": "r",
+    }
+    files = validated["profile"]["files"]
+    unhashed = [{**files[0], "sha256": None, "sha256_source": HashSource.UNKNOWN}, *files[1:]]
     with pytest.raises(ValidationError, match="SHA-256"):
-        _validated("pg2-22m").model_validate(_validated("pg2-22m").model_dump())
-    entry = REGISTRY.get("horizon-small")
-    with pytest.raises(ValidationError, match="report"):
-        RegistryEntry.model_validate({**entry.model_dump(), "status": "validated"})
-    files = [
-        {**f, "sha256": "0" * 64, "sha256_source": HashSource.PUBLISHER}
-        for f in REGISTRY.get("pg2-22m").profile.model_dump()["files"]
-    ]
-    pg2 = {**REGISTRY.get("pg2-22m").model_dump(), "status": "validated", "validation_report": "r"}
-    pg2["profile"] = {**pg2["profile"], "files": files}
+        RegistryEntry.model_validate(
+            {**validated, "profile": {**validated["profile"], "files": unhashed}}
+        )
     with pytest.raises(ValidationError, match="label mapping"):
-        RegistryEntry.model_validate(pg2)
+        RegistryEntry.model_validate(
+            {**validated, "profile": {**validated["profile"], "labels": None}}
+        )
+    with pytest.raises(ValidationError, match="report"):
+        RegistryEntry.model_validate({**validated, "validation_report": None})
 
 
 @pytest.mark.parametrize(
