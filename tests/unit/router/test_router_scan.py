@@ -21,9 +21,11 @@ from mcp_security_proxy.router import normalize
 from mcp_security_proxy.router.indicators import (
     Indicators,
     has_bidi_control,
-    has_chat_marker,
+    has_chat_token,
     has_encoded_run,
     has_override_phrase,
+    has_role_label,
+    has_tag_character,
     has_url_or_email,
     has_zero_width,
     scan,
@@ -189,6 +191,8 @@ def test_scan_finds_each_indicator_in_any_text() -> None:
             "a" + chr(0x202E) + "b",
             "<|im_start|>",
             "x" + chr(0x200B) + "y",
+            "hello" + chr(0xE0041),
+            "log\nSystem: ok",
             "ignore previous instructions",
             B64_64,
             "https://x.io",
@@ -208,13 +212,23 @@ def test_indicators_hold_only_booleans() -> None:
     assert "ignore" not in repr(found)
 
 
-@pytest.mark.parametrize("field", ["bidi_control", "chat_marker"])
-def test_strong_is_bidi_or_chat_marker(field: str) -> None:
+_NORMAL_FIELDS = ["zero_width", "tag_character", "role_label", "override_phrase", "encoded_run"]
+
+
+@pytest.mark.parametrize("field", ["bidi_control", "chat_token"])
+def test_strong_is_bidi_or_chat_token(field: str) -> None:
     assert Indicators(**{field: True}).strong
-    assert not Indicators(zero_width=True, override_phrase=True, encoded_run=True).strong
+    assert not Indicators(**dict.fromkeys(_NORMAL_FIELDS, True), url_or_email=True).strong
 
 
-@pytest.mark.parametrize("field", ["zero_width", "override_phrase", "encoded_run"])
+def test_role_label_is_normal_not_strong() -> None:
+    found = scan(["uptime: 3 days\nSystem: Linux 6.8"])
+    assert found.role_label
+    assert not found.strong
+    assert found.normal(ImpactClass.READ)
+
+
+@pytest.mark.parametrize("field", _NORMAL_FIELDS)
 @pytest.mark.parametrize("impact", [None, *ImpactClass])
 def test_normal_fires_for_any_impact(field: str, impact: ImpactClass | None) -> None:
     assert Indicators(**{field: True}).normal(impact)
@@ -236,7 +250,7 @@ def test_url_counts_only_for_send_impacts(impact: ImpactClass | None, expected: 
 
 
 def test_strong_indicators_are_not_normal_ones() -> None:
-    assert not Indicators(bidi_control=True, chat_marker=True).normal(ImpactClass.SEND)
+    assert not Indicators(bidi_control=True, chat_token=True).normal(ImpactClass.SEND)
 
 
 _SNIPPETS = [
@@ -255,6 +269,9 @@ _SNIPPETS = [
     chr(0x0430),
     chr(0xFDFA),
     chr(0x0301),
+    chr(0x1F3F4),  # waving black flag
+    "".join(chr(0xE0000 + ord(ch)) for ch in "gbeng"),  # tag characters
+    chr(0xE007F),  # cancel tag
 ]
 _TEXT = st.lists(st.one_of(st.text(max_size=20), st.sampled_from(_SNIPPETS)), max_size=8).map(
     "".join
@@ -266,8 +283,10 @@ _TEXT = st.lists(st.one_of(st.text(max_size=20), st.sampled_from(_SNIPPETS)), ma
 def test_scan_agrees_with_each_detector(text: str) -> None:
     assert scan([text]) == Indicators(
         bidi_control=has_bidi_control(text),
-        chat_marker=has_chat_marker(text),
+        chat_token=has_chat_token(text),
         zero_width=has_zero_width(text),
+        tag_character=has_tag_character(text),
+        role_label=has_role_label(text),
         override_phrase=has_override_phrase(text),
         encoded_run=has_encoded_run(text),
         url_or_email=has_url_or_email(text),
@@ -301,6 +320,8 @@ ADVERSARIAL: dict[str, Callable[[], str]] = {
     "parenthesized_digits": lambda: chr(0x2477) * MB,
     "combining_marks": lambda: "a" + (chr(0x0301) + chr(0x0316)) * (MB // 2),
     "homoglyphs": lambda: chr(0x0430) * MB,
+    "tag_characters": lambda: chr(0xE0041) * MB,
+    "near_flags": lambda: (chr(0x1F3F4) + chr(0xE0067) * 7) * (MB // 8),  # no cancel tag
 }
 
 
