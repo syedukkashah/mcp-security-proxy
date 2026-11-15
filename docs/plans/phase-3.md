@@ -1,19 +1,22 @@
 # Phase 3 plan: local guard and adaptive router (capabilities C, D)
 
-> **Status: revision 3 approved 2026-11-15** (`APPROVED: PHASE 3`). The §13 questions are
-> still open; work that depends on them waits for the owner's answers. Pushing, opening PRs
-> and merging each still need the owner's explicit go-ahead (§4.14).
+> **Status: revision 4 (2026-11-15).** Revision 3 was approved on 2026-11-15
+> (`APPROVED: PHASE 3`) and its §13 questions are answered. Revision 4 applies the owner's
+> signed-off option B (approval record) and replaces the superseded status text with one
+> current-status section and one remaining-work list. It makes no new decision. Pushes, PRs
+> and anything touching `main` still need the owner's explicit go-ahead each time (§4.14).
 
 Prepared: 2026-11-14. Base: `main` @ `342ac5e` (Phase 2 merged). Sources: brief §3 C, D, E, H,
 §4, §5, §7, §9; roadmap Phase 3; [S2](../research/S2-prompt-guard-2.md);
 [S3](../research/S3-client-capabilities.md) C5, X5, G5; ADR-0004, ADR-0006, ADR-0007; P2-09
 finding m4; the Phase 2 result path (`marking.prepare_result`,
-`transport/server_side.py` `_call_tool`); the owner's design reviews of 2026-11-14.
+`transport/server_side.py` `_call_tool`); the owner's design reviews of 2026-11-14; the
+P3-05 design recommendation signed off on 2026-11-15.
 
 Contents: 1 Objective · 2 Facts · 3 Architecture · 4 Decisions explained · 5 Work and owners ·
 6 Execution order · 7 Exit criteria · 8 Risks and residual risk · 9 Out of scope ·
-10 Decision table · 11 Brief amendments · 12 Existing work affected · 13 Owner questions ·
-Approval record.
+10 Decision table · 11 Brief amendments · 12 Existing work affected · 13 Owner answers ·
+Approval record · Current status · Remaining work.
 
 ## 1. Objective
 
@@ -33,21 +36,17 @@ claims belong to Phase 6.
 
 ## 2. Verified facts that shape the design
 
-From S2 (checked 2026-11-06), S3 and the owner's reviews. Anything marked *unverified* is
-checked in P3-01 before use.
+From S2 (checked 2026-11-06), S3, the owner's reviews and the P3-05 evidence.
 
-- **PG2 22M** (`meta-llama/Llama-Prompt-Guard-2-22M`, revision
-  `11614a155199674a0a95e6602d6ab0417b790ed0`): DeBERTa-v3, 512-token context, ≈ 270 MiB F32,
-  **gated manually** under the Llama 4 Community License (the access form asks for personal
-  data). Meta's reference code takes the maximum score over non-overlapping 512-token chunks;
-  Meta's production scanner truncates instead and runs a whitespace pre-pass. PG2 targets
-  explicit override attempts; data-shaped manipulation is expected to pass.
+- **PG2 22M** (`meta-llama/Llama-Prompt-Guard-2-22M`) is **gated manually** under the Llama 4
+  Community License (the access form asks for personal data). Meta's reference code takes the
+  maximum score over non-overlapping 512-token chunks; Meta's production scanner truncates
+  instead and runs a whitespace pre-pass. PG2 targets explicit override attempts;
+  data-shaped manipulation is expected to pass.
 - **Horizon Small** (`Horizon-Labs/prompt-injection-guard-small`) and **Wolf Small**
-  (`patronus-studio/wolf-defender-prompt-injection-small`): identifiers from a 2026-11-14 web
-  search; both described as mmBERT-based. Revision, license, gating, file hashes, label
-  mapping, windowing and aggregation are *unverified*. Both publish ONNX artifacts in their
-  own repositories; those are candidates for later validation, not trusted equivalents.
-- **Model metadata (public Hugging Face API, 2026-11-15; no weights fetched):**
+  (`patronus-studio/wolf-defender-prompt-injection-small`) both publish ONNX artifacts in
+  their own repositories; those are candidates for later validation, not trusted equivalents.
+- **Model metadata (public Hugging Face API, 2026-11-15, before any download):**
 
   | | PG2 22M | Horizon Small | Wolf Small |
   |---|---|---|---|
@@ -64,8 +63,14 @@ checked in P3-01 before use.
   Wolf's repository also ships an optional "L2" cascade (LightGBM, `joblib` and `.pt`
   files). `joblib` and `.pt` are pickle formats that can execute code when loaded; the profile
   uses only the safetensors classifier with the documented pooling and **never fetches or loads
-  those files**. Horizon and Wolf configs were saved with `transformers` 5.x; P3-01 validates
-  the version range.
+  those files**.
+- **P3-05 validation evidence** (`docs/research/phase-3/`, one Windows CPU FP32 stack, §4.3):
+  `guard validate` passed for Horizon Small and Wolf Small and **failed for PG2 22M**. PG2
+  scored 0.996 on the override probe but 0.084 on the exfiltration probe and 0.293 on the
+  roleplay probe, against a 0.5 boundary; its benign probes scored about 0.001, so the labels
+  are not reversed. In 27 bounded comparisons the proxy's adapters agreed with each
+  publisher's reference method (largest final-probability difference 4.3e-8), so the misses
+  belong to the model, not to the adapter. None of this is evidence of detection quality.
 - **Wolf Small's 41.38% figure** is the agreement of its original dynamic INT8 artifacts on one
   non-VNNI x86 test setup. It is not a detection score and not a statement about every Wolf
   artifact.
@@ -135,23 +140,18 @@ current fingerprint, the proxy updates the visible list and sends one coalesced
 `tools/list_changed` notification (§13 Q5). Automatic refresh depends on client support;
 explicit re-listing is the fallback. A failed inspection never restores visibility.
 
-### 3.4 Contract amendments (P3-00b, orchestrator)
+### 3.4 Contract (P3-00 as amended by P3-00b, merged)
 
-The P3-00 contract already on `phase-3/integration` (§12) needs these changes, made only after
-authorization:
-
-- `InspectionStatus` becomes `inspected | cache_hit | not_inspected`; incomplete coverage moves
-  to a separate `Coverage` enum (`complete | truncated`) on result events, so "partial
-  inspection" no longer exists: what is released is always fully inspected or not inspected.
-- `GuardResult.complete` is kept as a guard self-check: `complete=False` means the guard could
-  not cover its whole input, which the pipeline treats as a failure, never as a score.
-- New optional event fields (ADR-0004 §6 additive rule): `coverage`, `delivered_content`,
+- `InspectionStatus` is `inspected | cache_hit | not_inspected`; coverage is a separate
+  `Coverage` enum (`complete | truncated`) on result events. "Partial inspection" does not
+  exist: what is released is always fully inspected or not inspected.
+- `GuardResult.complete` is a guard self-check: `complete=False` means the guard could not
+  cover its whole input, which the pipeline treats as a failure, never as a score.
+- Optional event fields (ADR-0004 §6 additive rule): `coverage`, `delivered_content`,
   `session_tainted`, `readiness_wait_ms`, `guard_latency_ms`.
-- `check_result(..., inspected=<unmarked candidate>, synthesized=n)` stays; truncation is
-  reported through new `ResultNote` members (`result.output_truncated`,
-  `result.non_text_withheld`).
-- `RouteAction.ESCALATE` is redefined as "run the guard and apply the mid-confidence floor"
-  (ADR-0008).
+- `check_result(..., inspected=<unmarked candidate>, synthesized=n)`; truncation is reported
+  through `ResultNote` members (`result.output_truncated`, `result.non_text_withheld`).
+- `RouteAction.ESCALATE` means "run the guard and apply the mid-confidence floor" (ADR-0008).
 - A guard configuration model (thresholds per category, budgets, deadlines, oversize policy,
   non-text policy) validated by `policy validate` under an optional `[guard]` policy section.
 
@@ -159,11 +159,12 @@ authorization:
 
 Each subsection gives the choice, why, its limits, and the tests that verify it.
 
-### 4.1 Models: a three-candidate comparison
+### 4.1 Models: two promotable profiles and an observation-only reference
 
-**Choice.** Pilot PG2 22M (reference), Horizon Small and Wolf Small through one shared inference
-path driven by explicit, tested **profiles**. ProtectAI v2 is a historical baseline only. PG2
-86M and Wolf Edge are outside the pilot and are not added because time appears available.
+**Choice.** Pilot Horizon Small and Wolf Small as the promotable profiles and PG2 22M as an
+**observation-only reference**, all through one shared inference path driven by explicit,
+tested **profiles**. ProtectAI v2 is a historical baseline only. PG2 86M and Wolf Edge are
+outside the pilot and are not added because time appears available.
 
 **Profile contents:** model and tokenizer revisions; preprocessing and normalization; the
 malicious-class index; window size, overlap and special-token allowance; score transform;
@@ -173,30 +174,44 @@ repository IDs.
 
 **Default must be ungated (owner, 2026-11-15).** The profile the proxy uses out of the box
 must need no account, gate or license form: Horizon Small or Wolf Small, whichever the pilot
-supports. PG2 22M stays the pilot's reference and an opt-in profile for users who accept
-Meta's gate. If PG2 clearly outperforms both in the pilot, the docs say so and the ungated
+supports. If PG2 clearly outperforms both in the pilot, the docs say so and the ungated
 default stays.
 
+**PG2 is observation-only (option B, owner sign-off 2026-11-15).** PG2 failed v1 validation
+(§2) and stays `candidate`: it is never promoted in Phase 3, and production loading refuses
+it. The pilot scores it on the full corpus through the validation-only registry path, called
+from `scripts/` only, with no flag on `run`. Every PG2 row is labelled "candidate,
+observation only", and its profile is described as adapted: direct 510-content-token windows
+in place of Meta's chunking, which keeps complete coverage. A loadable opt-in PG2 production
+profile is **deferred**; it needs its own design call and owner sign-off. Reporting PG2 from
+the existing evidence alone is not an accepted fallback.
+
 **Why.** We need evidence on our own interception inputs (tool results and tool metadata), not
-a choice from unrelated leaderboards.
+a choice from unrelated leaderboards. PG2's value as a reference comes from its scores, not
+from its registry status, so an observation-only run keeps all of it.
 
 **Limits.** Each profile can miss attacks and flag benign content; the pilot is small (§4.2).
 
 **Tests.** Fake-logit tests that fail when a label mapping is reversed; window boundary and
 special-token truncation tests per profile; aggregation and transform tests on synthetic
-logits; a profile-version test that fails when a profile changes without a version bump.
+logits; a profile-version test that fails when a profile changes without a version bump;
+production loading (`open_guard`) still refuses a `candidate` entry with the observation path
+present.
 
 ### 4.2 Pilot: limited evidence, provisional default
 
-**Choice.** A bounded pilot of roughly 100–200 examples if practical, in four groups: benign
-metadata, malicious metadata, benign results, malicious results. Sources: existing fixtures
-and appropriately licensed public examples, with each source's license recorded. This is
-evaluation material, not a training set (brief §5); no fine-tuning. Calibration examples are
-kept apart from final test examples.
+**Choice.** A bounded pilot on the P3-04 corpus: 160 examples balanced over four groups (benign
+metadata, malicious metadata, benign results, malicious results), split into 80 for
+calibration and 80 held out. Sources: existing fixtures and appropriately licensed public
+examples, with each source's license recorded. This is evaluation material, not a training
+set (brief §5); no fine-tuning. Thresholds are set on the calibration split and frozen before
+the held-out split is opened; both operating points are reported.
 
-**Reported:** TP, FP, TN, FN per model and per group; 95% confidence intervals (Wilson, or
-Clopper–Pearson for zero counts); load time, warm latency per window and per result, peak
-process memory; exact model, tokenizer, profile, runtime and hardware details.
+**Reported:** TP, FP, TN, FN per model, per category and per group; 95% confidence intervals
+(Wilson, or Clopper–Pearson for zero counts); load time, warm latency per window and per
+result, peak process memory; exact model, tokenizer, profile, runtime and hardware details.
+Horizon Small and Wolf Small are compared for the default; PG2 rows are observation-only
+(§4.1).
 
 **Why.** Enough to choose a provisional default and catch broken profiles, not to certify one.
 
@@ -209,27 +224,34 @@ the pilot itself is a reported measurement, not a CI test.
 
 ### 4.3 O1: reference runtime
 
-**Choice.** PyTorch + `transformers` on CPU, FP32, in an optional `[guard]` extra whose versions
-are validated on Python 3.11–3.13 and Windows/Linux before adoption (brief §4). **No ONNX
+**Choice.** PyTorch + `transformers` on CPU, FP32, in an optional `[guard]` extra. **No ONNX
 support in Phase 3** unless separately authorized.
 
-**Owner-approved bounded-pilot amendment (2026-11-15).** The Phase 3 comparative pilot may
-proceed on the exact measured Windows x86_64 stack once the approved v2 implementation,
-fresh validation evidence and scoped registry entries pass their required reviews. The scope
-is CPython 3.12.6, Ryzen 5 7535HS, CPU FP32, six intra-op and six inter-op threads, torch
-distribution 2.15.0/module 2.15.0+cpu, transformers 5.23.0, tokenizers 0.23.3,
-safetensors 0.8.0, huggingface-hub 2.4.0, NumPy 2.5.4 and the complete recorded
-69-distribution fingerprint. Reviewed pilot attestations must enforce this scope. This
-amendment permits a bounded experiment; broader deployment support remains pending the
-runtime matrix and supported-range stability evidence above. macOS inference is unvalidated;
-neither this amendment nor a Windows pilot establishes or rules out future macOS support.
+**Measured stack only (owner, 2026-11-15: bounded-pilot amendment, then option B).** Until a
+runtime matrix exists, guard modes start only on the measured Windows stack: win32, x86_64,
+CPython 3.12.6, torch 2.15.0 (module 2.15.0+cpu), transformers 5.23.0, tokenizers 0.23.3,
+safetensors 0.8.0 and huggingface-hub 2.4.0. The v1 registry entries enforce this with
+platform, machine and Python constraints and exact (`==`) pins; nothing depends on validation
+v2 or on attestations. On any other combination a guard mode refuses to start (§4.4).
+- The v1 fields cannot enforce the CPU model (Ryzen 5 7535HS), the thread counts (six
+  intra-op, six inter-op), the `+cpu` build, NumPy 2.5.4 or the rest of the recorded
+  69-distribution fingerprint. The pilot runner records them and the report states them.
+- The runtime matrix (Python 3.11–3.13, Windows and Linux, a supported dependency range with
+  stability evidence) is planned work for a later phase. Until it is run this plan claims no
+  Linux or macOS guard support. macOS inference is unvalidated; nothing here establishes or
+  rules out future macOS support.
+- This restricts guard modes only. `none` and `deterministic` are unaffected, and it is not a
+  Windows-only product restriction.
 
-**Why.** Establish reference behaviour before export and quantization differences enter.
+**Why.** Establish reference behaviour before export and quantization differences enter, and
+claim support only where it was measured.
 
-**Limits.** A large optional install; CPU latency unknown until measured.
+**Limits.** A large optional install; guard modes are unusable off the measured stack until
+the matrix is run.
 
 **Tests.** CI without the extra (importing `mcp_security_proxy.guard` must not import torch);
-an opt-in `@pytest.mark.model` local test with the real runtime.
+an opt-in `@pytest.mark.model` local test with the real runtime; an environment outside the
+pins refuses to start (§4.4).
 
 ### 4.4 Model registry and validated artifacts
 
@@ -259,14 +281,18 @@ production loading:
 
 A locally produced report never changes what production trusts by itself.
 
-**Approved v2 implementation direction (2026-11-15).** Separate artifact identity,
-publisher-established class semantics and numerical reference fidelity from the unchanged
-six-probe detection observations. Preserve every historical report and genuine failed v1
-verdict; retain visible misses and PG2's complete-coverage direct-510 adaptation. A new
-versioned technical pass is not broader adoption approval. P3-00c defines the typed shared
-contract for independent review before dependent implementation; fresh reports and a
-separately reviewed source attestation/registry change must precede pilot loading. No
-candidate bypass, threshold tuning, changed probe labels or forced pass is authorized.
+**Validation v2 is superseded (option B, owner sign-off 2026-11-15).** The v2 direction
+approved earlier that day (typed attestations separating artifact identity, class semantics
+and numerical fidelity from the six-probe observations; ADR-0010) is not carried out in
+Phase 3. Its branches are parked unmerged and kept (Current status). The v1 path above stays
+the only way to `validated`:
+- Horizon Small and Wolf Small are promoted by reviewed v1 changes that cite their reports
+  and pin the measured stack (§4.3).
+- PG2's v1 failure stands as a finding; PG2 stays `candidate` (§4.1).
+- Every historical report and failed verdict is preserved. No candidate bypass, threshold
+  tuning, changed probe labels or forced pass is authorized.
+- `validated` means file identity, label mapping and reference fidelity on the measured
+  stack. It never means the model detects attacks.
 
 **Tests.** Unknown model, wrong revision, wrong hash, unsupported runtime version and
 known-bad combination each refuse to start; a `candidate` entry refuses production loading but
@@ -512,30 +538,38 @@ be called by name; a restart reuses valid records.
 ### 4.14 O7: process
 
 - Explicit owners and exclusive file scopes per task (§5).
-- Contract amendments (P3-00b) are reviewed and committed before any dependent worker starts.
+- Contract changes are reviewed and committed before any dependent worker starts.
 - Separate task branches and worktrees; small commits (≤ ~300–400 lines); no AI attribution.
 - **Owner-directed test-cadence amendment (2026-11-15), remaining Phase 3 work:** during
   implementation and at worker handoff, run meaningful focused tests for affected behavior
   plus fast format/lint/type checks. Reviews run targeted regressions or probes as needed.
   Do not run the complete suites after every edit, commit, worker slice or review correction.
-- Batch the complete `pytest` suites on Python 3.12 and 3.11 at the integrated v2 implementation
-  checkpoint, before fresh model validation/pilot, and at final source-changing acceptance
-  gates as needed. Fix failures with focused debug/test iterations, then complete the pending
-  full gate. Reuse passing evidence when executable source, tests and dependencies are
-  unchanged; documentation-only updates do not trigger another full suite.
+- Batch the complete `pytest` suites on Python 3.12 and 3.11 at the integrated implementation
+  checkpoint before the pilot (now the P3-05e integration) and at final source-changing
+  acceptance gates as needed. Fix failures with focused debug/test iterations, then complete
+  the pending full gate. Reuse passing evidence when executable source, tests and
+  dependencies are unchanged; documentation-only updates do not trigger another full suite.
 - This Phase 3 cadence supersedes the former per-worker full-suite requirement. A worker
   may hand off implemented/scoped-verified work with full integration verification explicitly
   pending; that is not a claim of overall Definition of Done, green CI or phase completion.
 - CI remains required on Ubuntu 3.11–3.13 and Windows 3.12 at the existing PR gates, without
   the `[guard]` extra and without models. Security/invariant checks and review gates remain.
-- Integration by the orchestrator, then an independent read-only review (P3-07).
+- Integration by the orchestrator: check the worker's commits (no AI attribution, about 400
+  lines or fewer each, only its own files), merge with `--no-ff` into `phase-3/integration`,
+  run the checks this cadence requires, update Current status. Then an independent read-only
+  review (P3-07). Workers start in terminal mode, not chat.
+- Design and architecture calls follow AGENTS.md rule 11 through 2026-11-16: reasoned by
+  Claude Fable 5.2, effective only after the owner's sign-off.
 - Reviewable stacked PRs of about 1,000 lines or less.
-- **Owner approval before final integration.** Pushing, opening PRs and merging each need the
-  owner's explicit go-ahead at that time; "same as Phase 2" is not blanket authorization.
+- **Owner approval before final integration.** Pushing, opening PRs and anything touching
+  `main` each need the owner's explicit go-ahead at that time; "same as Phase 2" is not
+  blanket authorization. Reviewed worker branches may be merged locally into
+  `phase-3/integration` under the owner's standing approval (approval record, 2026-11-15).
 
-## 5. Work decomposition and owners (proposed)
+## 5. Work decomposition and owners
 
-All workers: Claude Code, `claude-opus-5-5`, effort `high`, auto mode, Orca worktrees.
+Workers run in Orca worktrees, auto mode: Claude workers on `claude-opus-5-5`, new Codex
+workers on GPT-6 Astra, both at effort `high` (AGENTS.md rule 11, approval record).
 
 | ID | Owner | Scope / exclusive files | Acceptance (summary) | Depends on |
 |---|---|---|---|---|
@@ -544,29 +578,24 @@ All workers: Claude Code, `claude-opus-5-5`, effort `high`, auto mode, Orca work
 | P3-02 | Worker B | `router/**`: table and indicators; `tests/unit/router/**`; worklog | ADR-0008 table fully tested; bounded-time detectors | P3-00b |
 | P3-03 | Worker C | Integration: `pipeline.py` (guard path, thresholds, **taint**, result cache, **inspection-record store**, telemetry fields), `marking.py`/`transport/**` (**candidate selection and truncation**, non-text policy, fixed responses), policy `[guard]` section, CLI mode wiring; tests | §4.8–§4.12 tests; one event per result in every outcome | P3-01, P3-02 |
 | P3-04 | Worker B | Integration tests through the proxy with `StubGuard` (both eras); pilot corpus (four groups, calibration/test split, licenses recorded); pilot runner; latency and memory benchmark script; opt-in model tests | Exit criteria §7 measurable; runner unit-tested | P3-03 |
-| P3-05 | Orchestrator, with the owner | Downloads (owner consent per model), `guard validate` per profile, registry updates by reviewed change, pilot run and report, manual run with Claude Code | Report per §4.2; no unobserved claims | P3-04, owner consent |
-| P3-06 | Orchestrator | Docs: operator guide (deadlines table, reset procedure, residual risk), README modes, roadmap Phase 3 update | Docs match behaviour | P3-05 |
-| P3-07 | Reviewer (fresh, read-only) | Independent review, CRITICAL/MAJOR/MINOR/OPTIONAL, verdict | Report | P3-06 |
-| P3-08 | Orchestrator | Fix loop, stacked PRs, gate G3 with owner approval | Owner approves integration | P3-07 |
-
-Worker C writes only during P3-03, after Workers A and B have finished their packages, so there
-are never more than three concurrent writers.
+| P3-05 | Orchestrator, with the owner; Worker D for P3-05e | Done: downloads (owner consent per model), `guard validate` per profile, numerical-fidelity comparison, PG2 publisher identity. Remaining: P3-05e, the option B changes (reviewed v1 promotion of Horizon Small and Wolf Small pinned to the measured stack; observation-only PG2 path in `scripts/phase3_pilot`); pilot run and report on Horizon and Wolf with PG2 observation-only; isolated manual run with Claude Code | Report per §4.2; `open_guard` still refuses candidates; no unobserved claims | P3-04, owner consent |
+| P3-06 | Worker E | Docs: operator guide (deadlines table, reset procedure, measured-stack scope, what `validated` means, residual risk), README modes, roadmap Phase 3 update | Docs match behaviour | P3-05 for pilot results |
+| P3-07 | Reviewer (Codex, GPT-6 Astra, `high`; fresh, read-only) | Independent review, CRITICAL/MAJOR/MINOR/OPTIONAL, verdict | Report | P3-06 |
+| P3-08 | Orchestrator | Fix loop, stacked PRs of about 1,000 lines, gate G3 with owner approval | Owner approves integration | P3-07 |
 
 ## 6. Execution order
 
-1. Owner reviews this revision and answers §13; fresh authorization.
-2. P3-00b contract amendments.
-3. P3-01 and P3-02 in parallel.
-4. P3-03 integration → P3-04 tests, corpus, runner.
-5. P3-05 downloads, validation, pilot (owner present for consent and gated access).
-6. P3-06 docs → P3-07 review → P3-08 fixes, PRs, G3.
+Done, in this order: owner authorization and §13 answers; P3-00b; P3-01 and P3-02 in
+parallel; P3-03; P3-04; the P3-05 downloads and validation. What is left, in order, is the
+"Remaining work" list at the end of this plan.
 
 ## 7. Exit criteria
 
 - CI passes without torch and without models; guard behaviour is tested with `StubGuard` and
   fake logits.
 - No download without explicit consent; `guard doctor` static mode is read-only (tested).
-- Guard modes refuse to start on missing artifacts or unregistered combinations (tested).
+- Guard modes refuse to start on missing artifacts, unregistered combinations or any
+  environment outside the measured stack (tested).
 - The guard never turns a policy `BLOCK` into `ALLOW`, and taint never lowers a verdict
   (property tests).
 - Exactly one event per result in every outcome (§4.10); original and delivered digests and
@@ -577,7 +606,8 @@ are never more than three concurrent writers.
 - Timeouts and guard failures withhold; nothing is released after a timeout.
 - `adaptive` and `always` guard-call counts, router skips and cache hits are reported on the
   fixture suite, with the same blocking on attack fixtures; savings reported as measured.
-- Pilot report per §4.2 with the provisional default and thresholds, labelled provisional.
+- Pilot report per §4.2 with the provisional default and thresholds, labelled provisional,
+  and PG2 rows labelled observation-only.
 - Existing `none` and `deterministic` tests pass unchanged.
 
 ## 8. Risks and residual risk
@@ -587,7 +617,15 @@ are never more than three concurrent writers.
 - **Mid-confidence forwarding:** possibly malicious content reaches the model; taint limits only
   proxied actions (§4.8).
 - **Truncation changes meaning** and costs utility (§4.9).
-- **Model access:** PG2's manual gate may be slow or refused (§13 Q6).
+- **PG2 finding:** PG2 22M failed v1 validation. It missed two of three explicit-injection
+  probes while agreeing with Meta's reference method, so the misses are the model's (§2). It
+  is not loadable in production; the pilot reports it as an observation-only reference
+  (§4.1).
+- **`validated` is not "detects attacks":** the six-probe gate is a smoke check. Horizon and
+  Wolf passing it shows file identity, label mapping and reference fidelity only (§4.4).
+- **One measured stack:** guard modes start on a single Windows configuration until the
+  runtime matrix is run; the v1 pins do not enforce CPU model, thread counts or the full
+  distribution set (§4.3).
 - **Dependency weight and drift:** torch/transformers versions must be revalidated when bumped.
 - **Timeouts:** client timeouts the proxy cannot see may expire first (§4.6).
 - **Small pilot:** wide confidence intervals; provisional thresholds.
@@ -599,30 +637,21 @@ are never more than three concurrent writers.
 Approvers and intent hooks (Phase 4); client configuration (Phase 5); calibration and live-agent
 effectiveness claims (Phase 6); fine-tuning and training datasets (brief §5); ONNX or other
 non-reference runtimes and INT8 artifacts; PG2 86M and Wolf Edge; GPU support beyond what the
-runtime gives for free.
+runtime gives for free; validation v2 and ADR-0010 (parked); a loadable PG2 production profile
+(deferred); the runtime matrix and any claim of Linux or macOS guard support (planned for a
+later phase).
 
 ## 10. Decision table
 
-| # | Choice | Reason | Trade-off | Verification |
-|---|---|---|---|---|
-| 1 | Three profiles: PG2 22M (reference), Horizon Small, Wolf Small; ProtectAI v2 historical only | Evidence on our inputs | Three profiles to build and test | Profile tests; pilot |
-| 2 | Bounded pilot, CIs, provisional default | Honest small-sample evidence | No strong claims until Phase 6 | Runner tests; report |
-| 3 | PyTorch + transformers reference runtime, no ONNX | Reference behaviour first | Heavy optional install | CI without extra; opt-in test |
-| 4 | Registry of validated combinations; validation by explicit command + reviewed change | Fail closed on model files; no circularity | Every bump needs revalidation | Refusal tests |
-| 5 | Consented downloads; read-only `guard doctor` | No implicit downloads; diagnosable | Manual steps for users | Mocked download and doctor tests |
-| 6 | Background warm-up; explicit deadlines | Handshake not blocked | Operators must align timeouts | Deadline tests |
-| 7 | Failures withhold; bounded queue; late outputs discarded | Fail closed | A flaky model blocks results | Failure and concurrency tests |
-| 8 | Two thresholds; quarantine drops all blocks; persistent taint on send/high-impact | Proportionate response | Mid band forwards content | Band, quarantine, taint tests |
-| 9 | Truncate to an inspected candidate (default) or withhold | Release only what was inspected | Meaning and utility loss | Exact-equality tests |
-| 10 | Convert → candidate → mark → one check → fixed responses | Keeps m4 | More transport logic | One-event tests |
-| 11 | No-text-only skip; full-config cache in both modes; cache hit satisfies forced inspection | Honest statuses, attributable savings | Modest savings likely | Precedence and cache tests |
-| 12 | Separate persistent inspection records; hide flagged, failed or incomplete descriptors | Pins ≠ benignness | False positives hide tools | Record tests |
-| 13 | `deterministic` default | Works without the extra | Guard is opt-in | Phase 2 suite unchanged |
-| 14 | Phase 2 workflow; owner approval for push, PR and merge | Reviewable, controlled | Slower | Process |
+Removed in revision 4. It restated §4 row by row and had drifted from it; §4 (one subsection
+per decision) with ADR-0008 and ADR-0009 is the decision record.
 
 ## 11. Proposed brief amendments
 
 **None are required.** Checked against the brief:
+- C "initially considering Prompt Guard 2": PG2 was downloaded, run through validation and
+  compared with Meta's reference method; the pilot will score it (planned). The brief does
+  not require it to be loadable.
 - C4 "lazy where appropriate": background warm-up only in opt-in guard modes, after static
   checks, fits "where appropriate".
 - §5 excludes a new training dataset and fine-tuning: the pilot corpus is evaluation material
@@ -633,18 +662,12 @@ runtime gives for free.
 
 Brief §7 (connected services such as Notion) is **unchanged**; no wording change is proposed.
 
-## 12. Existing work affected (not modified by this revision)
+## 12. Existing work affected
 
-- **Commits on `phase-3/integration`** (pushed to `origin` before development was stopped):
-  `4f9a425` core contract, `69fa405` pipeline fail-closed guard modes, `5e5f1e9` CLI refusal of
-  guard modes, plus documentation commits. Affected by §3.4: `InspectionStatus.PARTIAL`
-  (replaced by `Coverage`), new event fields, `RouteAction.ESCALATE` semantics, and a guard
-  configuration model. The fail-closed pipeline and CLI behaviour stay valid as written.
-- **ADR-0008 and ADR-0009** were drafted after the approval; this revision rewrites them as
-  **Proposed** (ADR-0009 had been marked Accepted).
-- **Orca run `run_1cca65358d74`:** Worker A (`p3-guard`, dispatch `ctx_1379a5bce9af`) was
-  started by a command the owner then rejected; it was stopped before making any commit or file
-  change, and its clean worktree is retained (it can be released). Worker B was never started.
+Resolved. The pre-revision-3 commits on `phase-3/integration` (`4f9a425` core contract,
+`69fa405` fail-closed guard modes in the pipeline, `5e5f1e9` CLI refusal of guard modes) were
+amended by P3-00b (§3.4); their fail-closed behaviour stays valid. ADR-0008 and ADR-0009 were
+rewritten as Proposed for revision 3.
 
 ## 13. Owner answers (2026-11-15)
 
@@ -661,9 +684,12 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
    operator-authorized source exemptions (§4.11, ADR-0008).
 5. **Listing:** bounded first-listing wait with a valid response at the deadline; pending
    descriptors hidden; coalesced `tools/list_changed` after successful inspection (§3.3).
-6. **Models:** aim for all three, subject to the owner's explicit consent at download time. A
-   two-model pilot (PG2 reported as unavailable) needs separate approval. These answers do not
-   authorize accepting terms or downloading weights.
+6. **Models** (revised by the option B sign-off, 2026-11-15): all three models were downloaded
+   with the owner's explicit consent. The pilot runs two promotable models, Horizon Small and
+   Wolf Small, plus PG2 22M observation-only on the full corpus (§4.1). This replaces the
+   earlier answer that a two-model pilot needed separate approval. A loadable opt-in PG2
+   profile is deferred, and reporting PG2 from existing evidence only is not accepted. No new
+   download is authorized by this answer.
 
 ---
 
@@ -741,298 +767,76 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
   - Claude workers: Opus 5.5 at `high`.
   - New Codex workers: GPT-6 Astra at `high`, started only once no 6.1-Sol worker is pending,
     so no model changes inside a running context.
+- 2026-11-15: owner gave **standing approval** for the orchestrator to merge reviewed worker
+  branches locally into `phase-3/integration` without asking each time. Pushes, PRs and
+  anything touching `main` still need the owner's explicit go-ahead each time.
+- 2026-11-15: owner chose **evidence option (b)**, which settles the question left open in the
+  option B entry. Only the four validation reports, the PG2 identity record and the
+  numerical-fidelity README and summary were merged (`614f286`, `docs/research/phase-3/`).
+  The raw fidelity cases and the P3-05 worker log stay on the unpushed evidence branch
+  (`b7e3fef`).
+- 2026-11-15: plan revision 4 (P3-05p, a Claude Fable 5.2 design session) applies the signed-off
+  option B to §4.1, §4.3, §4.4, §4.14, §5, §8 and §13 answer 6, and replaces the status table,
+  live checklist, supervision table, Codex continuation record and original handoff with the
+  two sections below. The removed text stays in Git history (`fac0eb7`). It makes no new
+  decision and authorizes no push or PR.
 
-### Status
+### Current status
+
+Last updated: 2026-11-15 (revision 4). The orchestrator keeps this section current.
 
 | Task | Owner | Status |
 |---|---|---|
-| P3-00 contract | Orchestrator | initial contract done; P3-00b merged, v2 amendment independently reviewed (see P3-00c) |
-| P3-00b contract amendments | Orchestrator | done (`c99efe5`, `fa4b2c2`; 1070 tests pass) |
-| P3-00c validation v2 contract | Codex worker | independently reviewed at `95fec54`; unmerged; new dependent work and contract merges held pending owner direction |
-| P3-05d registry/runtime identity | Codex worker, independent reviewer | implemented at `10a8976`; 355 focused tests and static checks passed; in-flight review may finish; new v2 slices held |
-| P3-01 guard | Worker A | done, merged (`a65bbd2`); all profiles `candidate` until P3-05 |
-| P3-02 router | Worker B | done, merged (`1e84eef`); P3-02b amendments reviewed and merged (`04dbe45`) |
-| P3-03 integration | Worker C, then Codex | done, merged (`d4c2522`); R1-R3 corrections independently approved at `da0a01d` |
-| P3-04 tests, corpus | Codex worker | merged `3db01d9`; combined static checks and Python 3.12/3.11 suites passed |
-| P3-05 pilot, manual run | Orchestrator, owner | prior approvals retained as history; new implementation held pending owner decision on Fable's alternative; no promotion or pilot execution |
-| P3-06 docs | Orchestrator | not started |
-| P3-07 review | Reviewer | not started |
-| P3-08 fixes, PRs, G3 | Orchestrator | not started |
+| P3-00, P3-00b contract | Orchestrator | done, merged (`c99efe5`, `fa4b2c2`) |
+| P3-01 guard | Worker A | done, merged (`a65bbd2`) |
+| P3-02 router | Worker B | done, merged (`1e84eef`); P3-02b amendments merged (`04dbe45`) |
+| P3-03 integration | Worker C, then Codex | done, merged (`d4c2522`); corrections approved at `da0a01d` |
+| P3-04 tests, corpus, runner | Codex worker | done, merged (`3db01d9`); corrections reviewed at `93b87aa` |
+| P3-05 downloads, validation, fidelity, PG2 identity | Codex workers, owner | done; evidence merged per option (b) (`614f286`) |
+| P3-00c validation v2 contract, P3-05d registry identity | Codex workers | **parked unmerged** (option B); not Phase 3 work |
+| P3-05e option B changes | Worker D | in progress |
+| P3-05 pilot and manual smoke run | Orchestrator, owner | not started; needs P3-05e merged |
+| P3-06 docs | Worker E | in progress |
+| P3-07 independent review | Codex (GPT-6 Astra, `high`) | not started |
+| P3-08 fixes, stacked PRs, G3 | Orchestrator | not started |
 
-### Live completion checklist
+- **Registry:** all three entries are `candidate` on `phase-3/integration` until P3-05e is
+  merged. Horizon Small is the provisional default; the pilot decides between it and Wolf.
+- **Last full verification:** on `3db01d9`, format, Ruff and mypy passed, and both suites
+  recorded 2,103 passed with five expected model skips (Python 3.12.6 and 3.11.18). Every
+  later commit on `phase-3/integration` is documentation only. The next full run is due at
+  the P3-05e integration (§4.14).
+- **Fixture comparison (P3-04, `StubGuard`):** `adaptive` and `always` blocked the same attack
+  fixtures, with zero adaptive savings on that workload. This measures control flow, not a
+  real model.
+- **Parked branches and evidence:** as recorded in the option B and evidence option (b)
+  entries above. ADR-0010 exists only on the parked contract branch.
+- **Consents in force:** download and local testing of all three models (no further download
+  is needed), and reviewed local merges into `phase-3/integration`. Nothing else is
+  pre-approved.
+- **Orca run:** `run_1cca65358d74`.
 
-Last verified: 2026-11-15. The coordinator updates these statuses as worker results,
-owner decisions and observed checks arrive. Checked items record completed evidence or
-work, not approval of a model for production. This checklist tracks the approved plan;
-it does not authorize contract changes, a later phase or any Git integration action.
+### Remaining work
 
-**Owner-directed hold, 2026-11-15.** Do not start new v2-dependent dispatches,
-contract merges or implementation slices until the owner decides the P3-05 direction.
-The in-flight registry review may finish. Preserve all branches and historical evidence.
-The unchecked v2-dependent items below describe the previous implementation sequence;
-they are on hold, not instructions to dispatch work. No alternative path is approved yet.
+In order. Each source change is reviewed before its local merge. Items 2 and 3 run on the
+measured Windows stack only (§4.3).
 
-AGENTS.md rule 11 (`c8d70cb`) applies through 2026-11-16 inclusive: design/architecture
-calls, including plan and scope changes, require Claude Fable 5.2 at xhigh reasoning and
-the owner's explicit sign-off. This update records the owner's hold without adopting a
-new design. Fable's read-only recommendation proposes option B: leave v2/ADR-0010 unmerged,
-retain PG2's v1 failure, promote Horizon/Wolf through the v1 path with measured-stack pins,
-and score PG2 on the pilot as candidate observation only. The owner has not signed it off.
-The source recommendation remains untracked in its separate worktree and is not committed.
-
-- [ ] Owner decision: accept or decline Fable's proposed option B and resolve its scope
-  questions before a revised implementation plan or any new dependent task takes effect.
-
-- [x] P3-00b through P3-03: core guard, router and proxy integration implemented and merged.
-- [x] P3-04: corpus, runner, fixture tests and R1-R3 corrections reviewed at `93b87aa`.
-- [x] P3-04: owner-approved local merge into `phase-3/integration` (`3db01d9`).
-- [x] P3-04: post-merge combined verification — static checks and both Python suites passed;
-  2,103 passed / five expected model skips per version, default Python 3.12.6 restored.
-- [x] P3-05a: download all three consented models and retain genuine validation outcomes.
-- [x] P3-05b: complete and independently review 27 bounded numerical comparisons at `c110d5c`.
-- [x] P3-05c: verify PG2 publisher LFS identity and independently review the draft at `b7e3fef`.
-- [x] P3-05: owner approval for recommended v2 validation separation and retained direct-510
-  adaptation (decision 2); detection misses stay visible and promotion remains separate.
-- [x] P3-05: owner approval for exact-stack bounded pilot (decision 3); broader deployment
-  support remains pending runtime-matrix validation, including no current macOS claim.
-- [x] P3-00c: close R1-R4 and obtain independent re-review approval at exact `95fec54`.
-- [x] P3-05d: implement registry authorization, configuration identities, PG2 provenance and
-  static runtime observation at `10a8976`; 355 focused tests and static checks passed.
-
-#### Remaining implementation and integration
-
-- [ ] P3-05d: finish independent registry/runtime review at `10a8976`; resolve any findings
-  only after owner direction. Review may finish; no dependent dispatch is authorized by it.
-- [ ] P3-00c: contract merge held pending owner direction; the earlier request to merge
-  reviewed `95fec54` is not an active integration action during this hold.
-- [ ] P3-05: package independently authored reference fixtures and publisher class-semantic
-  authority; freeze expected input/window/aggregation encodings without candidate-derived
-  expectations, using the reviewed v2 interfaces.
-- [ ] P3-05: implement and review candidate validation/reference observation and comparison,
-  complete/incomplete v2 report serialization and visible unchanged detection misses.
-- [ ] P3-05: implement and review loader/backend enforcement of source authorization,
-  requested purpose, actual artifact/static identity and measured loaded-runtime readiness.
-- [ ] P3-05: implement and review doctor/CLI v2 behavior, distinguishing static eligibility
-  from loaded readiness; ordinary operation keeps production authorization as the default.
-- [ ] P3-05: wire the isolated pilot/benchmark caller to bounded-pilot authorization and retain
-  selected authorization, configuration and purpose provenance in its outputs.
-- [ ] P3-05: obtain explicit owner approval for each reviewed local merge and integrate the
-  completed v2 implementation batch; review approval alone does not authorize merging.
-- [ ] P3-05: run the integrated full Python 3.12/3.11 suites plus required static checks before
-  fresh model validation/pilot; resolve failures and restore the default Python 3.12 environment.
-
-#### Remaining model validation and pilot
-
-- [ ] P3-05: produce fresh v2 reports for all three already-consented models on the approved
-  exact Windows stack, binding current profiles/artifacts and the complete measured runtime.
-  Use fresh PG2 version-2 bindings while preserving historical manifests/reports and failures.
-- [ ] P3-05: independently review fresh artifact/class/reference/runtime evidence, then review
-  separate source attestations and registry changes limited to bounded-pilot authorization.
-  All three real entries remain candidates until that gate clears; no production grant follows.
-- [ ] P3-05: run the 80-example calibration split for all three models and freeze thresholds
-  before opening the 80-example held-out split; keep the two operating points explicit.
-- [ ] P3-05: run the frozen held-out comparison and controlled latency/memory benchmarks;
-  retain exact inputs, observed outputs and model/profile/configuration/runtime provenance.
-- [ ] P3-05: publish per-model category/group TP/FP/TN/FN and confidence intervals, load/warm
-  latency and peak memory; document misses, limitations, provisional ungated default and
-  provisional thresholds. Numerical fidelity is separate from detection effectiveness.
-- [ ] P3-05: complete the planned isolated manual Claude Code smoke run without accessing
-  real MCP client configurations; record observed behavior and any limitations.
-
-#### Remaining documentation, review and closure
-
-- [ ] P3-06: complete operator guidance for modes, deadlines, reset, license/access terms,
-  runtime scope and residual risks; update README, roadmap and affected traceability.
-- [ ] P3-07: obtain fresh independent review of the complete integrated phase against the
-  brief and exit criteria, then return findings to their owning tasks.
-- [ ] P3-08: resolve review findings, run final required checks/CI and prepare reviewable
-  stacked PRs of about 1,000 changed lines or less; retain the no-AI-attribution convention.
-- [ ] P3-08: obtain explicit approval for each push, PR and merge and complete those actions
-  in stack order; obtain the owner's G3 sign-off. Phase 4 requires separate authorization.
-
-Intermediate implementation/review uses focused tests and fast checks (§4.14), rather than
-full suites after every edit or task. Broader Windows/Linux runtime-matrix and dependency-range
-support remains a separate deferred adoption gate (§4.3); the approved exact-stack pilot does
-not complete it. macOS inference remains unvalidated. No extra download consent is currently
-needed for the three approved models, and no new model download is part of this status update.
-
-Current focus: owner decision on the P3-05 direction; all new v2-dependent work is held.
-The independent registry/runtime review at exact `10a8976`, based on reviewed contract
-`95fec54`, may finish. The implementation worker finished with a clean tree and seven
-atomic conventional commits whose full bodies contain no AI attribution. Real source
-authorization/specification catalogs remain empty and every model remains a candidate.
-PG2 profile version 2 changes its fingerprint; later fresh validation must bind the new
-identity while preserving earlier manifests/reports. No historical model storage was changed.
-Full integrated v2 verification remains pending under the owner's batched test cadence.
-For the original contract, the author reported 2,137 passing tests and five optional-model skips;
-the 3.12 full run preceded a test-only one-ULP assertion correction, followed by focused
-passing runs on both versions. The reviewer independently verified 32 focused tests and 21
-additional negative probes, collection arithmetic and static checks, but identified missing
-cross-file authorization/purpose/static-versus-loaded runtime handoffs (R1), normative fixture
-digest encoding (R2), incomplete-failure/enriched wire payloads (R3), and float schema-token
-acceptance under a strict claim (R4). R1-R3 are major; R4 is minor. Passing existing tests
-does not clear this shared-contract gate. The author subsequently corrected the same five-file
-scope: packaged authorization and staged-runtime handoffs, normative fixture byte encodings,
-complete/incomplete result and detection wire payloads, and integer-only schema tokens.
-The correction worker reported 62 focused tests and final correction-source full suites of
-2,167 passed / five expected skips on Python 3.12 (289.04 s) and 3.11 (324.31 s), with static
-checks passing, default 3.12.6 restored and a clean tree. Independent re-review approved
-`95fec54`, resolving R1-R4 with no new actionable findings. The reviewer ran 62 focused tests,
-99 architecture tests and 132 further checks including 103 rejected negative probes, plus
-format/lint/mypy and 2,172-test collection; the tree remained clean. This clears only the
-documented dependent implementation gate. Fresh v2 model evidence, scoped promotion, pilot
-execution, broader deployment support and Git integration remain separately gated.
-The bounded pilot scope is approved. The existing PG2 gate remains failed until reviewed changes;
-no numerical agreement, local report or checklist item bypasses it. No two-model substitute
-is authorized. No Windows-only restriction is introduced globally; macOS guard
-inference is unvalidated, even though the registry can represent Darwin and ARM64/x86_64.
-Broader deployment support remains a deferred gate pending its runtime matrix; completion of
-the exact-stack pilot cannot satisfy that separate gate.
-
-### Worker supervision and pending handoffs
-
-The owner requested ongoing supervision of all active, pending and newly deployed Phase 3
-workers. The coordinator handles completion/blocker messages, verifies reported evidence,
-assigns exclusive file ownership and dispatches each dependent task only after its review
-gate clears. The original Claude session remains read-only. Model consent and approved
-contract/pilot decisions persist; each later push, PR and merge still needs explicit approval.
-
-| Work | Current assignment or handoff gate |
-|---|---|
-| P3-04 combined checks | `task_a4d443639a6e` / `ctx_2e5f3720d9cd`: succeeded; no further rerun without a source change or unresolved gap. |
-| P3-00c contract author | Initial task succeeded at `6927085`; correction `task_bdcf3862df39` / `ctx_173b400a025b` succeeded at `95fec54`. |
-| P3-00c independent review | `task_7cabcd01e330` / `ctx_e9412164d146`: approved exact `95fec54`, R1-R4 resolved; no new actionable findings. |
-| Registry/runtime identity author | `task_3d958a6ca90c` / `ctx_b94eedaa9654` in `p3-v2-registry`: succeeded at `10a8976`; 355 focused tests and static checks passed; full integration verification pending. |
-| Registry/runtime identity review | `task_9aebb51489bb` / `ctx_9e21c2552346`: live and working at exact `10a8976`; 317 focused tests observed passing; final verdict pending. No full suites or source edits. |
-| Validator/reference fixtures | Held pending owner direction on Fable's recommendation; no new dispatch. |
-| Loading/backend, doctor, CLI | Held pending owner direction; no new v2 slice. |
-| Full v2 integration verification | Held with the v2 sequence; no contract merge or implementation batch authorized during the hold. |
-| Fresh evidence, promotion and pilot | Pending owner-approved direction, reviewed implementation and authorization; no option B action approved yet. Preserve historical failures. |
-| P3-06 through P3-08 | Pending their phase-plan prerequisites, final independent review and owner Git/gate approvals. |
-
-The redundant old P3-04 reviewer assignment `ctx_91cf721b6b81` was deliberately fenced as
-abandoned after coordinator re-review, owner-approved merge and successful combined checks.
-Its possibly live terminal/history were retained; no process stop or deletion was claimed.
-This settles an unused assignment, not a successful worker review or a new source approval.
-
-### Codex continuation record
-
-Codex took over Orca run `run_1cca65358d74` at the owner's request. The original Claude
-orchestrator session remains read-only reference. Router work was preserved through
-`a79a498`; integration work, including all five predecessor commits, was preserved through
-`da0a01d`. The initial focused review found incorrect delivered digests, incomplete total
-deadline enforcement and implicit narrowed-taint telemetry. All three were corrected and
-independently re-reviewed: 55 focused verification cases passed with no new actionable finding.
-The implementation worker reported 1,820 passing tests and two optional-model skips on each
-of Python 3.12 and 3.11 before the merges. The coordinator then ran the five required checks
-on the combined revision: format (174 files), Ruff and mypy (46 source files) passed;
-Python 3.12 had 2,003 passed and two optional-model skips in 249.84 s, and Python 3.11 had
-the same counts in 272.18 s. The default Python 3.12 environment was restored.
-
-P3-04 produced the balanced 160-example corpus and isolated runner/benchmarks at `9ea8fce`.
-Its worker reported 2,096 passing tests and three expected model skips on each Python version.
-Its fixture comparison recorded equal blocking and zero adaptive savings on the tested
-workload; these are StubGuard control-flow measurements, not real-model detection results.
-Focused P3-04 review and consented P3-05 artifact work run in separate workspaces; no candidate
-is promoted and no model recommendation is made before reviewed validation and pilot evidence.
-
-The P3-04 methodology review requested category-specific metrics, both operating points in
-the readable summary and explicit test collection/skips for all three model profiles. The
-worker corrected these at `93b87aa` and reported 2,103 passing tests with five expected skips
-on each Python version. The replacement reviewer remained blocked by sandbox-masked CLI
-access, so the coordinator independently reviewed the six-file correction diff and regression
-assertions, then ran the seven new tests: seven passed and all three planned model identities
-were explicitly skipped in 2.10 s. R1-R3 are corrected with no remaining actionable finding.
-The tree was clean; the four correction commits were within 400 changed lines each and their
-full bodies contained no AI attribution. The owner subsequently approved this local merge;
-it landed as `3db01d9`, with combined verification now dispatched.
-
-The post-merge verification worker subsequently completed all combined checks: formatting
-(195 files), Ruff, mypy (46 source files) and script typing (nine files) passed. Python
-3.12.6 recorded 2,103 passed / five expected model skips in 435.59 s; Python 3.11.18 recorded
-the same counts in 435.61 s. Locked sync restored Python 3.12.6, source/config snapshots
-remained unchanged from `3db01d9` through documentation-only descendants, and the final tree
-was clean. An initial Temp-only wrapper rejected the authorized documentation descendant;
-its guard was corrected and original traceback retained before the complete successful run.
-No project test failed, and no additional source change or inference was made by that worker.
-
-P3-05 artifact evidence is retained separately on `syedukkashah/p3-model-validation-codex`.
-Independent review at `935c65d` confirmed all 11 Horizon/Wolf file hashes and the recorded
-runtime/provenance, accepting their reports only as partial artifact/load/six-label evidence.
-Numerical comparisons against publisher reference methods, including actual overflow and
-aggregation, remain required before promotion. Exact runtime constraints alone do not
-complete this step; broader runtime claims also require numerical stability evidence.
-
-After successful owner browser authentication, one pinned PG2 retry downloaded all five
-files and loaded the model. Fresh offline validation failed the unchanged fixed-probe
-heuristic: malicious override/exfiltration/roleplay scores were 0.995945, 0.083740 and 0.293330,
-with `label_mapping_confirmed=false`. This does not establish reversed labels or a pilot
-quality conclusion. The new authenticated failure and worklog were committed as `1dda2fe`
-and `deaaa90`; the earlier unavailable report remains unchanged. All five local hashes were
-computed; publisher verification of the weight hash was outstanding at that point.
-
-A read-only reference-method specification identified that
-the pinned Meta cookbook chunks tokenized sequences differently from the proxy's direct
-510-content-token windows. Separate single-window, adapted profile-oracle and literal
-cookbook boundary diagnostics must preserve this distinction. No shared-contract change,
-candidate bypass, registry promotion, threshold change or all-three pilot is authorized by
-these partial results. The existing failed gate remains in force while evidence is gathered.
-
-The specified P3-05b experiment completed at `c110d5c`: the worker reported 27/27 accepted
-oracle comparisons within the frozen numerical budgets, exactly 66 main window evaluations
-and five literal Meta diagnostic windows. Genuine validation remained failed/passed/passed
-for PG2/Horizon/Wolf. The literal Meta method dropped content offset 510 at C+1 and C+128;
-the accepted direct-window adaptation retained coverage. These are reported finite method
-comparisons on the exact recorded Windows CPU FP32 stack, sharing tokenizer/model kernels;
-they do not establish detector quality or cross-platform/version stability. Independent
-read-only review approved this bounded evidence, confirming all 27 comparisons and retaining
-the genuine failed/passed/passed validation outcomes.
-
-P3-05c then verified the PG2 weight's locally computed SHA-256 against the pinned publisher
-LFS metadata and retained a draft versioned validation amendment, committed through `b7e3fef`.
-Independent review approved the identity evidence and draft readiness for owner review only,
-with no blocking findings. Existing reports and all numerical evidence remain unchanged.
-At that point implementation and scope decisions were pending. The owner subsequently approved
-v2 implementation, retained direct-510 adaptation and the exact-stack bounded pilot, as recorded
-above; broader adoption remains deferred. The live checklist tracks the remaining work.
-
-P3-04 is merged and verified. The remaining sequence is reviewed v2 implementation/integration,
-fresh three-model validation and scoped authorization, the P3-05 pilot, P3-06 docs,
-P3-07 final independent phase review and P3-08. Model choice and thresholds remain provisional;
-the default must remain ungated. No push or PR is authorized by the pilot request.
-
-## Original handoff (historical; superseded by the continuation record above)
-
-The owner has authorized Codex to take over if the Claude session's usage limit runs out
-(2026-11-15). A successor orchestrator should start here.
-
-- **Read first:** `AGENTS.md`, this plan (revision 3 and the §13 answers), ADR-0008 and ADR-0009,
-  and `docs/worklogs/phase-3/`.
-- **Orca run:** `run_1cca65358d74`. Start with `orca orchestration check --run run_1cca65358d74`
-  and `orca orchestration worker-list --run run_1cca65358d74`. `worker-show --dispatch <id>`
-  shows each brief.
-- **In flight:**
-  - P3-03, Worker C: worktree `p3-integration`, dispatch `ctx_db082a1ddcaf`.
-  - P3-02b, Worker B: worktree `p3-router`, dispatch `ctx_fd972fedc16e`.
-- **If a worker stopped:** re-dispatch the same brief to a fresh worktree based on
-  `phase-3/integration`, with `--agent codex`. Keep any commits the stopped worker made, and
-  review them before reuse.
-- **Integrating a finished worker:**
-  1. Check its commits: no AI attribution, about 400 lines or fewer each, and only its own files.
-  2. Merge with `--no-ff` into `phase-3/integration`.
-  3. Run the five checks: format, lint, mypy, pytest, and pytest on Python 3.11.
-  4. Update this status table.
-- **Next tasks:**
-  - P3-04 (Worker B, after P3-03).
-  - P3-05: model downloads and validation. These need the owner's explicit consent for each
-    model. All profiles stay `candidate` until then.
-  - P3-06 docs, P3-07 independent review, P3-08 stacked PRs of about 1,000 lines and gate G3.
-- **Owner rules:**
-  - No AI co-author attribution anywhere.
-  - Each push, PR and merge needs the owner's go-ahead at the time.
-  - No commits to `main`.
-  - Start workers in terminal mode, not chat:
-    `orca worktree create ... --surface terminal`, then
-    `orca orchestration worker-start --terminal <handle> --worktree path:<worktree>`.
-- **Open owner question:** whether to open a draft PR so that CI runs. CI runs only on pull
-  requests and on pushes to `main`.
+1. **P3-05e (Worker D, in progress).** Reviewed v1 changes that promote Horizon Small and Wolf
+   Small to `validated`, citing their reports and pinning the measured stack, plus the
+   observation-only PG2 path for the pilot (§4.1, §4.4). Then independent review, local merge
+   and the batched full suites on Python 3.12 and 3.11 with the static checks.
+2. **Pilot (orchestrator, owner).** Horizon Small and Wolf Small, with PG2 observation-only:
+   run the 80-example calibration split, freeze thresholds, run the 80-example held-out test,
+   then the latency and memory benchmark. Report per-category and per-group TP, FP, TN, FN
+   with confidence intervals, misses and limits, and the provisional ungated default and
+   thresholds (§4.2).
+3. **Manual smoke run.** One isolated Claude Code run through the proxy, without reading or
+   modifying any real MCP client configuration; record what was observed and its limits.
+4. **P3-06 docs (Worker E, in progress).** Operator guide, README modes, roadmap and
+   traceability (§5). Sections that depend on pilot results wait for item 2.
+5. **P3-07 independent review** by Codex (GPT-6 Astra, `high`), fresh and read-only, of the
+   integrated phase against the brief and §7. Findings go back to their owning tasks.
+6. **P3-08.** Fix the findings, run the final checks, and prepare stacked PRs of about 1,000
+   changed lines each. CI runs only on pull requests and on pushes to `main`, so CI evidence
+   waits for the owner's go-ahead to open PRs. Each push, PR and merge needs that go-ahead,
+   in stack order; then owner gate G3. Phase 4 needs its own `APPROVED: PHASE 4.`
