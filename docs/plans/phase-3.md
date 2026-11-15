@@ -710,7 +710,7 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
 | P3-01 guard | Worker A | done, merged (`a65bbd2`); all profiles `candidate` until P3-05 |
 | P3-02 router | Worker B | done, merged (`1e84eef`); P3-02b amendments reviewed and merged (`04dbe45`) |
 | P3-03 integration | Worker C, then Codex | done, merged (`d4c2522`); R1-R3 corrections independently approved at `da0a01d` |
-| P3-04 tests, corpus | Codex worker | owner-approved local merge `3db01d9`; combined verification running |
+| P3-04 tests, corpus | Codex worker | merged `3db01d9`; combined static checks and Python 3.12/3.11 suites passed |
 | P3-05 pilot, manual run | Orchestrator, owner | numerical/identity evidence approved; v2 and exact-stack pilot scope authorized; implementation/validation/promotion pending |
 | P3-06 docs | Orchestrator | not started |
 | P3-07 review | Reviewer | not started |
@@ -726,7 +726,8 @@ it does not authorize contract changes, a later phase or any Git integration act
 - [x] P3-00b through P3-03: core guard, router and proxy integration implemented and merged.
 - [x] P3-04: corpus, runner, fixture tests and R1-R3 corrections reviewed at `93b87aa`.
 - [x] P3-04: owner-approved local merge into `phase-3/integration` (`3db01d9`).
-- [ ] P3-04: post-merge combined verification — running in a separate worker.
+- [x] P3-04: post-merge combined verification — static checks and both Python suites passed;
+  2,103 passed / five expected model skips per version, default Python 3.12.6 restored.
 - [x] P3-05a: download all three consented models and retain genuine validation outcomes.
 - [x] P3-05b: complete and independently review 27 bounded numerical comparisons at `c110d5c`.
 - [x] P3-05c: verify PG2 publisher LFS identity and independently review the draft at `b7e3fef`.
@@ -749,7 +750,8 @@ it does not authorize contract changes, a later phase or any Git integration act
 - [ ] P3-08: run final combined checks and CI; prepare reviewable stacked PRs.
 - [ ] P3-08: obtain explicit approval for each push, PR and merge, then owner gate G3 sign-off.
 
-Current focus: approved P3-00c platform-neutral v2 contract and P3-04 post-merge verification.
+Current focus: approved P3-00c typed v2 contract, with 32 focused tests observed passing and
+broader checks in progress; the new contract is not yet committed or independently approved.
 The bounded pilot scope is approved. The existing PG2 gate remains failed until reviewed changes;
 no numerical agreement, local report or checklist item bypasses it. No two-model substitute
 is authorized. No Windows-only restriction is introduced globally; macOS guard
@@ -788,6 +790,15 @@ were explicitly skipped in 2.10 s. R1-R3 are corrected with no remaining actiona
 The tree was clean; the four correction commits were within 400 changed lines each and their
 full bodies contained no AI attribution. The owner subsequently approved this local merge;
 it landed as `3db01d9`, with combined verification now dispatched.
+
+The post-merge verification worker subsequently completed all combined checks: formatting
+(195 files), Ruff, mypy (46 source files) and script typing (nine files) passed. Python
+3.12.6 recorded 2,103 passed / five expected model skips in 435.59 s; Python 3.11.18 recorded
+the same counts in 435.61 s. Locked sync restored Python 3.12.6, source/config snapshots
+remained unchanged from `3db01d9` through documentation-only descendants, and the final tree
+was clean. An initial Temp-only wrapper rejected the authorized documentation descendant;
+its guard was corrected and original traceback retained before the complete successful run.
+No project test failed, and no additional source change or inference was made by that worker.
 
 P3-05 artifact evidence is retained separately on `syedukkashah/p3-model-validation-codex`.
 Independent review at `935c65d` confirmed all 11 Horizon/Wolf file hashes and the recorded
