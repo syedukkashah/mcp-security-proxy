@@ -678,8 +678,8 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
 | P3-01 guard | Worker A | done, merged (`a65bbd2`); all profiles `candidate` until P3-05 |
 | P3-02 router | Worker B | done, merged (`1e84eef`); P3-02b amendments reviewed and merged (`04dbe45`) |
 | P3-03 integration | Worker C, then Codex | done, merged (`d4c2522`); R1-R3 corrections independently approved at `da0a01d` |
-| P3-04 tests, corpus | Codex worker | ready: build the corpus, pilot runner and benchmarks on the combined revision |
-| P3-05 pilot, manual run | Orchestrator, owner | not started |
+| P3-04 tests, corpus | Codex worker | implemented at `9ea8fce`; focused methodology review and local merge pending |
+| P3-05 pilot, manual run | Orchestrator, owner | consented three-model download and artifact-validation task dispatched; registry promotion and pilot pending |
 | P3-06 docs | Orchestrator | not started |
 | P3-07 review | Reviewer | not started |
 | P3-08 fixes, PRs, G3 | Orchestrator | not started |
@@ -693,7 +693,17 @@ orchestrator session remains read-only reference. Router work was preserved thro
 deadline enforcement and implicit narrowed-taint telemetry. All three were corrected and
 independently re-reviewed: 55 focused verification cases passed with no new actionable finding.
 The implementation worker reported 1,820 passing tests and two optional-model skips on each
-of Python 3.12 and 3.11 before the merges. Combined-revision validation is separate.
+of Python 3.12 and 3.11 before the merges. The coordinator then ran the five required checks
+on the combined revision: format (174 files), Ruff and mypy (46 source files) passed;
+Python 3.12 had 2,003 passed and two optional-model skips in 249.84 s, and Python 3.11 had
+the same counts in 272.18 s. The default Python 3.12 environment was restored.
+
+P3-04 produced the balanced 160-example corpus and isolated runner/benchmarks at `9ea8fce`.
+Its worker reported 2,096 passing tests and three expected model skips on each Python version.
+Its fixture comparison recorded equal blocking and zero adaptive savings on the tested
+workload; these are StubGuard control-flow measurements, not real-model detection results.
+Focused P3-04 review and consented P3-05 artifact work run in separate workspaces; no candidate
+is promoted and no model recommendation is made before reviewed validation and pilot evidence.
 
 The remaining sequence is P3-04, then the consented three-model P3-05 pilot, P3-06 docs,
 P3-07 final independent phase review and P3-08. Model choice and thresholds remain provisional;
