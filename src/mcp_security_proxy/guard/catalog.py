@@ -32,50 +32,56 @@ _HF = "https://huggingface.co"
 def _pg2_22m() -> Profile:
     model_id = "meta-llama/Llama-Prompt-Guard-2-22M"
     revision = "11614a155199674a0a95e6602d6ab0417b790ed0"
-    unknown = HashSource.UNKNOWN
+    # P3-05c identity evidence at b7e3fef: publisher LFS weight hash; the four
+    # JSON SHA-256 values are local measurements bound to verified publisher Git blobs.
+    local = HashSource.LOCAL_GIT_BLOB
     return Profile(
         profile_id="pg2-22m",
-        version=1,
+        version=2,
         model_id=model_id,
         revision=revision,
         tokenizer_revision=revision,
         architecture="DebertaV2ForSequenceClassification",
-        labels=None,  # config.json is gated and unread: the mapping is confirmed by validate
+        labels=("LABEL_0", "LABEL_1"),  # literal config names, not semantic class authority
         malicious_index=1,
         normalization=Normalization.TOKENIZER_ONLY,
-        # 512-token context; non-overlapping chunks, maximum (Meta's reference method).
+        # Complete-coverage direct 510-content-token adaptation; cap eight, maximum.
         window=WindowSpec(size=512, overlap=0, special_tokens=2, max_windows=8),
         transform=ScoreTransform.SOFTMAX,
         aggregation=AggregationSpec(method=Aggregation.MAX),
         files=(
-            # The API masks lfs.oid for this gated repository.
-            ModelFile(path="model.safetensors", size=283347432, sha256=None, sha256_source=unknown),
+            ModelFile(
+                path="model.safetensors",
+                size=283347432,
+                sha256="5120e30bcd536ce285345d9ec104bea6bd6e8f94365b99a340c764f417ea5fa1",
+                sha256_source=HashSource.HF_LFS,
+            ),
             ModelFile(
                 path="tokenizer.json",
                 size=8657051,
-                sha256=None,
-                sha256_source=unknown,
+                sha256="6eb983352e73f1697b883a8c3f6b66bdfa336ab3d29dd3687f8316d0ff2789c1",
+                sha256_source=local,
                 git_oid="cbff3984b6c696631375e5aa3638183791f3dfc3",
             ),
             ModelFile(
                 path="tokenizer_config.json",
                 size=1284,
-                sha256=None,
-                sha256_source=unknown,
+                sha256="557b3d33d3f41b81ad769244e506549e98a1857d41dd58160aacd4d98d710b5a",
+                sha256_source=local,
                 git_oid="13d6406af565bd9e59dd649afd4c2b48bddb6a4c",
             ),
             ModelFile(
                 path="special_tokens_map.json",
                 size=286,
-                sha256=None,
-                sha256_source=unknown,
+                sha256="9463f61e1b109a8eb4688b829260d7c6b1e6dff04c98ff7269bb89e2b92369b9",
+                sha256_source=local,
                 git_oid="2c9cb07c8fdeeb5ac3ceafb170592e990b204dcd",
             ),
             ModelFile(
                 path="config.json",
                 size=870,
-                sha256=None,
-                sha256_source=unknown,
+                sha256="1dc4742d04507072cafffb7235dc5dba5af9ba126f7a9830b95ed7ec00fd9104",
+                sha256_source=local,
                 git_oid="dee8822dafaea58a27fdbe96eb3b6be58472c745",
             ),
         ),
@@ -98,6 +104,8 @@ def _pg2_22m() -> Profile:
             f"{_HF}/api/models/{model_id}/revision/{revision}",
             f"{_HF}/api/models/{model_id}/tree/{revision}",
             f"{_HF}/{model_id}/blob/{revision}/README.md",
+            "repo:b7e3fef/docs/research/phase-3/pg2-publisher-artifact-identity.json",
+            "repo:b7e3fef/docs/research/phase-3/numerical-fidelity/README.md",
         ),
     )
 

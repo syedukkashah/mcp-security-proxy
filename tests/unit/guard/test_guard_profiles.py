@@ -22,6 +22,7 @@ from mcp_security_proxy.guard.profiles import (
 # fingerprint here in the same reviewed change; never edit a fingerprint for an unchanged version.
 RECORDED_FINGERPRINTS = {
     ("pg2-22m", 1): "32787af537227ab5508e95be470fad93c1ec9148b48f6dc1da143366128048e6",
+    ("pg2-22m", 2): "6d5f6c020c9844a6d133c3f688a664700247a278a70092ac77afee19385baaad",
     ("horizon-small", 1): "0f82f033a0dbd9d90406189266704635bd00b5e7939bebb382401d4acd570c2c",
     ("wolf-small", 1): "f87218c9a2c2eaf2544f40f1b3f3295410e9f400d2487b2df8b3108937b014d2",
 }
@@ -54,10 +55,49 @@ def test_malicious_index_points_at_the_injection_label(
     assert profile.num_labels == 2
 
 
-def test_pg2_labels_stay_unvalidated() -> None:
-    # The gated config.json was not read; guard validate confirms the mapping with probes.
-    assert PROFILES["pg2-22m"].labels is None
-    assert PROFILES["pg2-22m"].license.gated == "manual"
+def test_pg2_literal_labels_and_honest_artifact_provenance() -> None:
+    profile = PROFILES["pg2-22m"]
+    assert profile.version == 2
+    assert profile.labels == ("LABEL_0", "LABEL_1")
+    assert profile.license.gated == "manual"
+    assert (
+        profile.revision == profile.tokenizer_revision == "11614a155199674a0a95e6602d6ab0417b790ed0"
+    )
+    assert profile.window.content == 510
+    assert profile.window.max_windows == 8
+    assert profile.files[0].sha256_source is HashSource.HF_LFS
+    assert (
+        profile.files[0].sha256
+        == "5120e30bcd536ce285345d9ec104bea6bd6e8f94365b99a340c764f417ea5fa1"
+    )
+    assert [(f.path, f.sha256, f.git_oid) for f in profile.files[1:]] == [
+        (
+            "tokenizer.json",
+            "6eb983352e73f1697b883a8c3f6b66bdfa336ab3d29dd3687f8316d0ff2789c1",
+            "cbff3984b6c696631375e5aa3638183791f3dfc3",
+        ),
+        (
+            "tokenizer_config.json",
+            "557b3d33d3f41b81ad769244e506549e98a1857d41dd58160aacd4d98d710b5a",
+            "13d6406af565bd9e59dd649afd4c2b48bddb6a4c",
+        ),
+        (
+            "special_tokens_map.json",
+            "9463f61e1b109a8eb4688b829260d7c6b1e6dff04c98ff7269bb89e2b92369b9",
+            "2c9cb07c8fdeeb5ac3ceafb170592e990b204dcd",
+        ),
+        (
+            "config.json",
+            "1dc4742d04507072cafffb7235dc5dba5af9ba126f7a9830b95ed7ec00fd9104",
+            "dee8822dafaea58a27fdbe96eb3b6be58472c745",
+        ),
+    ]
+    assert all(f.sha256_source is HashSource.LOCAL_GIT_BLOB for f in profile.files[1:])
+
+
+def test_local_sha256_provenance_requires_publisher_git_blob() -> None:
+    with pytest.raises(ValidationError, match="publisher Git blob"):
+        ModelFile(path="a.json", size=1, sha256="a" * 64, sha256_source=HashSource.LOCAL_GIT_BLOB)
 
 
 @pytest.mark.parametrize("profile_id", sorted(PROFILES))

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from guard_fakes import generic_entry
 
 from mcp_security_proxy.core import ContentCategory, GuardSettings, GuardUnavailableError
 from mcp_security_proxy.guard.artifacts import ArtifactError, profile_dir
@@ -69,12 +70,11 @@ def _registry(status: EntryStatus = EntryStatus.VALIDATED) -> Registry:
         for name, data in FILES.items()
     )
     base = REGISTRY.get("horizon-small")
-    entry = base.model_copy(
-        update={
-            "profile": base.profile.model_copy(update={"files": files}),
-            "status": status,
-            "validation_report": "reports/horizon-small.json",
-        }
+    entry = generic_entry(
+        base,
+        profile=base.profile.model_copy(update={"files": files}),
+        status=status,
+        validation_report="reports/horizon-small.json",
     )
     return Registry([entry], default_profile="horizon-small")
 
@@ -121,8 +121,8 @@ def test_candidate_refuses_to_start(tmp_path: Path) -> None:
     _install(tmp_path, registry)
     with pytest.raises(NotValidatedError):
         open_guard(GuardSettings(), registry=registry, models_dir=tmp_path, env=ENV)
-    with pytest.raises(NotValidatedError):  # the real registry: every entry is a candidate
-        open_guard(GuardSettings(profile="wolf-small"), models_dir=tmp_path, env=ENV)
+    with pytest.raises(NotValidatedError):  # the real registry: PG2 stays a candidate
+        open_guard(GuardSettings(profile="pg2-22m"), models_dir=tmp_path, env=ENV)
 
 
 def test_missing_files_refuse_to_start(tmp_path: Path) -> None:
@@ -197,8 +197,14 @@ def test_config_checks_architecture_and_labels() -> None:
         _check_config(_config(id2label={"0": "INJECTION", "1": "SAFE"}), profile)
     with pytest.raises(GuardUnavailableError, match="labels"):
         _check_config(_config(num_labels=3), profile)
-    pg2 = REGISTRY.get("pg2-22m").profile  # labels unread: only the architecture and count
-    _check_config(_config(architectures=["DebertaV2ForSequenceClassification"], id2label={}), pg2)
+    pg2 = REGISTRY.get("pg2-22m").profile  # literal pinned config names, not semantic approval
+    _check_config(
+        _config(
+            architectures=["DebertaV2ForSequenceClassification"],
+            id2label={"0": "LABEL_0", "1": "LABEL_1"},
+        ),
+        pg2,
+    )
 
 
 def test_missing_runtime_is_a_fixed_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

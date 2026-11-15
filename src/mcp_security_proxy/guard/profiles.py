@@ -72,6 +72,7 @@ class HashSource(StrEnum):
     HF_LFS = "hf_lfs_oid"  # the Hugging Face API tree listing's ``lfs.oid``
     PUBLISHER = "publisher_manifest"  # the repository's own SHA-256 manifest
     FETCHED = "fetched_text"  # small text file fetched over HTTPS and hashed (not weights)
+    LOCAL_GIT_BLOB = "local_sha256_publisher_git_blob"  # local SHA-256, verified publisher blob
     UNKNOWN = "unknown"  # filled in by ``guard validate``, reviewed in P3-05
 
 
@@ -133,6 +134,8 @@ class ModelFile(_Model):
     def _hash_source(self) -> ModelFile:
         if (self.sha256 is None) != (self.sha256_source is HashSource.UNKNOWN):
             raise ValueError("sha256 must be absent exactly when its source is unknown")
+        if self.sha256_source is HashSource.LOCAL_GIT_BLOB and self.git_oid is None:
+            raise ValueError("local SHA-256 provenance requires a verified publisher Git blob")
         return self
 
 

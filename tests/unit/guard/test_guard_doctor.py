@@ -42,11 +42,11 @@ def test_ready_when_everything_matches(tmp_path: Path) -> None:
 
 
 def test_real_registry_candidates_are_not_ready(tmp_path: Path) -> None:
-    report = run_doctor("wolf-small", models_dir=tmp_path, env=GOOD_ENV, backend_factory=_never)
+    report = run_doctor("pg2-22m", models_dir=tmp_path, env=GOOD_ENV, backend_factory=_never)
     assert not report.ready
     assert "profile is a candidate, not validated: guard modes refuse it" in report.problems
     assert "model files are missing or do not match (run: guard download)" in report.problems
-    assert "  POOLING.json: missing" in report.lines
+    assert "  model.safetensors: missing" in report.lines
 
 
 def test_unknown_profile_raises(tmp_path: Path) -> None:

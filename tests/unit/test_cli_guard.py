@@ -22,7 +22,7 @@ from mcp_security_proxy.guard.artifacts import MANIFEST_NAME, profile_dir
 from mcp_security_proxy.guard.environment import Environment
 from mcp_security_proxy.guard.probes import MALICIOUS
 from mcp_security_proxy.guard.profiles import HashSource, ModelFile
-from mcp_security_proxy.guard.registry import REGISTRY, EntryStatus, Registry
+from mcp_security_proxy.guard.registry import GUARD_DEPENDENCIES, REGISTRY, EntryStatus, Registry
 from mcp_security_proxy.guard.runtime import ModelBackend
 from mcp_security_proxy.guard.validate import run_validation
 
@@ -87,6 +87,11 @@ def _synthetic(status: EntryStatus = EntryStatus.CANDIDATE) -> Registry:
             "profile": base.profile.model_copy(update={"files": files}),
             "status": status,
             "validation_report": "report.json",
+            # Generic constraints, not the measured stack the real entry is pinned to (P3-05e).
+            "python": ">=3.11,<3.14",
+            "platforms": frozenset({"win32", "linux", "darwin"}),
+            "machines": frozenset({"x86_64", "arm64"}),
+            "dependencies": GUARD_DEPENDENCIES,
         }
     )
     return Registry([entry], default_profile="horizon-small")
@@ -177,7 +182,7 @@ def test_doctor_static_reports_not_ready_without_loading(
     out = capsys.readouterr().out
     assert "profile:      horizon-small (default, provisional)" in out
     assert "verdict:      not ready" in out
-    assert "candidate, not validated" in out
+    assert "platform is not supported by this guard profile" in out
     assert not models.exists()  # read-only: nothing created
 
 
