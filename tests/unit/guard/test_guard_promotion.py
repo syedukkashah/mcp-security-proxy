@@ -111,7 +111,8 @@ def test_validated_only_for_horizon_and_wolf() -> None:
         "wolf-small": EntryStatus.VALIDATED,
         "pg2-22m": EntryStatus.CANDIDATE,
     }
-    assert REGISTRY.default_profile == "horizon-small"
+    assert REGISTRY.default_profile == "wolf-small"
+    assert REGISTRY.get(None) is REGISTRY.get("wolf-small")
     assert REGISTRY.get("pg2-22m").validation_report is None
 
 

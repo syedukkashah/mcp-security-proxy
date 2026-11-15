@@ -313,8 +313,9 @@ def _measured(profile_id: str, report: str) -> RegistryEntry:
     )
 
 
-# The default must be ungated (owner, 2026-11-15). Horizon Small is the **provisional** default;
-# the pilot (P3-05) may switch it to wolf-small.
+# The default must be ungated (owner, 2026-11-15). Wolf Small is the **provisional** default:
+# owner-signed P3-05t design call (calibration split), kept after the held-out check
+# (docs/research/phase-3/pilot/). Provisional until Phase 6 calibration.
 DEFAULT_PROFILE_PROVISIONAL = True
 
 REGISTRY = Registry(
@@ -329,7 +330,7 @@ REGISTRY = Registry(
             dependencies=GUARD_DEPENDENCIES,
         ),
     ),
-    default_profile="horizon-small",
+    default_profile="wolf-small",
     known_bad=(
         KnownBadCombination(
             reason=(
