@@ -27,6 +27,7 @@ import logging
 import uuid
 from collections import Counter
 from dataclasses import replace
+from functools import partial
 from typing import Any, Final, NoReturn
 
 import anyio
@@ -48,6 +49,7 @@ from mcp_security_proxy.core import (
     ResultNote,
     ToolCall,
     ToolDescriptor,
+    ToolResult,
     Verdict,
     marks_results,
     uses_guard,
@@ -65,6 +67,7 @@ from mcp_security_proxy.transport.mapping import (
     client_tool,
     descriptor_from_tool,
     guard_blocked_result,
+    guard_delivery_digest,
     guarded_client_result,
     passthrough_result,
     tool_result_from_upstream,
@@ -388,7 +391,7 @@ class ProxyServer:
                 reply = guarded_client_result(upstream_result, marked, candidate)
             except Exception as exc:
                 logger.error("guarded result preparation failed: %s", type(exc).__name__)
-                return await self._marking_failed(name)
+                return await self._marking_failed(name, result)
             decision = await self._pipeline.check_result(
                 call,
                 result,
@@ -396,6 +399,7 @@ class ProxyServer:
                 notes=candidate.notes,
                 inspected=candidate.result,
                 synthesized=candidate.synthesized,
+                delivery_digest=partial(guard_delivery_digest, reply=reply),
             )
             return reply if decision.verdict is Verdict.ALLOW else guard_blocked_result(decision)
         if not marks_results(self._ctx.mode):
@@ -425,7 +429,9 @@ class ProxyServer:
             return blocked_result(decision, WITHHELD_RESULT_TEMPLATE)
         return reply
 
-    async def _marking_failed(self, tool_name: str) -> types.CallToolResult:
+    async def _marking_failed(
+        self, tool_name: str, original: ToolResult | None = None
+    ) -> types.CallToolResult:
         """Withhold the result and record why; unmarked text is never forwarded."""
         decision = await self._pipeline.record_transport_block(
             TransportBlock.MARKING_FAILURE,
@@ -433,6 +439,8 @@ class ProxyServer:
             self._server_id,
             tool_name,
             self._ctx,
+            original=original,
+            delivery_digest=guard_delivery_digest,
         )
         if uses_guard(self._ctx.mode):
             return guard_blocked_result(decision)

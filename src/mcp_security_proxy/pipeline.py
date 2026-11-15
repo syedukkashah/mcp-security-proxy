@@ -680,6 +680,7 @@ class DefensePipeline:
         notes: Collection[ResultNote] = (),
         inspected: ToolResult | None = None,
         synthesized: int = 0,
+        delivery_digest: Callable[[Decision], ContentDigest | None] | None = None,
     ) -> Decision:
         """Decide whether a result may reach the agent; one event with content digests.
 
@@ -692,6 +693,9 @@ class DefensePipeline:
         Guard modes (ADR-0009 result order): ``inspected`` is the converted, **unmarked**
         candidate the agent would see, and ``synthesized`` the number of items appended at its
         end from structured output (category ``structured``). Both are ignored in other modes.
+        ``delivery_digest`` hashes the transport's rebuilt reply selected by the final decision,
+        including marking and proxy notices. Without it delivery is unknown, never approximated
+        by the candidate. It runs before the single event emission.
         Precedence: policy and trust, then no text (``not_inspected``), then a cache hit, then
         ``always`` runs the guard while ``adaptive`` asks the router first; then the bands
         (``>= high`` quarantine; ``>= low`` or a router ``ESCALATE``: mid confidence plus
@@ -745,8 +749,17 @@ class DefensePipeline:
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
         if telemetry is not None:
             telemetry.session_tainted = self._tainted
-            if decision.verdict is not Verdict.ALLOW:
-                telemetry.delivered_content = None  # a fixed response, not the candidate
+            try:
+                if delivery_digest is not None:
+                    telemetry.delivered_content = delivery_digest(decision)
+            except Exception as exc:
+                decision = _internal_error(exc, "delivery_digest")
+                telemetry.delivered_content = None
+                try:
+                    if delivery_digest is not None:
+                        telemetry.delivered_content = delivery_digest(decision)
+                except Exception as blocked_exc:
+                    logger.warning("blocked delivery digest failed: %s", type(blocked_exc).__name__)
         if not self._emit(
             EventType.RESULT_CHECKED,
             ctx,
@@ -768,6 +781,9 @@ class DefensePipeline:
         server_id: str,
         tool_name: str | None,
         ctx: DecisionContext,
+        *,
+        original: ToolResult | None = None,
+        delivery_digest: Callable[[Decision], ContentDigest | None] | None = None,
     ) -> Decision:
         """Record a ``BLOCK`` that the transport decided; one emission attempt.
 
@@ -776,7 +792,27 @@ class DefensePipeline:
         reaches telemetry. The decision is ``BLOCK`` whether or not the event was recorded.
         """
         decision = _blocked(_TRANSPORT_REASONS[TransportBlock(block)], DecisionLayer.PIPELINE)
-        self._emit(event_type, ctx, server_id, tool_name, decision, None)
+        telemetry = _GuardTelemetry(session_tainted=self._tainted) if uses_guard(ctx.mode) else None
+        content = structured = None
+        try:
+            if original is not None:
+                content = ContentDigest.of_result(original)
+                structured = ContentDigest.of_structured(original.structured)
+            if telemetry is not None and delivery_digest is not None:
+                telemetry.delivered_content = delivery_digest(decision)
+        except Exception as exc:
+            logger.warning("transport delivery digest failed: %s", type(exc).__name__)
+        self._emit(
+            event_type,
+            ctx,
+            server_id,
+            tool_name,
+            decision,
+            None,
+            content=content,
+            structured_content=structured,
+            guard=telemetry,
+        )
         return decision
 
     # ----------------------------------------------------------------------- internals
@@ -1132,9 +1168,7 @@ class DefensePipeline:
             )
             if texts
         ]
-        delivered = ContentDigest.of_result(inspected)
         if not parts:
-            telemetry.delivered_content = delivered
             return Decision(
                 verdict=Verdict.ALLOW, layer=DecisionLayer.GUARD, reasons=(GUARD_NO_TEXT,)
             )
@@ -1182,7 +1216,6 @@ class DefensePipeline:
 
         if not scores:
             # Every category skipped by an operator exemption (ADR-0008 row 5).
-            telemetry.delivered_content = delivered
             return Decision(
                 verdict=Verdict.ALLOW, layer=DecisionLayer.ROUTER, reasons=(GUARD_SOURCE_EXEMPTED,)
             )
@@ -1198,7 +1231,6 @@ class DefensePipeline:
         )
         if band is _Band.QUARANTINE:
             return _blocked(GUARD_QUARANTINED, DecisionLayer.GUARD)
-        telemetry.delivered_content = delivered
         if band is _Band.MID:
             # Set synchronously, before any later check_call can run (ADR-0009 point 13).
             self._tainted = True

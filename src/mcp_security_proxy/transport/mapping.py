@@ -21,7 +21,15 @@ from collections.abc import Sequence
 
 import mcp_types as types
 
-from mcp_security_proxy.core import ContentItem, Decision, ToolDescriptor, ToolHints, ToolResult
+from mcp_security_proxy.core import (
+    ContentDigest,
+    ContentItem,
+    Decision,
+    ToolDescriptor,
+    ToolHints,
+    ToolResult,
+    Verdict,
+)
 from mcp_security_proxy.marking import (
     FALLBACK_MIME_TYPE,
     NON_TEXT_NOTICE,
@@ -89,6 +97,22 @@ def guard_blocked_result(decision: Decision) -> types.CallToolResult:
         else GUARD_WITHHELD_MESSAGE
     )
     return types.CallToolResult(content=[types.TextContent(text=text)], is_error=True)
+
+
+def guard_delivery_digest(
+    decision: Decision, *, reply: types.CallToolResult | None = None
+) -> ContentDigest | None:
+    """Hash the exact rebuilt delivery, using the same pure blocked-response builder.
+
+    Markers and outside-boundary proxy notices are included, never sent to the classifier.
+    The existing digest schema represents text only; a binary-only forward has no text digest.
+    """
+    selected = (
+        reply
+        if decision.verdict is Verdict.ALLOW and reply is not None
+        else guard_blocked_result(decision)
+    )
+    return ContentDigest.of_result(tool_result_from_upstream(selected, "delivery"))
 
 
 def without_binary_duplicates(

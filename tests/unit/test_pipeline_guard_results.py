@@ -130,7 +130,7 @@ def test_benign_result_passes_with_full_telemetry(mode: DefenseMode) -> None:
     assert event.guard_profile == "stub"
     assert event.guard_invocations == 1
     assert event.coverage is Coverage.COMPLETE
-    assert event.delivered_content == ContentDigest.of_text(BENIGN)
+    assert event.delivered_content is None  # direct pipeline check has no transport delivery
     assert event.content == ContentDigest.of_text(BENIGN)
     assert event.session_tainted is False
     assert event.readiness_wait_ms is not None
@@ -259,7 +259,7 @@ def test_truncated_coverage_is_recorded_on_release() -> None:
     assert decision.verdict is Verdict.ALLOW
     assert codes(decision) == ["guard.passed", "result.output_truncated"]
     assert h.event.coverage is Coverage.TRUNCATED
-    assert h.event.delivered_content == ContentDigest.of_text(BENIGN)
+    assert h.event.delivered_content is None  # direct pipeline check has no transport delivery
 
 
 @pytest.mark.parametrize(

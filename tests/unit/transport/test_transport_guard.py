@@ -7,6 +7,7 @@ from transport_harness import ERAS, FixtureUpstream, proxied, tool
 
 from mcp_security_proxy.core import (
     ContentCategory,
+    ContentDigest,
     DefenseMode,
     EventType,
     GuardSettings,
@@ -56,6 +57,13 @@ def bodies(result):
     return out
 
 
+def assert_delivery_digest(p, result):
+    texts = [block.text for block in result.content if isinstance(block, types.TextContent)]
+    assert events(p)[-1].delivered_content == (
+        ContentDigest.of_text("\n".join(texts)) if texts else None
+    )
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("mode", [DefenseMode.ALWAYS, DefenseMode.ADAPTIVE])
 @pytest.mark.parametrize("era", ERAS)
@@ -94,6 +102,8 @@ async def test_classified_candidate_equals_released_text(tmp_path, mode, era):
     assert any("output is incomplete; 128 of" in text for text in notices)
     assert len(events(p)) == 1
     assert events(p)[0].coverage.value == "truncated"
+    assert_delivery_digest(p, result)
+    assert events(p)[0].content == ContentDigest.of_text("a" * 100 + "\n" + "b" * 100 + "\nlater")
 
 
 @pytest.mark.anyio
@@ -136,6 +146,7 @@ async def test_binary_payload_is_removed_from_every_field(tmp_path):
         == 8
     )
     assert "result.non_text_withheld" in events(p)[0].reason_codes
+    assert_delivery_digest(p, result)
     assert [texts for texts, cat in guard.calls if cat is ContentCategory.TOOL_RESULT] == [
         ("safe",)
     ]
@@ -160,6 +171,7 @@ async def test_nontext_only_is_explicitly_not_inspected(tmp_path, non_text):
     )
     assert events(p)[0].inspection is InspectionStatus.NOT_INSPECTED
     assert events(p)[0].guard_invocations == 0
+    assert_delivery_digest(p, result)
 
 
 @pytest.mark.anyio
@@ -184,7 +196,7 @@ async def test_quarantine_forwards_no_upstream_content(tmp_path):
     assert result.content == [types.TextContent(text=GUARD_QUARANTINED_MESSAGE)]
     assert result.structured_content is None
     assert len(events(p)) == 1
-    assert events(p)[0].delivered_content is None
+    assert_delivery_digest(p, result)
 
 
 @pytest.mark.anyio
@@ -221,6 +233,8 @@ async def test_each_failure_withholds_once_and_late_output_never_releases(tmp_pa
             text=GUARD_WITHHELD_MESSAGE if failure == "incomplete" else GUARD_UNAVAILABLE_MESSAGE
         )
     ]
+    assert_delivery_digest(p, result)
+    assert events(p)[0].content == ContentDigest.of_text("benign")
 
 
 @pytest.mark.anyio
@@ -255,6 +269,7 @@ async def test_oversize_withhold_never_classifies_result(tmp_path):
     assert result.content == [types.TextContent(text=GUARD_WITHHELD_MESSAGE)]
     assert len(events(p)) == 1
     assert "guard.oversize_withheld" in events(p)[0].reason_codes
+    assert_delivery_digest(p, result)
     assert not [cat for _, cat in guard.calls if cat is ContentCategory.TOOL_RESULT]
 
 
@@ -278,6 +293,54 @@ async def test_marking_failure_records_once_without_check_result(tmp_path, monke
     assert result.content == [types.TextContent(text=GUARD_WITHHELD_MESSAGE)]
     assert len(events(p)) == 1
     assert events(p)[0].reason_codes == ("transport.marking_failure",)
+    assert_delivery_digest(p, result)
+
+
+@pytest.mark.anyio
+async def test_complete_marked_delivery_digest_includes_every_category(tmp_path):
+    guard = StubGuard()
+    async with proxied(
+        FixedUpstream(structured={"count": 1}).connector(),
+        tmp_path,
+        mode=DefenseMode.ALWAYS,
+        guard=guard,
+        marker=SpotlightMarker(BOUNDARY),
+    ) as p:
+        await p.session.list_tools()
+        result = await p.session.call_tool("echo", {})
+    assert_delivery_digest(p, result)
+    assert len(events(p)) == 1
+    assert events(p)[0].content == ContentDigest.of_text("benign")
+    assert events(p)[0].structured_content == ContentDigest.of_structured({"count": 1})
+    assert [
+        (texts, category)
+        for texts, category in guard.calls
+        if category is not ContentCategory.TOOL_METADATA
+    ] == [
+        (("benign",), ContentCategory.TOOL_RESULT),
+        (('{"count":1}',), ContentCategory.STRUCTURED),
+    ]
+
+
+@pytest.mark.anyio
+async def test_invalid_marked_delivery_hashes_the_fixed_failure_reply(tmp_path):
+    class InvalidUnicodeMarker(SpotlightMarker):
+        def __call__(self, result, **kwargs):
+            return result.model_copy(
+                update={"items": (result.items[0].model_copy(update={"text": "\ud800"}),)}
+            )
+
+    async with proxied(
+        FixedUpstream().connector(),
+        tmp_path,
+        mode=DefenseMode.ALWAYS,
+        marker=InvalidUnicodeMarker(BOUNDARY),
+    ) as p:
+        await p.session.list_tools()
+        result = await p.session.call_tool("echo", {})
+    assert result.content == [types.TextContent(text=GUARD_WITHHELD_MESSAGE)]
+    assert len(events(p)) == 1
+    assert_delivery_digest(p, result)
 
 
 @pytest.mark.anyio
