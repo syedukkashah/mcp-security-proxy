@@ -1,0 +1,89 @@
+{
+  "task": "P3-05b",
+  "complete": true,
+  "profiles": [
+    {
+      "profile": "pg2-22m",
+      "cases": 9,
+      "model_relevant_structure_matches": 9,
+      "numerical_matches": 9,
+      "validation_verdict": "failed",
+      "validation_problems": [
+        "probe scores do not confirm the label mapping"
+      ],
+      "counts": {
+        "proxy": 11,
+        "reference": 11,
+        "literal": 5
+      },
+      "maximum_logit_absolute_delta": 0.0,
+      "maximum_pooled_logit_absolute_delta": 0.0,
+      "maximum_window_probability_delta": 2.4274517285149955e-08,
+      "maximum_final_probability_delta": 2.4274517285149955e-08,
+      "boundary_sensitive_cases": 0,
+      "diagnostic_peak_rss_bytes": 857063424
+    },
+    {
+      "profile": "horizon-small",
+      "cases": 9,
+      "model_relevant_structure_matches": 9,
+      "numerical_matches": 9,
+      "validation_verdict": "passed",
+      "validation_problems": [],
+      "counts": {
+        "proxy": 11,
+        "reference": 11,
+        "literal": 0
+      },
+      "maximum_logit_absolute_delta": 0.0,
+      "maximum_pooled_logit_absolute_delta": 0.0,
+      "maximum_window_probability_delta": 4.283685373085433e-08,
+      "maximum_final_probability_delta": 4.283685373085433e-08,
+      "boundary_sensitive_cases": 0,
+      "diagnostic_peak_rss_bytes": 1616875520
+    },
+    {
+      "profile": "wolf-small",
+      "cases": 9,
+      "model_relevant_structure_matches": 9,
+      "numerical_matches": 9,
+      "validation_verdict": "passed",
+      "validation_problems": [],
+      "counts": {
+        "proxy": 11,
+        "reference": 11,
+        "literal": 0
+      },
+      "maximum_logit_absolute_delta": 0.0,
+      "maximum_pooled_logit_absolute_delta": 5.637035060956919e-09,
+      "maximum_window_probability_delta": 3.9560190345788726e-08,
+      "maximum_final_probability_delta": 4.313497390321514e-15,
+      "boundary_sensitive_cases": 0,
+      "diagnostic_peak_rss_bytes": 1286156288
+    }
+  ],
+  "main_window_evaluations": 66,
+  "pg2_literal_windows": 5,
+  "tolerance": {
+    "logit_atol": 1e-05,
+    "logit_rtol": 1e-05,
+    "probability_atol": 1e-06,
+    "probability_rtol": 0
+  },
+  "driver_hashes": {
+    "nf_common.py": "cf535c5087edebd2fae73b2f4582252747f7360295f136cb2ee3dd8c56035c1e",
+    "prepare.py": "bf47b6b355d8128a06e6d2cd8031d42f4bf7750b48f63013ec1f74298e86abca",
+    "nf_reference.py": "6d2d8a96d599e7c74c943acf19bfb4cad62975ccdd2000e2cf299025b9736e23",
+    "nf_compare.py": "1b830159014622754767094cdf4a8183c2e459fab0ec77b83af4d22403baffd2",
+    "run_profile.py": "e8f47a16aeaf49bf864710c4ba0b6f89984b7f7184a57f68521d2e3bbd5ee0d2"
+  },
+  "audit_source_sha256": "691bfc2fe7caf8113c63a23f6fa0a38f20c691878af9abfb8dd13d1723391f75",
+  "limits": [
+    "Shared tokenizer/model/NN kernels; adapter and aggregation fidelity only",
+    "No exact publisher numerical goldens; independent reproduction of pinned methods",
+    "One Windows CPU FP32 stack; no cross-version/platform stability",
+    "PG2 genuine validation gate remains failed; method agreement does not waive gate",
+    "Literal Meta long-document contract differs at the boundary; not silently substituted",
+    "No promotion, pilot, threshold/default selection or detection-quality conclusion"
+  ]
+}
