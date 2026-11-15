@@ -408,8 +408,9 @@ failed inspection is retried on the next listing and never restores visibility b
 pin never stands in for an inspection: a tool pinned before guard modes were used is inspected.
 
 > [!NOTE]
-> **Known limitation (observed in this revision).** Each descriptor that needs inspection submits
-> its own guard request at once. When more descriptors need inspection than the guard queue holds
+> **Known limitation (observed in this revision; fix in progress, P3-03f).** Each descriptor that
+> needs inspection submits its own guard request at once. When more descriptors need inspection
+> than the guard queue holds
 > (`max_pending` waiting plus the one running), the excess fail with `guard.busy` and are hidden
 > as `inspection_failed` until a later listing retries them. A model-free check with 10 new
 > tools and the default `max_pending = 4` showed 5 tools in the first listing; with
