@@ -19,37 +19,49 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from scripts.phase3_pilot.corpus import GROUPS, load_corpus
 
 pytestmark = pytest.mark.model
+PLANNED_PROFILES = ("pg2-22m", "horizon-small", "wolf-small")
 
 
-def available():
+def unavailable_reason(profile_id):
+    """Collection checks only; no runtime imports, inference, hashing or downloads."""
     if os.environ.get("MCP_GUARD_PILOT_MODELS") != "1":
-        return []
-    if any(importlib.util.find_spec(name) is None for name in ("torch", "transformers")):
-        return []
-    root = default_models_dir()
-    return [
-        key
-        for key in REGISTRY.profile_ids
-        if REGISTRY.get(key).status is EntryStatus.VALIDATED
-        and not any(
-            c.failed
-            for c in check_files(
-                REGISTRY.get(key).profile,
-                profile_dir(root, REGISTRY.get(key).profile),
-                hashes=False,
+        return f"{profile_id}: opt in with MCP_GUARD_PILOT_MODELS=1 after P3-05 validation"
+    missing = [
+        name
+        for name in ("torch", "transformers", "tokenizers", "safetensors")
+        if importlib.util.find_spec(name) is None
+    ]
+    if missing:
+        return f"{profile_id}: missing dependencies: {', '.join(missing)}"
+    entry = REGISTRY.get(profile_id)
+    if entry.status is not EntryStatus.VALIDATED:
+        return f"{profile_id}: registry entry is candidate; reviewed validation is required"
+    directory = profile_dir(default_models_dir(), entry.profile)
+    failed = [
+        f"{c.path} ({c.state.value})"
+        for c in check_files(entry.profile, directory, hashes=False)
+        if c.failed
+    ]
+    if failed:
+        return f"{profile_id}: missing or invalid local files: {', '.join(failed)}"
+    return None
+
+
+def profile_parameters():
+    parameters = []
+    for profile_id in PLANNED_PROFILES:
+        reason = unavailable_reason(profile_id)
+        parameters.append(
+            pytest.param(
+                profile_id,
+                id=profile_id,
+                marks=(pytest.mark.skip(reason=reason),) if reason else (),
             )
         )
-    ]
+    return parameters
 
 
-PROFILES = available() or [
-    pytest.param(
-        "none",
-        marks=pytest.mark.skip(
-            reason="opt in with MCP_GUARD_PILOT_MODELS=1 after P3-05 validates local models"
-        ),
-    )
-]
+PROFILES = profile_parameters()
 
 
 @pytest.mark.parametrize("profile_id", PROFILES)
