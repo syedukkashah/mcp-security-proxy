@@ -44,7 +44,6 @@ from mcp_security_proxy.core import (
     SecurityEvent,
     Verdict,
     marks_results,
-    uses_guard,
 )
 from mcp_security_proxy.core.structured import canonical_json
 from mcp_security_proxy.marking import WITHHELD_TEXT, SpotlightMarker
@@ -353,8 +352,7 @@ async def test_mode_none_forwards_schema_and_structured_content_unchanged(
 
 
 @pytest.mark.anyio
-# Guard modes block every check until P3-03 wires inspection; P3-03 adds them back here.
-@pytest.mark.parametrize("mode", [mode for mode in DefenseMode if not uses_guard(mode)])
+@pytest.mark.parametrize("mode", list(DefenseMode))
 async def test_every_mode_either_marks_or_forwards_structured_output(
     tmp_path: Path, mode: DefenseMode
 ) -> None:

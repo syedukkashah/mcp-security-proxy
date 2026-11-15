@@ -565,6 +565,18 @@ class DefensePipeline:
 
     # ----------------------------------------------------------------------- public checks
 
+    @property
+    def guard_settings(self) -> GuardSettings:
+        """The session's validated operator settings, shared with candidate selection."""
+        return self._guard_settings
+
+    @property
+    def max_candidate_chars(self) -> int:
+        """The selected guard profile's character budget."""
+        if self._guard is None:
+            raise MissingDependencyError("no guard configured")
+        return self._guard.max_candidate_chars
+
     async def check_tools(
         self,
         descriptors: Sequence[ToolDescriptor],

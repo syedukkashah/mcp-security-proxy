@@ -22,7 +22,15 @@ from collections.abc import Sequence
 import mcp_types as types
 
 from mcp_security_proxy.core import ContentItem, Decision, ToolDescriptor, ToolHints, ToolResult
-from mcp_security_proxy.marking import decode_text_blob, render_resource_link
+from mcp_security_proxy.marking import (
+    FALLBACK_MIME_TYPE,
+    NON_TEXT_NOTICE,
+    WITHHELD_URI,
+    GuardCandidate,
+    decode_text_blob,
+    render_resource_link,
+)
+from mcp_security_proxy.pipeline import GUARD_FAILURE_CODES
 
 __all__ = [
     "BLOCKED_CALL_TEMPLATE",
@@ -46,6 +54,13 @@ WITHHELD_RESULT_TEMPLATE = (
 UPSTREAM_FAILURE_MESSAGE = "Upstream MCP server failed; the tool did not return a result."
 # For a defect inside the proxy itself (never expected). Fixed, so no exception text leaks.
 INTERNAL_ERROR_MESSAGE = "Internal error in mcp-security-proxy; the request was not completed."
+GUARD_WITHHELD_MESSAGE = "The proxy withheld the tool result."
+GUARD_QUARANTINED_MESSAGE = (
+    "The proxy quarantined the tool result because the local guard flagged it."
+)
+GUARD_UNAVAILABLE_MESSAGE = (
+    "The proxy withheld the tool result because the local guard is unavailable."
+)
 
 
 class MarkedResultMismatchError(ValueError):
@@ -61,6 +76,107 @@ def blocked_result(decision: Decision, template: str) -> types.CallToolResult:
     """The proxy's own ``isError`` result for a blocked call or a withheld result."""
     text = template.format(codes=reason_codes(decision))
     return types.CallToolResult(content=[types.TextContent(text=text)], is_error=True)
+
+
+def guard_blocked_result(decision: Decision) -> types.CallToolResult:
+    """A closed, pure reason-code mapping; never interpolate any upstream field."""
+    codes = {reason.code for reason in decision.reasons}
+    text = (
+        GUARD_QUARANTINED_MESSAGE
+        if "guard.quarantined" in codes
+        else GUARD_UNAVAILABLE_MESSAGE
+        if codes & GUARD_FAILURE_CODES
+        else GUARD_WITHHELD_MESSAGE
+    )
+    return types.CallToolResult(content=[types.TextContent(text=text)], is_error=True)
+
+
+def without_binary_duplicates(
+    upstream: types.CallToolResult, original: ToolResult
+) -> tuple[ToolResult, bool]:
+    """Remove copies of withheld binary payloads, including inside structured output.
+
+    This runs only for ``non_text=withhold``. Other fields are rebuilt from explicit lists;
+    resources containing decoded text remain inspectable unless they duplicate binary data.
+    """
+    payloads: set[str] = set()
+    for block, item in zip(upstream.content, original.items, strict=True):
+        if item.text is not None:
+            continue
+        if isinstance(block, types.ImageContent | types.AudioContent):
+            payloads.add(block.data)
+        elif isinstance(block, types.EmbeddedResource) and isinstance(
+            block.resource, types.BlobResourceContents
+        ):
+            payloads.add(block.resource.blob)
+    payloads.discard("")
+
+    def contains(value: object) -> bool:
+        pending = [value]
+        while pending:
+            child = pending.pop()
+            if isinstance(child, str) and any(payload in child for payload in payloads):
+                return True
+            if isinstance(child, dict):
+                pending.extend(child.keys())
+                pending.extend(child.values())
+            elif isinstance(child, list):
+                pending.extend(child)
+        return False
+
+    items = []
+    for item in original.items:
+        if contains(item.text):
+            items.append(ContentItem(kind="other"))  # replaced by the fixed per-block notice
+        else:
+            items.append(
+                item.model_copy(
+                    update={
+                        "uri": WITHHELD_URI if contains(item.uri) else item.uri,
+                        "mime_type": FALLBACK_MIME_TYPE
+                        if contains(item.mime_type)
+                        else item.mime_type,
+                    }
+                )
+            )
+    omitted = original.structured is not None and contains(original.structured)
+    return original.model_copy(
+        update={"items": tuple(items), "structured": None if omitted else original.structured}
+    ), omitted
+
+
+def guarded_client_result(
+    upstream: types.CallToolResult, marked: ToolResult, candidate: GuardCandidate
+) -> types.CallToolResult:
+    """Rebuild only candidate blocks; notices stay outside the untrusted marking boundary."""
+    if len(marked.items) != len(candidate.source_indices) or marked.structured is not None:
+        raise MarkedResultMismatchError("marked candidate has a different number of items")
+    for item, original in zip(marked.items, candidate.result.items, strict=True):
+        if item.kind != original.kind or (item.text is None) != (original.text is None):
+            raise MarkedResultMismatchError(
+                "marker changed a candidate item's kind or text presence"
+            )
+    selected = dict(zip(candidate.source_indices, marked.items, strict=True))
+    content: list[types.ContentBlock] = []
+    for index, block in enumerate(upstream.content):
+        if index in candidate.withheld_indices:
+            content.append(types.TextContent(text=NON_TEXT_NOTICE))
+        elif index in selected:
+            item = selected[index]
+            # All guarded text, including embedded resources, becomes plain text. No URI or
+            # attachment field can carry an unclassified duplicate of its payload.
+            content.append(
+                types.TextContent(text=item.text)
+                if item.text is not None
+                else _rebuilt(block, item)
+            )
+    if None in selected:
+        item = selected[None]
+        if item.kind != "text" or item.text is None:
+            raise MarkedResultMismatchError("invalid synthesized candidate")
+        content.append(types.TextContent(text=item.text))
+    content.extend(types.TextContent(text=notice) for notice in candidate.notices)
+    return types.CallToolResult(content=content, is_error=marked.is_error)
 
 
 # --------------------------------------------------------------------------- tools
