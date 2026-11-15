@@ -230,7 +230,7 @@ def _capped(text: str) -> tuple[str, bool]:
     return text[:MAX_APPENDED_CHARACTERS] + notice, True
 
 
-def convert_structured(result: ToolResult) -> Conversion:
+def convert_structured(result: ToolResult, *, cap: bool = True) -> Conversion:
     """Steps 1-3: drop ``structured``, appending it as capped text unless a text item repeats it."""
     if result.structured is None:
         return Conversion(result=result, synthesized=0, notes=())
@@ -249,7 +249,7 @@ def convert_structured(result: ToolResult) -> Conversion:
     text = strict if strict is not None else lenient_json(result.structured)
     if text is None:
         return Conversion(result=stripped, synthesized=0, notes=())
-    text, truncated = _capped(text)
+    text, truncated = _capped(text) if cap else (text, False)
     notes: tuple[ResultNote, ...] = (ResultNote.STRUCTURED_APPENDED,)
     if truncated:
         notes = (*notes, ResultNote.STRUCTURED_TRUNCATED)
@@ -331,6 +331,88 @@ def bound_items(result: ToolResult) -> ToolResult:
 
 
 # --------------------------------------------------------------------------- result path
+
+NON_TEXT_NOTICE = "[proxy notice: non-text content was withheld because it cannot be inspected]"
+STRUCTURED_OMITTED_NOTICE = (
+    "[proxy notice: structured output was omitted because it exceeds the inspection budget]"
+)
+
+
+@dataclass(frozen=True)
+class GuardCandidate:
+    """Unmarked content only; notices are proxy-authored and stay outside the boundary."""
+
+    result: ToolResult
+    synthesized: int
+    notes: tuple[ResultNote, ...]
+    source_indices: tuple[int | None, ...]  # None = appended structured text
+    withheld_indices: tuple[int, ...]
+    notices: tuple[str, ...]
+
+
+def select_guard_candidate(result: ToolResult, *, max_chars: int, non_text: str) -> GuardCandidate:
+    """Select a leading character-bounded candidate; structured text is all-or-nothing.
+
+    Images, audio, binary resources and unknown non-text blocks are excluded when withholding.
+    The transport rebuilds every field, so no excluded payload survives via an attachment.
+    """
+    if type(max_chars) is not int or max_chars < 1 or non_text not in ("withhold", "forward"):
+        raise ValueError("invalid candidate settings")
+    conversion = convert_structured(result, cap=False)
+    converted = bound_items(conversion.result)
+    original_count = len(result.items)
+    total = sum(len(item.text or "") for item in converted.items)
+    left = max_chars
+    items: list[ContentItem] = []
+    indices: list[int | None] = []
+    withheld: list[int] = []
+    notes = list(conversion.notes)
+    notices: list[str] = []
+    synthesized = 0
+    truncated = False
+    text_ended = False
+    for index, item in enumerate(converted.items):
+        appended = index >= original_count
+        if item.text is None:
+            if non_text == "withhold":
+                withheld.append(index)
+            else:
+                items.append(item)
+                indices.append(index)
+            continue
+        text = item.text
+        if appended:
+            if len(text) > left or text_ended:
+                truncated = True
+                notices.append(STRUCTURED_OMITTED_NOTICE)
+                continue
+            synthesized += 1
+        elif text_ended:
+            truncated = truncated or bool(text)
+            continue
+        elif len(text) > left:
+            text = text[:left]  # Python string slicing ends on a character boundary
+            truncated = text_ended = True
+        if text or not item.text:
+            items.append(item.model_copy(update={"text": text}))
+            indices.append(None if appended else index)
+            left -= len(text)
+    if withheld:
+        notes.append(ResultNote.NON_TEXT_WITHHELD)
+    if truncated:
+        notes.append(ResultNote.OUTPUT_TRUNCATED)
+        kept = sum(len(item.text or "") for item in items)
+        notices.append(
+            f"[proxy notice: output is incomplete; {kept} of {total} characters retained]"
+        )
+    return GuardCandidate(
+        result=converted.model_copy(update={"items": tuple(items)}),
+        synthesized=synthesized,
+        notes=tuple(notes),
+        source_indices=tuple(indices),
+        withheld_indices=tuple(withheld),
+        notices=tuple(notices),
+    )
 
 
 @dataclass(frozen=True)
