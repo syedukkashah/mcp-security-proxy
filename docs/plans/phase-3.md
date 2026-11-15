@@ -213,6 +213,17 @@ the pilot itself is a reported measurement, not a CI test.
 are validated on Python 3.11–3.13 and Windows/Linux before adoption (brief §4). **No ONNX
 support in Phase 3** unless separately authorized.
 
+**Owner-approved bounded-pilot amendment (2026-11-15).** The Phase 3 comparative pilot may
+proceed on the exact measured Windows x86_64 stack once the approved v2 implementation,
+fresh validation evidence and scoped registry entries pass their required reviews. The scope
+is CPython 3.12.6, Ryzen 5 7535HS, CPU FP32, six intra-op and six inter-op threads, torch
+distribution 2.15.0/module 2.15.0+cpu, transformers 5.23.0, tokenizers 0.23.3,
+safetensors 0.8.0, huggingface-hub 2.4.0, NumPy 2.5.4 and the complete recorded
+69-distribution fingerprint. Reviewed pilot attestations must enforce this scope. This
+amendment permits a bounded experiment; broader deployment support remains pending the
+runtime matrix and supported-range stability evidence above. macOS inference is unvalidated;
+neither this amendment nor a Windows pilot establishes or rules out future macOS support.
+
 **Why.** Establish reference behaviour before export and quantization differences enter.
 
 **Limits.** A large optional install; CPU latency unknown until measured.
@@ -247,6 +258,15 @@ production loading:
 4. Production loading accepts only `validated` entries.
 
 A locally produced report never changes what production trusts by itself.
+
+**Approved v2 implementation direction (2026-11-15).** Separate artifact identity,
+publisher-established class semantics and numerical reference fidelity from the unchanged
+six-probe detection observations. Preserve every historical report and genuine failed v1
+verdict; retain visible misses and PG2's complete-coverage direct-510 adaptation. A new
+versioned technical pass is not broader adoption approval. P3-00c defines the typed shared
+contract for independent review before dependent implementation; fresh reports and a
+separately reviewed source attestation/registry change must precede pilot loading. No
+candidate bypass, threshold tuning, changed probe labels or forced pass is authorized.
 
 **Tests.** Unknown model, wrong revision, wrong hash, unsupported runtime version and
 known-bad combination each refuse to start; a `candidate` entry refuses production loading but
@@ -673,8 +693,12 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
   from unchanged, visible detection observations, retaining PG2's direct-510 adaptation.
   P3-04 merged as `3db01d9`; combined checks are running. P3-00c defines the v2 shared
   contract before dependent implementation. Separate promotion and Git approvals still apply.
-  Decision 3 remains unresolved: the owner asked about macOS compatibility and has not
-  approved a Windows-only pilot amendment or a replacement runtime matrix.
+  Decision 3 was not included in that approval; the owner asked about macOS compatibility.
+- 2026-11-15: owner explicitly approved the exact-stack bounded-pilot amendment, leaving
+  broader deployment support pending the runtime matrix. Section 4.3 records the measured
+  scope and limits. This does not claim macOS validation or authorize a global Windows-only
+  product restriction. No further download consent or model choice is implied; existing
+  three-model consent remains in force, and later Git actions still need explicit approval.
 
 ### Status
 
@@ -682,12 +706,12 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
 |---|---|---|
 | P3-00 contract | Orchestrator | done before the stop; amendments pending (P3-00b) |
 | P3-00b contract amendments | Orchestrator | done (`c99efe5`, `fa4b2c2`; 1070 tests pass) |
-| P3-00c validation v2 contract | Codex worker | decision 2 approved; platform-neutral contract work dispatched; runtime scope undecided |
+| P3-00c validation v2 contract | Codex worker | decisions 2 and 3 approved; typed contract work includes exact-stack pilot scope |
 | P3-01 guard | Worker A | done, merged (`a65bbd2`); all profiles `candidate` until P3-05 |
 | P3-02 router | Worker B | done, merged (`1e84eef`); P3-02b amendments reviewed and merged (`04dbe45`) |
 | P3-03 integration | Worker C, then Codex | done, merged (`d4c2522`); R1-R3 corrections independently approved at `da0a01d` |
 | P3-04 tests, corpus | Codex worker | owner-approved local merge `3db01d9`; combined verification running |
-| P3-05 pilot, manual run | Orchestrator, owner | numerical/identity evidence approved; v2 authorized, runtime scope pending; current PG2 gate still failed |
+| P3-05 pilot, manual run | Orchestrator, owner | numerical/identity evidence approved; v2 and exact-stack pilot scope authorized; implementation/validation/promotion pending |
 | P3-06 docs | Orchestrator | not started |
 | P3-07 review | Reviewer | not started |
 | P3-08 fixes, PRs, G3 | Orchestrator | not started |
@@ -708,10 +732,11 @@ it does not authorize contract changes, a later phase or any Git integration act
 - [x] P3-05c: verify PG2 publisher LFS identity and independently review the draft at `b7e3fef`.
 - [x] P3-05: owner approval for recommended v2 validation separation and retained direct-510
   adaptation (decision 2); detection misses stay visible and promotion remains separate.
-- [ ] P3-05: resolve runtime/adoption scope (decision 3), including the owner's macOS question.
+- [x] P3-05: owner approval for exact-stack bounded pilot (decision 3); broader deployment
+  support remains pending runtime-matrix validation, including no current macOS claim.
 - [ ] P3-05: implement and review only approved contract amendments, if authorized; otherwise
   retain the existing failed PG2 gate and resolve the evaluation path with the owner.
-- [ ] P3-05: satisfy approved runtime/matrix requirements, produce fresh validation evidence
+- [ ] P3-05: enforce the approved exact pilot scope, produce fresh validation evidence
   and review any registry promotion; all three entries currently remain candidates.
 - [ ] P3-05: run the 160-example pilot in order: 80 calibration examples, freeze thresholds,
   then 80 held-out test examples, under the approved model and runtime scope.
@@ -725,10 +750,12 @@ it does not authorize contract changes, a later phase or any Git integration act
 - [ ] P3-08: obtain explicit approval for each push, PR and merge, then owner gate G3 sign-off.
 
 Current focus: approved P3-00c platform-neutral v2 contract and P3-04 post-merge verification.
-Runtime scope remains undecided. The existing PG2 gate remains failed until reviewed changes;
+The bounded pilot scope is approved. The existing PG2 gate remains failed until reviewed changes;
 no numerical agreement, local report or checklist item bypasses it. No two-model substitute
-is authorized. No Windows-only restriction is introduced globally by decision 2; macOS guard
+is authorized. No Windows-only restriction is introduced globally; macOS guard
 inference is unvalidated, even though the registry can represent Darwin and ARM64/x86_64.
+Broader deployment support remains a deferred gate pending its runtime matrix; completion of
+the exact-stack pilot cannot satisfy that separate gate.
 
 ### Codex continuation record
 
