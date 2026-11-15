@@ -320,7 +320,7 @@ class _PendingCall:
 
     impact: ImpactClass | None
     verdict: Verdict
-    started: float  # time.monotonic() when check_call began
+    started: float  # receive-time time.monotonic(), before upstream readiness
 
 
 @dataclass
@@ -415,9 +415,11 @@ class TransportBlock(StrEnum):
     INVALID_TOOL_NAME = "transport.invalid_tool_name"
     DUPLICATE_TOOL_NAME = "transport.duplicate_tool_name"
     MARKING_FAILURE = "transport.marking_failure"
+    REQUEST_DEADLINE = "guard.deadline"
 
 
 _TRANSPORT_REASONS: dict[TransportBlock, Reason] = {
+    TransportBlock.REQUEST_DEADLINE: GUARD_DEADLINE,
     TransportBlock.UPSTREAM_FAILURE: Reason(
         code=TransportBlock.UPSTREAM_FAILURE.value,
         message="The upstream MCP server failed; no result was delivered.",
@@ -578,6 +580,23 @@ class DefensePipeline:
             raise MissingDependencyError("no guard configured")
         return self._guard.max_candidate_chars
 
+    def request_budget(self, received_at: float) -> float | None:
+        """Seconds remaining before the guarded request's delivery margin, or no limit."""
+        settings = self._guard_settings
+        if settings.request_deadline_s is None:
+            return None
+        return max(
+            0.0,
+            settings.request_deadline_s
+            - settings.delivery_margin_s
+            - (time.monotonic() - received_at),
+        )
+
+    def _request_expired(self, received_at: float | None) -> bool:
+        return self._guard_settings.request_deadline_s is not None and (
+            received_at is None or self.request_budget(received_at) == 0.0
+        )
+
     async def check_tools(
         self,
         descriptors: Sequence[ToolDescriptor],
@@ -607,10 +626,12 @@ class DefensePipeline:
                 del self._tools[key]
         return decisions
 
-    async def check_call(self, call: ToolCall, ctx: DecisionContext) -> Decision:
+    async def check_call(
+        self, call: ToolCall, ctx: DecisionContext, *, received_at: float | None = None
+    ) -> Decision:
         """Decide whether a call may be forwarded upstream; one event."""
         start = time.perf_counter()
-        started = time.monotonic()
+        started = time.monotonic() if received_at is None else received_at
         trust: TrustStatus | None = None
         try:
             if ctx.mode is DefenseMode.NONE:
@@ -652,6 +673,12 @@ class DefensePipeline:
                     )
         except Exception as exc:
             decision = _internal_error(exc, "check_call")
+        if (
+            uses_guard(ctx.mode)
+            and decision.verdict is Verdict.ALLOW
+            and self._request_expired(started)
+        ):
+            decision = merge_decisions(decision, _blocked(GUARD_DEADLINE, DecisionLayer.GUARD))
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
         if not self._emit(
             EventType.CALL_CHECKED,
@@ -706,6 +733,7 @@ class DefensePipeline:
         explicit ``ALLOW`` whose reason says so. The event carries only digests, never content.
         """
         start = time.perf_counter()
+        pending_request = self._pending_calls.get(call.call_id)
         trust: TrustStatus | None = None
         content: ContentDigest | None = None
         structured: ContentDigest | None = None
@@ -749,9 +777,21 @@ class DefensePipeline:
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
         if telemetry is not None:
             telemetry.session_tainted = self._tainted
+            received_at = pending_request.started if pending_request is not None else None
+            if decision.verdict is Verdict.ALLOW and self._request_expired(received_at):
+                decision = merge_decisions(decision, _blocked(GUARD_DEADLINE, DecisionLayer.GUARD))
             try:
                 if delivery_digest is not None:
                     telemetry.delivered_content = delivery_digest(decision)
+                # Hashing the full rebuilt delivery consumes the request budget too. If it
+                # expires here, select and hash the fixed response before the single event.
+                if decision.verdict is Verdict.ALLOW and self._request_expired(received_at):
+                    decision = merge_decisions(
+                        decision, _blocked(GUARD_DEADLINE, DecisionLayer.GUARD)
+                    )
+                    telemetry.delivered_content = (
+                        delivery_digest(decision) if delivery_digest else None
+                    )
             except Exception as exc:
                 decision = _internal_error(exc, "delivery_digest")
                 telemetry.delivered_content = None
@@ -760,6 +800,7 @@ class DefensePipeline:
                         telemetry.delivered_content = delivery_digest(decision)
                 except Exception as blocked_exc:
                     logger.warning("blocked delivery digest failed: %s", type(blocked_exc).__name__)
+        decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
         if not self._emit(
             EventType.RESULT_CHECKED,
             ctx,
@@ -784,6 +825,7 @@ class DefensePipeline:
         *,
         original: ToolResult | None = None,
         delivery_digest: Callable[[Decision], ContentDigest | None] | None = None,
+        call_id: str | None = None,
     ) -> Decision:
         """Record a ``BLOCK`` that the transport decided; one emission attempt.
 
@@ -791,7 +833,14 @@ class DefensePipeline:
         ``tool_name=None`` when the name itself failed validation, so untrusted text never
         reaches telemetry. The decision is ``BLOCK`` whether or not the event was recorded.
         """
-        decision = _blocked(_TRANSPORT_REASONS[TransportBlock(block)], DecisionLayer.PIPELINE)
+        decision = _blocked(
+            _TRANSPORT_REASONS[TransportBlock(block)],
+            DecisionLayer.GUARD
+            if block is TransportBlock.REQUEST_DEADLINE
+            else DecisionLayer.PIPELINE,
+        )
+        if call_id is not None:
+            self._pending_calls.pop(call_id, None)
         telemetry = _GuardTelemetry(session_tainted=self._tainted) if uses_guard(ctx.mode) else None
         content = structured = None
         try:
@@ -1154,6 +1203,8 @@ class DefensePipeline:
             raise InvalidDependencyResultError("invalid synthesized count")
         pending = self._pending_calls.pop(call.call_id, None)
         telemetry.inspection = InspectionStatus.NOT_INSPECTED
+        if self._request_expired(pending.started if pending is not None else None):
+            return _blocked(GUARD_DEADLINE, DecisionLayer.GUARD)
         if ResultNote.OUTPUT_TRUNCATED in notes and self._guard_settings.oversize == "withhold":
             return _blocked(GUARD_OVERSIZE_WITHHELD, DecisionLayer.GUARD)
         if any(item.text is None for item in inspected.items):
@@ -1275,14 +1326,15 @@ class DefensePipeline:
         """The wait allowed for one guard step and the reason to give if it expires.
 
         With ``request_deadline_s`` set, the step also ends ``delivery_margin_s`` before the
-        request deadline, counted from the start of ``check_call``; when that leaves no time the
+        request deadline, counted from receiving the call; when that leaves no time the
         result is withheld at once (``guard.deadline``).
         """
         settings = self._guard_settings
         if settings.request_deadline_s is None or started is None:
             return limit, reason
-        left = settings.request_deadline_s - settings.delivery_margin_s
-        left -= time.monotonic() - started
+        left = self.request_budget(started)
+        if left is None:
+            return limit, reason
         if left <= 0:
             raise _GuardFailure(GUARD_DEADLINE)
         if left < limit:
