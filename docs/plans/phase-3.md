@@ -678,8 +678,8 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
 | P3-01 guard | Worker A | done, merged (`a65bbd2`); all profiles `candidate` until P3-05 |
 | P3-02 router | Worker B | done, merged (`1e84eef`); P3-02b amendments reviewed and merged (`04dbe45`) |
 | P3-03 integration | Worker C, then Codex | done, merged (`d4c2522`); R1-R3 corrections independently approved at `da0a01d` |
-| P3-04 tests, corpus | Codex worker | review corrections at `93b87aa`; independent re-review and local merge pending |
-| P3-05 pilot, manual run | Orchestrator, owner | all three downloaded; Horizon/Wolf partial validation, PG2 fixed-probe failure; numerical fidelity, promotion and pilot pending |
+| P3-04 tests, corpus | Codex worker | corrections approved by coordinator re-review at `93b87aa`; owner approval for local merge pending |
+| P3-05 pilot, manual run | Orchestrator, owner | bounded numerical diagnostics at `c110d5c` pending independent review; PG2 fixed gate still failed; promotion and pilot pending |
 | P3-06 docs | Orchestrator | not started |
 | P3-07 review | Reviewer | not started |
 | P3-08 fixes, PRs, G3 | Orchestrator | not started |
@@ -708,7 +708,12 @@ is promoted and no model recommendation is made before reviewed validation and p
 The P3-04 methodology review requested category-specific metrics, both operating points in
 the readable summary and explicit test collection/skips for all three model profiles. The
 worker corrected these at `93b87aa` and reported 2,103 passing tests with five expected skips
-on each Python version. Independent re-review is pending; no local merge is approved yet.
+on each Python version. The replacement reviewer remained blocked by sandbox-masked CLI
+access, so the coordinator independently reviewed the six-file correction diff and regression
+assertions, then ran the seven new tests: seven passed and all three planned model identities
+were explicitly skipped in 2.10 s. R1-R3 are corrected with no remaining actionable finding.
+The tree was clean; the four correction commits were within 400 changed lines each and their
+full bodies contained no AI attribution. Local merge still needs the owner's explicit approval.
 
 P3-05 artifact evidence is retained separately on `syedukkashah/p3-model-validation-codex`.
 Independent review at `935c65d` confirmed all 11 Horizon/Wolf file hashes and the recorded
@@ -725,12 +730,21 @@ quality conclusion. The new authenticated failure and worklog were committed as 
 and `deaaa90`; the earlier unavailable report remains unchanged. All five local hashes were
 computed, but the weight hash lacks a registered reference and remains unverified.
 
-A read-only reference-method specification is in progress. Its initial PG2 finding is that
+A read-only reference-method specification identified that
 the pinned Meta cookbook chunks tokenized sequences differently from the proxy's direct
 510-content-token windows. Separate single-window, adapted profile-oracle and literal
 cookbook boundary diagnostics must preserve this distinction. No shared-contract change,
 candidate bypass, registry promotion, threshold change or all-three pilot is authorized by
 these partial results. The existing failed gate remains in force while evidence is gathered.
+
+The specified P3-05b experiment completed at `c110d5c`: the worker reported 27/27 accepted
+oracle comparisons within the frozen numerical budgets, exactly 66 main window evaluations
+and five literal Meta diagnostic windows. Genuine validation remained failed/passed/passed
+for PG2/Horizon/Wolf. The literal Meta method dropped content offset 510 at C+1 and C+128;
+the accepted direct-window adaptation retained coverage. These are reported finite method
+comparisons on the exact recorded Windows CPU FP32 stack, sharing tokenizer/model kernels;
+they do not establish detector quality or cross-platform/version stability. Independent
+read-only review of the authenticated PG2 evidence and numerical diagnostics is running.
 
 The remaining sequence is P3-04, then the consented three-model P3-05 pilot, P3-06 docs,
 P3-07 final independent phase review and P3-08. Model choice and thresholds remain provisional;
