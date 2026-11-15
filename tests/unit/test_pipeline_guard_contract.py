@@ -1,4 +1,4 @@
-"""Phase 3 contract (P3-00): guard modes fail closed until inspection is wired."""
+"""Phase 3 contract: guard modes fail closed without their guard (and router), and inspect."""
 
 from __future__ import annotations
 
@@ -62,21 +62,23 @@ def test_adaptive_without_router_blocks_every_check() -> None:
 
 
 @pytest.mark.parametrize("mode", GUARD_MODES)
-def test_guard_mode_blocks_until_inspection_is_wired(mode: DefenseMode) -> None:
-    # P3-00 placeholder: P3-03 replaces this test when the guard path is implemented.
+def test_guard_mode_inspects_results(mode: DefenseMode) -> None:
     guard = FakeGuard()
-    store = FakeIdentityStore()
     pipeline = DefensePipeline(
         FakePolicy(),
-        store,
+        FakeIdentityStore(),
         MemoryEventSink(),
         guard=guard,
         router=FakeRouter(),
         thresholds=all_thresholds(),
     )
-    assert _codes_of_all_checks(pipeline, mode) == [INTERNAL] * 3
-    assert guard.requests == []
-    assert store.checked == []  # nothing is pinned by a check that cannot complete
+    call = make_call()
+    result = make_result(call, "hi")
+    ctx = DecisionContext(session_id="s", mode=mode)
+    decision = asyncio.run(pipeline.check_result(call, result, ctx, inspected=result))
+    assert decision.verdict is Verdict.ALLOW
+    assert decision.reasons[0].code == "guard.passed"
+    assert guard.requests == [(("hi",), ContentCategory.TOOL_RESULT)]
 
 
 def test_deterministic_mode_ignores_the_guard() -> None:

@@ -322,9 +322,20 @@ class Upstream:
         logger.warning("upstream tools/list needs more than %d pages", MAX_TOOL_PAGES)
         raise UpstreamError
 
-    async def call_tool(self, name: str, arguments: dict[str, Any] | None) -> types.CallToolResult:
+    async def prepare_call(self) -> None:
+        """Settle readiness before the pipeline's final taint check."""
+        await self._ready_session()
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any] | None, *, prepared: bool = False
+    ) -> types.CallToolResult:
         """Call one upstream tool. Any failure, including ``InputRequiredResult``, raises."""
-        session = await self._ready_session()
+        if prepared:
+            if self._gone or self._session is None:
+                raise UpstreamError
+            session = self._session
+        else:
+            session = await self._ready_session()
         try:
             return await session.call_tool(name, arguments)
         except Exception as exc:
