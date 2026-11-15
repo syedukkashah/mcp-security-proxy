@@ -63,15 +63,17 @@ async def test_upstream_wait_uses_only_the_budget_left_after_readiness(
         await p.session.list_tools()
         prepare = p.proxy.upstream.prepare_call
         received = []
+        prepare_started = []
         original_check = p.proxy._pipeline.check_call
 
         async def slow_prepare():
+            prepare_started.append(time.monotonic())
             await anyio.sleep(prepare_delay)
             await prepare()
 
         async def check(*args, **kwargs):
             received.append(kwargs["received_at"])
-            assert time.monotonic() - kwargs["received_at"] >= prepare_delay
+            assert kwargs["received_at"] <= prepare_started[0]
             return await original_check(*args, **kwargs)
 
         monkeypatch.setattr(p.proxy.upstream, "prepare_call", slow_prepare)
