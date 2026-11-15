@@ -783,7 +783,9 @@ rewritten as Proposed for revision 3.
 
 ### Current status
 
-Last updated: 2026-11-15 (revision 4). The orchestrator keeps this section current.
+Last updated: 2026-11-15 (revision 4, Codex continuation). The owner resumed Codex
+coordination with Astra workers to finish this existing checklist. No new design or scope
+is introduced; the signed-off option B and parked v2 branches remain unchanged.
 
 | Task | Owner | Status |
 |---|---|---|
@@ -791,21 +793,23 @@ Last updated: 2026-11-15 (revision 4). The orchestrator keeps this section curre
 | P3-01 guard | Worker A | done, merged (`a65bbd2`) |
 | P3-02 router | Worker B | done, merged (`1e84eef`); P3-02b amendments merged (`04dbe45`) |
 | P3-03 integration | Worker C, then Codex | done, merged (`d4c2522`); corrections approved at `da0a01d` |
+| P3-03f listing queue fix | Astra implementer and fresh Astra reviewer | implemented at `0adae64`; 273 focused tests and static checks passed; independent review `ctx_d7991ba9233e` / `task_4aaf829b3ad7` active; not merged |
 | P3-04 tests, corpus, runner | Codex worker | done, merged (`3db01d9`); corrections reviewed at `93b87aa` |
 | P3-05 downloads, validation, fidelity, PG2 identity | Codex workers, owner | done; evidence merged per option (b) (`614f286`) |
 | P3-00c validation v2 contract, P3-05d registry identity | Codex workers | **parked unmerged** (option B); not Phase 3 work |
-| P3-05e option B changes | Worker D | in progress |
-| P3-05 pilot and manual smoke run | Orchestrator, owner | not started; needs P3-05e merged |
-| P3-06 docs | Worker E | in progress |
+| P3-05e option B changes | Worker D | merged (`2c89e6a`); integrated full-suite checkpoint pending |
+| P3-05 pilot and manual smoke run | Orchestrator, owner | not started; pending integrated checks after reviewed listing fix |
+| P3-06 docs | Worker E, then Astra | initial docs merged (`1731e9f`); merged-promotion follow-up `ctx_edae629fd272` / `task_a089f538cd07` dispatched; pilot-dependent finalization pending |
 | P3-07 independent review | Codex (GPT-6 Astra, `high`) | not started |
 | P3-08 fixes, stacked PRs, G3 | Orchestrator | not started |
 
-- **Registry:** all three entries are `candidate` on `phase-3/integration` until P3-05e is
-  merged. Horizon Small is the provisional default; the pilot decides between it and Wolf.
+- **Registry:** Horizon Small and Wolf Small are `validated` on `phase-3/integration` with
+  the approved v1 measured-stack pins; PG2 remains `candidate`, observation-only in the pilot.
+  Horizon Small is the provisional default; the pilot decides between it and Wolf.
 - **Last full verification:** on `3db01d9`, format, Ruff and mypy passed, and both suites
-  recorded 2,103 passed with five expected model skips (Python 3.12.6 and 3.11.18). Every
-  later commit on `phase-3/integration` is documentation only. The next full run is due at
-  the P3-05e integration (§4.14).
+  recorded 2,103 passed with five expected model skips (Python 3.12.6 and 3.11.18). The
+  later source changes have not yet completed the integrated full-suite checkpoint. The next
+  batched run covers merged P3-05e and the listing fix once reviewed and merged (§4.14).
 - **Fixture comparison (P3-04, `StubGuard`):** `adaptive` and `always` blocked the same attack
   fixtures, with zero adaptive savings on that workload. This measures control flow, not a
   real model.
@@ -815,28 +819,39 @@ Last updated: 2026-11-15 (revision 4). The orchestrator keeps this section curre
   is needed), and reviewed local merges into `phase-3/integration`. Nothing else is
   pre-approved.
 - **Orca run:** `run_1cca65358d74`.
+- **Continuation custody:** Claude's usage-limited P3-03f assignment `ctx_ed15662332c5`
+  was fenced; its external terminal and unfinished worktree were retained, with no process
+  stop proven. The same task continued in isolated `p3-listing-astra` on GPT-6 Astra at high,
+  preserving the original patch. Its temporary bootstrap file has been removed; implementation
+  completed under `ctx_b8b674893d2d` / `task_0d013b0895f0`. Fresh review is now in flight.
 
 ### Remaining work
 
-In order. Each source change is reviewed before its local merge. Items 2 and 3 run on the
-measured Windows stack only (§4.3).
+In dependency order; this is the live completion checklist. Each change is reviewed before
+its local merge. Pilot and manual smoke work run on the measured Windows stack only (§4.3).
+Intermediate workers use focused checks; full suites are batched at integration (§4.14).
 
-1. **P3-05e (Worker D, in progress).** Reviewed v1 changes that promote Horizon Small and Wolf
-   Small to `validated`, citing their reports and pinning the measured stack, plus the
-   observation-only PG2 path for the pilot (§4.1, §4.4). Then independent review, local merge
-   and the batched full suites on Python 3.12 and 3.11 with the static checks.
-2. **Pilot (orchestrator, owner).** Horizon Small and Wolf Small, with PG2 observation-only:
+- [x] **P3-05e:** merge the v1 Horizon/Wolf promotions and observation-only PG2 pilot path
+   (`2c89e6a`); v2 and ADR-0010 remain parked.
+- [ ] **P3-03f:** finish the fresh Astra review of `0adae64`, resolve any findings within the
+   original metadata-listing scope, then merge the reviewed fix locally.
+- [ ] **Integrated checkpoint:** run the batched full suites on Python 3.12 and 3.11 with
+   required static checks after the listing merge; resolve failures and restore Python 3.12.
+- [ ] **Pilot (orchestrator, owner).** Horizon Small and Wolf Small, with PG2 observation-only:
    run the 80-example calibration split, freeze thresholds, run the 80-example held-out test,
    then the latency and memory benchmark. Report per-category and per-group TP, FP, TN, FN
    with confidence intervals, misses and limits, and the provisional ungated default and
    thresholds (§4.2).
-3. **Manual smoke run.** One isolated Claude Code run through the proxy, without reading or
+- [ ] **Manual smoke run.** One isolated Claude Code run through the proxy, without reading or
    modifying any real MCP client configuration; record what was observed and its limits.
-4. **P3-06 docs (Worker E, in progress).** Operator guide, README modes, roadmap and
-   traceability (§5). Sections that depend on pilot results wait for item 2.
-5. **P3-07 independent review** by Codex (GPT-6 Astra, `high`), fresh and read-only, of the
+- [ ] **P3-06 docs:** review and merge the Astra follow-up for already merged promotion
+   facts; after the listing fix and pilot, finalize the operator guide, README modes, roadmap
+   and traceability (§5) with observed results and limitations.
+- [ ] **P3-07 independent review** by Codex (GPT-6 Astra, `high`), fresh and read-only, of the
    integrated phase against the brief and §7. Findings go back to their owning tasks.
-6. **P3-08.** Fix the findings, run the final checks, and prepare stacked PRs of about 1,000
+- [ ] **P3-08.** Fix the findings, run the final checks, and prepare stacked PRs of about 1,000
    changed lines each. CI runs only on pull requests and on pushes to `main`, so CI evidence
-   waits for the owner's go-ahead to open PRs. Each push, PR and merge needs that go-ahead,
-   in stack order; then owner gate G3. Phase 4 needs its own `APPROVED: PHASE 4.`
+   waits for the owner's go-ahead to open PRs. Reviewed local worker merges into this phase
+   retain the owner's standing approval; pushes, PRs and anything touching `main` require
+   explicit go-ahead, in stack order; then owner gate G3. Phase 4 needs its own
+   `APPROVED: PHASE 4.`
