@@ -793,13 +793,13 @@ is introduced; the signed-off option B and parked v2 branches remain unchanged.
 | P3-01 guard | Worker A | done, merged (`a65bbd2`) |
 | P3-02 router | Worker B | done, merged (`1e84eef`); P3-02b amendments merged (`04dbe45`) |
 | P3-03 integration | Worker C, then Codex | done, merged (`d4c2522`); corrections approved at `da0a01d` |
-| P3-03f listing queue fix | Astra implementer and fresh Astra reviewer | implemented at `0adae64`; 273 focused tests and static checks passed; independent review `ctx_d7991ba9233e` / `task_4aaf829b3ad7` active; not merged |
+| P3-03f listing queue fix | Astra implementer and fresh Astra reviewer | independently approved at `0adae64`; 273 focused tests, 13 review probes and static checks passed; specific merge approval blocked by automatic review; not merged |
 | P3-04 tests, corpus, runner | Codex worker | done, merged (`3db01d9`); corrections reviewed at `93b87aa` |
 | P3-05 downloads, validation, fidelity, PG2 identity | Codex workers, owner | done; evidence merged per option (b) (`614f286`) |
 | P3-00c validation v2 contract, P3-05d registry identity | Codex workers | **parked unmerged** (option B); not Phase 3 work |
 | P3-05e option B changes | Worker D | merged (`2c89e6a`); integrated full-suite checkpoint pending |
 | P3-05 pilot and manual smoke run | Orchestrator, owner | not started; pending integrated checks after reviewed listing fix |
-| P3-06 docs | Worker E, then Astra | initial docs merged (`1731e9f`); merged-promotion follow-up `ctx_edae629fd272` / `task_a089f538cd07` dispatched; pilot-dependent finalization pending |
+| P3-06 docs | Worker E, then Astra | initial docs merged (`1731e9f`); follow-up completed at `73896ea` (`ctx_edae629fd272` / `task_a089f538cd07`), review and merge pending; pilot-dependent finalization pending |
 | P3-07 independent review | Codex (GPT-6 Astra, `high`) | not started |
 | P3-08 fixes, stacked PRs, G3 | Orchestrator | not started |
 
@@ -823,7 +823,14 @@ is introduced; the signed-off option B and parked v2 branches remain unchanged.
   was fenced; its external terminal and unfinished worktree were retained, with no process
   stop proven. The same task continued in isolated `p3-listing-astra` on GPT-6 Astra at high,
   preserving the original patch. Its temporary bootstrap file has been removed; implementation
-  completed under `ctx_b8b674893d2d` / `task_0d013b0895f0`. Fresh review is now in flight.
+  completed under `ctx_b8b674893d2d` / `task_0d013b0895f0`. Fresh review approved `0adae64`.
+- **Immediate blocker:** automatic approval review rejected the specific P3-03f local merge
+  before execution because it could not find explicit owner approval for that merge in the
+  trusted transcript. The recorded standing approval was insufficient for that review;
+  obtain explicit approval before retrying, without an indirect workaround.
+- **Claude pickup:** [Codex handoff](../worklogs/phase-3/CODEX-CLAUDE-HANDOFF.md) records exact
+  commits, worker IDs, verification, retained resources and the remaining gates. Latest
+  implementation/review/doc workers are settled; no new full-suite or pilot task is running.
 
 ### Remaining work
 
@@ -833,8 +840,8 @@ Intermediate workers use focused checks; full suites are batched at integration 
 
 - [x] **P3-05e:** merge the v1 Horizon/Wolf promotions and observation-only PG2 pilot path
    (`2c89e6a`); v2 and ADR-0010 remain parked.
-- [ ] **P3-03f:** finish the fresh Astra review of `0adae64`, resolve any findings within the
-   original metadata-listing scope, then merge the reviewed fix locally.
+- [ ] **P3-03f:** fresh Astra review approved `0adae64` with no actionable findings; obtain
+   explicit approval for its blocked local merge, then integrate the reviewed fix.
 - [ ] **Integrated checkpoint:** run the batched full suites on Python 3.12 and 3.11 with
    required static checks after the listing merge; resolve failures and restore Python 3.12.
 - [ ] **Pilot (orchestrator, owner).** Horizon Small and Wolf Small, with PG2 observation-only:
