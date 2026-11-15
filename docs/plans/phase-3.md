@@ -809,14 +809,15 @@ is introduced; the signed-off option B and parked v2 branches remain unchanged.
 | P3-05 downloads, validation, fidelity, PG2 identity | Codex workers, owner | done; evidence merged per option (b) (`614f286`) |
 | P3-00c validation v2 contract, P3-05d registry identity | Codex workers | **parked unmerged** (option B); not Phase 3 work |
 | P3-05e option B changes | Worker D | merged (`2c89e6a`) |
-| P3-05 pilot and manual smoke run | Orchestrator, owner | pilot done (held-out: Wolf 27/40 attacks, 1/40 benign; Horizon 31/40, 5/40); P3-05w default switch and docs in progress; smoke run not started |
+| P3-05 pilot and manual smoke run | Orchestrator, owner | pilot done (held-out: Wolf 27/40 attacks, 1/40 benign; Horizon 31/40, 5/40); P3-05w default switch, evidence and docs merged (`2aea926`); smoke run not started |
 | P3-06 docs | Worker E, then Astra | initial docs merged (`1731e9f`); follow-up merged (`d4aa176`); listing-note removal and pilot results pending |
 | P3-07 independent review | Codex (GPT-6 Astra, `high`) | not started |
 | P3-08 fixes, stacked PRs, G3 | Orchestrator | not started |
 
 - **Registry:** Horizon Small and Wolf Small are `validated` on `phase-3/integration` with
   the approved v1 measured-stack pins; PG2 remains `candidate`, observation-only in the pilot.
-  Horizon Small is the provisional default; the pilot decides between it and Wolf.
+  Wolf Small is the provisional default (P3-05t sign-off, kept after the held-out check;
+  merged in P3-05w, `2aea926`).
 - **Last full verification:** on `d4aa176` (P3-05e, P3-03f and the P3-06 follow-up
   merged), format, Ruff and mypy passed, and both suites recorded 2,191 passed with five
   expected model skips (Python 3.12.6 and 3.11).
