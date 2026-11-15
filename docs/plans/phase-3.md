@@ -679,10 +679,44 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
 | P3-02 router | Worker B | done, merged (`1e84eef`); P3-02b amendments reviewed and merged (`04dbe45`) |
 | P3-03 integration | Worker C, then Codex | done, merged (`d4c2522`); R1-R3 corrections independently approved at `da0a01d` |
 | P3-04 tests, corpus | Codex worker | corrections approved by coordinator re-review at `93b87aa`; owner approval for local merge pending |
-| P3-05 pilot, manual run | Orchestrator, owner | bounded numerical diagnostics at `c110d5c` pending independent review; PG2 fixed gate still failed; promotion and pilot pending |
+| P3-05 pilot, manual run | Orchestrator, owner | numerical evidence and `b7e3fef` identity/proposal independently approved; owner contract/runtime decisions pending; PG2 gate still failed |
 | P3-06 docs | Orchestrator | not started |
 | P3-07 review | Reviewer | not started |
 | P3-08 fixes, PRs, G3 | Orchestrator | not started |
+
+### Live completion checklist
+
+Last verified: 2026-11-15. The coordinator updates these statuses as worker results,
+owner decisions and observed checks arrive. Checked items record completed evidence or
+work, not approval of a model for production. This checklist tracks the approved plan;
+it does not authorize contract changes, a later phase or any Git integration action.
+
+- [x] P3-00b through P3-03: core guard, router and proxy integration implemented and merged.
+- [x] P3-04: corpus, runner, fixture tests and R1-R3 corrections reviewed at `93b87aa`.
+- [ ] P3-04: local merge into `phase-3/integration` — awaiting owner approval.
+- [x] P3-05a: download all three consented models and retain genuine validation outcomes.
+- [x] P3-05b: complete and independently review 27 bounded numerical comparisons at `c110d5c`.
+- [x] P3-05c: verify PG2 publisher LFS identity and independently review the draft at `b7e3fef`.
+- [ ] P3-05: owner decisions on versioned validation semantics, fixed-probe adoption gate,
+  pinned class authority, retained direct-510 adaptation and runtime scope — awaiting owner.
+- [ ] P3-05: implement and review only approved contract amendments, if authorized; otherwise
+  retain the existing failed PG2 gate and resolve the evaluation path with the owner.
+- [ ] P3-05: satisfy approved runtime/matrix requirements, produce fresh validation evidence
+  and review any registry promotion; all three entries currently remain candidates.
+- [ ] P3-05: run calibration, freeze thresholds, then run the held-out 160-example pilot
+  (80 calibration / 80 test) under the approved model and runtime scope.
+- [ ] P3-05: report category/group confusion counts, confidence intervals, controlled latency
+  and memory measurements; record a provisional ungated model default and thresholds.
+- [ ] P3-05: complete the planned isolated manual Claude Code smoke run.
+- [ ] P3-06: complete operator guide, modes, deadlines/reset procedure, license requirements,
+  residual risks, README and roadmap updates.
+- [ ] P3-07: obtain fresh independent review of the complete phase and resolve findings.
+- [ ] P3-08: run final combined checks and CI; prepare reviewable stacked PRs.
+- [ ] P3-08: obtain explicit approval for each push, PR and merge, then owner gate G3 sign-off.
+
+Current focus: owner decisions after approved P3-05c review. The fixed PG2 gate remains failed;
+no numerical agreement, local report or checklist item bypasses it. No two-model substitute
+is authorized. The P3-04 merge approval request remains pending independently.
 
 ### Codex continuation record
 
@@ -728,7 +762,7 @@ heuristic: malicious override/exfiltration/roleplay scores were 0.995945, 0.0837
 with `label_mapping_confirmed=false`. This does not establish reversed labels or a pilot
 quality conclusion. The new authenticated failure and worklog were committed as `1dda2fe`
 and `deaaa90`; the earlier unavailable report remains unchanged. All five local hashes were
-computed, but the weight hash lacks a registered reference and remains unverified.
+computed; publisher verification of the weight hash was outstanding at that point.
 
 A read-only reference-method specification identified that
 the pinned Meta cookbook chunks tokenized sequences differently from the proxy's direct
@@ -744,7 +778,15 @@ for PG2/Horizon/Wolf. The literal Meta method dropped content offset 510 at C+1 
 the accepted direct-window adaptation retained coverage. These are reported finite method
 comparisons on the exact recorded Windows CPU FP32 stack, sharing tokenizer/model kernels;
 they do not establish detector quality or cross-platform/version stability. Independent
-read-only review of the authenticated PG2 evidence and numerical diagnostics is running.
+read-only review approved this bounded evidence, confirming all 27 comparisons and retaining
+the genuine failed/passed/passed validation outcomes.
+
+P3-05c then verified the PG2 weight's locally computed SHA-256 against the pinned publisher
+LFS metadata and retained a draft versioned validation amendment, committed through `b7e3fef`.
+Independent review approved the identity evidence and draft readiness for owner review only,
+with no blocking findings. Existing reports and all numerical evidence remain unchanged.
+Implementation, adoption-gate changes, class-semantic binding, direct-510 documentation and
+runtime-matrix versus exact-stack pilot scope require owner decisions before source changes.
 
 The remaining sequence is P3-04, then the consented three-model P3-05 pilot, P3-06 docs,
 P3-07 final independent phase review and P3-08. Model choice and thresholds remain provisional;
