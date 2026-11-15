@@ -809,7 +809,7 @@ is introduced; the signed-off option B and parked v2 branches remain unchanged.
 | P3-05 downloads, validation, fidelity, PG2 identity | Codex workers, owner | done; evidence merged per option (b) (`614f286`) |
 | P3-00c validation v2 contract, P3-05d registry identity | Codex workers | **parked unmerged** (option B); not Phase 3 work |
 | P3-05e option B changes | Worker D | merged (`2c89e6a`) |
-| P3-05 pilot and manual smoke run | Orchestrator, owner | not started |
+| P3-05 pilot and manual smoke run | Orchestrator, owner | pilot done (held-out: Wolf 27/40 attacks, 1/40 benign; Horizon 31/40, 5/40); P3-05w default switch and docs in progress; smoke run not started |
 | P3-06 docs | Worker E, then Astra | initial docs merged (`1731e9f`); follow-up merged (`d4aa176`); listing-note removal and pilot results pending |
 | P3-07 independent review | Codex (GPT-6 Astra, `high`) | not started |
 | P3-08 fixes, stacked PRs, G3 | Orchestrator | not started |
@@ -845,7 +845,10 @@ Intermediate workers use focused checks; full suites are batched at integration 
    (`2c89e6a`); v2 and ADR-0010 remain parked.
 - [x] **P3-03f:** reviewed fix `0adae64` merged (`d6cb0f0`).
 - [x] **Integrated checkpoint:** passed on `d4aa176` (see Current status).
-- [ ] **Pilot (orchestrator, owner).** Horizon Small and Wolf Small, with PG2 observation-only:
+- [x] **Pilot (orchestrator, owner).** Done 2026-11-15: calibration, owner-signed freeze
+   (P3-05t), held-out test and benchmark; Wolf kept as default under the held-out rule
+   (benign 1/40 vs 5/40; attacks 27/40 vs 31/40). Evidence and docs: P3-05w (Worker G).
+   Original item: Horizon Small and Wolf Small, with PG2 observation-only:
    run the 80-example calibration split, freeze thresholds, run the 80-example held-out test,
    then the latency and memory benchmark. Report per-category and per-group TP, FP, TN, FN
    with confidence intervals, misses and limits, and the provisional ungated default and
