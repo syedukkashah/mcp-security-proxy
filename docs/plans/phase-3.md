@@ -36,21 +36,17 @@ claims belong to Phase 6.
 
 ## 2. Verified facts that shape the design
 
-From S2 (checked 2026-11-06), S3 and the owner's reviews. Anything marked *unverified* is
-checked in P3-01 before use.
+From S2 (checked 2026-11-06), S3, the owner's reviews and the P3-05 evidence.
 
-- **PG2 22M** (`meta-llama/Llama-Prompt-Guard-2-22M`, revision
-  `11614a155199674a0a95e6602d6ab0417b790ed0`): DeBERTa-v3, 512-token context, ≈ 270 MiB F32,
-  **gated manually** under the Llama 4 Community License (the access form asks for personal
-  data). Meta's reference code takes the maximum score over non-overlapping 512-token chunks;
-  Meta's production scanner truncates instead and runs a whitespace pre-pass. PG2 targets
-  explicit override attempts; data-shaped manipulation is expected to pass.
+- **PG2 22M** (`meta-llama/Llama-Prompt-Guard-2-22M`) is **gated manually** under the Llama 4
+  Community License (the access form asks for personal data). Meta's reference code takes the
+  maximum score over non-overlapping 512-token chunks; Meta's production scanner truncates
+  instead and runs a whitespace pre-pass. PG2 targets explicit override attempts;
+  data-shaped manipulation is expected to pass.
 - **Horizon Small** (`Horizon-Labs/prompt-injection-guard-small`) and **Wolf Small**
-  (`patronus-studio/wolf-defender-prompt-injection-small`): identifiers from a 2026-11-14 web
-  search; both described as mmBERT-based. Revision, license, gating, file hashes, label
-  mapping, windowing and aggregation are *unverified*. Both publish ONNX artifacts in their
-  own repositories; those are candidates for later validation, not trusted equivalents.
-- **Model metadata (public Hugging Face API, 2026-11-15; no weights fetched):**
+  (`patronus-studio/wolf-defender-prompt-injection-small`) both publish ONNX artifacts in
+  their own repositories; those are candidates for later validation, not trusted equivalents.
+- **Model metadata (public Hugging Face API, 2026-11-15, before any download):**
 
   | | PG2 22M | Horizon Small | Wolf Small |
   |---|---|---|---|
@@ -67,8 +63,7 @@ checked in P3-01 before use.
   Wolf's repository also ships an optional "L2" cascade (LightGBM, `joblib` and `.pt`
   files). `joblib` and `.pt` are pickle formats that can execute code when loaded; the profile
   uses only the safetensors classifier with the documented pooling and **never fetches or loads
-  those files**. Horizon and Wolf configs were saved with `transformers` 5.x; P3-01 validates
-  the version range.
+  those files**.
 - **P3-05 validation evidence** (`docs/research/phase-3/`, one Windows CPU FP32 stack, §4.3):
   `guard validate` passed for Horizon Small and Wolf Small and **failed for PG2 22M**. PG2
   scored 0.996 on the override probe but 0.084 on the exfiltration probe and 0.293 on the
@@ -145,23 +140,18 @@ current fingerprint, the proxy updates the visible list and sends one coalesced
 `tools/list_changed` notification (§13 Q5). Automatic refresh depends on client support;
 explicit re-listing is the fallback. A failed inspection never restores visibility.
 
-### 3.4 Contract amendments (P3-00b, orchestrator)
+### 3.4 Contract (P3-00 as amended by P3-00b, merged)
 
-The P3-00 contract already on `phase-3/integration` (§12) needs these changes, made only after
-authorization:
-
-- `InspectionStatus` becomes `inspected | cache_hit | not_inspected`; incomplete coverage moves
-  to a separate `Coverage` enum (`complete | truncated`) on result events, so "partial
-  inspection" no longer exists: what is released is always fully inspected or not inspected.
-- `GuardResult.complete` is kept as a guard self-check: `complete=False` means the guard could
-  not cover its whole input, which the pipeline treats as a failure, never as a score.
-- New optional event fields (ADR-0004 §6 additive rule): `coverage`, `delivered_content`,
+- `InspectionStatus` is `inspected | cache_hit | not_inspected`; coverage is a separate
+  `Coverage` enum (`complete | truncated`) on result events. "Partial inspection" does not
+  exist: what is released is always fully inspected or not inspected.
+- `GuardResult.complete` is a guard self-check: `complete=False` means the guard could not
+  cover its whole input, which the pipeline treats as a failure, never as a score.
+- Optional event fields (ADR-0004 §6 additive rule): `coverage`, `delivered_content`,
   `session_tainted`, `readiness_wait_ms`, `guard_latency_ms`.
-- `check_result(..., inspected=<unmarked candidate>, synthesized=n)` stays; truncation is
-  reported through new `ResultNote` members (`result.output_truncated`,
-  `result.non_text_withheld`).
-- `RouteAction.ESCALATE` is redefined as "run the guard and apply the mid-confidence floor"
-  (ADR-0008).
+- `check_result(..., inspected=<unmarked candidate>, synthesized=n)`; truncation is reported
+  through `ResultNote` members (`result.output_truncated`, `result.non_text_withheld`).
+- `RouteAction.ESCALATE` means "run the guard and apply the mid-confidence floor" (ADR-0008).
 - A guard configuration model (thresholds per category, budgets, deadlines, oversize policy,
   non-text policy) validated by `policy validate` under an optional `[guard]` policy section.
 
@@ -548,7 +538,7 @@ be called by name; a restart reuses valid records.
 ### 4.14 O7: process
 
 - Explicit owners and exclusive file scopes per task (§5).
-- Contract amendments (P3-00b) are reviewed and committed before any dependent worker starts.
+- Contract changes are reviewed and committed before any dependent worker starts.
 - Separate task branches and worktrees; small commits (≤ ~300–400 lines); no AI attribution.
 - **Owner-directed test-cadence amendment (2026-11-15), remaining Phase 3 work:** during
   implementation and at worker handoff, run meaningful focused tests for affected behavior
@@ -576,7 +566,7 @@ be called by name; a restart reuses valid records.
   blanket authorization. Reviewed worker branches may be merged locally into
   `phase-3/integration` under the owner's standing approval (approval record, 2026-11-15).
 
-## 5. Work decomposition and owners (proposed)
+## 5. Work decomposition and owners
 
 Workers run in Orca worktrees, auto mode: Claude workers on `claude-opus-5-5`, new Codex
 workers on GPT-6 Astra, both at effort `high` (AGENTS.md rule 11, approval record).
@@ -653,22 +643,8 @@ later phase).
 
 ## 10. Decision table
 
-| # | Choice | Reason | Trade-off | Verification |
-|---|---|---|---|---|
-| 1 | Three profiles: PG2 22M (reference), Horizon Small, Wolf Small; ProtectAI v2 historical only | Evidence on our inputs | Three profiles to build and test | Profile tests; pilot |
-| 2 | Bounded pilot, CIs, provisional default | Honest small-sample evidence | No strong claims until Phase 6 | Runner tests; report |
-| 3 | PyTorch + transformers reference runtime, no ONNX | Reference behaviour first | Heavy optional install | CI without extra; opt-in test |
-| 4 | Registry of validated combinations; validation by explicit command + reviewed change | Fail closed on model files; no circularity | Every bump needs revalidation | Refusal tests |
-| 5 | Consented downloads; read-only `guard doctor` | No implicit downloads; diagnosable | Manual steps for users | Mocked download and doctor tests |
-| 6 | Background warm-up; explicit deadlines | Handshake not blocked | Operators must align timeouts | Deadline tests |
-| 7 | Failures withhold; bounded queue; late outputs discarded | Fail closed | A flaky model blocks results | Failure and concurrency tests |
-| 8 | Two thresholds; quarantine drops all blocks; persistent taint on send/high-impact | Proportionate response | Mid band forwards content | Band, quarantine, taint tests |
-| 9 | Truncate to an inspected candidate (default) or withhold | Release only what was inspected | Meaning and utility loss | Exact-equality tests |
-| 10 | Convert → candidate → mark → one check → fixed responses | Keeps m4 | More transport logic | One-event tests |
-| 11 | No-text-only skip; full-config cache in both modes; cache hit satisfies forced inspection | Honest statuses, attributable savings | Modest savings likely | Precedence and cache tests |
-| 12 | Separate persistent inspection records; hide flagged, failed or incomplete descriptors | Pins ≠ benignness | False positives hide tools | Record tests |
-| 13 | `deterministic` default | Works without the extra | Guard is opt-in | Phase 2 suite unchanged |
-| 14 | Phase 2 workflow; owner approval for push, PR and merge | Reviewable, controlled | Slower | Process |
+Removed in revision 4. It restated §4 row by row and had drifted from it; §4 (one subsection
+per decision) with ADR-0008 and ADR-0009 is the decision record.
 
 ## 11. Proposed brief amendments
 
@@ -686,18 +662,12 @@ later phase).
 
 Brief §7 (connected services such as Notion) is **unchanged**; no wording change is proposed.
 
-## 12. Existing work affected (not modified by this revision)
+## 12. Existing work affected
 
-- **Commits on `phase-3/integration`** (pushed to `origin` before development was stopped):
-  `4f9a425` core contract, `69fa405` pipeline fail-closed guard modes, `5e5f1e9` CLI refusal of
-  guard modes, plus documentation commits. Affected by §3.4: `InspectionStatus.PARTIAL`
-  (replaced by `Coverage`), new event fields, `RouteAction.ESCALATE` semantics, and a guard
-  configuration model. The fail-closed pipeline and CLI behaviour stay valid as written.
-- **ADR-0008 and ADR-0009** were drafted after the approval; this revision rewrites them as
-  **Proposed** (ADR-0009 had been marked Accepted).
-- **Orca run `run_1cca65358d74`:** Worker A (`p3-guard`, dispatch `ctx_1379a5bce9af`) was
-  started by a command the owner then rejected; it was stopped before making any commit or file
-  change, and its clean worktree is retained (it can be released). Worker B was never started.
+Resolved. The pre-revision-3 commits on `phase-3/integration` (`4f9a425` core contract,
+`69fa405` fail-closed guard modes in the pipeline, `5e5f1e9` CLI refusal of guard modes) were
+amended by P3-00b (§3.4); their fail-closed behaviour stays valid. ADR-0008 and ADR-0009 were
+rewritten as Proposed for revision 3.
 
 ## 13. Owner answers (2026-11-15)
 
