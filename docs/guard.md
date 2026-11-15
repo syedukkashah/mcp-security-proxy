@@ -282,3 +282,189 @@ stored stays in the store and its score still appears in telemetry. Any change t
 descriptor changes its fingerprint and voids the exemption; re-pinning cannot create one; an
 exemption never bypasses policy. An exempted descriptor whose text is malicious reaches the
 agent unmarked, because descriptors cannot be marked.
+
+## 8. What happens to a tool result
+
+In a guard mode the proxy (1) converts the upstream result as in Phase 2, (2) selects a bounded
+**candidate**, (3) marks and rebuilds the reply, (4) makes **one** `check_result` decision with
+one event, and (5) sends the prebuilt reply only on `ALLOW`, otherwise a fixed response.
+
+**Candidate.** Text items in order, up to the profile's character budget (section 3). An item
+that does not fit is cut at a character boundary and later items are omitted. Structured output,
+appended as text, is all-or-nothing: if it does not fit it is omitted with a notice, so cut JSON
+is never presented. What is delivered is exactly what was classified.
+
+**Inside the decision**, in order: an expired `request_deadline_s` withholds (`guard.deadline`);
+a truncated candidate with `oversize = "withhold"` is withheld (`guard.oversize_withheld`); a
+candidate with no text is allowed as `not_inspected` (`guard.no_text`); a valid cache entry is a
+`cache_hit`; otherwise `always` runs the guard and `adaptive` asks the router first (section 9).
+Result text and appended structured text are classified separately (categories `tool_result`
+and `structured`), each against its own thresholds; the most restrictive band wins.
+
+### 8.1 Threshold bands
+
+| Score | Outcome | Reason code |
+|---|---|---|
+| below `low` | released (content-marked as in `deterministic`) | `guard.passed` |
+| `low <= score < high`, or a router `ESCALATE` below `high` | released marked, and the **session is tainted** (section 10) | `guard.mid_confidence` |
+| `score >= high` | **quarantined**: one fixed notice, no upstream block of any kind | `guard.quarantined` |
+
+### 8.2 Fixed responses
+
+A withheld result is an `isError` result with one constant text. It never contains a score, a
+reason code, a tool name or upstream content; the reason codes are in the event.
+
+| Text | Reason codes |
+|---|---|
+| `The proxy quarantined the tool result because the local guard flagged it.` | `guard.quarantined` |
+| `The proxy withheld the tool result because the local guard is unavailable.` | `guard.unavailable`, `guard.busy`, `guard.timeout`, `guard.deadline`, `guard.invalid_output` |
+| `The proxy withheld the tool result.` | any other withheld result, for example `guard.coverage_incomplete`, `guard.oversize_withheld`, a marking failure |
+
+### 8.3 Truncation, coverage and non-text content
+
+- **Truncation** (`oversize = "truncate"`, the default) releases the classified candidate plus a
+  notice outside the untrusted-content markers:
+  `[proxy notice: output is incomplete; N of M characters retained]`. The event records
+  `coverage: truncated` and the reason `result.output_truncated`. The omitted remainder is never
+  delivered. Truncation can drop qualifications and change meaning.
+- **Coverage.** If the candidate still needs more model windows than the profile allows (dense
+  text such as base64 or CJK), the guard reports incomplete coverage and the result is withheld
+  (`guard.coverage_incomplete`); it is never cut again after scoring.
+- **Omitted structured output** gets the notice
+  `[proxy notice: structured output was omitted because it exceeds the inspection budget]`.
+- **Non-text blocks** (images, audio, binary resources, unknown kinds) cannot be classified. With
+  `non_text = "withhold"` (default) each is replaced by
+  `[proxy notice: non-text content was withheld because it cannot be inspected]`, and copies of
+  the same payload in structured output or attachments are removed (`result.non_text_withheld`).
+  With `non_text = "forward"` they are forwarded **uninspected**, recorded as
+  `guard.non_text_not_inspected`: a coverage exception, never a benign verdict.
+
+## 9. Adaptive router
+
+In `adaptive` mode a pure, deterministic decision table ([ADR-0008](decisions/0008-adaptive-router.md),
+`router/table.py`) decides per result category; first match wins:
+
+| # | Condition | Action | Reason code |
+|---|---|---|---|
+| 1 | tool metadata | run the guard | `router.metadata` |
+| 2 | strong indicator: bidirectional controls, chat-template tokens | run, mid-confidence floor | `router.strong_indicator` |
+| 3 | indicator: zero-width or tag characters outside emoji, line-start role labels, override phrases, base64/hex runs of 64+, URLs or emails when the call's impact is `send` or `high_impact` | run the guard | `router.indicator` |
+| 4 | tool trust is `new`, `changed` or unknown | run the guard | `router.tool_not_pinned` |
+| 5 | an operator source exemption covers the server or tool | skip (`not_inspected`) | `router.operator_exemption` |
+| 6 | otherwise | run the guard | `router.default` |
+
+There is no trusted-server skip and no short-text skip, so `adaptive` saves guard calls only
+through operator exemptions; cache hits and text-free results save calls in both modes. On the
+P3-04 fixture workload (with `StubGuard`) `adaptive` and `always` blocked the same results and
+`adaptive` made no fewer guard calls.
+
+## 10. Session taint
+
+A mid-confidence result taints the session. Taint lasts for the life of the proxy process and is
+never cleared by blocking a call.
+
+- **Effect.** Every later call whose policy verdict is `ALLOW` and whose impact is in
+  `taint_impacts` (default `write`, `send` and `high_impact`) is raised to `ESCALATE`
+  (`guard.session_tainted`). With no approver until Phase 4, `ESCALATE` is `BLOCK`
+  (`escalation.unavailable`), and the fixed blocked-call message lists those reason codes.
+  `read` calls are unaffected; a policy `BLOCK` or `ESCALATE` stays as it was.
+- **Narrowing.** `taint_impacts = ["send", "high_impact"]` stops taint from blocking `write`
+  calls (for example file edits). No narrower value is accepted. Every call event in a tainted,
+  narrowed session carries `guard.taint_scope_narrowed`.
+- **Timing.** Taint is checked immediately before dispatch. A call already sent upstream before
+  the suspicious result arrived cannot be recalled.
+- **Reset.** Clearing taint needs a **fresh agent session**: end the agent session that saw the
+  flagged result and start a new one, which also starts a new proxy process. Restarting only
+  the proxy is **not** a safe reset: it forgets the taint while the suspicious text may still be
+  in the agent's conversation. Phase 4 approvals are **planned**; an approval will authorize one
+  call and leave the taint active.
+
+Taint only constrains actions through this proxy. It cannot protect other MCP connections, the
+agent's own tools (shell, file edits) or the integrity of the agent's answers.
+
+## 11. Tool metadata inspection
+
+In both guard modes a tool is shown only with a valid, passing inspection of its **exact**
+descriptor under the current detector configuration (`config_id`: profile, model, revision,
+file hashes, runtime and dependency ranges). The guard reads every agent-visible string: name,
+title, description, and every key and string value inside the input and output schemas.
+Descriptors are never truncated, and metadata never taints the session.
+
+| State | Shown | Calls by name | Reason code |
+|---|---|---|---|
+| `passed` (score below the `tool_metadata` `low`) | yes | policy decides | none |
+| `exempted` (operator tool exemption, section 7.2) | yes | policy decides | none |
+| `flagged` (score at or above the `tool_metadata` `low`) | no | blocked | `guard.tool_flagged` |
+| `awaiting_inspection` (warm-up or deadline still pending) | no | blocked | `guard.tool_awaiting_inspection` |
+| `inspection_failed` (guard error, timeout, busy) | no | blocked | `guard.tool_inspection_failed` |
+| `incomplete` (metadata longer than the profile's character budget) | no | blocked | `guard.tool_incomplete` |
+
+The `tool_metadata` `high` threshold is not used: descriptors cannot be marked, so any flag hides
+the tool. A `tools/list` waits at most `listing_deadline_s`; tools still pending are left out of
+that listing and their inspection continues in the background. When such an inspection completes
+(passed or flagged), the proxy sends one coalesced `notifications/tools/list_changed`; clients
+that ignore it need to list again. A
+failed inspection is retried on the next listing and never restores visibility by itself. A
+pin never stands in for an inspection: a tool pinned before guard modes were used is inspected.
+
+> [!NOTE]
+> **Known limitation (observed in this revision).** Each descriptor that needs inspection submits
+> its own guard request at once. When more descriptors need inspection than the guard queue holds
+> (`max_pending` waiting plus the one running), the excess fail with `guard.busy` and are hidden
+> as `inspection_failed` until a later listing retries them. A model-free check with 10 new
+> tools and the default `max_pending = 4` showed 5 tools in the first listing; with
+> `max_pending = 16` all 10 were shown. Until this is addressed, set `max_pending` to at least the
+> number of tools the server lists. Passed records persist, so later sessions inspect only
+> what is still missing.
+
+### 11.1 The inspection-record store
+
+Completed inspections (`passed` or `flagged`) are stored in a JSON file separate from the pin
+store: `run --inspections PATH`, default `<user state dir>/inspections.json` next to
+`pins.json`. Each record holds the server ID, tool name, descriptor fingerprint, `config_id`,
+state, score, profile ID and a timestamp; never descriptor text. Failures are not recorded.
+
+- A record is reused across restarts only for the same fingerprint and `config_id`; a changed
+  descriptor, profile, model revision or dependency range means a new inspection.
+- A stored score is re-judged against the current `tool_metadata` thresholds when the record is
+  loaded, so a threshold change in the policy applies to old records.
+- Writes are atomic. A corrupt or unreadable store is never reset: `run` refuses to start
+  (exit 2). Re-pinning never touches this file.
+- The proxy trusts this file. Anyone who can write it can make a descriptor pass, so protect it
+  like the policy file. Deleting a record forces a new inspection.
+
+## 12. What the events record
+
+Guard-mode events add these fields to the redacted JSONL events (no raw text, ever): `inspection`
+(`inspected`, `cache_hit` or `not_inspected`; the last is never evidence of benign content),
+`coverage` (`complete` or `truncated`), `route`, `guard_profile`, `guard_score`,
+`guard_latency_ms`, `readiness_wait_ms`, `guard_invocations`, `delivered_content` (digest of what
+the agent received, separate from the upstream `content` digest), `session_tainted` and
+`tool_inspection`.
+
+## 13. Residual risk
+
+- **The guard is a probabilistic classifier.** Every profile misses some attacks (data-shaped
+  manipulation in particular) and flags some benign content. Validation proves file identity
+  and label mapping, not detection quality.
+- **Thresholds and the default profile are provisional** until the pilot (P3-05) and Phase 6
+  calibration. The small pilot gives wide confidence intervals.
+- **The mid-confidence band forwards possibly malicious content** to the agent; taint limits
+  only later actions through this proxy (section 10).
+- **Quarantine, taint, truncation and hidden tools cost utility** on false positives.
+- **Exemptions and `non_text = "forward"`** deliver content without inspection (sections 7.2,
+  8.3).
+- **Client timeouts** the proxy cannot see may expire before a guarded reply (section 7.1).
+- **Scope.** The proxy sees only MCP traffic routed through it. There are no formal security
+  guarantees.
+
+## 14. Pilot results (pending P3-05)
+
+> [!IMPORTANT]
+> **Placeholder for the orchestrator.** This section is filled in after the P3-05 pilot. Nothing
+> here is a measurement yet.
+
+To be added from the pilot report: per profile and category, TP/FP/TN/FN with 95% confidence
+intervals at both operating points; load time, warm latency and peak memory; the exact model,
+profile, runtime and hardware; misses and limitations; and the provisional default profile and
+thresholds that result. PG2 22M rows are labelled "candidate, observation only".
