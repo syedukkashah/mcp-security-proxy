@@ -1,6 +1,5 @@
 """Guarded result order, exact release, fixed failures and delayed listing visibility."""
 
-
 import anyio
 import mcp_types as types
 import pytest
@@ -292,3 +291,45 @@ async def test_deferred_metadata_notifies_and_enables_call_without_relist(tmp_pa
         assert p.notifications == ["notifications/tools/list_changed"]
         result = await p.session.call_tool("echo", {})
         assert not result.is_error
+
+
+@pytest.mark.anyio
+async def test_no_readiness_await_between_allow_and_starting_send(tmp_path, monkeypatch):
+    import asyncio
+
+    async with proxied(FixedUpstream().connector(), tmp_path, mode=DefenseMode.ALWAYS) as p:
+        await p.session.list_tools()
+        pipeline = p.proxy._pipeline
+        original_check = pipeline.check_call
+        original_send = p.proxy.upstream.call_tool
+        sent = []
+
+        async def checked(*args):
+            decision = await original_check(*args)
+            # This queued update runs at the next event-loop suspension. Starting the send
+            # must happen first, as the call was already allowed before taint arrived.
+            asyncio.get_running_loop().call_soon(setattr, pipeline, "_tainted", True)
+            return decision
+
+        async def sending(*args, **kwargs):
+            assert not pipeline._tainted
+            assert kwargs["prepared"] is True
+            sent.append(True)
+            return await original_send(*args, **kwargs)
+
+        monkeypatch.setattr(pipeline, "check_call", checked)
+        monkeypatch.setattr(p.proxy.upstream, "call_tool", sending)
+        await p.session.call_tool("echo", {})
+        assert sent == [True]
+        assert pipeline._tainted
+
+
+@pytest.mark.anyio
+async def test_handshake_does_not_wait_for_guard_readiness(tmp_path):
+    guard = StubGuard(ready_delay_s=10)
+    with anyio.fail_after(2):
+        async with proxied(
+            FixedUpstream().connector(), tmp_path, mode=DefenseMode.ALWAYS, guard=guard
+        ) as p:
+            assert p.session is not None
+            assert not guard.calls

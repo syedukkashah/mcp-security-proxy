@@ -1,9 +1,9 @@
 """The defense pipeline: composes the security layers and enforces fail-closed rules (ADR-0004).
 
 One ``DefensePipeline`` serves one proxy session. It checks advertised tools (identity pinning,
-then policy), outgoing calls (policy, then escalation) and returned results (no content
-inspection in Phase 1), and makes exactly one attempt to record a ``SecurityEvent`` per
-decision.
+then policy and optional metadata inspection), outgoing calls (policy, then escalation and
+session taint) and returned results (optional local guard), and makes exactly one attempt to
+record a ``SecurityEvent`` per decision.
 
 Invariants enforced here:
 
@@ -26,10 +26,10 @@ Invariants enforced here:
   emission attempt.
 * Guard modes (``always``, ``adaptive``; Phase 3, ADR-0009) fail closed: every check in such a
   mode is ``BLOCK`` (``pipeline.internal_error``) when the guard, or in ``adaptive`` the router,
-  is missing. Until guard inspection is wired (P3-03) every check in a guard mode blocks.
+  is missing. Uninspected descriptors stay hidden and are blocked by name.
 
 Nothing sensitive is logged: exceptions are logged by type only (their messages may echo
-content), reason messages are fixed templates, and ``ctx.intent`` is never read.
+content), reason messages are fixed templates, and only the presence of intent is routed.
 """
 
 from __future__ import annotations
@@ -615,7 +615,7 @@ class DefensePipeline:
             if ctx.mode is DefenseMode.NONE:
                 decision = _disabled()
             else:
-                self._require_guard_path(ctx, wired=True)
+                self._require_guard_path(ctx)
                 cached = self._tools.get((call.server_id, call.tool_name))
                 descriptor, trust = cached if cached is not None else (None, None)
                 decision = _validated_decision(
@@ -717,7 +717,7 @@ class DefensePipeline:
             if ctx.mode is DefenseMode.NONE:
                 decision = _disabled()
             elif uses_guard(ctx.mode):
-                self._require_guard_path(ctx, wired=True)
+                self._require_guard_path(ctx)
                 cached = self._tools.get((call.server_id, call.tool_name))
                 trust = cached[1] if cached is not None else None
                 telemetry = _GuardTelemetry(
@@ -785,12 +785,11 @@ class DefensePipeline:
             raise MissingDependencyError("no policy configured")
         return self._policy
 
-    def _require_guard_path(self, ctx: DecisionContext, *, wired: bool = False) -> Guard | None:
+    def _require_guard_path(self, ctx: DecisionContext) -> Guard | None:
         """The guard if ``ctx.mode`` uses one and its guard path is fully configured.
 
         ``None`` for a mode without a guard. Raises ``MissingDependencyError`` when a guard mode
-        lacks its guard (or, for ``adaptive``, its router), and for a check whose guard path is
-        not wired yet (``wired=False``).
+        lacks its guard (or, for ``adaptive``, its router).
         """
         if not uses_guard(ctx.mode):
             return None
@@ -798,9 +797,6 @@ class DefensePipeline:
             raise MissingDependencyError("no guard configured")
         if ctx.mode is DefenseMode.ADAPTIVE and self._router is None:
             raise MissingDependencyError("no router configured")
-        if not wired:
-            # Listing and call checks are wired by later P3-03 commits; until then they block.
-            raise MissingDependencyError("guard inspection is not wired yet")
         return self._guard
 
     def _require_identity_store(self) -> IdentityStore:
@@ -819,7 +815,7 @@ class DefensePipeline:
                 # Baseline: no pinning, no policy, and nothing cached for check_call.
                 decision = _disabled()
             else:
-                self._require_guard_path(ctx, wired=True)
+                self._require_guard_path(ctx)
                 key = (descriptor.server_id, descriptor.name)
                 checked = self._require_identity_store().check(descriptor)
                 if not isinstance(checked, TrustStatus):
@@ -860,9 +856,17 @@ class DefensePipeline:
             self._inspection_key(descriptor), ToolInspectionState.AWAITING_INSPECTION
         )
 
-    def _begin_tool_inspection(self, descriptor: ToolDescriptor) -> tuple[str, str, str, str]:
+    def _begin_tool_inspection(
+        self, descriptor: ToolDescriptor, ctx: DecisionContext, decision: Decision
+    ) -> tuple[str, str, str, str]:
         key = self._inspection_key(descriptor)
         if key in self._tool_states:
+            telemetry = self._tool_telemetry.get(key)
+            if telemetry is not None and self._tool_states[key] in (
+                ToolInspectionState.PASSED,
+                ToolInspectionState.FLAGGED,
+            ):
+                telemetry.inspection = InspectionStatus.CACHE_HIT
             return key
         server, name, fingerprint, config = key
         if any(
@@ -900,11 +904,18 @@ class DefensePipeline:
         else:
             self._tool_states[key] = ToolInspectionState.AWAITING_INSPECTION
             self._tool_telemetry[key] = _GuardTelemetry(inspection=InspectionStatus.NOT_INSPECTED)
-            self._tool_tasks[key] = asyncio.create_task(self._inspect_tool(descriptor, texts, key))
+            self._tool_tasks[key] = asyncio.create_task(
+                self._inspect_tool(descriptor, texts, key, ctx, decision)
+            )
         return key
 
     async def _inspect_tool(
-        self, descriptor: ToolDescriptor, texts: tuple[str, ...], key: tuple[str, str, str, str]
+        self,
+        descriptor: ToolDescriptor,
+        texts: tuple[str, ...],
+        key: tuple[str, str, str, str],
+        ctx: DecisionContext,
+        base: Decision,
     ) -> None:
         telemetry = self._tool_telemetry[key]
         try:
@@ -943,13 +954,6 @@ class DefensePipeline:
                 )
             )
             self._tool_states[key] = state
-            current = self._tools.get(key[:2])
-            if (
-                key in self._deferred
-                and current is not None
-                and self._inspection_key(current[0]) == key
-            ):
-                self._inspection_changed.set()
         except asyncio.CancelledError:
             self._tool_states[key] = ToolInspectionState.INSPECTION_FAILED
             raise
@@ -957,6 +961,36 @@ class DefensePipeline:
             logger.warning("tool metadata inspection failed: %s", type(exc).__name__)
             self._tool_states[key] = ToolInspectionState.INSPECTION_FAILED
         finally:
+            if key in self._deferred:
+                current = self._tools.get(key[:2])
+                current_state = self._tool_states[key]
+                telemetry.tool_inspection = current_state
+                telemetry.session_tainted = self._tainted
+                decision = (
+                    merge_decisions(
+                        base, _blocked(_TOOL_REASONS[current_state], DecisionLayer.GUARD)
+                    )
+                    if current_state in _TOOL_REASONS
+                    else base
+                )
+                recorded = self._emit(
+                    EventType.TOOLS_CHECKED,
+                    ctx,
+                    key[0],
+                    key[1],
+                    decision,
+                    current[1] if current else None,
+                    guard=telemetry,
+                )
+                if not recorded:
+                    self._tool_states[key] = ToolInspectionState.INSPECTION_FAILED
+                elif (
+                    current_state in (ToolInspectionState.PASSED, ToolInspectionState.FLAGGED)
+                    and current is not None
+                    and self._inspection_key(current[0]) == key
+                ):
+                    self._inspection_changed.set()
+                telemetry.guard_invocations = 0
             self._tool_tasks.pop(key, None)
             self._deferred.discard(key)
 
@@ -970,7 +1004,7 @@ class DefensePipeline:
             key = None
             if decision.verdict is not Verdict.BLOCK:
                 try:
-                    key = self._begin_tool_inspection(descriptor)
+                    key = self._begin_tool_inspection(descriptor, ctx, decision)
                 except Exception as exc:
                     logger.warning("tool inspection store failed: %s", type(exc).__name__)
                     key = self._inspection_key(descriptor)
@@ -1011,6 +1045,7 @@ class DefensePipeline:
             ):
                 decision = _unrecorded(decision)
             output.append((descriptor, decision))
+            telemetry.guard_invocations = 0  # attributed to this event already
         return output
 
     async def wait_tools_changed(self) -> None:

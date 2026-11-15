@@ -186,7 +186,10 @@ class ProxyServer:
     async def _notify_inspections(self) -> None:
         while True:
             await self._pipeline.wait_tools_changed()
-            await self._forward_tools_changed()
+            try:
+                await self._forward_tools_changed()
+            except Exception as exc:
+                logger.warning("inspection notification failed: %s", type(exc).__name__)
 
     def _remember_session(self, ctx: ServerRequestContext[Any]) -> None:
         # Handshake era: the standalone channel outlives the request (``runner.py:303-339``).

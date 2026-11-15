@@ -95,6 +95,8 @@ def test_completed_state_and_hidden_calls(mode, text, state):
         assert len(h.store.records) == 1
         await h.list(descriptor)
         assert len(h.guard.calls) == 1
+        assert h.sink.events[-1].guard_invocations == 0
+        assert h.sink.events[-1].inspection.value == "cache_hit"
 
     asyncio.run(run())
 
@@ -191,6 +193,7 @@ def test_one_listing_deadline_pending_work_continues_and_coalesces():
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(h.pipeline.wait_tools_changed(), 0.01)
         assert len(h.store.records) == 3
+        assert sum(e.guard_invocations for e in h.sink.events) == 3
         assert (await h.pipeline.check_call(call, h.ctx)).verdict is Verdict.ALLOW
         assert all(
             d.verdict is Verdict.ALLOW for _, d in await h.pipeline.check_tools(descriptors, h.ctx)
@@ -275,5 +278,34 @@ def test_session_shutdown_cancels_pending_metadata_without_record():
         await h.pipeline.close()
         assert not h.pipeline._tool_tasks
         assert not h.store.records
+
+    asyncio.run(run())
+
+
+def test_result_route_uses_its_own_call_impact_and_listing_trust():
+    from fakes import FakeRouter, make_result
+
+    from mcp_security_proxy.core import ImpactClass, TrustStatus
+
+    async def run():
+        h = Harness(mode=DefenseMode.ADAPTIVE)
+        router = FakeRouter()
+        h.pipeline._router = router
+        h.identity.status = TrustStatus.PINNED
+        await h.list()
+        first, second = make_call(), make_call()
+        h.policy.call_result = make_decision(Verdict.ALLOW, impact=ImpactClass.READ)
+        await h.pipeline.check_call(first, h.ctx)
+        h.policy.call_result = make_decision(Verdict.ALLOW, impact=ImpactClass.SEND)
+        await h.pipeline.check_call(second, h.ctx)
+        for call, text in ((second, "second"), (first, "first")):
+            result = make_result(call, text)
+            await h.pipeline.check_result(call, result, h.ctx, inspected=result)
+        assert [request.impact for request in router.requests] == [
+            ImpactClass.SEND,
+            ImpactClass.READ,
+        ]
+        assert all(request.tool_trust is TrustStatus.PINNED for request in router.requests)
+        assert all(request.policy_verdict is Verdict.ALLOW for request in router.requests)
 
     asyncio.run(run())
