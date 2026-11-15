@@ -120,6 +120,7 @@ def test_readable_renders_both_category_operating_points_and_their_own_intervals
         "models": [
             {
                 "profile": "horizon-small",
+                "registry_label": "validated",
                 "status": "succeeded",
                 "cold_load_ms": 12,
                 "peak_process_memory": {"bytes": None},
@@ -128,7 +129,7 @@ def test_readable_renders_both_category_operating_points_and_their_own_intervals
         ],
     }
     summary = cli.readable(report)
-    assert "horizon-small: succeeded" in summary
+    assert "horizon-small (validated): succeeded" in summary
     assert "pipeline authorization is separate" in summary
     assert "Metadata hiding uses low" in summary
     assert "result quarantine only" in summary
@@ -153,6 +154,7 @@ def test_readable_renders_both_category_operating_points_and_their_own_intervals
         "models": [
             {
                 "profile": "wolf-small",
+                "registry_label": "validated",
                 "status": "failed",
                 "error": {"type": "FixtureFailure"},
                 "metrics": None,
@@ -185,8 +187,9 @@ def test_parent_writes_both_category_operating_points_to_sibling_summary(
             }
         )
     )
-    rows = [r for r in scored_rows if r["split"] == "test"]
+    rows = [{**r, "registry_label": "validated"} for r in scored_rows if r["split"] == "test"]
     child = {
+        "registry_label": "validated",
         "status": "succeeded",
         "cold_load_ms": 12,
         "peak_process_memory": {"bytes": None},
