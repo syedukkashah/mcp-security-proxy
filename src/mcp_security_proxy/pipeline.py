@@ -34,9 +34,11 @@ content), reason messages are fixed templates, and ``ctx.intent`` is never read.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -57,6 +59,7 @@ from mcp_security_proxy.core import (
     EventSink,
     EventType,
     Guard,
+    GuardBusyError,
     GuardResult,
     GuardSettings,
     GuardThresholds,
@@ -67,7 +70,9 @@ from mcp_security_proxy.core import (
     Reason,
     ResultNote,
     RouteAction,
+    RouteDecision,
     Router,
+    RouteRequest,
     SecurityEvent,
     ToolCall,
     ToolDescriptor,
@@ -469,9 +474,10 @@ class DefensePipeline:
     ) -> None:
         """Wire one session's layers.
 
-        ``guard``, ``router``, ``thresholds`` (resolved for the guard's profile) and
-        ``guard_settings`` serve the guard modes (ADR-0008, ADR-0009). A guard needs thresholds
-        for every ``ContentCategory``; a missing category raises ``ValueError`` here rather than
+        ``guard``, ``router``, ``thresholds`` (the guard profile's provisional defaults) and
+        ``guard_settings`` serve the guard modes (ADR-0008, ADR-0009); thresholds given in
+        ``guard_settings`` override ``thresholds`` per category. A guard needs thresholds for
+        every ``ContentCategory``; a missing category raises ``ValueError`` here rather than
         leaving content unjudged later.
         """
         if guard is not None:
@@ -481,8 +487,16 @@ class DefensePipeline:
                 raise ValueError(f"guard thresholds missing for: {', '.join(missing)}")
         self._guard = guard
         self._router = router
-        self._thresholds = dict(thresholds) if thresholds is not None else {}
         self._guard_settings = guard_settings if guard_settings is not None else GuardSettings()
+        # The profile's provisional defaults, overridden per category by the operator's settings.
+        self._thresholds = {
+            **(dict(thresholds) if thresholds is not None else {}),
+            **self._guard_settings.thresholds,
+        }
+        # Per-session guard state (ADR-0009): candidate cache, pending calls, session taint.
+        self._cache: OrderedDict[str, _Score] = OrderedDict()
+        self._pending_calls: OrderedDict[str, _PendingCall] = OrderedDict()
+        self._tainted = False
         self._policy = policy
         self._identity_store = identity_store
         self._sink = sink
@@ -561,16 +575,22 @@ class DefensePipeline:
         ``ResultNote`` fails closed.
 
         Guard modes (ADR-0009 result order): ``inspected`` is the converted, **unmarked**
-        result the agent would see, and ``synthesized`` the number of items appended at its end
-        from structured output (category ``structured``). Both are ignored in other modes.
+        candidate the agent would see, and ``synthesized`` the number of items appended at its
+        end from structured output (category ``structured``). Both are ignored in other modes.
+        Precedence: policy and trust, then no text (``not_inspected``), then a cache hit, then
+        ``always`` runs the guard while ``adaptive`` asks the router first; then the bands
+        (``>= high`` quarantine; ``>= low`` or a router ``ESCALATE``: mid confidence plus
+        session taint; else passed). Guard failures and timeouts ``BLOCK`` with fixed reasons,
+        never a downgrade.
 
-        Phase 2 has no content inspection, so the decision is an explicit ``ALLOW`` whose reason
-        says so. The event carries only digests, never content.
+        ``none`` and ``deterministic`` have no content inspection, so the decision is an
+        explicit ``ALLOW`` whose reason says so. The event carries only digests, never content.
         """
         start = time.perf_counter()
         trust: TrustStatus | None = None
         content: ContentDigest | None = None
         structured: ContentDigest | None = None
+        telemetry: _GuardTelemetry | None = None
         try:
             given = tuple(notes)
             if not all(isinstance(note, ResultNote) for note in given):
@@ -582,6 +602,19 @@ class DefensePipeline:
                 extra = (*extra, _STRUCTURED_DIGEST_UNAVAILABLE)
             if ctx.mode is DefenseMode.NONE:
                 decision = _disabled()
+            elif uses_guard(ctx.mode):
+                self._require_guard_path(ctx, wired=True)
+                cached = self._tools.get((call.server_id, call.tool_name))
+                trust = cached[1] if cached is not None else None
+                telemetry = _GuardTelemetry(
+                    coverage=Coverage.TRUNCATED
+                    if ResultNote.OUTPUT_TRUNCATED in given
+                    else Coverage.COMPLETE
+                )
+                decision = await self._inspect_result(
+                    call, inspected, synthesized, given, ctx, trust, telemetry
+                )
+                extra = (*telemetry.reasons, *extra)
             else:
                 self._require_guard_path(ctx)
                 cached = self._tools.get((call.server_id, call.tool_name))
@@ -595,6 +628,10 @@ class DefensePipeline:
         except Exception as exc:
             decision = _internal_error(exc, "check_result")
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
+        if telemetry is not None:
+            telemetry.session_tainted = self._tainted
+            if decision.verdict is not Verdict.ALLOW:
+                telemetry.delivered_content = None  # a fixed response, not the candidate
         if not self._emit(
             EventType.RESULT_CHECKED,
             ctx,
@@ -604,6 +641,7 @@ class DefensePipeline:
             trust,
             content=content,
             structured_content=structured,
+            guard=telemetry,
         ):
             return _unrecorded(decision)
         return decision
@@ -633,16 +671,23 @@ class DefensePipeline:
             raise MissingDependencyError("no policy configured")
         return self._policy
 
-    def _require_guard_path(self, ctx: DecisionContext) -> None:
-        """Raise unless ``ctx.mode`` needs no guard, or its guard path is fully configured."""
+    def _require_guard_path(self, ctx: DecisionContext, *, wired: bool = False) -> Guard | None:
+        """The guard if ``ctx.mode`` uses one and its guard path is fully configured.
+
+        ``None`` for a mode without a guard. Raises ``MissingDependencyError`` when a guard mode
+        lacks its guard (or, for ``adaptive``, its router), and for a check whose guard path is
+        not wired yet (``wired=False``).
+        """
         if not uses_guard(ctx.mode):
-            return
+            return None
         if self._guard is None:
             raise MissingDependencyError("no guard configured")
         if ctx.mode is DefenseMode.ADAPTIVE and self._router is None:
             raise MissingDependencyError("no router configured")
-        # P3-03 replaces this with guard inspection; until then a guard mode never allows.
-        raise MissingDependencyError("guard inspection is not wired yet")
+        if not wired:
+            # Listing and call checks are wired by later P3-03 commits; until then they block.
+            raise MissingDependencyError("guard inspection is not wired yet")
+        return self._guard
 
     def _require_identity_store(self) -> IdentityStore:
         if self._identity_store is None:
@@ -704,6 +749,229 @@ class DefensePipeline:
         reason = _ESCALATION_BLOCK_REASONS.get(outcome, _ESCALATION_UNAVAILABLE)
         return merge_decisions(decision, _blocked(reason, DecisionLayer.ESCALATION))
 
+    # ----------------------------------------------------------------------- guard: results
+
+    async def _inspect_result(
+        self,
+        call: ToolCall,
+        inspected: ToolResult | None,
+        synthesized: int,
+        notes: tuple[ResultNote, ...],
+        ctx: DecisionContext,
+        trust: TrustStatus | None,
+        telemetry: _GuardTelemetry,
+    ) -> Decision:
+        """The guard path of ``check_result`` (ADR-0009 points 9-15); fills ``telemetry``."""
+        if not isinstance(inspected, ToolResult):
+            raise InvalidDependencyResultError("guard modes need the unmarked candidate")
+        if type(synthesized) is not int or not 0 <= synthesized <= len(inspected.items):
+            raise InvalidDependencyResultError("invalid synthesized count")
+        pending = self._pending_calls.pop(call.call_id, None)
+        telemetry.inspection = InspectionStatus.NOT_INSPECTED
+        if ResultNote.OUTPUT_TRUNCATED in notes and self._guard_settings.oversize == "withhold":
+            return _blocked(GUARD_OVERSIZE_WITHHELD, DecisionLayer.GUARD)
+        if any(item.text is None for item in inspected.items):
+            # Only forwarded non-text blocks reach the candidate (``non_text = "forward"``).
+            telemetry.reasons.append(GUARD_NON_TEXT_NOT_INSPECTED)
+        count = len(inspected.items) - synthesized
+        parts = [
+            (category, texts)
+            for category, texts in (
+                (ContentCategory.TOOL_RESULT, _texts(inspected.items[:count])),
+                (ContentCategory.STRUCTURED, _texts(inspected.items[count:])),
+            )
+            if texts
+        ]
+        delivered = ContentDigest.of_result(inspected)
+        if not parts:
+            telemetry.delivered_content = delivered
+            return Decision(
+                verdict=Verdict.ALLOW, layer=DecisionLayer.GUARD, reasons=(GUARD_NO_TEXT,)
+            )
+
+        guard = self._guard
+        if guard is None:  # pragma: no cover - refused by _require_guard_path
+            raise MissingDependencyError("no guard configured")
+        config_id = guard.config_id
+        scores: dict[ContentCategory, _Score] = {}
+        escalated: set[ContentCategory] = set()
+        routes: list[RouteAction] = []
+        to_run: list[tuple[ContentCategory, tuple[str, ...], str]] = []
+        for category, texts in parts:
+            key = candidate_cache_key(texts, category, config_id)
+            hit = self._cache_get(key)
+            if hit is not None:
+                scores[category] = hit
+                continue
+            if ctx.mode is DefenseMode.ADAPTIVE:
+                route = self._route(call, category, texts, pending, trust, ctx)
+                routes.append(route.action)
+                telemetry.reasons.extend(route.reasons)
+                if route.action is RouteAction.SKIP_GUARD:
+                    continue  # an operator exemption: not inspected, never benign
+                if route.action is RouteAction.ESCALATE:
+                    escalated.add(category)
+            to_run.append((category, texts, key))
+        if routes:
+            telemetry.route = max(routes, key=lambda action: _ROUTE_RANK[action])
+
+        if to_run:
+            started = pending.started if pending is not None else None
+            try:
+                await self._wait_ready(guard, started, telemetry)
+                results = await self._classify_all(guard, to_run, started, telemetry)
+            except _GuardFailure as failure:
+                return _blocked(failure.reason, DecisionLayer.GUARD)
+            for (category, _texts_run, key), result in zip(to_run, results, strict=True):
+                score = _Score(score=result.score, profile_id=result.profile_id)
+                scores[category] = score
+                self._cache_put(key, score)
+            telemetry.inspection = InspectionStatus.INSPECTED
+        elif scores:
+            telemetry.inspection = InspectionStatus.CACHE_HIT
+
+        if not scores:
+            # Every category skipped by an operator exemption (ADR-0008 row 5).
+            telemetry.delivered_content = delivered
+            return Decision(
+                verdict=Verdict.ALLOW, layer=DecisionLayer.ROUTER, reasons=(GUARD_SOURCE_EXEMPTED,)
+            )
+        strongest = max(scores.values(), key=lambda score: score.score)
+        telemetry.guard_score = strongest.score
+        telemetry.guard_profile = strongest.profile_id
+        band = max(
+            (
+                _band(score.score, self._thresholds[category], escalated=category in escalated)
+                for category, score in scores.items()
+            ),
+            key=lambda value: _BAND_RANK[value],
+        )
+        if band is _Band.QUARANTINE:
+            return _blocked(GUARD_QUARANTINED, DecisionLayer.GUARD)
+        telemetry.delivered_content = delivered
+        if band is _Band.MID:
+            # Set synchronously, before any later check_call can run (ADR-0009 point 13).
+            self._tainted = True
+            reason = GUARD_MID_CONFIDENCE
+        else:
+            reason = GUARD_PASSED
+        return Decision(verdict=Verdict.ALLOW, layer=DecisionLayer.GUARD, reasons=(reason,))
+
+    def _route(
+        self,
+        call: ToolCall,
+        category: ContentCategory,
+        texts: tuple[str, ...],
+        pending: _PendingCall | None,
+        trust: TrustStatus | None,
+        ctx: DecisionContext,
+    ) -> RouteDecision:
+        router = self._router
+        if router is None:  # pragma: no cover - refused by _require_guard_path
+            raise MissingDependencyError("no router configured")
+        exempted = any(
+            exemption.server_id == call.server_id and exemption.tool_name in (None, call.tool_name)
+            for exemption in self._guard_settings.source_exemptions
+        )
+        request = RouteRequest(
+            server_id=call.server_id,
+            tool_name=call.tool_name,
+            category=category,
+            texts=texts,
+            impact=pending.impact if pending is not None else None,
+            policy_verdict=pending.verdict if pending is not None else Verdict.ALLOW,
+            tool_trust=trust,
+            exempted=exempted,
+            intent_present=ctx.intent is not None,  # never the intent itself
+        )
+        decision = router.route(request)
+        if not isinstance(decision, RouteDecision) or not isinstance(decision.action, RouteAction):
+            raise InvalidDependencyResultError("expected a RouteDecision")
+        return RouteDecision.model_validate(decision.model_dump())
+
+    def _budget(self, limit: float, started: float | None, reason: Reason) -> tuple[float, Reason]:
+        """The wait allowed for one guard step and the reason to give if it expires.
+
+        With ``request_deadline_s`` set, the step also ends ``delivery_margin_s`` before the
+        request deadline, counted from the start of ``check_call``; when that leaves no time the
+        result is withheld at once (``guard.deadline``).
+        """
+        settings = self._guard_settings
+        if settings.request_deadline_s is None or started is None:
+            return limit, reason
+        left = settings.request_deadline_s - settings.delivery_margin_s
+        left -= time.monotonic() - started
+        if left <= 0:
+            raise _GuardFailure(GUARD_DEADLINE)
+        if left < limit:
+            return left, GUARD_DEADLINE
+        return limit, reason
+
+    async def _wait_ready(
+        self, guard: Guard, started: float | None, telemetry: _GuardTelemetry
+    ) -> None:
+        budget, on_timeout = self._budget(
+            self._guard_settings.readiness_timeout_s, started, GUARD_TIMEOUT
+        )
+        begin = time.perf_counter()
+        try:
+            await asyncio.wait_for(guard.wait_ready(), budget)
+        except TimeoutError:
+            raise _GuardFailure(on_timeout) from None
+        except Exception as exc:
+            logger.warning("guard readiness failed: %s", type(exc).__name__)
+            raise _GuardFailure(GUARD_UNAVAILABLE) from None
+        finally:
+            telemetry.readiness_wait_ms = _elapsed_ms(begin)
+
+    async def _classify_all(
+        self,
+        guard: Guard,
+        to_run: Sequence[tuple[ContentCategory, tuple[str, ...], str]],
+        started: float | None,
+        telemetry: _GuardTelemetry,
+    ) -> list[GuardResult]:
+        """Classify each category separately, all within one inspection budget."""
+        budget, on_timeout = self._budget(
+            self._guard_settings.inspection_timeout_s, started, GUARD_TIMEOUT
+        )
+
+        async def run() -> list[object]:
+            outputs: list[object] = []
+            for category, texts, _key in to_run:
+                telemetry.guard_invocations += 1
+                outputs.append(await guard.classify(texts, category))
+            return outputs
+
+        begin = time.perf_counter()
+        try:
+            outputs = await asyncio.wait_for(run(), budget)
+        except TimeoutError:
+            raise _GuardFailure(on_timeout) from None
+        except GuardBusyError:
+            raise _GuardFailure(GUARD_BUSY) from None
+        except Exception as exc:
+            logger.warning("guard classification failed: %s", type(exc).__name__)
+            raise _GuardFailure(GUARD_UNAVAILABLE) from None
+        finally:
+            telemetry.guard_latency_ms = _elapsed_ms(begin)
+        return [_validated_guard_result(output) for output in outputs]
+
+    def _cache_get(self, key: str) -> _Score | None:
+        hit = self._cache.get(key)
+        if hit is not None:
+            self._cache.move_to_end(key)
+        return hit
+
+    def _cache_put(self, key: str, score: _Score) -> None:
+        limit = self._guard_settings.cache_entries
+        if limit == 0:
+            return
+        self._cache[key] = score
+        self._cache.move_to_end(key)
+        while len(self._cache) > limit:
+            self._cache.popitem(last=False)
+
     def _emit(
         self,
         event_type: EventType,
@@ -715,6 +983,7 @@ class DefensePipeline:
         *,
         content: ContentDigest | None = None,
         structured_content: ContentDigest | None = None,
+        guard: _GuardTelemetry | None = None,
     ) -> bool:
         """Make the single attempt to record one event; return whether it was recorded.
 
@@ -739,9 +1008,9 @@ class DefensePipeline:
                 impact=decision.impact,
                 trust=trust,
                 latency_ms=decision.latency_ms,
-                guard_invocations=0,
                 content=content,
                 structured_content=structured_content,
+                **(guard.fields() if guard is not None else {}),
             )
             self._sink.emit(event)
         except Exception as exc:
