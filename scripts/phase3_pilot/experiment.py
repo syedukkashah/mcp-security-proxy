@@ -92,14 +92,24 @@ async def evaluate(
 
 
 def aggregate_rows(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    """Report both detection/flagging at low and quarantine at high; neither implies safety."""
+    """Keep split/group totals and independently slice each classifier category."""
     metrics = {}
     for split in SPLITS:
-        for group in (*GROUPS, "all"):
-            selected = [
-                r for r in rows if r["split"] == split and (group == "all" or r["group"] == group)
-            ]
-            metrics[f"{split}/{group}"] = {
+        split_rows = [r for r in rows if r["split"] == split]
+        slices = {
+            group: [r for r in split_rows if group == "all" or r["group"] == group]
+            for group in (*GROUPS, "all")
+        }
+        slices.update(
+            {
+                f"category/{category.value}": [
+                    r for r in split_rows if r["category"] == category.value
+                ]
+                for category in ContentCategory
+            }
+        )
+        for name, selected in slices.items():
+            metrics[f"{split}/{name}"] = {
                 "flag_at_low": confusion(selected),
                 "high_band": confusion(selected, operating_point="high"),
                 "warm_result": timings(r["wall_ms"] for r in selected),

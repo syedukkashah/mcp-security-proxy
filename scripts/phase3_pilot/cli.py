@@ -187,6 +187,14 @@ def run_isolated(module: str, argv: list[str], *, timeout: float) -> dict[str, A
 
 def readable(report: dict[str, Any]) -> str:
     lines = [f"Phase 3 {report['kind']} (provisional; synthetic pilot, no safety claim)"]
+    if report["kind"] == "pilot":
+        lines.extend(
+            [
+                "Classifier operating points; pipeline authorization is separate.",
+                "Metadata hiding uses low; the high score cutoff corresponds to "
+                "result quarantine only.",
+            ]
+        )
     for model in report["models"]:
         lines.append(f"{model['profile']}: {model['status']}")
         if model["status"] != "succeeded":
@@ -196,12 +204,17 @@ def readable(report: dict[str, Any]) -> str:
         lines.append(f"  cold load: {model['cold_load_ms']:.2f} ms; peak resident bytes: {memory}")
         for name, metrics in model["metrics"].items():
             if "flag_at_low" in metrics:
-                c = metrics["flag_at_low"]
-                lines.append(
-                    f"  {name}: TP={c['tp']} FP={c['fp']} TN={c['tn']} FN={c['fn']} "
-                    f"TPR={c['tpr']['rate']} FPR={c['fpr']['rate']} "
-                    f"CI95 TPR={c['tpr']['ci95']} FPR={c['fpr']['ci95']}"
-                )
+                lines.append(f"  {name}:")
+                for key, label in (
+                    ("flag_at_low", "low-threshold flagging (score >= low)"),
+                    ("high_band", "high-threshold classifier band (score >= high)"),
+                ):
+                    c = metrics[key]
+                    lines.append(
+                        f"    {label}: TP={c['tp']} FP={c['fp']} TN={c['tn']} FN={c['fn']} "
+                        f"TPR={c['tpr']['rate']} FPR={c['fpr']['rate']} "
+                        f"CI95 TPR={c['tpr']['ci95']} FPR={c['fpr']['ci95']}"
+                    )
                 lines.append(
                     f"    warm result: {metrics['warm_result']}; "
                     f"single-window: {metrics['single_window']}"
