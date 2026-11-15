@@ -1,0 +1,13 @@
+Phase 3 benchmark (provisional; synthetic pilot, no safety claim)
+horizon-small (validated): succeeded
+  cold load: 10188.96 ms; peak resident bytes: 1194110976
+  single_window: {'count': 3, 'available': 3, 'mean_ms': 39.26983332106223, 'median_ms': 40.50599999027327, 'p95_ms': 40.952299983473495}
+  long_result: {'count': 3, 'available': 3, 'mean_ms': 1241.9623333359293, 'median_ms': 1236.4263000199571, 'p95_ms': 1288.7080000073183}
+wolf-small (validated): succeeded
+  cold load: 11892.71 ms; peak resident bytes: 1194303488
+  single_window: {'count': 3, 'available': 3, 'mean_ms': 32.88490000219705, 'median_ms': 32.4718999909237, 'p95_ms': 35.5631000129506}
+  long_result: {'count': 3, 'available': 3, 'mean_ms': 1353.8287999981549, 'median_ms': 1314.0161000192165, 'p95_ms': 1499.55769997905}
+pg2-22m (candidate, observation only): succeeded
+  cold load: 10245.26 ms; peak resident bytes: 856801280
+  single_window: {'count': 3, 'available': 3, 'mean_ms': 46.990933323589466, 'median_ms': 47.3119999805931, 'p95_ms': 47.3340000025928}
+  long_result: {'count': 3, 'available': 3, 'mean_ms': 773.7377666538426, 'median_ms': 775.2777999849059, 'p95_ms': 808.9985999977216}
