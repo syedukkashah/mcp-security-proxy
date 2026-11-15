@@ -15,7 +15,8 @@ requirements are in the [project brief](docs/project-brief.md).
 > optional local guard modes (`always`, `adaptive`) are implemented and tested without models,
 > with Horizon Small and Wolf Small now `validated` for the
 > [pinned Windows environment](docs/guard.md#5-supported-environment). PG2 22M remains a
-> `candidate` and is refused by guard modes; the real-model pilot is pending. There is no
+> `candidate` and is refused by guard modes. A small real-model pilot made Wolf Small the
+> provisional default ([results](docs/guard.md#14-pilot-results)). There is no
 > approval prompt (Phase 4), so escalated calls are blocked. Resources and prompts are not
 > proxied, and an upstream's `instructions` are not
 > forwarded. In the default `deterministic` mode, tool names, descriptions and input schemas
@@ -29,12 +30,12 @@ requirements are in the [project brief](docs/project-brief.md).
 |---|---|---|
 | A. MCP interception (stdio proxy) | implemented for tools over stdio, both protocol eras | Phase 2 |
 | B. Deterministic authorization and impact classification | implemented and enforced through the stdio proxy | Phase 1 (engine), Phase 2 (wired into transport) |
-| C. Local prompt-injection guard | implemented (opt-in modes `always`, `adaptive`; `guard download`, `guard doctor`, `guard validate`); Horizon/Wolf validated for the pinned Windows environment, PG2 candidate and pilot observation-only; detection results pending pilot | Phase 3 |
+| C. Local prompt-injection guard | implemented (opt-in modes `always`, `adaptive`; `guard download`, `guard doctor`, `guard validate`); Horizon/Wolf validated for the pinned Windows environment, PG2 candidate and pilot observation-only; provisional default Wolf Small, which flagged 27/40 attacks and 1/40 benign examples in the small held-out pilot ([results](docs/guard.md#14-pilot-results)) | Phase 3 |
 | D. Adaptive defense routing | implemented: deterministic router table ([ADR-0008](docs/decisions/0008-adaptive-router.md)) used by `adaptive` mode; fixture comparison observed zero adaptive savings | Phase 3 |
 | E. Approval and escalation (ALLOW / BLOCK / ESCALATE) | decision model implemented (escalation fails closed); no approvers yet | Phase 1 (decision model), Phase 4 (approvals) |
 | F. MCP configuration discovery and consented onboarding | not implemented | Phase 5 |
 | G. Optional user-intent hooks | not implemented | Phase 4 |
-| H. Local observability and evaluation | redacted events and four modes; pilot/benchmark harness implemented; fixture comparison with `StubGuard` observed equal blocking and zero adaptive savings; real-model pilot and broader evaluation pending | Phase 1–3 (telemetry, modes), Phase 6 (evaluation) |
+| H. Local observability and evaluation | redacted events and four modes; pilot/benchmark harness implemented; fixture comparison with `StubGuard` observed equal blocking and zero adaptive savings; bounded real-model pilot and benchmark done ([evidence](docs/research/phase-3/pilot/README.md)); broader evaluation pending | Phase 1–3 (telemetry, modes), Phase 6 (evaluation) |
 
 Details: [traceability matrix](docs/traceability.md) and [phase roadmap](docs/plans/phase-roadmap.md).
 
@@ -85,7 +86,7 @@ than fall back to `deterministic`.
 
 ```sh
 uv sync --extra guard                                         # PyTorch + transformers, about 660 MB
-uv run mcp-security-proxy guard download horizon-small        # shows license terms; add --accept-license to download
+uv run mcp-security-proxy guard download wolf-small           # shows license terms; add --accept-license to download
 uv run mcp-security-proxy guard doctor                        # read-only readiness check
 ```
 
@@ -95,9 +96,11 @@ uv run mcp-security-proxy guard doctor                        # read-only readin
 enforce the CPU model, thread counts, `+cpu` build or full distribution identity; the broader
 runtime matrix, including macOS, is unvalidated. PG2 22M failed v1 validation and remains a
 `candidate`: ordinary `open_guard` refuses it; the pilot has a separate observation-only path.
-Thresholds and the ungated default (`horizon-small`) remain provisional, with no pilot winner
-or detection-quality result yet. Setup, policy settings, exemptions, the session-taint reset
-and residual risks are in the [guard guide](docs/guard.md).
+A small pilot made **Wolf Small (`wolf-small`) the provisional ungated default**: on 40 held-out
+attacks and 40 held-out benign examples it flagged 27 and 1. The default and the thresholds stay
+provisional until Phase 6; results and limits are in the
+[guard guide, section 14](docs/guard.md#14-pilot-results). Setup, policy settings, exemptions,
+the session-taint reset and residual risks are in the [guard guide](docs/guard.md).
 
 ## Project layout
 

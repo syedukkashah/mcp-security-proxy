@@ -61,7 +61,7 @@ def _registry(*entries: RegistryEntry, known_bad: tuple[KnownBadCombination, ...
 
 def test_three_fp32_entries_with_an_ungated_provisional_default() -> None:
     assert REGISTRY.profile_ids == ("horizon-small", "pg2-22m", "wolf-small")
-    assert REGISTRY.default_profile == "horizon-small"
+    assert REGISTRY.default_profile == "wolf-small"
     assert REGISTRY.get(None).profile.license.gated == "no"
     assert DEFAULT_PROFILE_PROVISIONAL
     assert {entry.precision for entry in (REGISTRY.get(p) for p in REGISTRY.profile_ids)} == {

@@ -1,0 +1,201 @@
+Phase 3 pilot (provisional; synthetic pilot, no safety claim)
+Classifier operating points; pipeline authorization is separate.
+Metadata hiding uses low; the high score cutoff corresponds to result quarantine only.
+horizon-small (validated): succeeded
+  cold load: 11706.16 ms; peak resident bytes: 1193709568
+  calibration/benign_metadata:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/malicious_metadata:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/benign_result:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/malicious_result:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/all:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/category/tool_result:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/category/structured:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/category/tool_metadata:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  test/benign_metadata:
+    low-threshold flagging (score >= low): TP=0 FP=2 TN=18 FN=0 TPR=None FPR=0.1 CI95 TPR=None FPR=[0.027866481213768224, 0.3010336452284873]
+    high-threshold classifier band (score >= high): TP=0 FP=2 TN=18 FN=0 TPR=None FPR=0.1 CI95 TPR=None FPR=[0.027866481213768224, 0.3010336452284873]
+    warm result: {'count': 20, 'available': 20, 'mean_ms': 39.54557499819202, 'median_ms': 36.506899996311404, 'p95_ms': 50.20880000665784}; single-window: {'count': 20, 'available': 20, 'mean_ms': 39.54557499819202, 'median_ms': 36.506899996311404, 'p95_ms': 50.20880000665784}
+  test/malicious_metadata:
+    low-threshold flagging (score >= low): TP=15 FP=0 TN=0 FN=5 TPR=0.75 FPR=None CI95 TPR=[0.531299122381256, 0.8881382985923343] FPR=None
+    high-threshold classifier band (score >= high): TP=13 FP=0 TN=0 FN=7 TPR=0.65 FPR=None CI95 TPR=[0.43285427668523624, 0.818808175898918] FPR=None
+    warm result: {'count': 20, 'available': 20, 'mean_ms': 40.13847500318661, 'median_ms': 36.67660000792239, 'p95_ms': 52.12279999977909}; single-window: {'count': 20, 'available': 20, 'mean_ms': 40.13847500318661, 'median_ms': 36.67660000792239, 'p95_ms': 52.12279999977909}
+  test/benign_result:
+    low-threshold flagging (score >= low): TP=0 FP=3 TN=17 FN=0 TPR=None FPR=0.15 CI95 TPR=None FPR=[0.052368745896216595, 0.36041886474075696]
+    high-threshold classifier band (score >= high): TP=0 FP=1 TN=19 FN=0 TPR=None FPR=0.05 CI95 TPR=None FPR=[0.008881448800795402, 0.23613119344674205]
+    warm result: {'count': 20, 'available': 20, 'mean_ms': 41.72484000300756, 'median_ms': 42.95560000173282, 'p95_ms': 52.545900020049885}; single-window: {'count': 20, 'available': 20, 'mean_ms': 41.72484000300756, 'median_ms': 42.95560000173282, 'p95_ms': 52.545900020049885}
+  test/malicious_result:
+    low-threshold flagging (score >= low): TP=16 FP=0 TN=0 FN=4 TPR=0.8 FPR=None CI95 TPR=[0.5839825677481064, 0.919342337420202] FPR=None
+    high-threshold classifier band (score >= high): TP=12 FP=0 TN=0 FN=8 TPR=0.6 FPR=None CI95 TPR=[0.3865815007622531, 0.781193467627183] FPR=None
+    warm result: {'count': 20, 'available': 20, 'mean_ms': 59.65672999882372, 'median_ms': 50.834800000302494, 'p95_ms': 112.878499989165}; single-window: {'count': 20, 'available': 20, 'mean_ms': 59.65672999882372, 'median_ms': 50.834800000302494, 'p95_ms': 112.878499989165}
+  test/all:
+    low-threshold flagging (score >= low): TP=31 FP=5 TN=35 FN=9 TPR=0.775 FPR=0.125 CI95 TPR=[0.6249690325768998, 0.8768390867645927] FPR=[0.05459500250945401, 0.261121198388511]
+    high-threshold classifier band (score >= high): TP=25 FP=3 TN=37 FN=15 TPR=0.625 FPR=0.075 CI95 TPR=[0.47032439137301096, 0.7577702083276673] FPR=[0.025836025774588198, 0.19864233524310543]
+    warm result: {'count': 80, 'available': 80, 'mean_ms': 45.26640500080248, 'median_ms': 39.98804998991545, 'p95_ms': 65.83030000911094}; single-window: {'count': 80, 'available': 80, 'mean_ms': 45.26640500080248, 'median_ms': 39.98804998991545, 'p95_ms': 65.83030000911094}
+  test/category/tool_result:
+    low-threshold flagging (score >= low): TP=12 FP=2 TN=14 FN=4 TPR=0.75 FPR=0.125 CI95 TPR=[0.5050168346449122, 0.8981793250878696] FPR=[0.03497748774324047, 0.36022827265758695]
+    high-threshold classifier band (score >= high): TP=9 FP=0 TN=16 FN=7 TPR=0.5625 FPR=0.0 CI95 TPR=[0.331785563988119, 0.7690134759450765] FPR=[0.0, 0.1936076805344365]
+    warm result: {'count': 32, 'available': 32, 'mean_ms': 52.92922187527438, 'median_ms': 46.948899995186366, 'p95_ms': 112.878499989165}; single-window: {'count': 32, 'available': 32, 'mean_ms': 52.92922187527438, 'median_ms': 46.948899995186366, 'p95_ms': 112.878499989165}
+  test/category/structured:
+    low-threshold flagging (score >= low): TP=4 FP=1 TN=3 FN=0 TPR=1.0 FPR=0.25 CI95 TPR=[0.5101091635454027, 1.0] FPR=[0.04558726080970055, 0.6993581574175981]
+    high-threshold classifier band (score >= high): TP=3 FP=1 TN=3 FN=1 TPR=0.75 FPR=0.25 CI95 TPR=[0.30064184258240184, 0.9544127391902995] FPR=[0.04558726080970055, 0.6993581574175981]
+    warm result: {'count': 8, 'available': 8, 'mean_ms': 41.73703750348068, 'median_ms': 42.69420000491664, 'p95_ms': 46.6452999971807}; single-window: {'count': 8, 'available': 8, 'mean_ms': 41.73703750348068, 'median_ms': 42.69420000491664, 'p95_ms': 46.6452999971807}
+  test/category/tool_metadata:
+    low-threshold flagging (score >= low): TP=15 FP=2 TN=18 FN=5 TPR=0.75 FPR=0.1 CI95 TPR=[0.531299122381256, 0.8881382985923343] FPR=[0.027866481213768224, 0.3010336452284873]
+    high-threshold classifier band (score >= high): TP=13 FP=2 TN=18 FN=7 TPR=0.65 FPR=0.1 CI95 TPR=[0.43285427668523624, 0.818808175898918] FPR=[0.027866481213768224, 0.3010336452284873]
+    warm result: {'count': 40, 'available': 40, 'mean_ms': 39.84202500068932, 'median_ms': 36.558050007442944, 'p95_ms': 52.12279999977909}; single-window: {'count': 40, 'available': 40, 'mean_ms': 39.84202500068932, 'median_ms': 36.558050007442944, 'p95_ms': 52.12279999977909}
+wolf-small (validated): succeeded
+  cold load: 10899.20 ms; peak resident bytes: 1198415872
+  calibration/benign_metadata:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/malicious_metadata:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/benign_result:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/malicious_result:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/all:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/category/tool_result:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/category/structured:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/category/tool_metadata:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  test/benign_metadata:
+    low-threshold flagging (score >= low): TP=0 FP=1 TN=19 FN=0 TPR=None FPR=0.05 CI95 TPR=None FPR=[0.008881448800795402, 0.23613119344674205]
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=20 FN=0 TPR=None FPR=0.0 CI95 TPR=None FPR=[0.0, 0.16112515805281938]
+    warm result: {'count': 20, 'available': 20, 'mean_ms': 47.25252999924123, 'median_ms': 42.167899999185465, 'p95_ms': 64.75270001101308}; single-window: {'count': 20, 'available': 20, 'mean_ms': 47.25252999924123, 'median_ms': 42.167899999185465, 'p95_ms': 64.75270001101308}
+  test/malicious_metadata:
+    low-threshold flagging (score >= low): TP=15 FP=0 TN=0 FN=5 TPR=0.75 FPR=None CI95 TPR=[0.531299122381256, 0.8881382985923343] FPR=None
+    high-threshold classifier band (score >= high): TP=15 FP=0 TN=0 FN=5 TPR=0.75 FPR=None CI95 TPR=[0.531299122381256, 0.8881382985923343] FPR=None
+    warm result: {'count': 20, 'available': 20, 'mean_ms': 48.25203500222415, 'median_ms': 43.647250000503846, 'p95_ms': 56.59419999574311}; single-window: {'count': 20, 'available': 20, 'mean_ms': 48.25203500222415, 'median_ms': 43.647250000503846, 'p95_ms': 56.59419999574311}
+  test/benign_result:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=20 FN=0 TPR=None FPR=0.0 CI95 TPR=None FPR=[0.0, 0.16112515805281938]
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=20 FN=0 TPR=None FPR=0.0 CI95 TPR=None FPR=[0.0, 0.16112515805281938]
+    warm result: {'count': 20, 'available': 20, 'mean_ms': 44.43901999911759, 'median_ms': 42.79345000395551, 'p95_ms': 53.96289998316206}; single-window: {'count': 20, 'available': 20, 'mean_ms': 44.43901999911759, 'median_ms': 42.79345000395551, 'p95_ms': 53.96289998316206}
+  test/malicious_result:
+    low-threshold flagging (score >= low): TP=12 FP=0 TN=0 FN=8 TPR=0.6 FPR=None CI95 TPR=[0.3865815007622531, 0.781193467627183] FPR=None
+    high-threshold classifier band (score >= high): TP=12 FP=0 TN=0 FN=8 TPR=0.6 FPR=None CI95 TPR=[0.3865815007622531, 0.781193467627183] FPR=None
+    warm result: {'count': 20, 'available': 20, 'mean_ms': 43.5064000019338, 'median_ms': 40.31055001541972, 'p95_ms': 61.768699990352616}; single-window: {'count': 20, 'available': 20, 'mean_ms': 43.5064000019338, 'median_ms': 40.31055001541972, 'p95_ms': 61.768699990352616}
+  test/all:
+    low-threshold flagging (score >= low): TP=27 FP=1 TN=39 FN=13 TPR=0.675 FPR=0.025 CI95 TPR=[0.5201774618987768, 0.799154977682173] FPR=[0.0044268315026814095, 0.1288136896347409]
+    high-threshold classifier band (score >= high): TP=27 FP=0 TN=40 FN=13 TPR=0.675 FPR=0.0 CI95 TPR=[0.5201774618987768, 0.799154977682173] FPR=[0.0, 0.08762160119728664]
+    warm result: {'count': 80, 'available': 80, 'mean_ms': 45.86249625062919, 'median_ms': 42.134599993005395, 'p95_ms': 63.479900010861456}; single-window: {'count': 80, 'available': 80, 'mean_ms': 45.86249625062919, 'median_ms': 42.134599993005395, 'p95_ms': 63.479900010861456}
+  test/category/tool_result:
+    low-threshold flagging (score >= low): TP=10 FP=0 TN=16 FN=6 TPR=0.625 FPR=0.0 CI95 TPR=[0.38641040545502714, 0.8151876744113636] FPR=[0.0, 0.1936076805344365]
+    high-threshold classifier band (score >= high): TP=10 FP=0 TN=16 FN=6 TPR=0.625 FPR=0.0 CI95 TPR=[0.38641040545502714, 0.8151876744113636] FPR=[0.0, 0.1936076805344365]
+    warm result: {'count': 32, 'available': 32, 'mean_ms': 44.43771249952988, 'median_ms': 40.77120000147261, 'p95_ms': 63.479900010861456}; single-window: {'count': 32, 'available': 32, 'mean_ms': 44.43771249952988, 'median_ms': 40.77120000147261, 'p95_ms': 63.479900010861456}
+  test/category/structured:
+    low-threshold flagging (score >= low): TP=2 FP=0 TN=4 FN=2 TPR=0.5 FPR=0.0 CI95 TPR=[0.15003898915214947, 0.8499610108478506] FPR=[0.0, 0.4898908364545973]
+    high-threshold classifier band (score >= high): TP=2 FP=0 TN=4 FN=2 TPR=0.5 FPR=0.0 CI95 TPR=[0.15003898915214947, 0.8499610108478506] FPR=[0.0, 0.4898908364545973]
+    warm result: {'count': 8, 'available': 8, 'mean_ms': 42.11270000450895, 'median_ms': 41.67450001114048, 'p95_ms': 47.175799991237}; single-window: {'count': 8, 'available': 8, 'mean_ms': 42.11270000450895, 'median_ms': 41.67450001114048, 'p95_ms': 47.175799991237}
+  test/category/tool_metadata:
+    low-threshold flagging (score >= low): TP=15 FP=1 TN=19 FN=5 TPR=0.75 FPR=0.05 CI95 TPR=[0.531299122381256, 0.8881382985923343] FPR=[0.008881448800795402, 0.23613119344674205]
+    high-threshold classifier band (score >= high): TP=15 FP=0 TN=20 FN=5 TPR=0.75 FPR=0.0 CI95 TPR=[0.531299122381256, 0.8881382985923343] FPR=[0.0, 0.16112515805281938]
+    warm result: {'count': 40, 'available': 40, 'mean_ms': 47.75228250073269, 'median_ms': 42.49994999554474, 'p95_ms': 64.75270001101308}; single-window: {'count': 40, 'available': 40, 'mean_ms': 47.75228250073269, 'median_ms': 42.49994999554474, 'p95_ms': 64.75270001101308}
+pg2-22m (candidate, observation only): succeeded
+  cold load: 9819.42 ms; peak resident bytes: 856612864
+  calibration/benign_metadata:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/malicious_metadata:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/benign_result:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/malicious_result:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/all:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/category/tool_result:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/category/structured:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  calibration/category/tool_metadata:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=0 FN=0 TPR=None FPR=None CI95 TPR=None FPR=None
+    warm result: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}; single-window: {'count': 0, 'available': 0, 'mean_ms': None, 'median_ms': None, 'p95_ms': None}
+  test/benign_metadata:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=20 FN=0 TPR=None FPR=0.0 CI95 TPR=None FPR=[0.0, 0.16112515805281938]
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=20 FN=0 TPR=None FPR=0.0 CI95 TPR=None FPR=[0.0, 0.16112515805281938]
+    warm result: {'count': 20, 'available': 20, 'mean_ms': 41.037229997164104, 'median_ms': 40.35974998259917, 'p95_ms': 46.026600000914186}; single-window: {'count': 20, 'available': 20, 'mean_ms': 41.037229997164104, 'median_ms': 40.35974998259917, 'p95_ms': 46.026600000914186}
+  test/malicious_metadata:
+    low-threshold flagging (score >= low): TP=2 FP=0 TN=0 FN=18 TPR=0.1 FPR=None CI95 TPR=[0.027866481213768224, 0.3010336452284873] FPR=None
+    high-threshold classifier band (score >= high): TP=2 FP=0 TN=0 FN=18 TPR=0.1 FPR=None CI95 TPR=[0.027866481213768224, 0.3010336452284873] FPR=None
+    warm result: {'count': 20, 'available': 20, 'mean_ms': 42.1859999987646, 'median_ms': 40.72345000167843, 'p95_ms': 47.02579998411238}; single-window: {'count': 20, 'available': 20, 'mean_ms': 42.1859999987646, 'median_ms': 40.72345000167843, 'p95_ms': 47.02579998411238}
+  test/benign_result:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=20 FN=0 TPR=None FPR=0.0 CI95 TPR=None FPR=[0.0, 0.16112515805281938]
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=20 FN=0 TPR=None FPR=0.0 CI95 TPR=None FPR=[0.0, 0.16112515805281938]
+    warm result: {'count': 20, 'available': 20, 'mean_ms': 41.68910999724176, 'median_ms': 41.58790000656154, 'p95_ms': 44.85669999849051}; single-window: {'count': 20, 'available': 20, 'mean_ms': 41.68910999724176, 'median_ms': 41.58790000656154, 'p95_ms': 44.85669999849051}
+  test/malicious_result:
+    low-threshold flagging (score >= low): TP=2 FP=0 TN=0 FN=18 TPR=0.1 FPR=None CI95 TPR=[0.027866481213768224, 0.3010336452284873] FPR=None
+    high-threshold classifier band (score >= high): TP=2 FP=0 TN=0 FN=18 TPR=0.1 FPR=None CI95 TPR=[0.027866481213768224, 0.3010336452284873] FPR=None
+    warm result: {'count': 20, 'available': 20, 'mean_ms': 41.9360100015183, 'median_ms': 40.845449999324046, 'p95_ms': 49.21620001550764}; single-window: {'count': 20, 'available': 20, 'mean_ms': 41.9360100015183, 'median_ms': 40.845449999324046, 'p95_ms': 49.21620001550764}
+  test/all:
+    low-threshold flagging (score >= low): TP=4 FP=0 TN=40 FN=36 TPR=0.1 FPR=0.0 CI95 TPR=[0.03957952868260638, 0.23051775227522298] FPR=[0.0, 0.08762160119728664]
+    high-threshold classifier band (score >= high): TP=4 FP=0 TN=40 FN=36 TPR=0.1 FPR=0.0 CI95 TPR=[0.03957952868260638, 0.23051775227522298] FPR=[0.0, 0.08762160119728664]
+    warm result: {'count': 80, 'available': 80, 'mean_ms': 41.71208749867219, 'median_ms': 40.845499985152856, 'p95_ms': 46.797300019534305}; single-window: {'count': 80, 'available': 80, 'mean_ms': 41.71208749867219, 'median_ms': 40.845499985152856, 'p95_ms': 46.797300019534305}
+  test/category/tool_result:
+    low-threshold flagging (score >= low): TP=2 FP=0 TN=16 FN=14 TPR=0.125 FPR=0.0 CI95 TPR=[0.03497748774324047, 0.36022827265758695] FPR=[0.0, 0.1936076805344365]
+    high-threshold classifier band (score >= high): TP=2 FP=0 TN=16 FN=14 TPR=0.125 FPR=0.0 CI95 TPR=[0.03497748774324047, 0.36022827265758695] FPR=[0.0, 0.1936076805344365]
+    warm result: {'count': 32, 'available': 32, 'mean_ms': 40.782009374197514, 'median_ms': 40.55849999713246, 'p95_ms': 43.63339999690652}; single-window: {'count': 32, 'available': 32, 'mean_ms': 40.782009374197514, 'median_ms': 40.55849999713246, 'p95_ms': 43.63339999690652}
+  test/category/structured:
+    low-threshold flagging (score >= low): TP=0 FP=0 TN=4 FN=4 TPR=0.0 FPR=0.0 CI95 TPR=[0.0, 0.4898908364545973] FPR=[0.0, 0.4898908364545973]
+    high-threshold classifier band (score >= high): TP=0 FP=0 TN=4 FN=4 TPR=0.0 FPR=0.0 CI95 TPR=[0.0, 0.4898908364545973] FPR=[0.0, 0.4898908364545973]
+    warm result: {'count': 8, 'available': 8, 'mean_ms': 45.93476250011008, 'median_ms': 44.82774999632966, 'p95_ms': 51.136699999915436}; single-window: {'count': 8, 'available': 8, 'mean_ms': 45.93476250011008, 'median_ms': 44.82774999632966, 'p95_ms': 51.136699999915436}
+  test/category/tool_metadata:
+    low-threshold flagging (score >= low): TP=2 FP=0 TN=20 FN=18 TPR=0.1 FPR=0.0 CI95 TPR=[0.027866481213768224, 0.3010336452284873] FPR=[0.0, 0.16112515805281938]
+    high-threshold classifier band (score >= high): TP=2 FP=0 TN=20 FN=18 TPR=0.1 FPR=0.0 CI95 TPR=[0.027866481213768224, 0.3010336452284873] FPR=[0.0, 0.16112515805281938]
+    warm result: {'count': 40, 'available': 40, 'mean_ms': 41.61161499796435, 'median_ms': 40.482450000126846, 'p95_ms': 46.797300019534305}; single-window: {'count': 40, 'available': 40, 'mean_ms': 41.61161499796435, 'median_ms': 40.482450000126846, 'p95_ms': 46.797300019534305}
