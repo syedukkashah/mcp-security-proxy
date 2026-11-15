@@ -65,6 +65,13 @@ Do not invent other project commands. If one is needed, escalate.
    avoid shell-specific constructs in code and tests, and give PowerShell equivalents in docs.
 10. **MCP SDK.** `mcp` is 2.x; check the installed SDK source and docs, not v1-era examples
     ([ADR-0003](docs/decisions/0003-mcp-foundation.md)).
+11. **Design calls go to Fable (temporary, until 2026-11-16 inclusive).** The rule applies only
+    up to and including 2026-11-16. Until then, every design or architecture call is reasoned
+    by a Claude Fable 5.2 session (`claude-fable-5-2`, effort `xhigh`). These calls include
+    ADRs, shared contracts, core interfaces, plan revisions and scope changes. A call takes
+    effect only after the owner's explicit sign-off. Orchestrators and workers of any agent
+    escalate such calls instead of making them. Every Claude session started in that period
+    also runs Fable 5.2 at `xhigh`. From 2026-11-17 the rule lapses unless the owner renews it.
 
 ## Completion report
 
