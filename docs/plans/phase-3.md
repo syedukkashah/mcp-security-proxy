@@ -514,8 +514,20 @@ be called by name; a restart reuses valid records.
 - Explicit owners and exclusive file scopes per task (§5).
 - Contract amendments (P3-00b) are reviewed and committed before any dependent worker starts.
 - Separate task branches and worktrees; small commits (≤ ~300–400 lines); no AI attribution.
-- Required checks per task: `ruff format --check`, `ruff check`, `mypy`, `pytest` on 3.12 and
-  3.11; CI on Ubuntu 3.11–3.13 and Windows 3.12, without the `[guard]` extra and without models.
+- **Owner-directed test-cadence amendment (2026-11-15), remaining Phase 3 work:** during
+  implementation and at worker handoff, run meaningful focused tests for affected behavior
+  plus fast format/lint/type checks. Reviews run targeted regressions or probes as needed.
+  Do not run the complete suites after every edit, commit, worker slice or review correction.
+- Batch the complete `pytest` suites on Python 3.12 and 3.11 at the integrated v2 implementation
+  checkpoint, before fresh model validation/pilot, and at final source-changing acceptance
+  gates as needed. Fix failures with focused debug/test iterations, then complete the pending
+  full gate. Reuse passing evidence when executable source, tests and dependencies are
+  unchanged; documentation-only updates do not trigger another full suite.
+- This Phase 3 cadence supersedes the former per-worker full-suite requirement. A worker
+  may hand off implemented/scoped-verified work with full integration verification explicitly
+  pending; that is not a claim of overall Definition of Done, green CI or phase completion.
+- CI remains required on Ubuntu 3.11–3.13 and Windows 3.12 at the existing PR gates, without
+  the `[guard]` extra and without models. Security/invariant checks and review gates remain.
 - Integration by the orchestrator, then an independent read-only review (P3-07).
 - Reviewable stacked PRs of about 1,000 lines or less.
 - **Owner approval before final integration.** Pushing, opening PRs and merging each need the
@@ -699,6 +711,10 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
   scope and limits. This does not claim macOS validation or authorize a global Windows-only
   product restriction. No further download consent or model choice is implied; existing
   three-model consent remains in force, and later Git actions still need explicit approval.
+- 2026-11-15: owner requested less repeated testing and batching expensive suites toward
+  completed implementation. Section 4.14 records focused checks during worker iterations and
+  full cross-version suites at integrated implementation/acceptance checkpoints. Existing
+  test results remain historical evidence; future handoffs must identify full checks pending.
 
 ### Status
 
@@ -740,6 +756,8 @@ it does not authorize contract changes, a later phase or any Git integration act
 - [ ] P3-00c: owner approval for local integration of the reviewed contract branch.
 - [ ] P3-05: implement and review only approved contract amendments, if authorized; otherwise
   retain the existing failed PG2 gate and resolve the evaluation path with the owner.
+- [ ] P3-05: once the v2 implementation batch is integrated, run full Python 3.12/3.11 suites
+  before fresh model validation/pilot; intermediate workers use focused checks (§4.14).
 - [ ] P3-05: enforce the approved exact pilot scope, produce fresh validation evidence
   and review any registry promotion; all three entries currently remain candidates.
 - [ ] P3-05: run the 160-example pilot in order: 80 calibration examples, freeze thresholds,
@@ -795,6 +813,7 @@ contract/pilot decisions persist; each later push, PR and merge still needs expl
 | Registry/runtime identity | `task_3d958a6ca90c` / `ctx_b94eedaa9654` in `p3-v2-registry`: dispatched from `95fec54`; exclusive source/test scope and no concrete authorization records. |
 | Validator/reference fixtures | Pending reviewed contract and registry/runtime interfaces. |
 | Loading/backend, doctor, CLI | Pending their reviewed shared interfaces; separate owners with no overlapping writes. |
+| Full v2 integration verification | Pending completed implementation batch; both full Python suites run here, rather than at every worker handoff (§4.14). |
 | Fresh v2 evidence, promotion and pilot | Pending reviewed implementation and scoped authorization; preserve historical failures. |
 | P3-06 through P3-08 | Pending their phase-plan prerequisites, final independent review and owner Git/gate approvals. |
 
