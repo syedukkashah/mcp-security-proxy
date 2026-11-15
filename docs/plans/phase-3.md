@@ -720,7 +720,7 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
 
 | Task | Owner | Status |
 |---|---|---|
-| P3-00 contract | Orchestrator | done before the stop; amendments pending (P3-00b) |
+| P3-00 contract | Orchestrator | initial contract done; P3-00b merged, v2 amendment independently reviewed (see P3-00c) |
 | P3-00b contract amendments | Orchestrator | done (`c99efe5`, `fa4b2c2`; 1070 tests pass) |
 | P3-00c validation v2 contract | Codex worker | independently approved at `95fec54`; dependent implementation gate cleared; local merge needs owner approval |
 | P3-05d registry/runtime identity | Codex worker, independent reviewer | implemented at `10a8976`; 355 focused tests and static checks passed; independent review dispatched; no promotion or pilot execution |
@@ -753,26 +753,64 @@ it does not authorize contract changes, a later phase or any Git integration act
 - [x] P3-05: owner approval for exact-stack bounded pilot (decision 3); broader deployment
   support remains pending runtime-matrix validation, including no current macOS claim.
 - [x] P3-00c: close R1-R4 and obtain independent re-review approval at exact `95fec54`.
-- [ ] P3-00c: owner approval for local integration of the reviewed contract branch.
 - [x] P3-05d: implement registry authorization, configuration identities, PG2 provenance and
   static runtime observation at `10a8976`; 355 focused tests and static checks passed.
-- [ ] P3-05d: independently review the registry/runtime slice before dependent implementation.
-- [ ] P3-05: complete and review validator/reference fixtures, loading/backend, doctor and CLI
-  wiring for the approved v2 contract; preserve the historical failed PG2 report.
-- [ ] P3-05: once the v2 implementation batch is integrated, run full Python 3.12/3.11 suites
-  before fresh model validation/pilot; intermediate workers use focused checks (§4.14).
-- [ ] P3-05: enforce the approved exact pilot scope, produce fresh validation evidence
-  and review any registry promotion; all three entries currently remain candidates.
-- [ ] P3-05: run the 160-example pilot in order: 80 calibration examples, freeze thresholds,
-  then 80 held-out test examples, under the approved model and runtime scope.
-- [ ] P3-05: report category/group confusion counts, confidence intervals, controlled latency
-  and memory measurements; record a provisional ungated model default and thresholds.
-- [ ] P3-05: complete the planned isolated manual Claude Code smoke run.
-- [ ] P3-06: complete operator guide, modes, deadlines/reset procedure, license requirements,
-  residual risks, README and roadmap updates.
-- [ ] P3-07: obtain fresh independent review of the complete phase and resolve findings.
-- [ ] P3-08: run final combined checks and CI; prepare reviewable stacked PRs.
-- [ ] P3-08: obtain explicit approval for each push, PR and merge, then owner gate G3 sign-off.
+
+#### Remaining implementation and integration
+
+- [ ] P3-05d: finish independent registry/runtime review at `10a8976`; resolve any findings
+  before dispatching dependent implementation. Review is active, not approved yet.
+- [ ] P3-00c: obtain the owner's explicit local merge approval for reviewed contract `95fec54`.
+- [ ] P3-05: package independently authored reference fixtures and publisher class-semantic
+  authority; freeze expected input/window/aggregation encodings without candidate-derived
+  expectations, using the reviewed v2 interfaces.
+- [ ] P3-05: implement and review candidate validation/reference observation and comparison,
+  complete/incomplete v2 report serialization and visible unchanged detection misses.
+- [ ] P3-05: implement and review loader/backend enforcement of source authorization,
+  requested purpose, actual artifact/static identity and measured loaded-runtime readiness.
+- [ ] P3-05: implement and review doctor/CLI v2 behavior, distinguishing static eligibility
+  from loaded readiness; ordinary operation keeps production authorization as the default.
+- [ ] P3-05: wire the isolated pilot/benchmark caller to bounded-pilot authorization and retain
+  selected authorization, configuration and purpose provenance in its outputs.
+- [ ] P3-05: obtain explicit owner approval for each reviewed local merge and integrate the
+  completed v2 implementation batch; review approval alone does not authorize merging.
+- [ ] P3-05: run the integrated full Python 3.12/3.11 suites plus required static checks before
+  fresh model validation/pilot; resolve failures and restore the default Python 3.12 environment.
+
+#### Remaining model validation and pilot
+
+- [ ] P3-05: produce fresh v2 reports for all three already-consented models on the approved
+  exact Windows stack, binding current profiles/artifacts and the complete measured runtime.
+  Use fresh PG2 version-2 bindings while preserving historical manifests/reports and failures.
+- [ ] P3-05: independently review fresh artifact/class/reference/runtime evidence, then review
+  separate source attestations and registry changes limited to bounded-pilot authorization.
+  All three real entries remain candidates until that gate clears; no production grant follows.
+- [ ] P3-05: run the 80-example calibration split for all three models and freeze thresholds
+  before opening the 80-example held-out split; keep the two operating points explicit.
+- [ ] P3-05: run the frozen held-out comparison and controlled latency/memory benchmarks;
+  retain exact inputs, observed outputs and model/profile/configuration/runtime provenance.
+- [ ] P3-05: publish per-model category/group TP/FP/TN/FN and confidence intervals, load/warm
+  latency and peak memory; document misses, limitations, provisional ungated default and
+  provisional thresholds. Numerical fidelity is separate from detection effectiveness.
+- [ ] P3-05: complete the planned isolated manual Claude Code smoke run without accessing
+  real MCP client configurations; record observed behavior and any limitations.
+
+#### Remaining documentation, review and closure
+
+- [ ] P3-06: complete operator guidance for modes, deadlines, reset, license/access terms,
+  runtime scope and residual risks; update README, roadmap and affected traceability.
+- [ ] P3-07: obtain fresh independent review of the complete integrated phase against the
+  brief and exit criteria, then return findings to their owning tasks.
+- [ ] P3-08: resolve review findings, run final required checks/CI and prepare reviewable
+  stacked PRs of about 1,000 changed lines or less; retain the no-AI-attribution convention.
+- [ ] P3-08: obtain explicit approval for each push, PR and merge and complete those actions
+  in stack order; obtain the owner's G3 sign-off. Phase 4 requires separate authorization.
+
+Intermediate implementation/review uses focused tests and fast checks (§4.14), rather than
+full suites after every edit or task. Broader Windows/Linux runtime-matrix and dependency-range
+support remains a separate deferred adoption gate (§4.3); the approved exact-stack pilot does
+not complete it. macOS inference remains unvalidated. No extra download consent is currently
+needed for the three approved models, and no new model download is part of this status update.
 
 Current focus: independent registry/runtime identity review at exact `10a8976`, based on
 approved contract `95fec54`. The implementation worker finished with a clean tree and seven
@@ -820,7 +858,7 @@ contract/pilot decisions persist; each later push, PR and merge still needs expl
 | P3-00c contract author | Initial task succeeded at `6927085`; correction `task_bdcf3862df39` / `ctx_173b400a025b` succeeded at `95fec54`. |
 | P3-00c independent review | `task_7cabcd01e330` / `ctx_e9412164d146`: approved exact `95fec54`, R1-R4 resolved; no new actionable findings. |
 | Registry/runtime identity author | `task_3d958a6ca90c` / `ctx_b94eedaa9654` in `p3-v2-registry`: succeeded at `10a8976`; 355 focused tests and static checks passed; full integration verification pending. |
-| Registry/runtime identity review | `task_9aebb51489bb` / `ctx_9e21c2552346`: ready for independent read-only review at exact `10a8976`; focused regressions/probes, no full suites or source edits. |
+| Registry/runtime identity review | `task_9aebb51489bb` / `ctx_9e21c2552346`: live and working at exact `10a8976`; 317 focused tests observed passing; final verdict pending. No full suites or source edits. |
 | Validator/reference fixtures | Pending independent registry/runtime review; contract gate already cleared at `95fec54`. |
 | Loading/backend, doctor, CLI | Pending their reviewed shared interfaces; separate owners with no overlapping writes. |
 | Full v2 integration verification | Pending completed implementation batch; both full Python suites run here, rather than at every worker handoff (§4.14). |
@@ -909,10 +947,12 @@ P3-05c then verified the PG2 weight's locally computed SHA-256 against the pinne
 LFS metadata and retained a draft versioned validation amendment, committed through `b7e3fef`.
 Independent review approved the identity evidence and draft readiness for owner review only,
 with no blocking findings. Existing reports and all numerical evidence remain unchanged.
-Implementation, adoption-gate changes, class-semantic binding, direct-510 documentation and
-runtime-matrix versus exact-stack pilot scope require owner decisions before source changes.
+At that point implementation and scope decisions were pending. The owner subsequently approved
+v2 implementation, retained direct-510 adaptation and the exact-stack bounded pilot, as recorded
+above; broader adoption remains deferred. The live checklist tracks the remaining work.
 
-The remaining sequence is P3-04, then the consented three-model P3-05 pilot, P3-06 docs,
+P3-04 is merged and verified. The remaining sequence is reviewed v2 implementation/integration,
+fresh three-model validation and scoped authorization, the P3-05 pilot, P3-06 docs,
 P3-07 final independent phase review and P3-08. Model choice and thresholds remain provisional;
 the default must remain ungated. No push or PR is authorized by the pilot request.
 
