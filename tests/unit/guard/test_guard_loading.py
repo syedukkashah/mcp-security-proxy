@@ -197,8 +197,14 @@ def test_config_checks_architecture_and_labels() -> None:
         _check_config(_config(id2label={"0": "INJECTION", "1": "SAFE"}), profile)
     with pytest.raises(GuardUnavailableError, match="labels"):
         _check_config(_config(num_labels=3), profile)
-    pg2 = REGISTRY.get("pg2-22m").profile  # labels unread: only the architecture and count
-    _check_config(_config(architectures=["DebertaV2ForSequenceClassification"], id2label={}), pg2)
+    pg2 = REGISTRY.get("pg2-22m").profile  # literal pinned config names, not semantic approval
+    _check_config(
+        _config(
+            architectures=["DebertaV2ForSequenceClassification"],
+            id2label={"0": "LABEL_0", "1": "LABEL_1"},
+        ),
+        pg2,
+    )
 
 
 def test_missing_runtime_is_a_fixed_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
