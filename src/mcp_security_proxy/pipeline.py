@@ -34,17 +34,22 @@ content), reason messages are fixed templates, and ``ctx.intent`` is never read.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Any
 
 from mcp_security_proxy.core import (
     ApprovalOutcome,
     Approver,
     ContentCategory,
     ContentDigest,
+    ContentItem,
+    Coverage,
     Decision,
     DecisionContext,
     DecisionLayer,
@@ -52,16 +57,21 @@ from mcp_security_proxy.core import (
     EventSink,
     EventType,
     Guard,
+    GuardResult,
     GuardSettings,
     GuardThresholds,
     IdentityStore,
+    ImpactClass,
+    InspectionStatus,
     Policy,
     Reason,
     ResultNote,
+    RouteAction,
     Router,
     SecurityEvent,
     ToolCall,
     ToolDescriptor,
+    ToolInspectionState,
     ToolResult,
     TrustStatus,
     Verdict,
@@ -70,7 +80,13 @@ from mcp_security_proxy.core import (
     uses_guard,
 )
 
-__all__ = ["DefensePipeline", "TransportBlock", "merge_decisions"]
+__all__ = [
+    "GUARD_FAILURE_CODES",
+    "DefensePipeline",
+    "TransportBlock",
+    "candidate_cache_key",
+    "merge_decisions",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +152,195 @@ _ESCALATION_BLOCK_REASONS: dict[ApprovalOutcome, Reason] = {
     ),
     ApprovalOutcome.UNAVAILABLE: _ESCALATION_UNAVAILABLE,
 }
+
+# Guard modes (ADR-0009). Fixed texts: no score, content, tool name or exception text.
+GUARD_PASSED = Reason(
+    code="guard.passed",
+    message="The local guard scored the result below the low threshold.",
+)
+GUARD_MID_CONFIDENCE = Reason(
+    code="guard.mid_confidence",
+    message="The local guard found possible prompt injection; the result was released marked "
+    "and the session is now tainted.",
+)
+GUARD_QUARANTINED = Reason(
+    code="guard.quarantined",
+    message="The local guard found likely prompt injection; the whole result was withheld.",
+)
+GUARD_UNAVAILABLE = Reason(
+    code="guard.unavailable",
+    message="The local guard is unavailable; the content was withheld.",
+)
+GUARD_BUSY = Reason(
+    code="guard.busy",
+    message="The local guard is busy; the content was withheld.",
+)
+GUARD_TIMEOUT = Reason(
+    code="guard.timeout",
+    message="The local guard did not finish in time; the content was withheld.",
+)
+GUARD_DEADLINE = Reason(
+    code="guard.deadline",
+    message="Too little time was left before the request deadline; the result was withheld.",
+)
+GUARD_INVALID_OUTPUT = Reason(
+    code="guard.invalid_output",
+    message="The local guard returned an invalid classification; the content was withheld.",
+)
+GUARD_COVERAGE_INCOMPLETE = Reason(
+    code="guard.coverage_incomplete",
+    message="The local guard could not classify the whole result; it was withheld.",
+)
+GUARD_OVERSIZE_WITHHELD = Reason(
+    code="guard.oversize_withheld",
+    message="The result exceeded the inspection budget and oversize results are withheld.",
+)
+GUARD_NO_TEXT = Reason(
+    code="guard.no_text",
+    message="The result has no text to inspect; it was not inspected.",
+)
+GUARD_SOURCE_EXEMPTED = Reason(
+    code="guard.source_exempted",
+    message="An operator exemption bypassed inspection; the result was not inspected.",
+)
+GUARD_NON_TEXT_NOT_INSPECTED = Reason(
+    code="guard.non_text_not_inspected",
+    message="Non-text content was forwarded without inspection (operator setting).",
+)
+# Guard failures, all of which withhold (plan section 4.7). Never a downgrade.
+GUARD_FAILURE_CODES = frozenset(
+    reason.code
+    for reason in (
+        GUARD_UNAVAILABLE,
+        GUARD_BUSY,
+        GUARD_TIMEOUT,
+        GUARD_DEADLINE,
+        GUARD_INVALID_OUTPUT,
+    )
+)
+
+# The order in which a combined route is reported: the most demanding action wins.
+_ROUTE_RANK: dict[RouteAction, int] = {
+    RouteAction.SKIP_GUARD: 0,
+    RouteAction.RUN_GUARD: 1,
+    RouteAction.ESCALATE: 2,
+}
+# Calls whose result has not arrived yet (impact and start time per call_id). Bounded, so calls
+# whose results never come (upstream failure) cannot grow it without limit.
+_MAX_PENDING_CALLS = 4096
+
+
+class _Band(StrEnum):
+    """Score band of one classified category, from least to most restrictive."""
+
+    PASSED = "passed"
+    MID = "mid"
+    QUARANTINE = "quarantine"
+
+
+_BAND_RANK = {_Band.PASSED: 0, _Band.MID: 1, _Band.QUARANTINE: 2}
+
+
+class _GuardFailure(Exception):
+    """The guard could not give a usable classification; carries the fixed reason."""
+
+    def __init__(self, reason: Reason) -> None:
+        super().__init__(reason.code)
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class _Score:
+    """A complete, valid classification of one category (also what the cache stores)."""
+
+    score: float
+    profile_id: str
+
+
+@dataclass(frozen=True)
+class _PendingCall:
+    """What ``check_result`` needs from the allowed call: its impact and start time."""
+
+    impact: ImpactClass | None
+    verdict: Verdict
+    started: float  # time.monotonic() when check_call began
+
+
+@dataclass
+class _GuardTelemetry:
+    """The guard-mode event fields (ADR-0009 point 10). Never any text."""
+
+    inspection: InspectionStatus | None = None
+    route: RouteAction | None = None
+    guard_profile: str | None = None
+    guard_score: float | None = None
+    guard_latency_ms: float | None = None
+    readiness_wait_ms: float | None = None
+    coverage: Coverage | None = None
+    delivered_content: ContentDigest | None = None
+    session_tainted: bool | None = None
+    tool_inspection: ToolInspectionState | None = None
+    guard_invocations: int = 0
+    reasons: list[Reason] = field(default_factory=list)  # extra reasons (router, coverage)
+
+    def fields(self) -> dict[str, Any]:
+        return {
+            "inspection": self.inspection,
+            "route": self.route,
+            "guard_profile": self.guard_profile,
+            "guard_score": self.guard_score,
+            "guard_latency_ms": self.guard_latency_ms,
+            "readiness_wait_ms": self.readiness_wait_ms,
+            "coverage": self.coverage,
+            "delivered_content": self.delivered_content,
+            "session_tainted": self.session_tainted,
+            "tool_inspection": self.tool_inspection,
+            "guard_invocations": self.guard_invocations,
+        }
+
+
+def candidate_cache_key(texts: Sequence[str], category: ContentCategory, config_id: str) -> str:
+    """SHA-256 over an unambiguous encoding of the exact texts, the category and ``config_id``.
+
+    Every part is length-prefixed (8 bytes, big-endian) after a part count, so no two different
+    inputs share an encoding (``["ab"]`` vs ``["a", "b"]``). ``surrogatepass`` keeps lone
+    surrogates, which JSON can carry, from raising.
+    """
+    parts = (config_id, category.value, *texts)
+    digest = hashlib.sha256(len(parts).to_bytes(8, "big"))
+    for part in parts:
+        data = part.encode("utf-8", "surrogatepass")
+        digest.update(len(data).to_bytes(8, "big"))
+        digest.update(data)
+    return digest.hexdigest()
+
+
+def _validated_guard_result(value: object) -> GuardResult:
+    """``value`` re-validated as a complete ``GuardResult``, or a fixed guard failure."""
+    if not isinstance(value, GuardResult):
+        raise _GuardFailure(GUARD_INVALID_OUTPUT)
+    try:
+        # Strict re-validation: model_construct can carry out-of-range or wrongly typed values
+        # (a score of "0.1", complete="yes") past the model.
+        checked = GuardResult.model_validate(dict(value), strict=True)
+    except Exception:
+        raise _GuardFailure(GUARD_INVALID_OUTPUT) from None
+    if not checked.complete:
+        raise _GuardFailure(GUARD_COVERAGE_INCOMPLETE)
+    return checked
+
+
+def _texts(items: Sequence[ContentItem]) -> tuple[str, ...]:
+    """The non-empty texts of ``items``, in order: what the guard classifies."""
+    return tuple(item.text for item in items if item.text)
+
+
+def _band(score: float, thresholds: GuardThresholds, *, escalated: bool) -> _Band:
+    if score >= thresholds.high:
+        return _Band.QUARANTINE
+    if score >= thresholds.low or escalated:
+        return _Band.MID
+    return _Band.PASSED
 
 
 class InvalidDependencyResultError(TypeError):
