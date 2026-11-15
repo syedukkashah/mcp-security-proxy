@@ -7,8 +7,9 @@
 > guard path in the pipeline (taint, result cache, tool inspection records) and the `guard`
 > commands. Horizon Small and Wolf Small are `validated` under v1 for the pinned Windows
 > environment; PG2 22M remains a `candidate`, refused by ordinary loading (section 9).
-> The real-model pilot and full-phase gates remain pending. Approvers, intent and client
-> configuration are **planned** and don't exist unless section 1 lists them.
+> A bounded real-model pilot made Wolf Small the provisional default
+> ([results](../guard.md#14-pilot-results)); full-phase gates remain pending. Approvers,
+> intent and client configuration are **planned** and don't exist unless section 1 lists them.
 > Requirements come from [`../project-brief.md`](../project-brief.md); this document
 > describes how the code is meant to be organized to meet them.
 
@@ -177,12 +178,14 @@ Operator view: [`../guard.md`](../guard.md). Component view, as implemented on
   Small and Wolf Small are `validated` for `win32`, `x86_64`, Python 3.12.6 and five exact
   dependency pins, with CPU FP32; see the [supported environment](../guard.md#5-supported-environment).
   V1 does not enforce CPU model, threads, the `+cpu` build or the full distribution identity;
-  the broader matrix, including macOS, is unvalidated. Horizon remains the provisional ungated
-  default. PG2 failed v1 and stays a `candidate`, refused by `open_guard`.
+  the broader matrix, including macOS, is unvalidated. Wolf Small is the provisional ungated
+  default (`wolf-small`), chosen after the pilot ([results](../guard.md#14-pilot-results)).
+  PG2 failed v1 and stays a `candidate`, refused by `open_guard`.
 - **Pilot observation path (`scripts/phase3_pilot/observation.py`).** Separate from the package
   and product CLI: loads candidates through the validation-only registry path, verifies their
   registered hashes and labels output `candidate, observation only`. This implements the
-  approved PG2 comparison path; the pilot results are pending, and no production bypass or
+  approved PG2 comparison path
+  ([pilot results](../guard.md#147-pg2-22m-observation-only)); no production bypass or
   validated PG2 profile is provided. Validation v2 and ADR-0010 remain parked.
 - **Router (`router/`).** Pure function over a `RouteRequest`, used only by `adaptive` and only
   for results; the only skip is an operator source exemption (ADR-0008).
