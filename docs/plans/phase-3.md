@@ -780,6 +780,17 @@ rewritten as Proposed for revision 3.
   live checklist, supervision table, Codex continuation record and original handoff with the
   two sections below. The removed text stays in Git history (`fac0eb7`). It makes no new
   decision and authorizes no push or PR.
+- 2026-11-15: owner **signed off the P3-05t design call** (Claude Fable 5.2), made on the
+  calibration split only, before the held-out split was run:
+  (1) `wolf-small` becomes the provisional default, subject to the held-out check;
+  (2) thresholds stay frozen at low 0.5 and high 0.9 for all three profiles and all three
+  categories (frozen file SHA-256 `ca39e1833dc3686462f736faeb19841e959cdc09a00516d8dba48200aa89b37c`);
+  (3) held-out check: the choice returns to a design call if Wolf flags at least as many benign
+  held-out examples as Horizon, or at least five fewer attacks of 40 at `low`; nothing changes
+  automatically; (4) Wolf's calibration gap (two malicious descriptors scored near zero) is
+  accepted for Phase 3. The default-profile code change is made once, after the held-out run.
+  The owner also asked how to reduce misses and false positives; that is input for later
+  design work, not a Phase 3 change.
 
 ### Current status
 
