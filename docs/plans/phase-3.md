@@ -703,8 +703,8 @@ it does not authorize contract changes, a later phase or any Git integration act
   retain the existing failed PG2 gate and resolve the evaluation path with the owner.
 - [ ] P3-05: satisfy approved runtime/matrix requirements, produce fresh validation evidence
   and review any registry promotion; all three entries currently remain candidates.
-- [ ] P3-05: run calibration, freeze thresholds, then run the held-out 160-example pilot
-  (80 calibration / 80 test) under the approved model and runtime scope.
+- [ ] P3-05: run the 160-example pilot in order: 80 calibration examples, freeze thresholds,
+  then 80 held-out test examples, under the approved model and runtime scope.
 - [ ] P3-05: report category/group confusion counts, confidence intervals, controlled latency
   and memory measurements; record a provisional ungated model default and thresholds.
 - [ ] P3-05: complete the planned isolated manual Claude Code smoke run.
