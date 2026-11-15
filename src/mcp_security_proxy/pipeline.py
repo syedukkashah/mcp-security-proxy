@@ -212,6 +212,10 @@ GUARD_NON_TEXT_NOT_INSPECTED = Reason(
     code="guard.non_text_not_inspected",
     message="Non-text content was forwarded without inspection (operator setting).",
 )
+GUARD_SESSION_TAINTED = Reason(
+    code="guard.session_tainted",
+    message="The session is tainted; this call requires explicit approval.",
+)
 # Guard failures, all of which withhold (plan section 4.7). Never a downgrade.
 GUARD_FAILURE_CODES = frozenset(
     reason.code
@@ -534,12 +538,13 @@ class DefensePipeline:
     async def check_call(self, call: ToolCall, ctx: DecisionContext) -> Decision:
         """Decide whether a call may be forwarded upstream; one event."""
         start = time.perf_counter()
+        started = time.monotonic()
         trust: TrustStatus | None = None
         try:
             if ctx.mode is DefenseMode.NONE:
                 decision = _disabled()
             else:
-                self._require_guard_path(ctx)
+                self._require_guard_path(ctx, wired=True)
                 cached = self._tools.get((call.server_id, call.tool_name))
                 descriptor, trust = cached if cached is not None else (None, None)
                 decision = _validated_decision(
@@ -547,13 +552,45 @@ class DefensePipeline:
                 )
                 if decision.verdict is Verdict.ESCALATE:
                     decision = await self._escalate(decision, call, ctx)
+                # Last authorization step, after every policy approval await. There is no
+                # suspension from here through the transport starting its upstream send.
+                if (
+                    uses_guard(ctx.mode)
+                    and self._tainted
+                    and decision.verdict is Verdict.ALLOW
+                    and decision.impact in self._guard_settings.taint_impacts
+                ):
+                    decision = await self._escalate(
+                        merge_decisions(
+                            decision,
+                            Decision(
+                                verdict=Verdict.ESCALATE,
+                                layer=DecisionLayer.GUARD,
+                                reasons=(GUARD_SESSION_TAINTED,),
+                            ),
+                        ),
+                        call,
+                        ctx,
+                    )
         except Exception as exc:
             decision = _internal_error(exc, "check_call")
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
         if not self._emit(
-            EventType.CALL_CHECKED, ctx, call.server_id, call.tool_name, decision, trust
+            EventType.CALL_CHECKED,
+            ctx,
+            call.server_id,
+            call.tool_name,
+            decision,
+            trust,
+            guard=_GuardTelemetry(session_tainted=self._tainted) if uses_guard(ctx.mode) else None,
         ):
             return _unrecorded(decision)
+        if uses_guard(ctx.mode) and decision.verdict is Verdict.ALLOW:
+            self._pending_calls[call.call_id] = _PendingCall(
+                impact=decision.impact, verdict=decision.verdict, started=started
+            )
+            while len(self._pending_calls) > _MAX_PENDING_CALLS:
+                self._pending_calls.popitem(last=False)
         return decision
 
     async def check_result(
