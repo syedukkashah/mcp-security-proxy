@@ -47,6 +47,25 @@ checked in P3-01 before use.
   search; both described as mmBERT-based. Revision, license, gating, file hashes, label
   mapping, windowing and aggregation are *unverified*. Both publish ONNX artifacts in their
   own repositories; those are candidates for later validation, not trusted equivalents.
+- **Model metadata (public Hugging Face API, 2026-11-15; no weights fetched):**
+
+  | | PG2 22M | Horizon Small | Wolf Small |
+  |---|---|---|---|
+  | Revision | `11614a15…0ed0` (2025-04-29) | `2efc2ed5…2b85` (2026-11-09) | `2484cc9a…a07` (2026-11-09) |
+  | License / gate | Llama 4, **manual gate** | Apache-2.0, ungated | Apache-2.0, ungated |
+  | Base / architecture | DeBERTa-v3-xsmall, `DebertaV2ForSequenceClassification` | mmBERT-small, `ModernBertForSequenceClassification` | mmBERT-small, `ModernBertForSequenceClassification` |
+  | Parameters (F32) | 70.8 M | 140.6 M | 140.6 M |
+  | Labels | gated `config.json`, unread | `0 SAFE`, `1 INJECTION` | `0 BENIGN`, `1 INJECTION` |
+  | Context | 512 tokens | 8,192 positions | 8,192 positions |
+  | Card's long-text method | max over non-overlapping 512-token chunks | max over 2,048-token windows, 512-token overlap | 2,048-token windows, 64 overlap, "normalized classwise Smoothmax (T1 single / T0.1 multi), then softmax" (`POOLING.json`) |
+  | Card's threshold | none (LlamaFirewall 0.9) | 0.5 | strict > 0.5 |
+  | Needed files | `model.safetensors` 283.3 MB + tokenizer 8.7 MB + small configs | `model.safetensors` 562.6 MB + tokenizer 34.4 MB + configs | `model.safetensors` 562.6 MB + tokenizer 34.4 MB + configs + `POOLING.json` |
+
+  Wolf's repository also ships an optional "L2" cascade (LightGBM, `joblib` and `.pt`
+  files). `joblib` and `.pt` are pickle formats that can execute code when loaded; the profile
+  uses only the safetensors classifier with the documented pooling and **never fetches or loads
+  those files**. Horizon and Wolf configs were saved with `transformers` 5.x; P3-01 validates
+  the version range.
 - **Wolf Small's 41.38% figure** is the agreement of its original dynamic INT8 artifacts on one
   non-VNNI x86 test setup. It is not a detection score and not a statement about every Wolf
   artifact.
@@ -110,8 +129,11 @@ ever logged.
 `check_tools` pins as today, then needs a **valid inspection record** for each descriptor
 (§4.12) before showing it. Missing records are classified within the listing deadline;
 descriptors still without a completed, passing record are hidden for this listing and calls to
-them by name are blocked. When pending inspections complete, the proxy can send
-`tools/list_changed` to clients that asked for it (§13 Q5).
+them by name are blocked. The wait is bounded by `listing_deadline_s`; when it expires the proxy
+returns a valid listing without the pending descriptors. After a successful inspection of the
+current fingerprint, the proxy updates the visible list and sends one coalesced
+`tools/list_changed` notification (§13 Q5). Automatic refresh depends on client support;
+explicit re-listing is the fallback. A failed inspection never restores visibility.
 
 ### 3.4 Contract amendments (P3-00b, orchestrator)
 
@@ -312,17 +334,22 @@ structured output, resources, images or other blocks from the upstream are forwa
 **Taint.**
 - Set by any mid-confidence result; persists for the proxy process; is never cleared by
   blocking a call.
-- Affects every later call whose impact is **`send` or `high_impact`** (§13 Q1 asks whether
-  `write` is added): policy `ALLOW` becomes `ESCALATE`, which is `BLOCK` until Phase 4
-  approvers exist (brief E3). Policy `BLOCK` and `ESCALATE` stay as they are: taint is merged
+- Affects every later call whose impact is **`write`, `send` or `high_impact`** by default
+  (§13 Q1); an operator may explicitly narrow this to `send` and `high_impact` in the policy's
+  `[guard]` section, recorded in telemetry. Policy `ALLOW` becomes `ESCALATE`, which is `BLOCK`
+  until Phase 4 approvers exist (brief E3).
+- Calls waiting to be dispatched check the current taint state immediately before dispatch;
+  setting taint and that check are serialized (one lock), so no race lets a call slip through.
+  Calls already sent upstream cannot be recalled: taint reduces exposure, it cannot undo an
+  action dispatched before the suspicious result was detected. Policy `BLOCK` and `ESCALATE` stay as they are: taint is merged
   upward, and deterministic policy still applies.
 - Visible in telemetry (`session_tainted`, reason `guard.session_tainted`) and in the fixed
   blocked-call message.
-- Phase 4 may allow one specifically approved call; approval never clears taint. Not
-  implemented now.
-- **Reset.** Restarting the proxy clears taint, but the malicious content may still be in the
-  agent's conversation. The documented safe reset is a **fresh agent session**; a proxy-only
-  restart loses taint tracking while contaminated context may remain.
+- Phase 4 may authorize one specific call; approval leaves session taint active and never
+  turns other blocked calls into allowed ones. Not implemented now.
+- **Reset.** Clearing taint requires a **fresh agent session** together with a proxy restart. A
+  proxy-only restart is not a safe reset: it loses taint tracking while the suspicious text may
+  remain in the agent's conversation.
 
 **Residual risk, stated plainly.** The mid-confidence path deliberately forwards possibly
 malicious content to the model. Taint only constrains actions through this proxy; it cannot
@@ -358,9 +385,13 @@ the fallback whenever a suitable bounded candidate cannot be built. This replace
   `structuredContent` anyway, ADR-0006 §5).
 - Descriptors are never truncated: a descriptor whose metadata exceeds the budget is hidden and
   blocked (`guard.tool_incomplete`).
-- Images, audio and binary blocks are outside a text classifier's scope. Their treatment is a
-  separate setting (`non_text = "withhold" | "forward"`, §13 Q2). With `forward` they are
-  recorded as `not_inspected`, and the docs do not claim that nothing uninspected is forwarded.
+- Images, audio and binary blocks are outside a text classifier's scope. In guard modes each
+  such block is **withheld and replaced by a fixed notice**, regardless of server trust
+  (§13 Q2). In a mixed result the inspected text is released only if it passes its checks; a
+  high-score quarantine withholds the whole result. Withholding a block must also remove the
+  same payload from every other field (resource attachments, blob resources, structured
+  output). Any forwarding exception is explicit operator configuration, logged as
+  `not_inspected`: a coverage exception, never a benign classification.
 - An inference failure stays a failure (§4.7), never a truncation success.
 - Windows and overlap come from the profile; the total budget is explicit per profile, because
   a larger window does not cost the same CPU across models.
@@ -386,6 +417,12 @@ them).
 **Choice.**
 - The "no reachable SEND or high-impact tool" skip is removed: one proxy cannot see the agent's
   other tools.
+- The **trusted-server skip is removed** and no short-text skip is added (§13 Q4): trusting the
+  software that serves content does not make the content safe. The only bypass is an explicit
+  **operator-authorized source exemption**, described as a bypass of inspection at the scope the
+  proxy can enforce (a whole server or a named tool, since it cannot tell sources apart inside
+  one result), logged as `not_inspected` with reason `router.operator_exemption`. `adaptive` may
+  therefore save little on some workloads; that is reported, not engineered away.
 - "No prose" is not a safety test: JSON strings, URLs, code comments and schema fields can carry
   instructions. Content is `not_inspected` only when it has no text at all, or when the
   `adaptive` router skips it under ADR-0008.
@@ -419,9 +456,17 @@ still blocks the restricted call; savings counters.
   restarts or model changes.
 - Every agent-visible metadata string is covered: title, description, and descriptions, titles,
   enum values, defaults and other free-text fields inside the input and output schemas.
-- Flagged (score ≥ `low` for `tool_metadata`, §13 Q3), failed, timed-out or incompletely
-  inspected descriptors are hidden, and direct calls by name are blocked
-  (`guard.tool_flagged`, `guard.tool_inspection_failed`, `guard.tool_incomplete`).
+- Descriptors scoring at or above the metadata-specific `low` threshold are hidden (§13 Q3).
+  Separate states: `flagged`, `awaiting_inspection`, `inspection_failed` (and `incomplete`).
+  In every state other than a passed inspection the tool is hidden and direct calls by name are
+  blocked (`guard.tool_flagged`, `guard.tool_awaiting_inspection`,
+  `guard.tool_inspection_failed`, `guard.tool_incomplete`). A failed inspection never restores
+  visibility.
+- **Fingerprint exemption** (an additional operator approval mechanism, scope fixed here):
+  it approves one server/tool identity and its exact, complete descriptor fingerprint; any
+  descriptor change invalidates it; re-pinning can neither create it nor clear a detection; it
+  cannot bypass unrelated policy restrictions; the inspection finding stays recorded alongside
+  the exemption, and both appear in telemetry.
 - Pinning proves continuity, not benignness: a pin never substitutes for a completed
   inspection.
 
@@ -563,21 +608,24 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
   started by a command the owner then rejected; it was stopped before making any commit or file
   change, and its clean worktree is retained (it can be released). Worker B was never started.
 
-## 13. Questions that need the owner
+## 13. Owner answers (2026-11-15)
 
-1. **Taint scope:** restrict `send` and `high_impact` calls (recommended), or also `write`?
-   Adding `write` blocks file edits through MCP after any mid-confidence result.
-2. **Non-text blocks in guard modes:** `withhold` (recommended: multimodal agents can read text
-   in images, and a text classifier cannot inspect them) or `forward` as `not_inspected`?
-3. **Descriptor threshold:** hide at `score ≥ low` (recommended: descriptions are read as
-   instructions and cannot be marked) or only at `≥ high`?
-4. **ADR-0008 open question 1:** add any skip for very short or letter-free text in `adaptive`
-   (default: no)?
-5. **Listing after warm-up:** send `tools/list_changed` when pending descriptor inspections
-   complete (recommended), or leave hidden tools hidden until the client re-lists?
-6. **Model access for the pilot:** will you request PG2 access (Meta's form asks for personal
-   data and Llama 4 license acceptance) and consent to downloading the three models in P3-05?
-   Without PG2 the pilot runs with two candidates and no reference.
+1. **Taint scope:** `write`, `send` and `high_impact` by default; operators may explicitly narrow
+   to `send` and `high_impact`. Pre-dispatch check with serialized taint updates; no recall of
+   calls already sent; reset requires a fresh agent session; Phase 4 approval authorizes one
+   call and leaves taint active (§4.8).
+2. **Non-text blocks:** withhold per block, regardless of server trust; mixed results release
+   only passing inspected text; quarantine withholds everything; no duplicate payload through
+   other fields; forwarding exceptions explicit and `not_inspected` (§4.9).
+3. **Descriptors:** hide at the metadata-specific `low` threshold; separate flagged, awaiting
+   and failed states; fingerprint exemption with the fixed scope in §4.12.
+4. **Router:** remove the trusted-server skip; no short-text skip; only explicit
+   operator-authorized source exemptions (§4.11, ADR-0008).
+5. **Listing:** bounded first-listing wait with a valid response at the deadline; pending
+   descriptors hidden; coalesced `tools/list_changed` after successful inspection (§3.3).
+6. **Models:** aim for all three, subject to the owner's explicit consent at download time. A
+   two-model pilot (PG2 reported as unavailable) needs separate approval. These answers do not
+   authorize accepting terms or downloading weights.
 
 ---
 
@@ -599,7 +647,9 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
   in §4.14.
 
 - 2026-11-15: **revision 3 approved by the project owner** (`APPROVED: PHASE 3`), with a
-  request to explain the §13 questions. P3-00b starts once they are answered.
+  request to explain the §13 questions.
+- 2026-11-15: owner answered §13 (recorded there and folded into §3.3, §4.8, §4.9, §4.11,
+  §4.12). Model metadata added to §2 from the public Hugging Face API.
 
 ### Status
 

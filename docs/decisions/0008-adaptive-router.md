@@ -1,7 +1,6 @@
 # ADR-0008: Adaptive router decision table
 
-- **Status:** Proposed (2026-11-14, revision 3); awaits the owner's review of the Phase 3 plan
-  and open question 1
+- **Status:** Proposed (2026-11-15); the owner's answers are folded in; accepted when P3-02 lands
 - **Deciders:** project owner; orchestrator
 - **Related:** [`../project-brief.md`](../project-brief.md) §3 D (D1–D3);
   [ADR-0009](0009-local-guard.md); [`../plans/phase-3.md`](../plans/phase-3.md) §4.11
@@ -32,8 +31,13 @@ content and detector configuration.
 | 2 | a **strong indicator** fires: bidirectional override or isolate controls (U+202A–U+202E, U+2066–U+2069); chat role or system markers (for example `<\|im_start\|>`, `[INST]`, `<<SYS>>`, `System:` at line start) | `ESCALATE` | `router.strong_indicator` |
 | 3 | an **indicator** fires: zero-width characters outside emoji sequences; override or instruction phrases aimed at the assistant; base64 or hex runs of at least 64 characters; URLs or email addresses when `impact` is `send` or `high_impact` | `RUN_GUARD` | `router.indicator` |
 | 4 | `tool_trust` is `new`, `changed` or unknown | `RUN_GUARD` | `router.tool_not_pinned` |
-| 5 | `server_trusted` is true | `SKIP_GUARD` | `router.trusted_server` |
+| 5 | the server or tool has an explicit **operator-authorized source exemption** | `SKIP_GUARD` | `router.operator_exemption` |
 | 6 | otherwise | `RUN_GUARD` | `router.default` |
+
+There is no trusted-server skip and no short-text skip (owner, 2026-11-15): trusting the
+software that serves content does not make the content safe. An exemption is a bypass of
+inspection at the scope the proxy can enforce (a server or a named tool), never a benign
+classification.
 
 - `ESCALATE` means: run the guard and apply the mid-confidence floor (marked release plus
   session taint unless the score reaches `high`, ADR-0009 §12).
@@ -43,18 +47,16 @@ content and detector configuration.
   table-driven with positive, negative and near-miss cases.
 - `intent_present` is accepted but unused until Phase 4; it can never cause a skip.
 
-## Open questions
+## Resolved questions
 
-1. **Savings on untrusted servers.** With rule 6, `adaptive` saves calls only through trusted
-   servers; cache hits and text-free content save calls in both modes. On an untrusted server
-   `adaptive` behaves like `always`. A further skip (for example very short or letter-free
-   text) would save more but resembles the "no prose" heuristic the review rejected. The owner
-   decides; the default is no such rule.
+1. **Savings.** The owner chose not to add skips to manufacture savings. `adaptive` saves calls
+   only through operator exemptions; cache hits and text-free content save calls in both modes.
+   On some workloads `adaptive` will behave like `always`; the pilot reports this as measured.
 
 ## Consequences
 
 - `adaptive` never skips content because of its wording, so avoiding indicators does not avoid
   the guard; indicators only add inspection or escalation.
-- Savings depend on how many servers the policy marks trusted; the pilot reports router skips
-  and cache hits separately, as measured.
+- Savings may be small; the pilot reports router skips, exemptions and cache hits separately,
+  as measured.
 - Revisit after Phase 6 measures indicator precision, or when Phase 4 adds intent context.
