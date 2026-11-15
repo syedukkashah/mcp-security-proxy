@@ -668,6 +668,13 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
   gated access previously approved). Optional local runtime dependencies are included.
   Actual downloads, artifact validation and the measured comparison remain P3-05 work after
   the P3-04 corpus and runner; no model is declared validated by this consent.
+- 2026-11-15: owner accepted recommendations for decisions 1 and 2: the reviewed P3-04
+  local merge and versioned technical validation separating artifact/class/reference fidelity
+  from unchanged, visible detection observations, retaining PG2's direct-510 adaptation.
+  P3-04 merged as `3db01d9`; combined checks are running. P3-00c defines the v2 shared
+  contract before dependent implementation. Separate promotion and Git approvals still apply.
+  Decision 3 remains unresolved: the owner asked about macOS compatibility and has not
+  approved a Windows-only pilot amendment or a replacement runtime matrix.
 
 ### Status
 
@@ -675,11 +682,12 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
 |---|---|---|
 | P3-00 contract | Orchestrator | done before the stop; amendments pending (P3-00b) |
 | P3-00b contract amendments | Orchestrator | done (`c99efe5`, `fa4b2c2`; 1070 tests pass) |
+| P3-00c validation v2 contract | Codex worker | decision 2 approved; platform-neutral contract work dispatched; runtime scope undecided |
 | P3-01 guard | Worker A | done, merged (`a65bbd2`); all profiles `candidate` until P3-05 |
 | P3-02 router | Worker B | done, merged (`1e84eef`); P3-02b amendments reviewed and merged (`04dbe45`) |
 | P3-03 integration | Worker C, then Codex | done, merged (`d4c2522`); R1-R3 corrections independently approved at `da0a01d` |
-| P3-04 tests, corpus | Codex worker | corrections approved by coordinator re-review at `93b87aa`; owner approval for local merge pending |
-| P3-05 pilot, manual run | Orchestrator, owner | numerical evidence and `b7e3fef` identity/proposal independently approved; owner contract/runtime decisions pending; PG2 gate still failed |
+| P3-04 tests, corpus | Codex worker | owner-approved local merge `3db01d9`; combined verification running |
+| P3-05 pilot, manual run | Orchestrator, owner | numerical/identity evidence approved; v2 authorized, runtime scope pending; current PG2 gate still failed |
 | P3-06 docs | Orchestrator | not started |
 | P3-07 review | Reviewer | not started |
 | P3-08 fixes, PRs, G3 | Orchestrator | not started |
@@ -693,12 +701,14 @@ it does not authorize contract changes, a later phase or any Git integration act
 
 - [x] P3-00b through P3-03: core guard, router and proxy integration implemented and merged.
 - [x] P3-04: corpus, runner, fixture tests and R1-R3 corrections reviewed at `93b87aa`.
-- [ ] P3-04: local merge into `phase-3/integration` — awaiting owner approval.
+- [x] P3-04: owner-approved local merge into `phase-3/integration` (`3db01d9`).
+- [ ] P3-04: post-merge combined verification — running in a separate worker.
 - [x] P3-05a: download all three consented models and retain genuine validation outcomes.
 - [x] P3-05b: complete and independently review 27 bounded numerical comparisons at `c110d5c`.
 - [x] P3-05c: verify PG2 publisher LFS identity and independently review the draft at `b7e3fef`.
-- [ ] P3-05: owner decisions on versioned validation semantics, fixed-probe adoption gate,
-  pinned class authority, retained direct-510 adaptation and runtime scope — awaiting owner.
+- [x] P3-05: owner approval for recommended v2 validation separation and retained direct-510
+  adaptation (decision 2); detection misses stay visible and promotion remains separate.
+- [ ] P3-05: resolve runtime/adoption scope (decision 3), including the owner's macOS question.
 - [ ] P3-05: implement and review only approved contract amendments, if authorized; otherwise
   retain the existing failed PG2 gate and resolve the evaluation path with the owner.
 - [ ] P3-05: satisfy approved runtime/matrix requirements, produce fresh validation evidence
@@ -714,9 +724,11 @@ it does not authorize contract changes, a later phase or any Git integration act
 - [ ] P3-08: run final combined checks and CI; prepare reviewable stacked PRs.
 - [ ] P3-08: obtain explicit approval for each push, PR and merge, then owner gate G3 sign-off.
 
-Current focus: owner decisions after approved P3-05c review. The fixed PG2 gate remains failed;
+Current focus: approved P3-00c platform-neutral v2 contract and P3-04 post-merge verification.
+Runtime scope remains undecided. The existing PG2 gate remains failed until reviewed changes;
 no numerical agreement, local report or checklist item bypasses it. No two-model substitute
-is authorized. The P3-04 merge approval request remains pending independently.
+is authorized. No Windows-only restriction is introduced globally by decision 2; macOS guard
+inference is unvalidated, even though the registry can represent Darwin and ARM64/x86_64.
 
 ### Codex continuation record
 
@@ -747,7 +759,8 @@ access, so the coordinator independently reviewed the six-file correction diff a
 assertions, then ran the seven new tests: seven passed and all three planned model identities
 were explicitly skipped in 2.10 s. R1-R3 are corrected with no remaining actionable finding.
 The tree was clean; the four correction commits were within 400 changed lines each and their
-full bodies contained no AI attribution. Local merge still needs the owner's explicit approval.
+full bodies contained no AI attribution. The owner subsequently approved this local merge;
+it landed as `3db01d9`, with combined verification now dispatched.
 
 P3-05 artifact evidence is retained separately on `syedukkashah/p3-model-validation-codex`.
 Independent review at `935c65d` confirmed all 11 Horizon/Wolf file hashes and the recorded
