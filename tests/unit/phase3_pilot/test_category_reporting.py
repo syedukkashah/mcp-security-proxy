@@ -1,6 +1,7 @@
 """Independent fake scores isolate structured errors from other categories and splits."""
 
 import asyncio
+import json
 import re
 
 import pytest
@@ -8,7 +9,7 @@ import pytest
 from mcp_security_proxy.core import ContentCategory, GuardThresholds
 from mcp_security_proxy.guard import StubGuard
 from scripts.phase3_pilot import cli, experiment
-from scripts.phase3_pilot.corpus import load_corpus
+from scripts.phase3_pilot.corpus import digest, load_corpus
 
 
 @pytest.fixture
@@ -159,3 +160,68 @@ def test_readable_renders_both_category_operating_points_and_their_own_intervals
         ],
     }
     assert "category/" not in cli.readable(failed)
+
+
+def test_parent_writes_both_category_operating_points_to_sibling_summary(
+    scored_rows,
+    monkeypatch,
+    tmp_path,
+):
+    _, manifest, hashes = load_corpus()
+    frozen = tmp_path / "thresholds.json"
+    frozen.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "frozen_from": "independent fake calibration",
+                "profiles": {
+                    "horizon-small": {
+                        c.value: {"low": 0.3, "high": 0.7}
+                        if c is ContentCategory.STRUCTURED
+                        else {"low": 0.5, "high": 0.9}
+                        for c in ContentCategory
+                    }
+                },
+            }
+        )
+    )
+    rows = [r for r in scored_rows if r["split"] == "test"]
+    child = {
+        "status": "succeeded",
+        "cold_load_ms": 12,
+        "peak_process_memory": {"bytes": None},
+        "metrics": experiment.aggregate_rows(rows),
+        "rows": rows,
+        "hashes": hashes,
+        "ordered_ids": manifest.splits["test"],
+        "threshold_provenance": {"sha256": digest(frozen.read_bytes())},
+    }
+    monkeypatch.setattr(cli, "run_isolated", lambda *a, **kw: dict(child))
+    output = tmp_path / "held-out.json"
+    assert (
+        cli.main(
+            "pilot",
+            [
+                "--profiles",
+                "horizon-small",
+                "--split",
+                "test",
+                "--thresholds",
+                str(frozen),
+                "--output",
+                str(output),
+            ],
+        )
+        == 0
+    )
+    saved = json.loads(output.read_text())
+    assert saved["models"][0]["profile"] == "horizon-small"
+    assert saved["models"][0]["ordered_ids"] == manifest.splits["test"]
+    assert saved["models"][0]["hashes"] == hashes
+    section = re.split(
+        r"\n  (?=\S)",
+        output.with_suffix(".txt").read_text().split("  test/category/structured:\n", 1)[1],
+        maxsplit=1,
+    )[0]
+    assert "low-threshold flagging (score >= low): TP=3 FP=3 TN=1 FN=1" in section
+    assert "high-threshold classifier band (score >= high): TP=2 FP=1 TN=3 FN=2" in section
