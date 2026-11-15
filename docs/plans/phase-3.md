@@ -664,9 +664,9 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
 | Task | Owner | Status |
 |---|---|---|
 | P3-00 contract | Orchestrator | done before the stop; amendments pending (P3-00b) |
-| P3-00b contract amendments | Orchestrator | in progress |
-| P3-01 guard | Worker A | stopped before any change; worktree retained |
-| P3-02 router | Worker B | not started |
+| P3-00b contract amendments | Orchestrator | done (`c99efe5`, `fa4b2c2`; 1070 tests pass) |
+| P3-01 guard | Worker A | dispatched 2026-11-15 (`p3-guard-a`); the stopped `p3-guard` worktree is unused |
+| P3-02 router | Worker B | dispatched 2026-11-15 (`p3-router`) |
 | P3-03 integration | Worker C | not started |
 | P3-04 tests, corpus | Worker B | not started |
 | P3-05 pilot, manual run | Orchestrator, owner | not started |
