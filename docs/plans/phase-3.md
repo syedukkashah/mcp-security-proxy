@@ -678,8 +678,8 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
 | P3-01 guard | Worker A | done, merged (`a65bbd2`); all profiles `candidate` until P3-05 |
 | P3-02 router | Worker B | done, merged (`1e84eef`); P3-02b amendments reviewed and merged (`04dbe45`) |
 | P3-03 integration | Worker C, then Codex | done, merged (`d4c2522`); R1-R3 corrections independently approved at `da0a01d` |
-| P3-04 tests, corpus | Codex worker | implemented at `9ea8fce`; focused methodology review and local merge pending |
-| P3-05 pilot, manual run | Orchestrator, owner | consented three-model download and artifact-validation task dispatched; registry promotion and pilot pending |
+| P3-04 tests, corpus | Codex worker | review corrections at `93b87aa`; independent re-review and local merge pending |
+| P3-05 pilot, manual run | Orchestrator, owner | all three downloaded; Horizon/Wolf partial validation, PG2 fixed-probe failure; numerical fidelity, promotion and pilot pending |
 | P3-06 docs | Orchestrator | not started |
 | P3-07 review | Reviewer | not started |
 | P3-08 fixes, PRs, G3 | Orchestrator | not started |
@@ -704,6 +704,33 @@ Its fixture comparison recorded equal blocking and zero adaptive savings on the 
 workload; these are StubGuard control-flow measurements, not real-model detection results.
 Focused P3-04 review and consented P3-05 artifact work run in separate workspaces; no candidate
 is promoted and no model recommendation is made before reviewed validation and pilot evidence.
+
+The P3-04 methodology review requested category-specific metrics, both operating points in
+the readable summary and explicit test collection/skips for all three model profiles. The
+worker corrected these at `93b87aa` and reported 2,103 passing tests with five expected skips
+on each Python version. Independent re-review is pending; no local merge is approved yet.
+
+P3-05 artifact evidence is retained separately on `syedukkashah/p3-model-validation-codex`.
+Independent review at `935c65d` confirmed all 11 Horizon/Wolf file hashes and the recorded
+runtime/provenance, accepting their reports only as partial artifact/load/six-label evidence.
+Numerical comparisons against publisher reference methods, including actual overflow and
+aggregation, remain required before promotion. Exact runtime constraints alone do not
+complete this step; broader runtime claims also require numerical stability evidence.
+
+After successful owner browser authentication, one pinned PG2 retry downloaded all five
+files and loaded the model. Fresh offline validation failed the unchanged fixed-probe
+heuristic: malicious override/exfiltration/roleplay scores were 0.995945, 0.083740 and 0.293330,
+with `label_mapping_confirmed=false`. This does not establish reversed labels or a pilot
+quality conclusion. The new authenticated failure and worklog were committed as `1dda2fe`
+and `deaaa90`; the earlier unavailable report remains unchanged. All five local hashes were
+computed, but the weight hash lacks a registered reference and remains unverified.
+
+A read-only reference-method specification is in progress. Its initial PG2 finding is that
+the pinned Meta cookbook chunks tokenized sequences differently from the proxy's direct
+510-content-token windows. Separate single-window, adapted profile-oracle and literal
+cookbook boundary diagnostics must preserve this distinction. No shared-contract change,
+candidate bypass, registry promotion, threshold change or all-three pilot is authorized by
+these partial results. The existing failed gate remains in force while evidence is gathered.
 
 The remaining sequence is P3-04, then the consented three-model P3-05 pilot, P3-06 docs,
 P3-07 final independent phase review and P3-08. Model choice and thresholds remain provisional;
