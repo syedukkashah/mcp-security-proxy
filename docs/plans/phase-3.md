@@ -1,19 +1,22 @@
 # Phase 3 plan: local guard and adaptive router (capabilities C, D)
 
-> **Status: revision 3 approved 2026-11-15** (`APPROVED: PHASE 3`). The §13 questions are
-> still open; work that depends on them waits for the owner's answers. Pushing, opening PRs
-> and merging each still need the owner's explicit go-ahead (§4.14).
+> **Status: revision 4 (2026-11-15).** Revision 3 was approved on 2026-11-15
+> (`APPROVED: PHASE 3`) and its §13 questions are answered. Revision 4 applies the owner's
+> signed-off option B (approval record) and replaces the superseded status text with one
+> current-status section and one remaining-work list. It makes no new decision. Pushes, PRs
+> and anything touching `main` still need the owner's explicit go-ahead each time (§4.14).
 
 Prepared: 2026-11-14. Base: `main` @ `342ac5e` (Phase 2 merged). Sources: brief §3 C, D, E, H,
 §4, §5, §7, §9; roadmap Phase 3; [S2](../research/S2-prompt-guard-2.md);
 [S3](../research/S3-client-capabilities.md) C5, X5, G5; ADR-0004, ADR-0006, ADR-0007; P2-09
 finding m4; the Phase 2 result path (`marking.prepare_result`,
-`transport/server_side.py` `_call_tool`); the owner's design reviews of 2026-11-14.
+`transport/server_side.py` `_call_tool`); the owner's design reviews of 2026-11-14; the
+P3-05 design recommendation signed off on 2026-11-15.
 
 Contents: 1 Objective · 2 Facts · 3 Architecture · 4 Decisions explained · 5 Work and owners ·
 6 Execution order · 7 Exit criteria · 8 Risks and residual risk · 9 Out of scope ·
-10 Decision table · 11 Brief amendments · 12 Existing work affected · 13 Owner questions ·
-Approval record.
+10 Decision table · 11 Brief amendments · 12 Existing work affected · 13 Owner answers ·
+Approval record · Current status · Remaining work.
 
 ## 1. Objective
 
@@ -66,6 +69,13 @@ checked in P3-01 before use.
   uses only the safetensors classifier with the documented pooling and **never fetches or loads
   those files**. Horizon and Wolf configs were saved with `transformers` 5.x; P3-01 validates
   the version range.
+- **P3-05 validation evidence** (`docs/research/phase-3/`, one Windows CPU FP32 stack, §4.3):
+  `guard validate` passed for Horizon Small and Wolf Small and **failed for PG2 22M**. PG2
+  scored 0.996 on the override probe but 0.084 on the exfiltration probe and 0.293 on the
+  roleplay probe, against a 0.5 boundary; its benign probes scored about 0.001, so the labels
+  are not reversed. In 27 bounded comparisons the proxy's adapters agreed with each
+  publisher's reference method (largest final-probability difference 4.3e-8), so the misses
+  belong to the model, not to the adapter. None of this is evidence of detection quality.
 - **Wolf Small's 41.38% figure** is the agreement of its original dynamic INT8 artifacts on one
   non-VNNI x86 test setup. It is not a detection score and not a statement about every Wolf
   artifact.
@@ -568,7 +578,8 @@ be called by name; a restart reuses valid records.
 
 ## 5. Work decomposition and owners (proposed)
 
-All workers: Claude Code, `claude-opus-5-5`, effort `high`, auto mode, Orca worktrees.
+Workers run in Orca worktrees, auto mode: Claude workers on `claude-opus-5-5`, new Codex
+workers on GPT-6 Astra, both at effort `high` (AGENTS.md rule 11, approval record).
 
 | ID | Owner | Scope / exclusive files | Acceptance (summary) | Depends on |
 |---|---|---|---|---|
@@ -577,29 +588,24 @@ All workers: Claude Code, `claude-opus-5-5`, effort `high`, auto mode, Orca work
 | P3-02 | Worker B | `router/**`: table and indicators; `tests/unit/router/**`; worklog | ADR-0008 table fully tested; bounded-time detectors | P3-00b |
 | P3-03 | Worker C | Integration: `pipeline.py` (guard path, thresholds, **taint**, result cache, **inspection-record store**, telemetry fields), `marking.py`/`transport/**` (**candidate selection and truncation**, non-text policy, fixed responses), policy `[guard]` section, CLI mode wiring; tests | §4.8–§4.12 tests; one event per result in every outcome | P3-01, P3-02 |
 | P3-04 | Worker B | Integration tests through the proxy with `StubGuard` (both eras); pilot corpus (four groups, calibration/test split, licenses recorded); pilot runner; latency and memory benchmark script; opt-in model tests | Exit criteria §7 measurable; runner unit-tested | P3-03 |
-| P3-05 | Orchestrator, with the owner | Downloads (owner consent per model), `guard validate` per profile, registry updates by reviewed change, pilot run and report, manual run with Claude Code | Report per §4.2; no unobserved claims | P3-04, owner consent |
-| P3-06 | Orchestrator | Docs: operator guide (deadlines table, reset procedure, residual risk), README modes, roadmap Phase 3 update | Docs match behaviour | P3-05 |
-| P3-07 | Reviewer (fresh, read-only) | Independent review, CRITICAL/MAJOR/MINOR/OPTIONAL, verdict | Report | P3-06 |
-| P3-08 | Orchestrator | Fix loop, stacked PRs, gate G3 with owner approval | Owner approves integration | P3-07 |
-
-Worker C writes only during P3-03, after Workers A and B have finished their packages, so there
-are never more than three concurrent writers.
+| P3-05 | Orchestrator, with the owner; Worker D for P3-05e | Done: downloads (owner consent per model), `guard validate` per profile, numerical-fidelity comparison, PG2 publisher identity. Remaining: P3-05e, the option B changes (reviewed v1 promotion of Horizon Small and Wolf Small pinned to the measured stack; observation-only PG2 path in `scripts/phase3_pilot`); pilot run and report on Horizon and Wolf with PG2 observation-only; isolated manual run with Claude Code | Report per §4.2; `open_guard` still refuses candidates; no unobserved claims | P3-04, owner consent |
+| P3-06 | Worker E | Docs: operator guide (deadlines table, reset procedure, measured-stack scope, what `validated` means, residual risk), README modes, roadmap Phase 3 update | Docs match behaviour | P3-05 for pilot results |
+| P3-07 | Reviewer (Codex, GPT-6 Astra, `high`; fresh, read-only) | Independent review, CRITICAL/MAJOR/MINOR/OPTIONAL, verdict | Report | P3-06 |
+| P3-08 | Orchestrator | Fix loop, stacked PRs of about 1,000 lines, gate G3 with owner approval | Owner approves integration | P3-07 |
 
 ## 6. Execution order
 
-1. Owner reviews this revision and answers §13; fresh authorization.
-2. P3-00b contract amendments.
-3. P3-01 and P3-02 in parallel.
-4. P3-03 integration → P3-04 tests, corpus, runner.
-5. P3-05 downloads, validation, pilot (owner present for consent and gated access).
-6. P3-06 docs → P3-07 review → P3-08 fixes, PRs, G3.
+Done, in this order: owner authorization and §13 answers; P3-00b; P3-01 and P3-02 in
+parallel; P3-03; P3-04; the P3-05 downloads and validation. What is left, in order, is the
+"Remaining work" list at the end of this plan.
 
 ## 7. Exit criteria
 
 - CI passes without torch and without models; guard behaviour is tested with `StubGuard` and
   fake logits.
 - No download without explicit consent; `guard doctor` static mode is read-only (tested).
-- Guard modes refuse to start on missing artifacts or unregistered combinations (tested).
+- Guard modes refuse to start on missing artifacts, unregistered combinations or any
+  environment outside the measured stack (tested).
 - The guard never turns a policy `BLOCK` into `ALLOW`, and taint never lowers a verdict
   (property tests).
 - Exactly one event per result in every outcome (§4.10); original and delivered digests and
@@ -610,7 +616,8 @@ are never more than three concurrent writers.
 - Timeouts and guard failures withhold; nothing is released after a timeout.
 - `adaptive` and `always` guard-call counts, router skips and cache hits are reported on the
   fixture suite, with the same blocking on attack fixtures; savings reported as measured.
-- Pilot report per §4.2 with the provisional default and thresholds, labelled provisional.
+- Pilot report per §4.2 with the provisional default and thresholds, labelled provisional,
+  and PG2 rows labelled observation-only.
 - Existing `none` and `deterministic` tests pass unchanged.
 
 ## 8. Risks and residual risk
@@ -620,7 +627,15 @@ are never more than three concurrent writers.
 - **Mid-confidence forwarding:** possibly malicious content reaches the model; taint limits only
   proxied actions (§4.8).
 - **Truncation changes meaning** and costs utility (§4.9).
-- **Model access:** PG2's manual gate may be slow or refused (§13 Q6).
+- **PG2 finding:** PG2 22M failed v1 validation. It missed two of three explicit-injection
+  probes while agreeing with Meta's reference method, so the misses are the model's (§2). It
+  is not loadable in production; the pilot reports it as an observation-only reference
+  (§4.1).
+- **`validated` is not "detects attacks":** the six-probe gate is a smoke check. Horizon and
+  Wolf passing it shows file identity, label mapping and reference fidelity only (§4.4).
+- **One measured stack:** guard modes start on a single Windows configuration until the
+  runtime matrix is run; the v1 pins do not enforce CPU model, thread counts or the full
+  distribution set (§4.3).
 - **Dependency weight and drift:** torch/transformers versions must be revalidated when bumped.
 - **Timeouts:** client timeouts the proxy cannot see may expire first (§4.6).
 - **Small pilot:** wide confidence intervals; provisional thresholds.
@@ -632,7 +647,9 @@ are never more than three concurrent writers.
 Approvers and intent hooks (Phase 4); client configuration (Phase 5); calibration and live-agent
 effectiveness claims (Phase 6); fine-tuning and training datasets (brief §5); ONNX or other
 non-reference runtimes and INT8 artifacts; PG2 86M and Wolf Edge; GPU support beyond what the
-runtime gives for free.
+runtime gives for free; validation v2 and ADR-0010 (parked); a loadable PG2 production profile
+(deferred); the runtime matrix and any claim of Linux or macOS guard support (planned for a
+later phase).
 
 ## 10. Decision table
 
@@ -656,6 +673,9 @@ runtime gives for free.
 ## 11. Proposed brief amendments
 
 **None are required.** Checked against the brief:
+- C "initially considering Prompt Guard 2": PG2 was downloaded, run through validation and
+  compared with Meta's reference method; the pilot will score it (planned). The brief does
+  not require it to be loadable.
 - C4 "lazy where appropriate": background warm-up only in opt-in guard modes, after static
   checks, fits "where appropriate".
 - §5 excludes a new training dataset and fine-tuning: the pilot corpus is evaluation material
@@ -694,9 +714,12 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
    operator-authorized source exemptions (§4.11, ADR-0008).
 5. **Listing:** bounded first-listing wait with a valid response at the deadline; pending
    descriptors hidden; coalesced `tools/list_changed` after successful inspection (§3.3).
-6. **Models:** aim for all three, subject to the owner's explicit consent at download time. A
-   two-model pilot (PG2 reported as unavailable) needs separate approval. These answers do not
-   authorize accepting terms or downloading weights.
+6. **Models** (revised by the option B sign-off, 2026-11-15): all three models were downloaded
+   with the owner's explicit consent. The pilot runs two promotable models, Horizon Small and
+   Wolf Small, plus PG2 22M observation-only on the full corpus (§4.1). This replaces the
+   earlier answer that a two-model pilot needed separate approval. A loadable opt-in PG2
+   profile is deferred, and reporting PG2 from existing evidence only is not accepted. No new
+   download is authorized by this answer.
 
 ---
 
