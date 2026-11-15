@@ -181,16 +181,32 @@ class FakeGuard:
     """Returns a fixed score (or raises) and records every classification request (Phase 3)."""
 
     def __init__(
-        self, score: float = 0.0, *, error: Exception | None = None, config_id: str = "fake-v1"
+        self,
+        score: float = 0.0,
+        *,
+        error: Exception | None = None,
+        config_id: str = "fake-v1",
+        max_candidate_chars: int = 10_000,
+        complete: bool = True,
     ) -> None:
         self.score = score
         self.error = error
+        self.complete = complete
         self._config_id = config_id
+        self._max_candidate_chars = max_candidate_chars
         self.requests: list[tuple[tuple[str, ...], ContentCategory]] = []
+        self.ready_waits = 0
 
     @property
     def config_id(self) -> str:
         return self._config_id
+
+    @property
+    def max_candidate_chars(self) -> int:
+        return self._max_candidate_chars
+
+    async def wait_ready(self) -> None:
+        self.ready_waits += 1
 
     async def classify(self, texts: Sequence[str], category: ContentCategory) -> GuardResult:
         self.requests.append((tuple(texts), category))
@@ -200,7 +216,7 @@ class FakeGuard:
             score=self.score,
             max_window_score=self.score,
             windows=1,
-            complete=True,
+            complete=self.complete,
             profile_id="fake",
             model_id="fake/model",
             revision="0" * 40,

@@ -52,6 +52,7 @@ from mcp_security_proxy.core import (
     EventSink,
     EventType,
     Guard,
+    GuardSettings,
     GuardThresholds,
     IdentityStore,
     Policy,
@@ -102,6 +103,14 @@ _RESULT_NOTE_REASONS: dict[ResultNote, Reason] = {
     ResultNote.MARKING_COLLISION_WITHHELD: Reason(
         code=ResultNote.MARKING_COLLISION_WITHHELD.value,
         message="Result text contained the content-marking boundary; that text was withheld.",
+    ),
+    ResultNote.OUTPUT_TRUNCATED: Reason(
+        code=ResultNote.OUTPUT_TRUNCATED.value,
+        message="The result exceeded the inspection budget; only the inspected part was kept.",
+    ),
+    ResultNote.NON_TEXT_WITHHELD: Reason(
+        code=ResultNote.NON_TEXT_WITHHELD.value,
+        message="Non-text content cannot be inspected; it was replaced by a notice.",
     ),
 }
 _STRUCTURED_DIGEST_UNAVAILABLE = Reason(
@@ -251,13 +260,14 @@ class DefensePipeline:
         guard: Guard | None = None,
         router: Router | None = None,
         thresholds: Mapping[ContentCategory, GuardThresholds] | None = None,
-        server_trusted: bool = False,
+        guard_settings: GuardSettings | None = None,
     ) -> None:
         """Wire one session's layers.
 
-        ``guard``, ``router``, ``thresholds`` and ``server_trusted`` serve the guard modes
-        (ADR-0008, ADR-0009). A guard needs thresholds for every ``ContentCategory``; a missing
-        category raises ``ValueError`` here rather than leaving content unjudged later.
+        ``guard``, ``router``, ``thresholds`` (resolved for the guard's profile) and
+        ``guard_settings`` serve the guard modes (ADR-0008, ADR-0009). A guard needs thresholds
+        for every ``ContentCategory``; a missing category raises ``ValueError`` here rather than
+        leaving content unjudged later.
         """
         if guard is not None:
             given = thresholds if thresholds is not None else {}
@@ -267,7 +277,7 @@ class DefensePipeline:
         self._guard = guard
         self._router = router
         self._thresholds = dict(thresholds) if thresholds is not None else {}
-        self._server_trusted = server_trusted
+        self._guard_settings = guard_settings if guard_settings is not None else GuardSettings()
         self._policy = policy
         self._identity_store = identity_store
         self._sink = sink
