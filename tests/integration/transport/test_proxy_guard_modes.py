@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 
+import anyio
 import pytest
 from transport_support import ERAS, fixture, invocations, unmark
 
@@ -226,6 +227,32 @@ async def test_inference_deadline_one_result_event(tmp_path, era, mode):
         assert "deadline fixture" not in str(reply)
         assert len(result_events(p)) == 1
         assert "guard.timeout" in result_events(p)[0].reason_codes
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("era", ERAS)
+@pytest.mark.parametrize("mode", MODES)
+async def test_total_deadline_discards_late_stdio_result(tmp_path, monkeypatch, era, mode):
+    log = tmp_path / "deadline-invocations.jsonl"
+    monkeypatch.setenv("FIXTURE_INVOCATION_LOG", str(log))
+    async with harness.proxied(
+        connector(),
+        tmp_path,
+        mode=mode,
+        client_era=era,
+        policy=policy(tmp_path),
+        guard=StubGuard(),
+        guard_settings=GuardSettings(request_deadline_s=0.1, delivery_margin_s=0),
+    ) as p:
+        await p.session.list_tools()
+        reply = await p.session.call_tool("read", {"text": "late fixture payload", "delay": 0.3})
+        assert reply.is_error
+        assert "late fixture payload" not in str(reply)
+        assert [row["tool"] for row in invocations(log)] == ["read"]
+        assert len(result_events(p)) == 1
+        assert "guard.deadline" in result_events(p)[0].reason_codes
+        await anyio.sleep(0.35)
+        assert len(result_events(p)) == 1
 
 
 @pytest.mark.anyio

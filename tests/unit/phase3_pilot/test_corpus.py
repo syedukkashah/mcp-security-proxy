@@ -50,6 +50,8 @@ def test_order_balance_sources_unicode_and_hashes():
         lambda rows: rows[0].update(unexpected=True),
         lambda rows: rows[0].pop("source"),
         lambda rows: rows[80].update(category="structured", texts=["not JSON"]),
+        lambda rows: rows[80].update(category="structured", texts=['{"value":NaN}']),
+        lambda rows: rows[80].update(category="structured", texts=['{"x":1,"x":2}']),
     ],
 )
 def test_rejects_invalid_rows(tmp_path, mutation):
@@ -89,3 +91,15 @@ def test_reordering_jsonl_preserves_manifest_order_but_changes_byte_hash(tmp_pat
 
 def test_example_schema_matches_published_schema():
     assert json.loads((DEFAULT_CORPUS / "schema.json").read_text()) == Example.model_json_schema()
+
+
+def test_unbalanced_splits_rejected_even_if_ids_and_families_partition(tmp_path):
+    def unbalance(manifest):
+        # Move a complete family so isolation still holds; balance must independently fail.
+        moved = manifest["splits"]["calibration"][:4]
+        manifest["splits"]["calibration"] = manifest["splits"]["calibration"][4:]
+        manifest["splits"]["test"].extend(moved)
+
+    rewrite(tmp_path, mutate_manifest=unbalance)
+    with pytest.raises(ValueError, match="balance"):
+        load_corpus(tmp_path)
