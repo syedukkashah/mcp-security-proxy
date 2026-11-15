@@ -767,6 +767,14 @@ rewritten as Proposed for revision 3.
   - Claude workers: Opus 5.5 at `high`.
   - New Codex workers: GPT-6 Astra at `high`, started only once no 6.1-Sol worker is pending,
     so no model changes inside a running context.
+- 2026-11-15: owner gave **standing approval** for the orchestrator to merge reviewed worker
+  branches locally into `phase-3/integration` without asking each time. Pushes, PRs and
+  anything touching `main` still need the owner's explicit go-ahead each time.
+- 2026-11-15: owner chose **evidence option (b)**, which settles the question left open in the
+  option B entry. Only the four validation reports, the PG2 identity record and the
+  numerical-fidelity README and summary were merged (`614f286`, `docs/research/phase-3/`).
+  The raw fidelity cases and the P3-05 worker log stay on the unpushed evidence branch
+  (`b7e3fef`).
 
 ### Status
 
