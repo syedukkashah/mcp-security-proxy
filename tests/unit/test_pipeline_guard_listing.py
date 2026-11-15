@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 import pytest
 from fakes import (
+    BoundedGuard,
     FakeIdentityStore,
     FakeInspectionStore,
     FakePolicy,
@@ -12,13 +13,16 @@ from fakes import (
     make_call,
     make_decision,
     make_descriptor,
+    make_result,
 )
 
+from mcp_security_proxy import pipeline as pipeline_module
 from mcp_security_proxy.core import (
     ContentCategory,
     DecisionContext,
     DefenseMode,
     GuardSettings,
+    GuardUnavailableError,
     ToolExemption,
     ToolInspectionRecord,
     ToolInspectionState,
@@ -141,9 +145,7 @@ def test_every_schema_string_is_classified_and_no_text_is_logged():
     asyncio.run(run())
 
 
-@pytest.mark.parametrize(
-    "kind", ["fail", "fail_ready", "busy", "incomplete", "timeout", "oversize"]
-)
+@pytest.mark.parametrize("kind", ["fail", "fail_ready", "incomplete", "timeout", "oversize"])
 def test_failures_and_incomplete_metadata_hide_and_block(kind):
     async def run():
         guard = StubGuard(
@@ -188,7 +190,8 @@ def test_one_listing_deadline_pending_work_continues_and_coalesces():
         call = make_call("read_0")
         decision = await h.pipeline.check_call(call, h.ctx)
         assert "guard.tool_awaiting_inspection" in [r.code for r in decision.reasons]
-        await asyncio.sleep(0.1)
+        # Metadata inspections are queued (P3-03f): wait for the tasks, not a fixed time.
+        await asyncio.wait_for(asyncio.gather(*h.pipeline._tool_tasks.values()), 1)
         await asyncio.wait_for(h.pipeline.wait_tools_changed(), 0.1)
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(h.pipeline.wait_tools_changed(), 0.01)
@@ -310,5 +313,176 @@ def test_result_route_uses_its_own_call_impact_and_listing_trust():
         ]
         assert all(request.tool_trust is TrustStatus.PINNED for request in router.requests)
         assert all(request.policy_verdict is Verdict.ALLOW for request in router.requests)
+
+    asyncio.run(run())
+
+
+# --------------------------------------------------------------- P3-03f: guard queue capacity
+
+METADATA = frozenset({ContentCategory.TOOL_METADATA})
+PASSED = ToolInspectionState.PASSED
+AWAITING = ToolInspectionState.AWAITING_INSPECTION
+FAILED = ToolInspectionState.INSPECTION_FAILED
+
+
+def _tools(count):
+    return [make_descriptor(f"tool_{i}") for i in range(count)]
+
+
+def _codes(decision):
+    return [reason.code for reason in decision.reasons]
+
+
+async def _until(predicate):
+    """Yield to the loop until ``predicate`` holds (bounded); no fixed sleeps."""
+
+    async def poll():
+        while not predicate():
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(poll(), 1)
+
+
+@pytest.mark.parametrize(("max_pending", "slots"), [(1, 1), (2, 1), (4, 2), (16, 8)])
+def test_large_first_listing_stays_within_the_guard_queue(max_pending, slots):
+    async def run():
+        guard = BoundedGuard(max_pending)
+        h = Harness(guard=guard, settings=GuardSettings(max_pending=max_pending))
+        listing = await h.pipeline.check_tools(_tools(10), h.ctx)
+        assert [d.verdict for _, d in listing] == [Verdict.ALLOW] * 10
+        assert [e.tool_inspection for e in h.sink.events] == [PASSED] * 10
+        assert guard.rejected == 0
+        assert guard.peak[ContentCategory.TOOL_METADATA] == slots
+        assert len(h.store.records) == 10
+
+    asyncio.run(run())
+
+
+def test_inspections_missing_the_deadline_await_then_notify_once():
+    async def run():
+        guard = BoundedGuard(hold=METADATA, hold_after=3)
+        h = Harness(guard=guard, settings=GuardSettings(listing_deadline_s=0.1))
+        descriptors = _tools(10)
+        listing = await h.pipeline.check_tools(descriptors, h.ctx)
+        # Two inspections run (held by the gate), five wait in the pipeline: all seven await.
+        assert [d.verdict for _, d in listing].count(Verdict.ALLOW) == 3
+        states = [e.tool_inspection for e in h.sink.events]
+        assert states.count(PASSED) == 3
+        assert states.count(AWAITING) == 7
+        hidden = [d.name for d, decision in listing if decision.verdict is Verdict.BLOCK]
+        decision = await h.pipeline.check_call(make_call(hidden[-1]), h.ctx)
+        assert "guard.tool_awaiting_inspection" in _codes(decision)
+        pending = tuple(h.pipeline._tool_tasks.values())
+        assert len(pending) == 7
+        await _until(lambda: guard.active[ContentCategory.TOOL_METADATA] == 2)
+        guard.gate.set()
+        await asyncio.wait_for(asyncio.gather(*pending), 1)
+        await asyncio.wait_for(h.pipeline.wait_tools_changed(), 1)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(h.pipeline.wait_tools_changed(), 0.01)
+        # One deferred event per awaiting tool, none failed, nothing rejected.
+        states = [e.tool_inspection for e in h.sink.events]
+        assert states.count(PASSED) == 10
+        assert FAILED not in states
+        assert guard.rejected == 0
+        assert len(h.store.records) == 10
+        assert (await h.pipeline.check_call(make_call(hidden[-1]), h.ctx)).verdict is Verdict.ALLOW
+        relisted = await h.pipeline.check_tools(descriptors, h.ctx)
+        assert [d.verdict for _, d in relisted] == [Verdict.ALLOW] * 10
+        assert len(guard.requests) == 10
+
+    asyncio.run(run())
+
+
+def test_result_inspection_is_not_starved_by_a_large_listing():
+    async def run():
+        guard = BoundedGuard(hold=METADATA)
+        h = Harness(guard=guard, settings=GuardSettings(listing_deadline_s=0.01))
+        known = make_descriptor()
+        h.record(known, 0.01, config=guard.config_id)
+        listing = await h.pipeline.check_tools([known, *_tools(10)], h.ctx)
+        assert listing[0][1].verdict is Verdict.ALLOW
+        # The metadata half of the guard queue is full (held); eight more wait in the pipeline.
+        await _until(lambda: guard.active[ContentCategory.TOOL_METADATA] == 2)
+        call = make_call()
+        assert (await h.pipeline.check_call(call, h.ctx)).verdict is Verdict.ALLOW
+        result = make_result(call, "benign output")
+        decision = await h.pipeline.check_result(call, result, h.ctx, inspected=result)
+        assert decision.verdict is Verdict.ALLOW
+        assert "guard.busy" not in _codes(decision)
+        assert h.sink.events[-1].inspection.value == "inspected"
+        assert guard.rejected == 0
+        pending = tuple(h.pipeline._tool_tasks.values())
+        guard.gate.set()
+        await asyncio.wait_for(asyncio.gather(*pending), 1)
+        assert len(h.store.records) == 11
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("kind", ["unavailable", "incomplete"])
+def test_genuine_guard_errors_in_a_large_listing_still_fail(kind):
+    async def run():
+        guard = (
+            BoundedGuard(error=GuardUnavailableError("down"))
+            if kind == "unavailable"
+            else BoundedGuard(complete=False)
+        )
+        h = Harness(guard=guard)
+        listing = await h.pipeline.check_tools(_tools(10), h.ctx)
+        assert [d.verdict for _, d in listing] == [Verdict.BLOCK] * 10
+        assert [e.tool_inspection for e in h.sink.events] == [FAILED] * 10
+        assert guard.rejected == 0
+        assert not h.store.records
+
+    asyncio.run(run())
+
+
+def test_transient_outside_contention_is_retried(monkeypatch):
+    monkeypatch.setattr(pipeline_module, "_METADATA_BUSY_BACKOFF_S", 0.0)
+
+    async def run():
+        guard = BoundedGuard(busy_first=2)
+        h = Harness(guard=guard)
+        assert (await h.list()).verdict is Verdict.ALLOW
+        assert len(h.sink.events) == 1
+        assert h.sink.events[-1].tool_inspection is PASSED
+        assert h.sink.events[-1].guard_invocations == 3
+        assert guard.rejected == 2
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_persistent_contention_is_bounded_and_stays_awaiting(monkeypatch, deferred):
+    # Backoff sleeps total 0.3 s, well past the 0.1 s deferred listing deadline; the retry on
+    # re-listing needs no backoff and completes within it.
+    monkeypatch.setattr(pipeline_module, "_METADATA_BUSY_BACKOFF_S", 0.02 if deferred else 0.0)
+
+    async def run():
+        guard = StubGuard(busy=True)
+        settings = GuardSettings(listing_deadline_s=0.1) if deferred else None
+        h = Harness(guard=guard, settings=settings)
+        assert (await h.list()).verdict is Verdict.BLOCK
+        assert h.sink.events[-1].tool_inspection is AWAITING
+        if deferred:
+            pending = tuple(h.pipeline._tool_tasks.values())
+            await asyncio.wait_for(asyncio.gather(*pending), 1)
+            assert len(h.sink.events) == 2
+            assert h.sink.events[-1].tool_inspection is AWAITING
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(h.pipeline.wait_tools_changed(), 0.01)
+        assert len(guard.calls) == pipeline_module._METADATA_BUSY_ATTEMPTS
+        assert not h.pipeline._tool_tasks
+        assert not h.pipeline._deferred
+        assert not h.store.records
+        decision = await h.pipeline.check_call(make_call(), h.ctx)
+        assert "guard.tool_awaiting_inspection" in _codes(decision)
+        # Not a permanent hide: the next listing retries and, without contention, shows it.
+        events = len(h.sink.events)
+        guard.busy = False
+        assert (await h.list()).verdict is Verdict.ALLOW
+        assert len(h.sink.events) == events + 1
+        assert h.sink.events[-1].tool_inspection is PASSED
 
     asyncio.run(run())

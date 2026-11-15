@@ -7,6 +7,7 @@ an arbitrary (even invalid) value, and can raise, so tests can drive every pipel
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
 
 from mcp_security_proxy.core import (
@@ -16,6 +17,7 @@ from mcp_security_proxy.core import (
     Decision,
     DecisionContext,
     DecisionLayer,
+    GuardBusyError,
     GuardResult,
     GuardThresholds,
     ImpactClass,
@@ -239,6 +241,57 @@ class FakeGuard:
             model_id="fake/model",
             revision="0" * 40,
         )
+
+
+class BoundedGuard(FakeGuard):
+    """A ``FakeGuard`` that rejects requests beyond ``max_pending`` like ``LocalGuard`` (P3-03f).
+
+    Every classification counts against the queue until it returns, which is stricter than
+    ``LocalGuard`` (whose worker also holds one request in flight). Each request yields to the
+    event loop, so requests started together really overlap. ``hold`` categories wait on
+    ``gate``, except their first ``hold_after`` admitted requests; ``busy_first`` rejects the
+    first requests as if another client filled the queue.
+    """
+
+    def __init__(
+        self,
+        max_pending: int = 4,
+        *,
+        hold: frozenset[ContentCategory] = frozenset(),
+        hold_after: int = 0,
+        busy_first: int = 0,
+        **kwargs: object,
+    ) -> None:
+        super().__init__(**kwargs)  # type: ignore[arg-type]
+        self.max_pending = max_pending
+        self.hold = hold
+        self.hold_after = hold_after
+        self.busy_first = busy_first
+        self.gate = asyncio.Event()
+        self.active: dict[ContentCategory, int] = dict.fromkeys(ContentCategory, 0)
+        self.peak: dict[ContentCategory, int] = dict.fromkeys(ContentCategory, 0)
+        self.admitted: dict[ContentCategory, int] = dict.fromkeys(ContentCategory, 0)
+        self.rejected = 0
+
+    async def classify(self, texts: Sequence[str], category: ContentCategory) -> GuardResult:
+        if self.busy_first > 0:
+            self.busy_first -= 1
+            self.rejected += 1
+            raise GuardBusyError("guard inference queue is full")
+        if sum(self.active.values()) >= self.max_pending:
+            self.rejected += 1
+            raise GuardBusyError("guard inference queue is full")
+        index = self.admitted[category]
+        self.admitted[category] += 1
+        self.active[category] += 1
+        self.peak[category] = max(self.peak[category], self.active[category])
+        try:
+            await asyncio.sleep(0)
+            if category in self.hold and index >= self.hold_after:
+                await self.gate.wait()
+            return await super().classify(texts, category)
+        finally:
+            self.active[category] -= 1
 
 
 class FakeRouter:

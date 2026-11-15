@@ -290,6 +290,14 @@ _ROUTE_RANK: dict[RouteAction, int] = {
 # Calls whose result has not arrived yet (impact and start time per call_id). Bounded, so calls
 # whose results never come (upstream failure) cannot grow it without limit.
 _MAX_PENDING_CALLS = 4096
+# Tool metadata inspections are queued in the pipeline (P3-03f): at most half of the guard's
+# queue (``max_pending``, at least one), so a large first listing never overflows it and result
+# inspections keep the other half. One inference runs at a time, so two requests already keep
+# the guard busy and more would only delay results. A busy guard (another session's requests)
+# is retried with doubling backoff; after the last attempt the tool stays awaiting and the next
+# listing tries again.
+_METADATA_BUSY_ATTEMPTS = 5
+_METADATA_BUSY_BACKOFF_S = 0.1
 
 
 class _Band(StrEnum):
@@ -562,6 +570,7 @@ class DefensePipeline:
         self._tool_tasks: dict[tuple[str, str, str, str], asyncio.Task[None]] = {}
         self._tool_telemetry: dict[tuple[str, str, str, str], _GuardTelemetry] = {}
         self._deferred: set[tuple[str, str, str, str]] = set()
+        self._metadata_slots = asyncio.Semaphore(max(1, self._guard_settings.max_pending // 2))
         self._inspection_changed = asyncio.Event()
         self._policy = policy
         self._identity_store = identity_store
@@ -981,9 +990,13 @@ class DefensePipeline:
         self, descriptor: ToolDescriptor, ctx: DecisionContext, decision: Decision
     ) -> tuple[str, str, str, str]:
         key = self._inspection_key(descriptor)
-        if self._tool_states.get(key) is ToolInspectionState.INSPECTION_FAILED:
-            # A failure is not a persistent finding. Calls remain blocked until an explicit
-            # re-list completes a new successful inspection (plan section 4.12).
+        state = self._tool_states.get(key)
+        if state is ToolInspectionState.INSPECTION_FAILED or (
+            state is ToolInspectionState.AWAITING_INSPECTION and key not in self._tool_tasks
+        ):
+            # A failure is not a persistent finding, and an inspection that gave up on a busy
+            # guard is still awaiting. Calls remain blocked until an explicit re-list completes
+            # a new successful inspection (plan section 4.12).
             del self._tool_states[key]
         if key in self._tool_states:
             telemetry = self._tool_telemetry.get(key)
@@ -1057,15 +1070,14 @@ class DefensePipeline:
             if guard is None or store is None:
                 raise MissingDependencyError("missing metadata dependency")
             await self._wait_ready(guard, None, telemetry)
-            # Include the tool name when the descriptor has no other strings.
-            result = (
-                await self._classify_all(
-                    guard,
-                    [(ContentCategory.TOOL_METADATA, texts or (descriptor.name,), "")],
-                    None,
-                    telemetry,
+            async with self._metadata_slots:  # queued here, never cancelled by the listing
+                # Include the tool name when the descriptor has no other strings.
+                result = await self._classify_metadata(
+                    guard, texts or (descriptor.name,), telemetry
                 )
-            )[0]
+            if result is None:
+                self._tool_states[key] = ToolInspectionState.AWAITING_INSPECTION
+                return
             telemetry.inspection = InspectionStatus.INSPECTED
             telemetry.guard_score = result.score
             telemetry.guard_profile = result.profile_id
@@ -1128,6 +1140,25 @@ class DefensePipeline:
             self._tool_tasks.pop(key, None)
             self._deferred.discard(key)
 
+    async def _classify_metadata(
+        self, guard: Guard, texts: tuple[str, ...], telemetry: _GuardTelemetry
+    ) -> GuardResult | None:
+        """Classify one descriptor, retrying a busy guard; ``None`` if it stayed busy.
+
+        Busy here means contention from outside this pipeline's metadata queue, so it is not
+        an inspection failure. Every other failure propagates as before.
+        """
+        to_run = [(ContentCategory.TOOL_METADATA, texts, "")]
+        for attempt in range(_METADATA_BUSY_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(_METADATA_BUSY_BACKOFF_S * 2 ** (attempt - 1))
+            try:
+                return (await self._classify_all(guard, to_run, None, telemetry))[0]
+            except _GuardFailure as failure:
+                if failure.reason is not GUARD_BUSY:
+                    raise
+        return None
+
     async def _check_guard_tools(
         self, descriptors: Sequence[ToolDescriptor], ctx: DecisionContext
     ) -> list[tuple[ToolDescriptor, Decision]]:
@@ -1153,8 +1184,10 @@ class DefensePipeline:
         output: list[tuple[ToolDescriptor, Decision]] = []
         for descriptor, decision, key in checked:
             state = self._tool_states[key] if key is not None else None
-            if state is ToolInspectionState.AWAITING_INSPECTION:
-                self._deferred.add(key)  # type: ignore[arg-type]
+            if state is ToolInspectionState.AWAITING_INSPECTION and key in self._tool_tasks:
+                # Still running or queued: its completion emits the deferred event. One that
+                # already gave up on a busy guard is retried by the next listing instead.
+                self._deferred.add(key)
             if state in _TOOL_REASONS:
                 decision = merge_decisions(
                     decision, _blocked(_TOOL_REASONS[state], DecisionLayer.GUARD)
