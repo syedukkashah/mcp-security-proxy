@@ -290,6 +290,10 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 
 ---
 
+> **Signed-off input for Phases 4, 5 and 7 (owner, 2026-11-15):**
+> [PX-01 product and UX proposal](../research/PX-01-product-ux-proposal.md). Its plan changes
+> (section 4) are applied when each phase's plan is written; nothing below is changed yet.
+
 ## Phase 4: Escalation, approval and optional intent hooks (capabilities E, G)
 
 **Goal.** ESCALATE becomes a real, reliable approval prompt where the client supports it. Otherwise it is denied. Optional local intent capture feeds the router.
