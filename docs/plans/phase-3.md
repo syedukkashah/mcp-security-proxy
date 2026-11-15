@@ -722,13 +722,13 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
 |---|---|---|
 | P3-00 contract | Orchestrator | initial contract done; P3-00b merged, v2 amendment independently reviewed (see P3-00c) |
 | P3-00b contract amendments | Orchestrator | done (`c99efe5`, `fa4b2c2`; 1070 tests pass) |
-| P3-00c validation v2 contract | Codex worker | independently approved at `95fec54`; dependent implementation gate cleared; local merge needs owner approval |
-| P3-05d registry/runtime identity | Codex worker, independent reviewer | implemented at `10a8976`; 355 focused tests and static checks passed; independent review dispatched; no promotion or pilot execution |
+| P3-00c validation v2 contract | Codex worker | independently reviewed at `95fec54`; unmerged; new dependent work and contract merges held pending owner direction |
+| P3-05d registry/runtime identity | Codex worker, independent reviewer | implemented at `10a8976`; 355 focused tests and static checks passed; in-flight review may finish; new v2 slices held |
 | P3-01 guard | Worker A | done, merged (`a65bbd2`); all profiles `candidate` until P3-05 |
 | P3-02 router | Worker B | done, merged (`1e84eef`); P3-02b amendments reviewed and merged (`04dbe45`) |
 | P3-03 integration | Worker C, then Codex | done, merged (`d4c2522`); R1-R3 corrections independently approved at `da0a01d` |
 | P3-04 tests, corpus | Codex worker | merged `3db01d9`; combined static checks and Python 3.12/3.11 suites passed |
-| P3-05 pilot, manual run | Orchestrator, owner | numerical/identity evidence approved; v2 and exact-stack pilot scope authorized; implementation/validation/promotion pending |
+| P3-05 pilot, manual run | Orchestrator, owner | prior approvals retained as history; new implementation held pending owner decision on Fable's alternative; no promotion or pilot execution |
 | P3-06 docs | Orchestrator | not started |
 | P3-07 review | Reviewer | not started |
 | P3-08 fixes, PRs, G3 | Orchestrator | not started |
@@ -739,6 +739,23 @@ Last verified: 2026-11-15. The coordinator updates these statuses as worker resu
 owner decisions and observed checks arrive. Checked items record completed evidence or
 work, not approval of a model for production. This checklist tracks the approved plan;
 it does not authorize contract changes, a later phase or any Git integration action.
+
+**Owner-directed hold, 2026-11-15.** Do not start new v2-dependent dispatches,
+contract merges or implementation slices until the owner decides the P3-05 direction.
+The in-flight registry review may finish. Preserve all branches and historical evidence.
+The unchecked v2-dependent items below describe the previous implementation sequence;
+they are on hold, not instructions to dispatch work. No alternative path is approved yet.
+
+AGENTS.md rule 11 (`c8d70cb`) applies through 2026-11-16 inclusive: design/architecture
+calls, including plan and scope changes, require Claude Fable 5.2 at xhigh reasoning and
+the owner's explicit sign-off. This update records the owner's hold without adopting a
+new design. Fable's read-only recommendation proposes option B: leave v2/ADR-0010 unmerged,
+retain PG2's v1 failure, promote Horizon/Wolf through the v1 path with measured-stack pins,
+and score PG2 on the pilot as candidate observation only. The owner has not signed it off.
+The source recommendation remains untracked in its separate worktree and is not committed.
+
+- [ ] Owner decision: accept or decline Fable's proposed option B and resolve its scope
+  questions before a revised implementation plan or any new dependent task takes effect.
 
 - [x] P3-00b through P3-03: core guard, router and proxy integration implemented and merged.
 - [x] P3-04: corpus, runner, fixture tests and R1-R3 corrections reviewed at `93b87aa`.
@@ -759,8 +776,9 @@ it does not authorize contract changes, a later phase or any Git integration act
 #### Remaining implementation and integration
 
 - [ ] P3-05d: finish independent registry/runtime review at `10a8976`; resolve any findings
-  before dispatching dependent implementation. Review is active, not approved yet.
-- [ ] P3-00c: obtain the owner's explicit local merge approval for reviewed contract `95fec54`.
+  only after owner direction. Review may finish; no dependent dispatch is authorized by it.
+- [ ] P3-00c: contract merge held pending owner direction; the earlier request to merge
+  reviewed `95fec54` is not an active integration action during this hold.
 - [ ] P3-05: package independently authored reference fixtures and publisher class-semantic
   authority; freeze expected input/window/aggregation encodings without candidate-derived
   expectations, using the reviewed v2 interfaces.
@@ -812,8 +830,9 @@ support remains a separate deferred adoption gate (§4.3); the approved exact-st
 not complete it. macOS inference remains unvalidated. No extra download consent is currently
 needed for the three approved models, and no new model download is part of this status update.
 
-Current focus: independent registry/runtime identity review at exact `10a8976`, based on
-approved contract `95fec54`. The implementation worker finished with a clean tree and seven
+Current focus: owner decision on the P3-05 direction; all new v2-dependent work is held.
+The independent registry/runtime review at exact `10a8976`, based on reviewed contract
+`95fec54`, may finish. The implementation worker finished with a clean tree and seven
 atomic conventional commits whose full bodies contain no AI attribution. Real source
 authorization/specification catalogs remain empty and every model remains a candidate.
 PG2 profile version 2 changes its fingerprint; later fresh validation must bind the new
@@ -859,10 +878,10 @@ contract/pilot decisions persist; each later push, PR and merge still needs expl
 | P3-00c independent review | `task_7cabcd01e330` / `ctx_e9412164d146`: approved exact `95fec54`, R1-R4 resolved; no new actionable findings. |
 | Registry/runtime identity author | `task_3d958a6ca90c` / `ctx_b94eedaa9654` in `p3-v2-registry`: succeeded at `10a8976`; 355 focused tests and static checks passed; full integration verification pending. |
 | Registry/runtime identity review | `task_9aebb51489bb` / `ctx_9e21c2552346`: live and working at exact `10a8976`; 317 focused tests observed passing; final verdict pending. No full suites or source edits. |
-| Validator/reference fixtures | Pending independent registry/runtime review; contract gate already cleared at `95fec54`. |
-| Loading/backend, doctor, CLI | Pending their reviewed shared interfaces; separate owners with no overlapping writes. |
-| Full v2 integration verification | Pending completed implementation batch; both full Python suites run here, rather than at every worker handoff (§4.14). |
-| Fresh v2 evidence, promotion and pilot | Pending reviewed implementation and scoped authorization; preserve historical failures. |
+| Validator/reference fixtures | Held pending owner direction on Fable's recommendation; no new dispatch. |
+| Loading/backend, doctor, CLI | Held pending owner direction; no new v2 slice. |
+| Full v2 integration verification | Held with the v2 sequence; no contract merge or implementation batch authorized during the hold. |
+| Fresh evidence, promotion and pilot | Pending owner-approved direction, reviewed implementation and authorization; no option B action approved yet. Preserve historical failures. |
 | P3-06 through P3-08 | Pending their phase-plan prerequisites, final independent review and owner Git/gate approvals. |
 
 The redundant old P3-04 reviewer assignment `ctx_91cf721b6b81` was deliberately fenced as
