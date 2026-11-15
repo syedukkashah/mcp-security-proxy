@@ -249,6 +249,7 @@ def _metadata_texts(descriptor: ToolDescriptor) -> tuple[str, ...]:
         descriptor.input_schema,
         descriptor.description,
         descriptor.title,
+        descriptor.name,
     ]
     while pending:
         value = pending.pop()
@@ -860,6 +861,10 @@ class DefensePipeline:
         self, descriptor: ToolDescriptor, ctx: DecisionContext, decision: Decision
     ) -> tuple[str, str, str, str]:
         key = self._inspection_key(descriptor)
+        if self._tool_states.get(key) is ToolInspectionState.INSPECTION_FAILED:
+            # A failure is not a persistent finding. Calls remain blocked until an explicit
+            # re-list completes a new successful inspection (plan section 4.12).
+            del self._tool_states[key]
         if key in self._tool_states:
             telemetry = self._tool_telemetry.get(key)
             if telemetry is not None and self._tool_states[key] in (
@@ -867,14 +872,14 @@ class DefensePipeline:
                 ToolInspectionState.FLAGGED,
             ):
                 telemetry.inspection = InspectionStatus.CACHE_HIT
+                telemetry.guard_latency_ms = None
+                telemetry.readiness_wait_ms = None
             return key
         server, name, fingerprint, config = key
-        if any(
+        exempted = any(
             (e.server_id, e.tool_name, e.fingerprint) == key[:3]
             for e in self._guard_settings.tool_exemptions
-        ):
-            self._tool_states[key] = ToolInspectionState.EXEMPTED
-            return key
+        )
         if self._inspection_store is None:
             raise MissingDependencyError("no inspection store configured")
         record = self._inspection_store.get(server, name, fingerprint, config)
@@ -883,11 +888,20 @@ class DefensePipeline:
             if (record.server_id, record.tool_name, record.fingerprint, record.config_id) != key:
                 raise InvalidDependencyResultError("inspection record does not match")
             self._tool_telemetry[key] = _GuardTelemetry(
-                inspection=InspectionStatus.CACHE_HIT,
+                inspection=InspectionStatus.NOT_INSPECTED
+                if exempted
+                else InspectionStatus.CACHE_HIT,
                 guard_score=record.score,
                 guard_profile=record.profile_id,
                 coverage=Coverage.COMPLETE,
             )
+        if exempted:
+            self._tool_states[key] = ToolInspectionState.EXEMPTED
+            self._tool_telemetry.setdefault(
+                key, _GuardTelemetry(inspection=InspectionStatus.NOT_INSPECTED)
+            )
+            return key
+        if record is not None:
             # Reapply current operator thresholds even when the detector config is unchanged.
             self._tool_states[key] = (
                 ToolInspectionState.FLAGGED
@@ -899,11 +913,11 @@ class DefensePipeline:
         guard = self._guard
         if guard is None:
             raise MissingDependencyError("no guard configured")
+        self._tool_telemetry[key] = _GuardTelemetry(inspection=InspectionStatus.NOT_INSPECTED)
         if sum(map(len, texts)) > guard.max_candidate_chars:
             self._tool_states[key] = ToolInspectionState.INCOMPLETE
         else:
             self._tool_states[key] = ToolInspectionState.AWAITING_INSPECTION
-            self._tool_telemetry[key] = _GuardTelemetry(inspection=InspectionStatus.NOT_INSPECTED)
             self._tool_tasks[key] = asyncio.create_task(
                 self._inspect_tool(descriptor, texts, key, ctx, decision)
             )
@@ -1026,7 +1040,9 @@ class DefensePipeline:
                     decision, _blocked(_TOOL_REASONS[state], DecisionLayer.GUARD)
                 )
             telemetry = (
-                self._tool_telemetry.get(key, _GuardTelemetry())
+                self._tool_telemetry.get(
+                    key, _GuardTelemetry(inspection=InspectionStatus.NOT_INSPECTED)
+                )
                 if key is not None
                 else _GuardTelemetry()
             )

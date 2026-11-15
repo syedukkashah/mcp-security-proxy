@@ -166,12 +166,12 @@ def test_failures_and_incomplete_metadata_hide_and_block(kind):
         decision = await h.pipeline.check_call(make_call(), h.ctx)
         assert decision.verdict is Verdict.BLOCK
         assert f"guard.tool_{state.value}" in [r.code for r in decision.reasons]
+        assert not h.store.records
+        # The failed attempt never enables calls. An explicit new listing can retry it.
         guard.fail = guard.fail_ready = guard.busy = guard.incomplete = False
         guard.delay_s = 0
-        assert (
-            await h.list()
-        ).verdict is Verdict.BLOCK  # failed inspections never restore visibility
-        assert not h.store.records
+        assert (await h.list()).verdict is (Verdict.BLOCK if kind == "oversize" else Verdict.ALLOW)
+        assert len(h.store.records) == (0 if kind == "oversize" else 1)
 
     asyncio.run(run())
 
@@ -232,6 +232,9 @@ def test_exemption_is_exact_preserves_finding_and_repin_cannot_create_it():
         records = dict(h.store.records)
         assert (await h.list(descriptor)).verdict is Verdict.ALLOW
         assert h.sink.events[-1].tool_inspection is ToolInspectionState.EXEMPTED
+        assert h.sink.events[-1].guard_score == 0.99
+        assert h.sink.events[-1].guard_profile == "stub"
+        assert h.sink.events[-1].inspection.value == "not_inspected"
         assert h.store.records == records
         assert not h.guard.calls
         for changed in (
