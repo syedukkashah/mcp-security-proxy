@@ -715,6 +715,32 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
   completed implementation. Section 4.14 records focused checks during worker iterations and
   full cross-version suites at integrated implementation/acceptance checkpoints. Existing
   test results remain historical evidence; future handoffs must identify full checks pending.
+- 2026-11-15: **owner signed off Fable's option B** (report
+  `FABLE-P3-05-RECOMMENDATION.md`, reasoned by Claude Fable 5.2 under AGENTS.md rule 11). This
+  supersedes the v2 direction ("decision 2"), which stays here as history.
+  - Validation v2 and ADR-0010 are **parked unmerged**:
+    `syedukkashah/p3-validation-v2-contract` (`95fec54`), `phase-3/P3-05d-registry`
+    (`10a8976`) and `syedukkashah/p3-v2-registry` are kept, not deleted. The final P3-05d
+    review (dispatch `ctx_9e21c2552346`) requested one change on that parked branch:
+    duplicate dependency names collapse in both configuration identities (`registry.py:222`).
+    It is recorded for any future resumption and not fixed now.
+  - PG2's v1 failure is recorded as a finding.
+  - Horizon Small and Wolf Small are promoted through reviewed v1 changes, pinned to the exact
+    measured stack.
+  - PG2 is evaluated on the full pilot corpus as observation-only and is never promoted.
+  - Owner choices for this option: PG2 as a loadable opt-in profile is deferred. Guard modes
+    start only on the measured Windows stack until a runtime matrix exists. No fallback to
+    reporting PG2 from existing evidence only.
+  - Still open: whether the raw numerical-fidelity JSON is merged or cited by commit.
+  - The plan text Fable listed (§4.1, §4.3, §4.4, §4.14, §5 P3-05, §8, §13 answer 6, status and
+    checklists) is updated in the next plan revision.
+  - This sign-off does not authorize merges, pushes or PRs.
+- 2026-11-15: owner moved orchestration of `run_1cca65358d74` back to Claude. The Codex
+  coordinator relinquished it after its handover list.
+  - Orchestrator: Claude Fable 5.2 at effort `high`.
+  - Claude workers: Opus 5.5 at `high`.
+  - New Codex workers: GPT-6 Astra at `high`, started only once no 6.1-Sol worker is pending,
+    so no model changes inside a running context.
 
 ### Status
 
