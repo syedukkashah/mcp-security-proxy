@@ -706,7 +706,7 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
 |---|---|---|
 | P3-00 contract | Orchestrator | done before the stop; amendments pending (P3-00b) |
 | P3-00b contract amendments | Orchestrator | done (`c99efe5`, `fa4b2c2`; 1070 tests pass) |
-| P3-00c validation v2 contract | Codex worker | implemented at `6927085`; independent shared-contract review running before dependent implementation |
+| P3-00c validation v2 contract | Codex worker | review requested R1-R4 corrections at `6927085`; author correction task active; dependent implementation blocked |
 | P3-01 guard | Worker A | done, merged (`a65bbd2`); all profiles `candidate` until P3-05 |
 | P3-02 router | Worker B | done, merged (`1e84eef`); P3-02b amendments reviewed and merged (`04dbe45`) |
 | P3-03 integration | Worker C, then Codex | done, merged (`d4c2522`); R1-R3 corrections independently approved at `da0a01d` |
@@ -735,6 +735,8 @@ it does not authorize contract changes, a later phase or any Git integration act
   adaptation (decision 2); detection misses stay visible and promotion remains separate.
 - [x] P3-05: owner approval for exact-stack bounded pilot (decision 3); broader deployment
   support remains pending runtime-matrix validation, including no current macOS claim.
+- [ ] P3-00c: close contract-review R1-R3 major findings and R4 minor finding, then obtain
+  independent re-review before dependent implementation — corrections dispatched.
 - [ ] P3-05: implement and review only approved contract amendments, if authorized; otherwise
   retain the existing failed PG2 gate and resolve the evaluation path with the owner.
 - [ ] P3-05: enforce the approved exact pilot scope, produce fresh validation evidence
@@ -750,10 +752,16 @@ it does not authorize contract changes, a later phase or any Git integration act
 - [ ] P3-08: run final combined checks and CI; prepare reviewable stacked PRs.
 - [ ] P3-08: obtain explicit approval for each push, PR and merge, then owner gate G3 sign-off.
 
-Current focus: independent review of the P3-00c typed v2 contract at `6927085`.
+Current focus: P3-00c contract corrections after changes requested at `6927085`.
 The author reported 2,137 passing tests and five optional-model skips on each Python version;
 the 3.12 full run preceded a test-only one-ULP assertion correction, followed by focused
-passing runs on both versions. The review checks this provenance and contract boundaries.
+passing runs on both versions. The reviewer independently verified 32 focused tests and 21
+additional negative probes, collection arithmetic and static checks, but identified missing
+cross-file authorization/purpose/static-versus-loaded runtime handoffs (R1), normative fixture
+digest encoding (R2), incomplete-failure/enriched wire payloads (R3), and float schema-token
+acceptance under a strict claim (R4). R1-R3 are major; R4 is minor. Passing existing tests
+does not clear this shared-contract gate. The author is correcting the same five-file scope;
+all dependent implementation remains blocked until independent re-review approves.
 The bounded pilot scope is approved. The existing PG2 gate remains failed until reviewed changes;
 no numerical agreement, local report or checklist item bypasses it. No two-model substitute
 is authorized. No Windows-only restriction is introduced globally; macOS guard
@@ -772,8 +780,8 @@ contract/pilot decisions persist; each later push, PR and merge still needs expl
 | Work | Current assignment or handoff gate |
 |---|---|
 | P3-04 combined checks | `task_a4d443639a6e` / `ctx_2e5f3720d9cd`: succeeded; no further rerun without a source change or unresolved gap. |
-| P3-00c contract author | `task_afa924014a0a` / `ctx_76acb799d69b`: succeeded at `6927085`; available for scoped review corrections. |
-| P3-00c independent review | `task_f0e9089b4c03` / `ctx_d957de284d0d`: running, read-only; dependent implementation waits. |
+| P3-00c contract author | Initial task succeeded at `6927085`; correction `task_bdcf3862df39` / `ctx_173b400a025b` is active in the same workspace. |
+| P3-00c independent review | `task_f0e9089b4c03` / `ctx_d957de284d0d`: completed, changes requested (R1-R4); re-review required after corrections. |
 | Registry/runtime identity | Pending contract approval; assign exclusive owner and matching tests before dispatch. |
 | Validator/reference fixtures | Pending reviewed contract and registry/runtime interfaces. |
 | Loading/backend, doctor, CLI | Pending their reviewed shared interfaces; separate owners with no overlapping writes. |
