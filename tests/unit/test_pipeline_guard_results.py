@@ -140,7 +140,8 @@ def test_benign_result_passes_with_full_telemetry(mode: DefenseMode) -> None:
 
 
 @pytest.mark.parametrize("invalid", ["text", "structured", "both"])
-def test_fixed_delivery_digest_survives_unhashable_original(invalid):
+@pytest.mark.parametrize("stage", ["transport", "result"])
+def test_fixed_delivery_digest_survives_unhashable_original(invalid, stage):
     sink = MemoryEventSink()
     pipeline = DefensePipeline(None, None, sink)
     call = make_call()
@@ -150,17 +151,26 @@ def test_fixed_delivery_digest_survives_unhashable_original(invalid):
         structured="\ud800" if invalid in ("structured", "both") else {"ok": True},
     )
     expected = ContentDigest.of_text("actual fixed reply")
-    decision = asyncio.run(
-        pipeline.record_transport_block(
+    ctx = DecisionContext(session_id="s", mode=DefenseMode.ALWAYS)
+    if stage == "transport":
+        checked = pipeline.record_transport_block(
             TransportBlock.MARKING_FAILURE,
             EventType.RESULT_CHECKED,
             call.server_id,
             call.tool_name,
-            DecisionContext(session_id="s", mode=DefenseMode.ALWAYS),
+            ctx,
             original=original,
             delivery_digest=lambda decision: expected,
         )
-    )
+    else:
+        checked = pipeline.check_result(
+            call,
+            original,
+            ctx,
+            inspected=candidate_of(call, BENIGN),
+            delivery_digest=lambda decision: expected,
+        )
+    decision = asyncio.run(checked)
     assert decision.verdict is Verdict.BLOCK
     (event,) = sink.events
     assert event.delivered_content == expected

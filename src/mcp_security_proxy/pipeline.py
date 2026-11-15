@@ -750,13 +750,28 @@ class DefensePipeline:
         trust: TrustStatus | None = None
         content: ContentDigest | None = None
         structured: ContentDigest | None = None
-        telemetry: _GuardTelemetry | None = None
+        telemetry = (
+            _GuardTelemetry(inspection=InspectionStatus.NOT_INSPECTED)
+            if uses_guard(ctx.mode)
+            else None
+        )
         try:
             given = tuple(notes)
             if not all(isinstance(note, ResultNote) for note in given):
                 raise InvalidDependencyResultError("expected ResultNote members")
-            content = ContentDigest.of_result(result)
-            structured = ContentDigest.of_structured(result.structured)
+            digest_failed = False
+            try:
+                content = ContentDigest.of_result(result)
+            except Exception as exc:
+                logger.warning("original content digest failed: %s", type(exc).__name__)
+                digest_failed = True
+            try:
+                structured = ContentDigest.of_structured(result.structured)
+            except Exception as exc:
+                logger.warning("original structured digest failed: %s", type(exc).__name__)
+                digest_failed = True
+            if digest_failed:
+                raise InvalidDependencyResultError("an original digest is unavailable")
             extra = tuple(_RESULT_NOTE_REASONS[note] for note in ResultNote if note in given)
             if result.structured is not None and structured is None:
                 extra = (*extra, _STRUCTURED_DIGEST_UNAVAILABLE)
