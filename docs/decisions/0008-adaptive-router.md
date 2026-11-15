@@ -28,8 +28,8 @@ content and detector configuration.
 | # | Condition | Action | Reason code |
 |---|---|---|---|
 | 1 | `category` is `tool_metadata` | `RUN_GUARD` | `router.metadata` |
-| 2 | a **strong indicator** fires: bidirectional override or isolate controls (U+202A–U+202E, U+2066–U+2069); chat role or system markers (for example `<\|im_start\|>`, `[INST]`, `<<SYS>>`, `System:` at line start) | `ESCALATE` | `router.strong_indicator` |
-| 3 | an **indicator** fires: zero-width characters outside emoji sequences; override or instruction phrases aimed at the assistant; base64 or hex runs of at least 64 characters; URLs or email addresses when `impact` is `send` or `high_impact` | `RUN_GUARD` | `router.indicator` |
+| 2 | a **strong indicator** fires: bidirectional override or isolate controls (U+202A–U+202E, U+2066–U+2069); chat-template tokens (for example `<\|im_start\|>`, `[INST]`, `<<SYS>>`) | `ESCALATE` | `router.strong_indicator` |
+| 3 | an **indicator** fires: zero-width characters outside emoji sequences; Unicode tag characters (U+E0000–U+E007F) outside emoji tag sequences (subdivision flags); role labels such as `System:` or `Assistant:` at line start; override or instruction phrases aimed at the assistant; base64 or hex runs of at least 64 characters; URLs or email addresses when `impact` is `send` or `high_impact` | `RUN_GUARD` | `router.indicator` |
 | 4 | `tool_trust` is `new`, `changed` or unknown | `RUN_GUARD` | `router.tool_not_pinned` |
 | 5 | the server or tool has an explicit **operator-authorized source exemption** | `SKIP_GUARD` | `router.operator_exemption` |
 | 6 | otherwise | `RUN_GUARD` | `router.default` |
@@ -48,6 +48,12 @@ classification.
 - `intent_present` is accepted but unused until Phase 4; it can never cause a skip.
 
 ## Resolved questions
+
+- **Indicator amendments (owner, 2026-11-15).** Unicode tag characters can smuggle invisible
+  ASCII instructions, so they are a normal indicator outside emoji tag sequences. Role labels at
+  line start (`System:`, `Assistant:`) appear in honest output such as system information and
+  logs; as a strong indicator they would taint sessions and block writes, so they are a normal
+  indicator (the guard runs, no automatic taint). Chat-template tokens stay strong.
 
 1. **Savings.** The owner chose not to add skips to manufacture savings. `adaptive` saves calls
    only through operator exemptions; cache hits and text-free content save calls in both modes.
