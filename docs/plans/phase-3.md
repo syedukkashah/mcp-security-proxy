@@ -668,10 +668,46 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
 | P3-00 contract | Orchestrator | done before the stop; amendments pending (P3-00b) |
 | P3-00b contract amendments | Orchestrator | done (`c99efe5`, `fa4b2c2`; 1070 tests pass) |
 | P3-01 guard | Worker A | done, merged (`a65bbd2`); all profiles `candidate` until P3-05 |
-| P3-02 router | Worker B | done, merged (`1e84eef`); follow-up on indicator questions (a), (c) pending owner |
-| P3-03 integration | Worker C | not started |
+| P3-02 router | Worker B | done, merged (`1e84eef`); P3-02b indicator amendments (ADR-0008 `99a0e40`) running |
+| P3-03 integration | Worker C | running (worktree `p3-integration`) |
 | P3-04 tests, corpus | Worker B | not started |
 | P3-05 pilot, manual run | Orchestrator, owner | not started |
 | P3-06 docs | Orchestrator | not started |
 | P3-07 review | Reviewer | not started |
 | P3-08 fixes, PRs, G3 | Orchestrator | not started |
+
+## Handoff (if the orchestrator changes)
+
+The owner has authorized Codex to take over if the Claude session's usage limit runs out
+(2026-11-15). A successor orchestrator should start here.
+
+- **Read first:** `AGENTS.md`, this plan (revision 3 and the §13 answers), ADR-0008 and ADR-0009,
+  and `docs/worklogs/phase-3/`.
+- **Orca run:** `run_1cca65358d74`. Start with `orca orchestration check --run run_1cca65358d74`
+  and `orca orchestration worker-list --run run_1cca65358d74`. `worker-show --dispatch <id>`
+  shows each brief.
+- **In flight:**
+  - P3-03, Worker C: worktree `p3-integration`, dispatch `ctx_db082a1ddcaf`.
+  - P3-02b, Worker B: worktree `p3-router`, dispatch `ctx_fd972fedc16e`.
+- **If a worker stopped:** re-dispatch the same brief to a fresh worktree based on
+  `phase-3/integration`, with `--agent codex`. Keep any commits the stopped worker made, and
+  review them before reuse.
+- **Integrating a finished worker:**
+  1. Check its commits: no AI attribution, about 400 lines or fewer each, and only its own files.
+  2. Merge with `--no-ff` into `phase-3/integration`.
+  3. Run the five checks: format, lint, mypy, pytest, and pytest on Python 3.11.
+  4. Update this status table.
+- **Next tasks:**
+  - P3-04 (Worker B, after P3-03).
+  - P3-05: model downloads and validation. These need the owner's explicit consent for each
+    model. All profiles stay `candidate` until then.
+  - P3-06 docs, P3-07 independent review, P3-08 stacked PRs of about 1,000 lines and gate G3.
+- **Owner rules:**
+  - No AI co-author attribution anywhere.
+  - Each push, PR and merge needs the owner's go-ahead at the time.
+  - No commits to `main`.
+  - Start workers in terminal mode, not chat:
+    `orca worktree create ... --surface terminal`, then
+    `orca orchestration worker-start --terminal <handle> --worktree path:<worktree>`.
+- **Open owner question:** whether to open a draft PR so that CI runs. CI runs only on pull
+  requests and on pushes to `main`.
