@@ -8,11 +8,11 @@ the proxy does with a score, and the risks that remain. Design decisions are in
 [`plans/phase-3.md`](plans/phase-3.md).
 
 > [!WARNING]
-> **Research prototype.** The guard modes are implemented and tested in CI with fake model
-> backends and `StubGuard`, without real models. **In this revision every registry entry is a
-> `candidate`, so `always` and `adaptive` refuse to start on every system** until a reviewed
-> change promotes a profile (see [Supported environment](#5-supported-environment)). Thresholds
-> and the default profile are **provisional** until the pilot (P3-05) and calibration
+> **Research prototype.** The guard modes have model-free tests with fake backends and
+> `StubGuard`. **Horizon Small and Wolf Small are `validated` under v1 for the pinned Windows
+> environment; PG2 22M remains a `candidate` and guard modes refuse it** (see
+> [Supported environment](#5-supported-environment)). Phase 3 review and CI gates remain
+> pending. Thresholds and the default profile are **provisional** until the pilot (P3-05) and calibration
 > (Phase 6). A guard is a probabilistic classifier: it misses some attacks and flags some
 > benign content. `deterministic` stays the default mode.
 
@@ -67,10 +67,13 @@ file list with sizes and hashes, and a per-result character budget.
 - **Default profile: `horizon-small`, provisional** (`DEFAULT_PROFILE_PROVISIONAL` in
   `guard/registry.py`). The registry refuses a gated default. The pilot may switch the default to
   `wolf-small`.
-- **PG2 22M is a comparison reference only.** It failed the fixed-probe validation (plan,
-  approval record of 2026-11-15) and stays a `candidate`, so guard modes never load it. Under the
-  owner's option B sign-off it is scored in the pilot for comparison and is never promoted;
-  a loadable opt-in PG2 profile is deferred.
+- **PG2 22M is a comparison reference only.** Its [v1 validation report](research/phase-3/validation-pg2-22m-authenticated.json)
+  remains failed: the exfiltration and roleplay probes scored below 0.5. It stays a `candidate`,
+  and ordinary `open_guard` refuses it. The merged
+  [pilot observation path](../scripts/phase3_pilot/observation.py) is outside the product
+  package, verifies registered hashes and labels its output `candidate, observation only`.
+  The full-corpus pilot is pending. Its adapted direct 510-content-token windows remain in
+  use; a loadable opt-in PG2 profile is deferred, with no promotion in Phase 3.
 - Downloading PG2 needs **your own** access request to Meta on Hugging Face: Meta approves it
   manually, you accept the Llama 4 Community License and Acceptable Use Policy, and the access
   form asks for personal data (name, affiliation, country and more).
@@ -148,14 +151,39 @@ known-bad combination (`Registry.require_loadable`). Anything else refuses to st
 `local guard is unavailable; run guard doctor` and exits with code 2 before the upstream server
 is launched. `guard doctor` names every reason.
 
-- **This revision:** all three entries are `candidate`; guard modes refuse to start everywhere.
-- **Planned (P3-05 promotion under option B):** Horizon Small and Wolf Small become `validated`
-  through reviewed changes, pinned to the exact measured stack: Windows (`win32`), x86_64,
-  CPython 3.12.6 and exact package versions. Guard modes will then start only on that stack.
-- **Linux and macOS guard support is planned, not available**, until a runtime matrix validates
-  other platforms and version ranges. The base proxy (`none`, `deterministic`) is unaffected.
-- No ONNX and no INT8 artifacts in Phase 3. Wolf's dynamic INT8 artifacts on x86 CPUs without
-  AVX-512 VNNI are registered as a known-bad combination.
+**Current registry (P3-05e, merged at `2c89e6a`):** `horizon-small` and `wolf-small` are
+`validated`. The [registry](../src/mcp_security_proxy/guard/registry.py) cites their passing
+[Horizon](research/phase-3/validation-horizon-small.json) and
+[Wolf](research/phase-3/validation-wolf-small.json) v1 reports at evidence commit `b7e3fef`.
+The supported field values are identical for both profiles:
+
+| Field | Required value |
+|---|---|
+| Platform | `win32` (Windows) |
+| Machine | `x86_64` |
+| Python | `==3.12.6` |
+| `torch` | `==2.15.0` |
+| `transformers` | `==5.23.0` |
+| `tokenizers` | `==0.23.3` |
+| `safetensors` | `==0.8.0` |
+| `huggingface-hub` | `==2.4.0` |
+| Runtime / precision | PyTorch + transformers, CPU FP32 (`fp32`) |
+
+These pins constrain the fields v1 can check; they do **not** identify the entire measured
+machine. CPU model (Ryzen 5 7535HS), six intra-op and six inter-op threads, the torch module's
+`2.15.0+cpu` build, NumPy 2.5.4 and the full 69-distribution identity are measured context,
+not enforced v1 constraints. The version matcher ignores local build labels such as `+cpu`.
+See the [bounded fidelity record](research/phase-3/numerical-fidelity/README.md#runtime-reproduction-and-limits)
+for the measurement scope. No broader runtime matrix has been validated: Linux and macOS
+guard inference remain unvalidated and the promoted entries refuse those platforms. The base
+proxy (`none`, `deterministic`) is unaffected.
+
+`validated` records reviewed artifact identity, label mapping and deployment fidelity on that
+measured stack, including the six-probe gate and separate bounded reference comparisons. It
+does not establish detection effectiveness or a pilot winner. `pg2-22m` remains a failed-v1
+candidate (section 3); validation v2 and ADR-0010 remain parked under option B. No ONNX or INT8
+artifacts are registered in Phase 3; Wolf's dynamic INT8 artifacts on x86 CPUs without AVX-512
+VNNI are a known-bad combination.
 
 ## 6. Running a guard mode
 

@@ -241,12 +241,15 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 ## Phase 3: Local guard and adaptive router (capabilities C, D)
 
 > **Status (2026-11-15): in progress** on `phase-3/integration`, under
-> [`phase-3.md`](phase-3.md) revision 3 (approved 2026-11-15; owner sign-off of option B on
-> 2026-11-15). Done and merged into the integration branch: guard package, router, pipeline
-> integration (P3-01 to P3-03) and corpus, runner and benchmark (P3-04). Every guard profile is
-> still a `candidate`, so `always` and `adaptive` refuse to start. Pending: P3-05 promotion of
-> Horizon Small and Wolf Small (exact measured stack) and the pilot (PG2 22M as an
-> observation-only reference), P3-06 docs, P3-07 review, P3-08 PRs and gate G3. The task list
+> [`phase-3.md`](phase-3.md) revision 4 (applies the approved option B, 2026-11-15). Done and
+> merged: guard, router and pipeline integration (P3-01 to P3-03), corpus/runner/benchmark
+> (P3-04), validation evidence, initial P3-06 docs and P3-05e (`2c89e6a`). Horizon Small and
+> Wolf Small are `validated` under v1 with the [exact permitted field pins](../guard.md#5-supported-environment);
+> PG2 22M remains a failed-v1 `candidate`, refused by ordinary loading, with a separate pilot
+> observation-only path. Horizon stays the provisional ungated default; the broader runtime
+> matrix remains unvalidated. Pending: calibration/held-out pilot and benchmarks, isolated
+> manual smoke run, P3-03f listing fix (not merged at this revision), final P3-06 results docs,
+> P3-07 review, P3-08 PR/CI gates and gate G3. The task list
 > below is the original roadmap text; where it differs (for example `NullGuard`, PG2 as
 > default, ProtectAI as fallback), the phase plan supersedes it. Operator guide:
 > [`../guard.md`](../guard.md).

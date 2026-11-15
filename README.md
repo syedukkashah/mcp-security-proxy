@@ -13,9 +13,11 @@ requirements are in the [project brief](docs/project-brief.md).
 > policy and tool pinning to listings and calls, blocks prohibited calls before they reach the
 > server, wraps untrusted result text in content markers, and records redacted events. The
 > optional local guard modes (`always`, `adaptive`) are implemented and tested without models,
-> but **no guard profile is validated yet, so they refuse to start** (see
-> [the guard guide](docs/guard.md)). There is no approval prompt (Phase 4), so escalated calls
-> are blocked. Resources and prompts are not proxied, and an upstream's `instructions` are not
+> with Horizon Small and Wolf Small now `validated` for the
+> [pinned Windows environment](docs/guard.md#5-supported-environment). PG2 22M remains a
+> `candidate` and is refused by guard modes; the real-model pilot is pending. There is no
+> approval prompt (Phase 4), so escalated calls are blocked. Resources and prompts are not
+> proxied, and an upstream's `instructions` are not
 > forwarded. In the default `deterministic` mode, tool names, descriptions and input schemas
 > reach the agent unmarked and uninspected; pinning only detects later changes. Content marking
 > is a mitigation a model may ignore. The proxy only sees MCP traffic routed through it and
@@ -27,12 +29,12 @@ requirements are in the [project brief](docs/project-brief.md).
 |---|---|---|
 | A. MCP interception (stdio proxy) | implemented for tools over stdio, both protocol eras | Phase 2 |
 | B. Deterministic authorization and impact classification | implemented and enforced through the stdio proxy | Phase 1 (engine), Phase 2 (wired into transport) |
-| C. Local prompt-injection guard | implemented and tested without models (opt-in modes `always`, `adaptive`; `guard download`, `guard doctor`, `guard validate`); every profile is still a `candidate`, so guard modes refuse to start; pilot pending | Phase 3 |
-| D. Adaptive defense routing | implemented: deterministic router table ([ADR-0008](docs/decisions/0008-adaptive-router.md)) used by `adaptive` mode; savings measured only on fixtures so far | Phase 3 |
+| C. Local prompt-injection guard | implemented (opt-in modes `always`, `adaptive`; `guard download`, `guard doctor`, `guard validate`); Horizon/Wolf validated for the pinned Windows environment, PG2 candidate and pilot observation-only; detection results pending pilot | Phase 3 |
+| D. Adaptive defense routing | implemented: deterministic router table ([ADR-0008](docs/decisions/0008-adaptive-router.md)) used by `adaptive` mode; fixture comparison observed zero adaptive savings | Phase 3 |
 | E. Approval and escalation (ALLOW / BLOCK / ESCALATE) | decision model implemented (escalation fails closed); no approvers yet | Phase 1 (decision model), Phase 4 (approvals) |
 | F. MCP configuration discovery and consented onboarding | not implemented | Phase 5 |
 | G. Optional user-intent hooks | not implemented | Phase 4 |
-| H. Local observability and evaluation | redacted events from proxied traffic; modes `none`, `deterministic` (with content marking), `always` and `adaptive` (guard fields in events); no evaluation yet | Phase 1–3 (telemetry, modes), Phase 6 (evaluation) |
+| H. Local observability and evaluation | redacted events and four modes; pilot/benchmark harness implemented; fixture comparison with `StubGuard` observed equal blocking and zero adaptive savings; real-model pilot and broader evaluation pending | Phase 1–3 (telemetry, modes), Phase 6 (evaluation) |
 
 Details: [traceability matrix](docs/traceability.md) and [phase roadmap](docs/plans/phase-roadmap.md).
 
@@ -87,10 +89,15 @@ uv run mcp-security-proxy guard download horizon-small        # shows license te
 uv run mcp-security-proxy guard doctor                        # read-only readiness check
 ```
 
-**Current status:** every guard profile is still a `candidate`, so `always` and `adaptive` refuse
-to start until a reviewed change validates one. Thresholds and the default profile
-(`horizon-small`) are provisional. Setup, the `[guard]` policy section, exemptions, the
-session-taint reset and residual risks are in the [guard guide](docs/guard.md).
+**Current status:** Horizon Small and Wolf Small are `validated` under v1 for Windows
+(`win32`), x86_64, Python 3.12.6 and the five exact dependency pins in the
+[guard guide](docs/guard.md#5-supported-environment), using CPU FP32. The v1 checks do not
+enforce the CPU model, thread counts, `+cpu` build or full distribution identity; the broader
+runtime matrix, including macOS, is unvalidated. PG2 22M failed v1 validation and remains a
+`candidate`: ordinary `open_guard` refuses it; the pilot has a separate observation-only path.
+Thresholds and the ungated default (`horizon-small`) remain provisional, with no pilot winner
+or detection-quality result yet. Setup, policy settings, exemptions, the session-taint reset
+and residual risks are in the [guard guide](docs/guard.md).
 
 ## Project layout
 
