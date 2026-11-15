@@ -171,6 +171,12 @@ document aggregation (Wolf's own method is preserved, not replaced by maximum); 
 identity and supported runtime; a profile version. Three models are three profiles, not three
 repository IDs.
 
+**Default must be ungated (owner, 2026-11-15).** The profile the proxy uses out of the box
+must need no account, gate or license form: Horizon Small or Wolf Small, whichever the pilot
+supports. PG2 22M stays the pilot's reference and an opt-in profile for users who accept
+Meta's gate. If PG2 clearly outperforms both in the pilot, the docs say so and the ungated
+default stays.
+
 **Why.** We need evidence on our own interception inputs (tool results and tool metadata), not
 a choice from unrelated leaderboards.
 
@@ -648,6 +654,8 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
 
 - 2026-11-15: **revision 3 approved by the project owner** (`APPROVED: PHASE 3`), with a
   request to explain the §13 questions.
+- 2026-11-15: owner added the ungated-default rule (§4.1) and gave the go-ahead to start
+  (P3-00b, then Workers A and B). Pushing still needs a separate go-ahead.
 - 2026-11-15: owner answered §13 (recorded there and folded into §3.3, §4.8, §4.9, §4.11,
   §4.12). Model metadata added to §2 from the public Hugging Face API.
 
@@ -656,7 +664,7 @@ Brief §7 (connected services such as Notion) is **unchanged**; no wording chang
 | Task | Owner | Status |
 |---|---|---|
 | P3-00 contract | Orchestrator | done before the stop; amendments pending (P3-00b) |
-| P3-00b contract amendments | Orchestrator | not started (needs authorization) |
+| P3-00b contract amendments | Orchestrator | in progress |
 | P3-01 guard | Worker A | stopped before any change; worktree retained |
 | P3-02 router | Worker B | not started |
 | P3-03 integration | Worker C | not started |
