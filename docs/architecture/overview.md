@@ -1,14 +1,17 @@
 # Architecture overview
 
 > **Status:** Phase 1 implemented the transport-independent decision core (`core/`, `policy/`,
-> `telemetry/`, `pipeline.py`). Phase 2 (in review on `phase-2/integration`) adds the MCP stdio
-> transport (`transport/`), content marking (`marking.py`) and the `run` and `policy validate`
-> commands. Everything else (guard, router, approvers, intent, client configuration) is
-> **planned** and doesn't exist unless section 1 lists it.
+> `telemetry/`, `pipeline.py`). Phase 2 added the MCP stdio transport (`transport/`), content
+> marking (`marking.py`) and the `run` and `policy validate` commands. Phase 3 (in progress on
+> `phase-3/integration`) adds the local guard (`guard/`), the adaptive router (`router/`), the
+> guard path in the pipeline (taint, result cache, tool inspection records) and the `guard`
+> commands; every guard profile is still a `candidate`, so the guard modes refuse to start
+> (section 9). Approvers, intent and client configuration are **planned** and don't exist
+> unless section 1 lists them.
 > Requirements come from [`../project-brief.md`](../project-brief.md); this document
 > describes how the code is meant to be organized to meet them.
 
-## 1. What exists (Phases 0–2)
+## 1. What exists (Phases 0–3)
 
 | Path | Purpose |
 |---|---|
@@ -25,10 +28,16 @@
 | `src/mcp_security_proxy/marking.py` | Phase 2: content marking of untrusted result text ([ADR-0007](../decisions/0007-content-marking.md)) |
 | `examples/policy.example.toml` | Phase 1: annotated example policy |
 | `tests/fixtures/servers/`, `tests/fixtures/policies/` | Phase 2: fixture MCP servers (benign, poisoned description, injected result, structured output, rug pull, crashy) and policies |
+| `src/mcp_security_proxy/guard/` | Phase 3: local prompt-injection guard ([ADR-0009](../decisions/0009-local-guard.md)): profiles and catalog, registry of deployment combinations, model files and download, `guard doctor` and `guard validate`, `LocalGuard` runtime (one worker thread, bounded queue), `StubGuard` for tests. `torch` and `transformers` are imported lazily, only when a model loads |
+| `src/mcp_security_proxy/router/` | Phase 3: `AdaptiveRouter`, the pure decision table and deterministic indicator detectors ([ADR-0008](../decisions/0008-adaptive-router.md)) |
+| `src/mcp_security_proxy/policy/inspections.py` | Phase 3: `JsonInspectionStore`, persistent tool-metadata inspection records, separate from pins |
+| `src/mcp_security_proxy/pipeline.py`, `marking.py`, `transport/` | Phase 3 additions: guard path in `check_tools`/`check_call`/`check_result` (thresholds, session taint, result cache, inspection states); bounded candidate selection and notices; fixed guard responses |
+| `src/mcp_security_proxy/cli.py` | Phase 3 additions: `run --mode always|adaptive`, `run --inspections`, `guard download`, `guard doctor`, `guard validate` |
+| `scripts/guard_pilot.py`, `scripts/guard_benchmark.py`, `scripts/phase3_pilot/`, `tests/fixtures/guard_pilot/` | Phase 3 (P3-04): pilot corpus, runner and latency/memory benchmark, outside the package and not proxy subcommands |
 
 The dependency rules in section 5 are enforced by `tests/unit/test_architecture.py`.
 
-## 2. Component diagram (transport, policy and telemetry exist; router, guard and escalation planned)
+## 2. Component diagram (escalation planned; everything else exists)
 
 ```
  MCP client (Claude Code / Codex / Gemini)
@@ -46,29 +55,33 @@ The dependency rules in section 5 are enforced by `tests/unit/test_architecture.
                                                   ▼ (5) telemetry.EventSink (JSONL, redacted)
 ```
 
-Flow, once implemented:
+Flow (the approver in step 2 is planned for Phase 4; until then `ESCALATE` is `BLOCK`):
 
 1. The client lists tools. Descriptors from the upstream server pass through tool-identity
-   pinning and policy before the client sees them.
+   pinning and policy before the client sees them; in a guard mode each also needs a passing
+   metadata inspection.
 2. The client calls a tool. Policy decides `ALLOW`, `BLOCK` or `ESCALATE` **before** the
    call reaches the upstream server. `BLOCK` becomes an MCP error result; `ESCALATE` goes
    to an approver.
 3. An allowed call is forwarded through the upstream `ClientSession`.
-4. The result goes through the pipeline. The router decides whether guard inference is
-   needed; the guard runs only if the route says so.
+4. The result goes through the pipeline. In `always` the guard classifies it; in `adaptive` the
+   router decides first whether the guard runs. In `none` and `deterministic` there is no
+   inspection.
 5. Every decision is emitted as a redacted telemetry event. Evaluation reads the same events.
 
 ## 3. The five interfaces (defined in Phase 1)
 
 All five are defined in `core/protocols.py`. [ADR-0004](../decisions/0004-decision-model.md) is
-authoritative; the table summarizes it. `Guard`, `Router` and `Approver` are **provisional**
-until Phases 3–4. Pipeline methods are `async`, because guard inference and human approval are.
+authoritative; the table summarizes it. Phase 3 amended `Guard` and `Router` (P3-00b,
+ADR-0008, ADR-0009) and added `InspectionStore` and `ResultMarker`; `Approver` stays
+**provisional** until Phase 4. Pipeline methods are `async`, because guard inference and human
+approval are.
 
 | # | Connects | Signature (`core/protocols.py`) |
 |---|---|---|
 | 1 | Outgoing call → policy | `Policy.evaluate_call(ToolCall, ToolDescriptor \| None, TrustStatus \| None, DecisionContext) -> Decision`, plus `Policy.evaluate_tool(ToolDescriptor, TrustStatus, DecisionContext)` for listings; identity comes from `IdentityStore.check(ToolDescriptor) -> TrustStatus` |
-| 2 | Returned content → routing | `Router.route(ToolCall, ToolResult, DecisionContext, Decision) -> RouteDecision` (provisional) |
-| 3 | Routing → guard | `async Guard.classify(Sequence[str]) -> GuardResult` (score, malicious, model ID, latency; provisional) |
+| 2 | Returned content → routing | `Router.route(RouteRequest) -> RouteDecision`; the request carries the category, the unmarked texts, impact, policy verdict, tool trust, the exemption flag and whether intent is present (never the intent) |
+| 3 | Routing → guard | `async Guard.classify(Sequence[str], ContentCategory) -> GuardResult` (score, max window score, windows, `complete`, profile, model, revision, latency; never text), plus `wait_ready()`, `config_id` and `max_candidate_chars` |
 | 4 | Decision → response or approval | `async Approver.request(Decision, ToolCall, DecisionContext) -> ApprovalOutcome` (provisional), consulted only for `ESCALATE`; the transport maps the final decision to the MCP response |
 | 5 | Events → instrumentation | `EventSink.emit(SecurityEvent)`; evaluation consumes the same events |
 
@@ -88,8 +101,8 @@ empty abstractions.
 | `policy/` | Deterministic authorization, impact classes, tool-identity pinning | Phase 1 |
 | `telemetry/` | JSONL security events, redaction | Phase 1 |
 | `transport/` | MCP stdio proxy; the only package that imports `mcp` | Phase 2 |
-| `guard/` | `Guard` protocol implementations: Prompt Guard 2 adapter, stub guard | Phase 3 |
-| `router/` | Adaptive routing decision table | Phase 3 |
+| `guard/` | `Guard` implementations: `LocalGuard` over versioned profiles and a registry, `StubGuard` for tests | Phase 3 (exists) |
+| `router/` | Adaptive routing decision table | Phase 3 (exists) |
 | `escalation/` | Approvers | Phase 4 |
 | `intent/` | Optional local user-intent capture | Phase 4 |
 | `clients/` | Config discovery, backup/restore, consented rewriting | Phase 5 |
@@ -137,11 +150,49 @@ explicit allowlist of MCP methods and refuses anything else (fail closed).
 
 Evaluation (capability H) compares four modes, selected with `run --mode`:
 `none` and `deterministic` (policy, pinning and content marking) exist since Phase 2
-(`core.DefenseMode`); `always` (guard on every result) and `adaptive` (router decides when the
-guard runs) are planned for Phase 3.
+(`core.DefenseMode`); `always` (guard on every inspectable result and every tool descriptor) and
+`adaptive` (the router decides when the guard runs on results) exist since Phase 3 and are
+opt-in. `deterministic` stays the default. `core.uses_guard` classifies every mode; a guard mode
+without its guard (or, in `adaptive`, its router) blocks every check.
 
 ## 8. Related decisions
 
 - [ADR-0001](../decisions/0001-record-architecture-decisions.md): record decisions as ADRs.
 - [ADR-0002](../decisions/0002-python-tooling-stack.md): Python tooling stack.
 - [ADR-0003](../decisions/0003-mcp-foundation.md): MCP foundation.
+- [ADR-0008](../decisions/0008-adaptive-router.md): adaptive router decision table (Proposed).
+- [ADR-0009](../decisions/0009-local-guard.md): local guard and flagged-content handling (Proposed).
+
+## 9. Phase 3 guard path
+
+Operator view: [`../guard.md`](../guard.md). Component view, as implemented on
+`phase-3/integration`:
+
+- **Guard (`guard/`).** A model is used only through a versioned profile and a registry entry.
+  `open_guard` runs static checks (validated entry only, platform, Python and dependency
+  versions, known-bad combinations, files and manifest) before the upstream starts; `start()`
+  verifies file hashes and loads the model on one background thread. Inference runs one request
+  at a time behind a queue of `max_pending`; a full queue fails at once (`guard.busy`). In this
+  revision every registry entry is `candidate`, so production loading refuses all of them.
+- **Router (`router/`).** Pure function over a `RouteRequest`, used only by `adaptive` and only
+  for results; the only skip is an operator source exemption (ADR-0008).
+- **Listing (`check_tools`).** Pinning and policy as in Phase 2, then a valid inspection record
+  for the exact descriptor fingerprint and the guard's `config_id`, or a new inspection bounded
+  by `listing_deadline_s`. Descriptors that are flagged, awaiting, failed or over budget are
+  hidden and blocked by name; a completed deferred inspection triggers one coalesced
+  `tools/list_changed`.
+- **Call (`check_call`).** Policy, the tool's inspection state, escalation, then, as the last
+  step before dispatch, **session taint**: a tainted session raises `ALLOW` calls with impact
+  in `taint_impacts` to `ESCALATE`, which is `BLOCK` without an approver.
+- **Result (`check_result`).** The transport selects a bounded, unmarked candidate, marks and
+  rebuilds the reply, then makes one `check_result`: request deadline, oversize policy, no
+  text (`not_inspected`), result cache (`cache_hit`), router (`adaptive`), guard, then the
+  threshold bands: passed, mid confidence (release plus taint) or quarantine. Anything but
+  `ALLOW` sends a constant fixed response. Exactly one event per result.
+- **State.** Per session (in memory): the result cache (LRU of `cache_entries`, keyed by the
+  candidate digest, category and `config_id`), the taint flag and tool inspection states.
+  Persistent: `pins.json` (identity) and `inspections.json` (completed inspections), kept apart
+  because a pin proves continuity while an inspection is a detector output tied to `config_id`.
+- **Telemetry.** Events add `inspection`, `coverage`, `route`, `guard_profile`, `guard_score`,
+  `guard_latency_ms`, `readiness_wait_ms`, `guard_invocations`, `delivered_content`,
+  `session_tainted` and `tool_inspection`; never text.
