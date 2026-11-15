@@ -101,6 +101,8 @@ def test_run_parses_options_and_upstream(
         "e.jsonl",
         "--pins",
         "pins.json",
+        "--inspections",
+        "inspections.json",
         "--",
         "python",
         "server.py",
@@ -117,6 +119,7 @@ def test_run_parses_options_and_upstream(
             events=Path("e.jsonl"),
             pins=Path("pins.json"),
             upstream=("python", "server.py", "--flag", "--", "x"),
+            inspections=Path("inspections.json"),
         )
     ]
     assert capsys.readouterr().out == ""
@@ -129,6 +132,7 @@ def test_run_defaults(captured_run: list[RunOptions]) -> None:
     assert options.policy is None
     assert options.events is None
     assert options.pins is None
+    assert options.inspections is None
     assert options.upstream == ("srv",)
 
 
@@ -241,6 +245,8 @@ def _run_argv(tmp_path: Path, *extra: str) -> list[str]:
         str(tmp_path / "events.jsonl"),
         "--pins",
         str(tmp_path / "pins.json"),
+        "--inspections",
+        str(tmp_path / "inspections.json"),
         *extra,
         "--",
         "never-launched-upstream",
@@ -424,17 +430,122 @@ def test_logging_writes_nothing_to_stdout(capsys: pytest.CaptureFixture[str]) ->
 
 
 @pytest.mark.parametrize("mode", ["always", "adaptive"])
-def test_run_refuses_guard_modes_until_the_guard_is_wired(
+def test_run_refuses_unvalidated_guard_before_upstream_startup(
     mode: str,
     tmp_path: Path,
     transport_calls: list[dict[str, Any]],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert main(_run_argv(tmp_path, "--mode", mode)) == EXIT_USAGE
+    policy = tmp_path / "policy.toml"
+    policy.write_text(VALID_POLICY, encoding="utf-8")
+    assert main(_run_argv(tmp_path, "--mode", mode, "--policy", str(policy))) == EXIT_USAGE
     assert capsys.readouterr().err == (
-        f"mcp-security-proxy run: mode {mode} needs the local guard, "
-        "which is not available yet (planned)\n"
+        "mcp-security-proxy run: local guard is unavailable; run guard doctor\n"
     )
     assert transport_calls == []
     assert not (tmp_path / "pins.json").exists()
     assert not (tmp_path / "events.jsonl").exists()
+
+
+@pytest.mark.parametrize("mode", ["always", "adaptive"])
+def test_run_wires_guard_and_starts_background_warmup(mode, tmp_path, monkeypatch, capsys):
+    from mcp_security_proxy.guard import REGISTRY, StubGuard
+    from mcp_security_proxy.router import AdaptiveRouter
+
+    class StartedStub(StubGuard):
+        profile = REGISTRY.get(None).profile
+        started = False
+        closed = False
+
+        def start(self):
+            self.started = True
+
+        def close(self, timeout=None):
+            self.closed = True
+
+    stub = StartedStub()
+    seen = []
+    policy = tmp_path / "policy.toml"
+    policy.write_text(VALID_POLICY + '\n[guard]\nnon_text = "forward"\n', encoding="utf-8")
+
+    def opened(settings):
+        seen.append(settings)
+        return stub
+
+    monkeypatch.setattr(cli, "open_guard", opened)
+
+    def run(**kwargs):
+        pipeline = kwargs["pipeline"]
+        assert stub.started
+        assert not stub.closed
+        assert not stub.calls  # no readiness wait or inference in startup
+        assert pipeline._guard is stub
+        assert pipeline.guard_settings.non_text == "forward"
+        assert pipeline._inspection_store.path == tmp_path / "inspections.json"
+        assert (
+            isinstance(pipeline._router, AdaptiveRouter)
+            if mode == "adaptive"
+            else pipeline._router is None
+        )
+        assert pipeline._thresholds == stub.profile.default_thresholds
+        return 1
+
+    monkeypatch.setattr(cli, "run_stdio", run)
+    assert main(_run_argv(tmp_path, "--mode", mode, "--policy", str(policy))) == 1
+    assert len(seen) == 1
+    assert stub.closed
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("error_type", ["RegistryError", "ArtifactError"])
+def test_run_guard_static_failure_is_one_fixed_line(
+    tmp_path, monkeypatch, transport_calls, capsys, error_type
+):
+    import mcp_security_proxy.guard as guard_module
+
+    policy = tmp_path / "policy.toml"
+    policy.write_text(VALID_POLICY, encoding="utf-8")
+
+    def failed(settings):
+        raise getattr(guard_module, error_type)("PRIVATE-GUARD-ERROR")
+
+    monkeypatch.setattr(cli, "open_guard", failed)
+    assert main(_run_argv(tmp_path, "--mode", "always", "--policy", str(policy))) == EXIT_USAGE
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "mcp-security-proxy run: local guard is unavailable; run guard doctor\n"
+    assert not transport_calls
+    assert not (tmp_path / "events.jsonl").exists()
+
+
+@pytest.mark.parametrize("kind", ["corrupt", "directory"])
+def test_run_refuses_bad_inspections_before_opening_guard(
+    tmp_path, monkeypatch, transport_calls, capsys, kind
+):
+    policy = tmp_path / "policy.toml"
+    policy.write_text(VALID_POLICY, encoding="utf-8")
+    path = tmp_path / "inspections.json"
+    if kind == "corrupt":
+        path.write_text("PRIVATE-CORRUPT-RECORD", encoding="utf-8")
+    else:
+        path.mkdir()
+
+    def forbidden(settings):
+        pytest.fail("must validate records before opening guard")
+
+    monkeypatch.setattr(cli, "open_guard", forbidden)
+    assert main(_run_argv(tmp_path, "--mode", "always", "--policy", str(policy))) == EXIT_USAGE
+    assert (
+        capsys.readouterr().err == "mcp-security-proxy run: cannot read tool inspection records\n"
+    )
+    assert not transport_calls
+
+
+def test_policy_validate_prints_guard_summary(tmp_path, capsys):
+    policy = tmp_path / "policy.toml"
+    policy.write_text(VALID_POLICY + '\n[guard]\noversize = "withhold"\n', encoding="utf-8")
+    assert main(["policy", "validate", str(policy)]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "guard: profile=registry default, oversize=withhold, non_text=withhold; "
+        "thresholds provisional"
+    )

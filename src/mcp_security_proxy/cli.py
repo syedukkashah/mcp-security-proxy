@@ -27,6 +27,7 @@ from mcp_security_proxy import __version__
 from mcp_security_proxy.core import (
     DecisionContext,
     DefenseMode,
+    GuardSettings,
     ResultMarker,
     marks_results,
     uses_guard,
@@ -34,11 +35,13 @@ from mcp_security_proxy.core import (
 )
 from mcp_security_proxy.guard import (
     REGISTRY,
+    ArtifactError,
     DownloadError,
     RegistryError,
     default_models_dir,
     describe,
     download,
+    open_guard,
     run_doctor,
     run_validation,
     write_report,
@@ -47,8 +50,10 @@ from mcp_security_proxy.guard.validate import default_report_path
 from mcp_security_proxy.marking import new_marker
 from mcp_security_proxy.pipeline import DefensePipeline
 from mcp_security_proxy.policy.engine import PolicyEngine
+from mcp_security_proxy.policy.inspections import InspectionStoreError, JsonInspectionStore
 from mcp_security_proxy.policy.loader import PolicyError, load_policy
 from mcp_security_proxy.policy.pinning import JsonPinStore
+from mcp_security_proxy.router import AdaptiveRouter
 from mcp_security_proxy.telemetry import JsonlEventSink, default_events_path
 from mcp_security_proxy.transport import run_stdio
 
@@ -74,6 +79,7 @@ class RunOptions:
     events: Path | None  # None: the default sanitized events path
     pins: Path | None  # None: the default pin store path
     upstream: tuple[str, ...]  # the upstream command and its arguments, never empty
+    inspections: Path | None = None  # separate completed metadata inspections
 
 
 def _server_id(value: str) -> str:
@@ -99,8 +105,9 @@ def _build_parser() -> argparse.ArgumentParser:
             "The upstream command follows a literal '--'."
         ),
         usage=(
-            "mcp-security-proxy run --server-id ID [--policy PATH] [--mode {none,deterministic}] "
-            "[--events PATH] [--pins PATH] -- COMMAND [ARG ...]"
+            "mcp-security-proxy run --server-id ID [--policy PATH] "
+            "[--mode {none,deterministic,always,adaptive}] "
+            "[--events PATH] [--pins PATH] [--inspections PATH] -- COMMAND [ARG ...]"
         ),
     )
     run.add_argument("--server-id", required=True, type=_server_id, help="proxy-assigned server ID")
@@ -113,6 +120,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--events", type=Path, help="JSONL events file (default: user state dir)")
     run.add_argument("--pins", type=Path, help="tool pin store (default: user state dir)")
+    run.add_argument(
+        "--inspections", type=Path, help="tool inspection records (default: user state dir)"
+    )
 
     policy = commands.add_parser(
         "policy", help="Work with policy files", description="Work with policy files"
@@ -304,28 +314,41 @@ def _run_command(options: RunOptions) -> int:
     invalid policy is one line on stderr and exit 2, and the upstream is never launched. Mode
     ``none`` needs no policy and never constructs the pin store. Exit 1 after degraded serving.
     """
-    if uses_guard(options.mode):
-        # Planned (Phase 3, P3-03): the guard is not wired into the proxy yet.
-        print(
-            f"mcp-security-proxy run: mode {options.mode.value} needs the local guard, "
-            "which is not available yet (planned)",
-            file=sys.stderr,
-        )
-        return EXIT_USAGE
     policy: PolicyEngine | None = None
     pins: JsonPinStore | None = None
     marker: ResultMarker | None = None  # mode none: no marking (ADR-0006 §7)
+    local_guard = None
+    inspections = None
+    settings = GuardSettings()
     if marks_results(options.mode):
         policy_path = options.policy if options.policy is not None else _default_policy_path()
         try:
             # Relative path constraints resolve against the working directory, which the
             # upstream inherits (cwd=None).
-            policy = PolicyEngine(load_policy(policy_path), root=Path.cwd())
+            config = load_policy(policy_path)
+            policy = PolicyEngine(config, root=Path.cwd())
+            settings = config.guard or GuardSettings()
         except PolicyError as exc:
             print(f"mcp-security-proxy run: {exc}", file=sys.stderr)
             return EXIT_USAGE
         pins = JsonPinStore(options.pins)  # selects the path only; no disk access yet
         marker = new_marker()  # fresh session boundary per process (ADR-0007)
+
+    if uses_guard(options.mode):
+        try:
+            inspections = JsonInspectionStore(options.inspections)
+            inspections.validate()
+        except InspectionStoreError:
+            print("mcp-security-proxy run: cannot read tool inspection records", file=sys.stderr)
+            return EXIT_USAGE
+        try:
+            local_guard = open_guard(settings)  # static checks before upstream startup
+        except (RegistryError, ArtifactError):
+            print(
+                "mcp-security-proxy run: local guard is unavailable; run guard doctor",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE
 
     configure_logging(sys.stderr)
     session_id = uuid.uuid4().hex  # once per process, never from the client
@@ -336,15 +359,29 @@ def _run_command(options: RunOptions) -> int:
     )
     sink = JsonlEventSink(events_path)
     try:
+        pipeline = DefensePipeline(
+            policy,
+            pins,
+            sink,
+            guard=local_guard,
+            router=AdaptiveRouter() if options.mode is DefenseMode.ADAPTIVE else None,
+            thresholds=local_guard.profile.default_thresholds if local_guard is not None else None,
+            guard_settings=settings,
+            inspection_store=inspections,
+        )
+        if local_guard is not None:
+            local_guard.start()  # background warm-up; never waits for model readiness
         return run_stdio(
             server_id=options.server_id,
             upstream_command=options.upstream,
-            pipeline=DefensePipeline(policy, pins, sink),
+            pipeline=pipeline,
             ctx=DecisionContext(session_id=session_id, mode=options.mode),
             marker=marker,
             server_version=__version__,
         )
     finally:
+        if local_guard is not None:
+            local_guard.close(timeout=0)  # do not hold client shutdown for in-flight inference
         sink.close()
 
 
@@ -359,6 +396,12 @@ def _policy_validate_command(path: Path) -> int:
         f"policy is valid: version {config.version}, {len(config.servers)} server(s), "
         f"{len(config.rules)} rule(s)"
     )
+    if config.guard is not None:
+        print(
+            f"guard: profile={'explicit' if config.guard.profile else 'registry default'}, "
+            f"oversize={config.guard.oversize}, non_text={config.guard.non_text}; "
+            "thresholds provisional"
+        )
     return EXIT_OK
 
 
@@ -397,6 +440,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 events=parsed.events,
                 pins=parsed.pins,
                 upstream=tuple(upstream),
+                inspections=parsed.inspections,
             )
         )
     if parsed.command == "policy":
