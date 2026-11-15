@@ -1,0 +1,119 @@
+# Phase 3 pilot evidence
+
+This folder holds the evidence from the Phase 3 pilot (plan §4.2): a calibration run, the
+threshold freeze, a held-out run and a latency and memory benchmark for Horizon Small and Wolf
+Small, with PG2 22M scored as **candidate, observation only**. The results and what they mean
+for operators are in the [guard guide, section 14](../../../guard.md#14-pilot-results). Every
+result here is **provisional**. The pilot uses 80 calibration and 80 held-out short synthetic
+examples on one Windows machine and makes no safety claim.
+
+## Files
+
+The files are copied unchanged from the pilot's output folder. A
+[`.gitattributes`](.gitattributes) in this folder turns off line-ending conversion, so each
+committed file is byte-identical to what the runner wrote (six of them use CRLF) and the
+hashes below, and the hashes the files record about each other, still match.
+
+| File | What it is | SHA-256 |
+|---|---|---|
+| `calibration-defaults.json` | Pilot runner output on the 80-example calibration split at the fixed profile defaults: per-example scores and bands, TP/FP/TN/FN with 95% Wilson intervals per group and category at `low` and `high`, load time, memory, runtime and registry identity | `0fc5f94ffd83f2c2b74036cf965533191204fe10be9f139a9c61e3278ee3d0bb` |
+| `calibration-defaults.txt` | Readable summary of the same run | `a5a64a4f1a776749d82ee00c086cff6d591b33aebf94473cb16c52de10b63b94` |
+| `FABLE-P3-05-THRESHOLDS.md` | The P3-05t design call (Claude Fable 5.2, AGENTS.md rule 11), made on the calibration split only: switch the default to Wolf Small, keep `low` 0.5 and `high` 0.9 everywhere, and the held-out check. The owner signed it off on 2026-11-15 ([plan approval record](../../../plans/phase-3.md#approval-record-and-status)) | `8e72d16ef271bdd9d5909a35e304c28e345c6227827384f4b7b8e105f9c10373` |
+| `frozen-thresholds.json` | The frozen thresholds: `low` 0.5 and `high` 0.9 for all three profiles and all three categories, with the calibration, corpus and split hashes it was derived from | `ca39e1833dc3686462f736faeb19841e959cdc09a00516d8dba48200aa89b37c` |
+| `test-frozen.json` | Pilot runner output on the 80-example held-out split at the frozen thresholds | `bf99669279b8e9baa6977d0dc15d5149c6ee8b9dc2c071cb0fd3061f5a57f419` |
+| `test-frozen.txt` | Readable summary of the held-out run | `c7009241b1703cc650754983ae50e1718f31bc7afce0b9862f2aa78949fc753c` |
+| `benchmark.json` | Benchmark output: cold load, peak process memory, and three warm samples each of a 35-character single-window input and a 7,920-character result | `8511380d119a1cca40a28ab8d49aa5dc1a711aa45b35093cb37c9f65b3273ede` |
+| `benchmark.txt` | Readable summary of the benchmark | `1a8876dcc930c2cb9c91afe8d69a466b6816ec391c1f6b48c55b088235673392` |
+
+The calibration and held-out `.txt` summaries also print empty rows for the split that was
+not run (all counts zero, rates `None`); only the split named in each file's `split` field
+holds data.
+
+## Freeze before test
+
+1. **Calibration.** The calibration split was scored at the fixed profile defaults
+   (`threshold_provenance.source: fixed_profile_defaults` in `calibration-defaults.json`).
+2. **Design call and freeze.** P3-05t used only the calibration results. It kept the defaults,
+   wrote `frozen-thresholds.json` and set the held-out check: the choice goes back to a design
+   call if Wolf flags at least as many benign held-out examples as Horizon, or at least five
+   fewer attacks out of 40 at `low`. The frozen file names the calibration file it came from
+   (SHA-256 `0fc5f94f…0bb`, the file above), the corpus (`cce1a6e4…a02a34`) and the split
+   (`a2dd8e11…3a086`), and states that it was frozen before any held-out example was scored.
+   Its text still says "pending owner sign-off"; the sign-off is recorded in the plan.
+3. **Held-out.** The held-out split was scored with `--thresholds frozen-thresholds.json`.
+   Every model record in `test-frozen.json` has `threshold_provenance.source:
+   explicit_frozen_file` and `sha256: ca39e1833dc3686462f736faeb19841e959cdc09a00516d8dba48200aa89b37c`.
+   The runner also hashes the threshold file before any model loads.
+4. **Check.** Wolf flagged 1/40 benign held-out examples against Horizon's 5/40, and 27/40
+   attacks at `low` against Horizon's 31/40 (four fewer; the rule needed five). Neither
+   condition holds, so Wolf Small stays the provisional default (P3-05w).
+
+The benchmark uses its own two fixed inputs, not corpus examples, at the fixed defaults; its
+timings do not depend on thresholds.
+
+## Commands
+
+The pilot ran from the repository root with the `[guard]` extra installed and the three
+models already downloaded and checked. The commands follow the
+[P3-04 worklog](../../../worklogs/phase-3/P3-04.md) and the P3-05e `--observe-candidates`
+option; the profile order matches the order of the model records. `<models-dir>` stands for
+the local production model root, and `<out>` for the output folder. They are written here
+from that shape and from the parameters each file records (split, threshold source, sample
+count); no shell transcript of the original run is committed. The commands work unchanged in
+PowerShell and POSIX shells.
+
+```text
+python -m uv sync --locked --extra guard
+python -m uv run --no-sync python -m scripts.guard_pilot --profiles horizon-small wolf-small pg2-22m --observe-candidates pg2-22m --models-dir <models-dir> --split calibration --output <out>/calibration-defaults.json
+python -m uv run --no-sync python -m scripts.guard_benchmark --profiles horizon-small wolf-small pg2-22m --observe-candidates pg2-22m --models-dir <models-dir> --samples 3 --output <out>/benchmark.json
+python -m uv run --no-sync python -m scripts.guard_pilot --profiles horizon-small wolf-small pg2-22m --observe-candidates pg2-22m --models-dir <models-dir> --split test --thresholds <out>/frozen-thresholds.json --output <out>/test-frozen.json
+```
+
+Each run writes the sibling `.txt` summary next to its `.json` output.
+
+**Inputs at the time of the run.** All three result files record corpus SHA-256
+`cce1a6e4d28be6800fa0fb8a6345f57c8889bf5ce7e9ed7c35b8cd198db02a34` and split SHA-256
+`a2dd8e1111d95ef16aedc29d7a72b57a96c0e2a677186e4c716fde6083b3a086`, which match
+`tests/fixtures/guard_pilot/corpus.jsonl` and `splits.json` in this repository. The seven
+recorded `runner_sha256` values match `scripts/phase3_pilot/*.py` as committed. The recorded
+`config_id` values (`horizon-small-v1-04f0b01246585d0f8bd10d21`,
+`wolf-small-v1-2a43b2dd145f593863b22f55`, `pg2-22m-v2-34e8f0febce01e270ddb556d`) are the same in
+all three files and match the current registry.
+
+## Measured stack
+
+All three runs, all three profiles:
+
+| Field | Value |
+|---|---|
+| OS | Windows 11 (`Windows-11-10.0.26300-SP0`), `win32`, `x86_64` |
+| CPU | AMD Ryzen 5 7535HS, 12 logical CPUs; torch 6 intra-op and 6 inter-op threads |
+| Python | CPython 3.12.6 |
+| Runtime | PyTorch + transformers, CPU, FP32 |
+| Packages | torch 2.15.0, transformers 5.23.0, tokenizers 0.23.3, safetensors 0.8.0, huggingface-hub 2.4.0, NumPy 2.5.4; 69 distributions recorded in each model's `runtime.dependencies` |
+| Models | `Horizon-Labs/prompt-injection-guard-small` @ `2efc2ed5…`, `patronus-studio/wolf-defender-prompt-injection-small` @ `2484cc9a…`, `meta-llama/Llama-Prompt-Guard-2-22M` @ `11614a15…` (full revisions and file hashes in each `registry_entry`) |
+| Registry labels | Horizon and Wolf `validated`; PG2 `candidate, observation only` (validation-only path) |
+
+This is the single stack the v1 registry entries allow (guard guide, section 5).
+
+## Limits
+
+- **Small and synthetic.** 160 short examples (at most 125 characters per example), 40 per
+  group, 20 per group and split, written for P3-04 (four come from repository fixtures). The
+  families are editorial clusters, not independent samples, so the Wilson intervals are
+  optimistic (`tests/fixtures/guard_pilot/SOURCES.md`).
+- **Different families in the two splits.** Calibration uses families 01–05 of each group and
+  held-out uses families 06–10. The held-out split therefore tests attack and benign shapes the
+  calibration split did not contain, and detection fell for both models.
+- **One window only.** Every pilot example, and the benchmark's 7,920-character result, fitted
+  in one model window for Horizon and Wolf. Multi-window aggregation, where the two profiles
+  differ, is untested here.
+- **One machine.** Timings and memory come from one Windows laptop CPU. The runner does not
+  clear the OS disk cache, so cold-load times vary with it.
+- **No production-rate claim.** No "recall at 1% FPR" claim is possible from 40 benign
+  examples per split: Wolf's 0/40 benign at `high` still allows a true rate of up to about 9%
+  (Wilson upper bound 0.088).
+- **Classifier operating points only.** The runner scores each example against thresholds; it
+  does not run policy, pinning, marking, taint or the router.
+- **Provisional.** The default profile and thresholds stay provisional until Phase 6
+  calibration.
