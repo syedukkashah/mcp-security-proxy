@@ -857,10 +857,16 @@ class DefensePipeline:
             self._pending_calls.pop(call_id, None)
         telemetry = _GuardTelemetry(session_tainted=self._tainted) if uses_guard(ctx.mode) else None
         content = structured = None
-        try:
-            if original is not None:
+        if original is not None:
+            try:
                 content = ContentDigest.of_result(original)
+            except Exception as exc:
+                logger.warning("original content digest failed: %s", type(exc).__name__)
+            try:
                 structured = ContentDigest.of_structured(original.structured)
+            except Exception as exc:
+                logger.warning("original structured digest failed: %s", type(exc).__name__)
+        try:
             if telemetry is not None and delivery_digest is not None:
                 telemetry.delivered_content = delivery_digest(decision)
         except Exception as exc:

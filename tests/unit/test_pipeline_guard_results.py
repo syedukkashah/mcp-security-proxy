@@ -19,6 +19,7 @@ from mcp_security_proxy.core import (
     Decision,
     DecisionContext,
     DefenseMode,
+    EventType,
     GuardResult,
     GuardSettings,
     GuardThresholds,
@@ -33,7 +34,7 @@ from mcp_security_proxy.core import (
 )
 from mcp_security_proxy.guard import StubGuard
 from mcp_security_proxy.guard.stub import HIGH_MARKER, MID_MARKER
-from mcp_security_proxy.pipeline import DefensePipeline, candidate_cache_key
+from mcp_security_proxy.pipeline import DefensePipeline, TransportBlock, candidate_cache_key
 from mcp_security_proxy.router import AdaptiveRouter
 from mcp_security_proxy.telemetry import MemoryEventSink
 
@@ -136,6 +137,37 @@ def test_benign_result_passes_with_full_telemetry(mode: DefenseMode) -> None:
     assert event.readiness_wait_ms is not None
     assert event.guard_latency_ms is not None
     assert h.guard.calls == [((BENIGN,), ContentCategory.TOOL_RESULT)]  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("invalid", ["text", "structured", "both"])
+def test_fixed_delivery_digest_survives_unhashable_original(invalid):
+    sink = MemoryEventSink()
+    pipeline = DefensePipeline(None, None, sink)
+    call = make_call()
+    original = ToolResult(
+        call_id=call.call_id,
+        items=(ContentItem(kind="text", text="\ud800" if invalid in ("text", "both") else BENIGN),),
+        structured="\ud800" if invalid in ("structured", "both") else {"ok": True},
+    )
+    expected = ContentDigest.of_text("actual fixed reply")
+    decision = asyncio.run(
+        pipeline.record_transport_block(
+            TransportBlock.MARKING_FAILURE,
+            EventType.RESULT_CHECKED,
+            call.server_id,
+            call.tool_name,
+            DecisionContext(session_id="s", mode=DefenseMode.ALWAYS),
+            original=original,
+            delivery_digest=lambda decision: expected,
+        )
+    )
+    assert decision.verdict is Verdict.BLOCK
+    (event,) = sink.events
+    assert event.delivered_content == expected
+    assert event.content == (None if invalid in ("text", "both") else ContentDigest.of_text(BENIGN))
+    assert event.structured_content == (
+        None if invalid in ("structured", "both") else ContentDigest.of_structured({"ok": True})
+    )
 
 
 @pytest.mark.parametrize("mode", GUARD_MODES)
