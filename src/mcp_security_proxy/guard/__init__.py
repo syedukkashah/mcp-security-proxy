@@ -9,10 +9,27 @@ imported lazily, only when a model is actually loaded (plan section 4.3). Entry 
 * ``StubGuard`` (deterministic, model-free, for tests).
 """
 
+from mcp_security_proxy.guard.artifacts import ArtifactError, default_models_dir
 from mcp_security_proxy.guard.catalog import PROFILES
 from mcp_security_proxy.guard.profiles import Profile
+from mcp_security_proxy.guard.registry import (
+    DEFAULT_PROFILE_PROVISIONAL,
+    REGISTRY,
+    EntryStatus,
+    Registry,
+    RegistryEntry,
+    RegistryError,
+)
 
 __all__ = [
+    "DEFAULT_PROFILE_PROVISIONAL",
     "PROFILES",
+    "REGISTRY",
+    "ArtifactError",
+    "EntryStatus",
     "Profile",
+    "Registry",
+    "RegistryEntry",
+    "RegistryError",
+    "default_models_dir",
 ]
