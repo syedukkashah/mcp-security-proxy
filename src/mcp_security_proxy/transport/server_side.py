@@ -24,8 +24,11 @@ put ``str(exc)`` on the wire (``mcp/shared/jsonrpc_dispatcher.py:777``).
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from collections import Counter
+from dataclasses import replace
+from functools import partial
 from typing import Any, Final, NoReturn
 
 import anyio
@@ -44,13 +47,16 @@ from mcp_security_proxy.core import (
     DecisionContext,
     EventType,
     ResultMarker,
+    ResultNote,
     ToolCall,
     ToolDescriptor,
+    ToolResult,
     Verdict,
     marks_results,
+    uses_guard,
     validate_tool_name,
 )
-from mcp_security_proxy.marking import prepare_result
+from mcp_security_proxy.marking import NON_TEXT_NOTICE, prepare_result, select_guard_candidate
 from mcp_security_proxy.pipeline import DefensePipeline, TransportBlock
 from mcp_security_proxy.transport.mapping import (
     BLOCKED_CALL_TEMPLATE,
@@ -61,8 +67,12 @@ from mcp_security_proxy.transport.mapping import (
     client_result,
     client_tool,
     descriptor_from_tool,
+    guard_blocked_result,
+    guard_delivery_digest,
+    guarded_client_result,
     passthrough_result,
     tool_result_from_upstream,
+    without_binary_duplicates,
 )
 from mcp_security_proxy.transport.upstream import (
     STARTUP_TIMEOUT_SECONDS,
@@ -159,17 +169,31 @@ class ProxyServer:
         """
         server = self.build_server()
         options = server.create_initialization_options(NotificationOptions(tools_changed=True))
-        async with anyio.create_task_group() as task_group:
-            task_group.start_soon(self.upstream.run)
-            task_group.start_soon(self._refresh_on_change)
-            await server.run(read_stream, write_stream, options)
-            upstream_failed = self.upstream.gone
-            self.upstream.shutdown()
-            self._listen.close()
-            task_group.cancel_scope.cancel()
+        try:
+            async with anyio.create_task_group() as task_group:
+                task_group.start_soon(self.upstream.run)
+                task_group.start_soon(self._refresh_on_change)
+                if uses_guard(self._ctx.mode):
+                    task_group.start_soon(self._notify_inspections)
+                await server.run(read_stream, write_stream, options)
+                upstream_failed = self.upstream.gone
+                self.upstream.shutdown()
+                self._listen.close()
+                task_group.cancel_scope.cancel()
+        finally:
+            with anyio.CancelScope(shield=True):
+                await self._pipeline.close()
         return EXIT_UPSTREAM_FAILED if upstream_failed else EXIT_CLEAN
 
     # ----------------------------------------------------------------------- list_changed
+
+    async def _notify_inspections(self) -> None:
+        while True:
+            await self._pipeline.wait_tools_changed()
+            try:
+                await self._forward_tools_changed()
+            except Exception as exc:
+                logger.warning("inspection notification failed: %s", type(exc).__name__)
 
     def _remember_session(self, ctx: ServerRequestContext[Any]) -> None:
         # Handshake era: the standalone channel outlives the request (``runner.py:303-339``).
@@ -301,6 +325,7 @@ class ProxyServer:
             raise MCPError(INTERNAL_ERROR, INTERNAL_ERROR_MESSAGE) from None
 
     async def _call_tool(self, params: types.CallToolRequestParams) -> types.CallToolResult:
+        received_at = time.monotonic()  # proxy-owned; before readiness or any other await
         try:
             name = validate_tool_name(params.name)
         except ValueError:
@@ -320,18 +345,91 @@ class ProxyServer:
             tool_name=name,
             arguments=params.arguments or {},
         )
-        decision = await self._pipeline.check_call(call, self._ctx)
+        if uses_guard(self._ctx.mode):
+            # Await readiness BEFORE the final policy/taint check. The upstream call below
+            # then starts sending without an intervening readiness wait.
+            try:
+                budget = self._pipeline.request_budget(received_at)
+                if budget is None:
+                    await self.upstream.prepare_call()
+                elif budget <= 0:
+                    return await self._deadline_failed(call, EventType.CALL_CHECKED)
+                else:
+                    with anyio.fail_after(budget):
+                        await self.upstream.prepare_call()
+            except TimeoutError:
+                return await self._deadline_failed(call, EventType.CALL_CHECKED)
+            except UpstreamError:
+                await self._upstream_failed(EventType.CALL_CHECKED, name)
+            decision = await self._pipeline.check_call(call, self._ctx, received_at=received_at)
+        else:
+            decision = await self._pipeline.check_call(call, self._ctx)
         if decision.verdict is not Verdict.ALLOW:
             return blocked_result(decision, BLOCKED_CALL_TEMPLATE)
 
         # Forward exactly the arguments that were checked; client ``_meta`` is not forwarded.
         arguments = dict(call.arguments) if params.arguments is not None else None
         try:
-            upstream_result = await self.upstream.call_tool(name, arguments)
+            if uses_guard(self._ctx.mode):
+                budget = self._pipeline.request_budget(received_at)
+                if budget is None:
+                    upstream_result = await self.upstream.call_tool(name, arguments, prepared=True)
+                elif budget <= 0:
+                    return await self._deadline_failed(call, EventType.RESULT_CHECKED)
+                else:
+                    # Synchronous context entry: no task scheduling or await between the
+                    # final taint check and starting the send (unlike wait_for/create_task).
+                    with anyio.fail_after(budget):
+                        upstream_result = await self.upstream.call_tool(
+                            name, arguments, prepared=True
+                        )
+            else:
+                upstream_result = await self.upstream.call_tool(name, arguments)
+        except TimeoutError:
+            if not uses_guard(self._ctx.mode):
+                raise
+            return await self._deadline_failed(call, EventType.RESULT_CHECKED)
         except UpstreamError:
-            await self._upstream_failed(EventType.RESULT_CHECKED, name)
+            await self._upstream_failed(EventType.RESULT_CHECKED, name, call_id=call.call_id)
 
         result = tool_result_from_upstream(upstream_result, call.call_id)
+        if uses_guard(self._ctx.mode):
+            try:
+                safe = result
+                omitted = False
+                if self._pipeline.guard_settings.non_text == "withhold":
+                    safe, omitted = without_binary_duplicates(upstream_result, result)
+                candidate = select_guard_candidate(
+                    safe,
+                    max_chars=self._pipeline.max_candidate_chars,
+                    non_text=self._pipeline.guard_settings.non_text,
+                )
+                if omitted:
+                    candidate = replace(
+                        candidate,
+                        notes=tuple(
+                            dict.fromkeys((*candidate.notes, ResultNote.NON_TEXT_WITHHELD))
+                        ),
+                        notices=(*candidate.notices, NON_TEXT_NOTICE),
+                    )
+                marker = self._marker
+                if marker is None or marker.would_withhold(candidate.result):
+                    raise ValueError("candidate cannot be marked faithfully")
+                marked = marker(candidate.result, server_id=self._server_id, tool_name=name)
+                reply = guarded_client_result(upstream_result, marked, candidate)
+            except Exception as exc:
+                logger.error("guarded result preparation failed: %s", type(exc).__name__)
+                return await self._marking_failed(name, result, call_id=call.call_id)
+            decision = await self._pipeline.check_result(
+                call,
+                result,
+                self._ctx,
+                notes=candidate.notes,
+                inspected=candidate.result,
+                synthesized=candidate.synthesized,
+                delivery_digest=partial(guard_delivery_digest, reply=reply),
+            )
+            return reply if decision.verdict is Verdict.ALLOW else guard_blocked_result(decision)
         if not marks_results(self._ctx.mode):
             decision = await self._pipeline.check_result(call, result, self._ctx)
             if decision.verdict is not Verdict.ALLOW:
@@ -359,7 +457,22 @@ class ProxyServer:
             return blocked_result(decision, WITHHELD_RESULT_TEMPLATE)
         return reply
 
-    async def _marking_failed(self, tool_name: str) -> types.CallToolResult:
+    async def _deadline_failed(self, call: ToolCall, event_type: EventType) -> types.CallToolResult:
+        """A readiness timeout is one call event; an already sent call has one result event."""
+        decision = await self._pipeline.record_transport_block(
+            TransportBlock.REQUEST_DEADLINE,
+            event_type,
+            self._server_id,
+            call.tool_name,
+            self._ctx,
+            call_id=call.call_id,
+            delivery_digest=guard_delivery_digest,
+        )
+        return guard_blocked_result(decision)
+
+    async def _marking_failed(
+        self, tool_name: str, original: ToolResult | None = None, *, call_id: str | None = None
+    ) -> types.CallToolResult:
         """Withhold the result and record why; unmarked text is never forwarded."""
         decision = await self._pipeline.record_transport_block(
             TransportBlock.MARKING_FAILURE,
@@ -367,14 +480,26 @@ class ProxyServer:
             self._server_id,
             tool_name,
             self._ctx,
+            original=original,
+            delivery_digest=guard_delivery_digest,
+            call_id=call_id,
         )
+        if uses_guard(self._ctx.mode):
+            return guard_blocked_result(decision)
         return blocked_result(decision, WITHHELD_RESULT_TEMPLATE)
 
     # ----------------------------------------------------------------------- failures
 
-    async def _upstream_failed(self, event_type: EventType, tool_name: str | None) -> NoReturn:
+    async def _upstream_failed(
+        self, event_type: EventType, tool_name: str | None, *, call_id: str | None = None
+    ) -> NoReturn:
         """Record the upstream failure and answer the request with the fixed error (§6)."""
         await self._pipeline.record_transport_block(
-            TransportBlock.UPSTREAM_FAILURE, event_type, self._server_id, tool_name, self._ctx
+            TransportBlock.UPSTREAM_FAILURE,
+            event_type,
+            self._server_id,
+            tool_name,
+            self._ctx,
+            call_id=call_id,
         )
         raise MCPError(INTERNAL_ERROR, UPSTREAM_FAILURE_MESSAGE)
