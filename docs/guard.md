@@ -767,15 +767,31 @@ Held-out split, frozen thresholds:
 - **Single windows only.** Every pilot example, and the benchmark's long result, fitted in one
   window for Horizon and Wolf; multi-window aggregation, where the profiles differ, is untested.
 - **Classifier only.** The pilot scored text against thresholds. It did not exercise the full
-  proxy with a real client; that manual run is planned separately.
+  proxy with a real client. A separate manual smoke run did, on 2026-11-16 (the smoke-run entry
+  of that date in the [plan's approval record](plans/phase-3.md#approval-record-and-status)),
+  with its limits: fixture servers only, one Claude Code session, Wolf Small on the measured
+  Windows stack only, no Horizon and no real third-party server.
 - **Single short strings, not assembled descriptors.** Every pilot example is one string of at
   most 125 characters, and the runner called the guard directly. Of the 80 metadata examples,
   67 are a bare description and 13 a compact JSON descriptor in one string. The rates above
   describe single short strings, not descriptors assembled from name, title, description and
-  schemas, and not multi-block results. **Detection of an injection inside a full descriptor is
-  unmeasured.** Single-string scoring did not change in P3-09, so the pilot numbers stand. A
-  calibration-only assembly check (`python -m scripts.phase3_pilot.assembly_check`) is planned
-  to measure the effect of assembly; the held-out split is never run through it.
+  schemas, and not multi-block results. Single-string scoring did not change in P3-09, so the
+  pilot numbers stand.
+- **Assembly check: calibration only.** A calibration-only assembly check
+  (`python -m scripts.phase3_pilot.assembly_check`) ran on 2026-11-16 on the measured stack at
+  the frozen thresholds. Each of the 40 calibration metadata examples was placed as the
+  description of the benign fixture's `read_file` descriptor and scored after assembly,
+  together with the seven `benign` and `injected_result` fixture descriptors. Wolf Small
+  flagged 0 of 7 fixture descriptors, 16/20 malicious examples wrapped against 18/20 bare in
+  the same run, and 1/20 benign examples wrapped (bare in the pilot: 0/20, section 14.3).
+  Horizon Small flagged 0 of 7, 18/20 wrapped against 20/20 bare, and 5/20 benign wrapped
+  (bare in the pilot: 2/20, section 14.2). Verdict of its pre-set rule, in the rule's own words:
+  "rule not triggered". Wrapping lowered detection and raised benign flags for both profiles,
+  and a flagged benign descriptor is a hidden tool. The check is provisional: calibration split
+  only, 20 examples per group, one wrapper descriptor (`read_file`), no held-out run (the
+  held-out split is never run through it). Output and hashes:
+  [pilot evidence](research/phase-3/pilot/README.md#p3-09-assembly-check-calibration-only).
+  **Beyond this check, detection of an injection inside a full descriptor is unmeasured.**
 - **Before P3-09, guard modes with a real model hid every realistic tool.** The guard counted
   each string of a descriptor as its own document against the window cap, so descriptors such
   as the benign fixture's `read_file` (25 strings) were hidden for incomplete coverage. The P3-04
