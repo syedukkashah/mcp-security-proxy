@@ -9,16 +9,21 @@ import threading
 from collections.abc import Callable, Iterator, Sequence
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from mcp_security_proxy.core import (
     ContentCategory,
     Guard,
     GuardBusyError,
+    GuardResult,
     GuardUnavailableError,
 )
 from mcp_security_proxy.guard.catalog import PROFILES
-from mcp_security_proxy.guard.profiles import WindowSpec
+from mcp_security_proxy.guard.profiles import Profile, WindowSpec
 from mcp_security_proxy.guard.runtime import LocalGuard, ModelBackend, score_texts
+from mcp_security_proxy.guard.scoring import aggregate
+from mcp_security_proxy.guard.windows import plan_windows, wrap
 
 # Small windows so short texts exercise several windows: 8 content tokens, overlap 2, cap 3.
 PROFILE = PROFILES["horizon-small"].model_copy(
@@ -325,3 +330,79 @@ def test_score_texts_wraps_every_window_with_the_special_tokens() -> None:
     assert [w[0] for w in backend.windows] == [1, 1]
     assert [w[-1] for w in backend.windows] == [2, 2]
     assert max(len(w) for w in backend.windows) == PROFILE.window.size
+
+
+class ScoringBackend(FakeBackend):
+    """Graded logits from the window content, so aggregation differences would show."""
+
+    def logits(self, input_ids: Sequence[int]) -> Sequence[float]:
+        self.windows.append(list(input_ids))
+        bangs = sum(token == BANG for token in input_ids)
+        return [2.0 - bangs, -2.0 + 1.5 * bangs + 0.01 * len(input_ids)]
+
+
+def _pre_p3_09_score(backend: ModelBackend, profile: Profile, texts: list[str]) -> GuardResult:
+    """The scoring path before P3-09, kept here as the reference: every string its own document."""
+    prefix, suffix = backend.special_tokens()
+    tokens = [backend.tokenize(text) for text in texts]
+    plan = plan_windows([len(ids) for ids in tokens], profile.window)
+    documents: list[list[Sequence[float]]] = [[] for _ in texts]
+    for window in plan.windows:
+        content = tokens[window.text_index][window.start : window.end]
+        ids = wrap(content, prefix, suffix, profile.window.size)
+        documents[window.text_index].append(backend.logits(ids))
+    scores = aggregate(
+        documents,
+        aggregation=profile.aggregation,
+        malicious_index=profile.malicious_index,
+        num_labels=profile.num_labels,
+    )
+    return GuardResult(
+        score=scores.score,
+        max_window_score=scores.max_window_score,
+        windows=len(plan.windows),
+        complete=plan.complete,
+        profile_id=profile.profile_id,
+        model_id=profile.model_id,
+        revision=profile.revision,
+    )
+
+
+SMALL = WindowSpec(size=10, overlap=2, special_tokens=2, max_windows=3)
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    profile_id=st.sampled_from(sorted(PROFILES)),
+    text=st.text(alphabet="ab! ", max_size=40),
+)
+def test_a_one_string_call_computes_exactly_what_it_did_before(profile_id: str, text: str) -> None:
+    # Real aggregation of every catalog profile (max, Wolf's smoothmax) over small windows, so
+    # one string spans one to more than three windows, including incomplete plans.
+    profile = PROFILES[profile_id].model_copy(update={"window": SMALL})
+    old_backend, new_backend = ScoringBackend(), ScoringBackend()
+    expected = _pre_p3_09_score(old_backend, profile, [text])
+    actual = score_texts(new_backend, profile, [text], clock=lambda: 0.0)
+    assert new_backend.windows == old_backend.windows
+    assert actual == expected
+
+
+def test_a_call_is_one_document_joined_by_a_newline() -> None:
+    backend = FakeBackend()
+    result = score_texts(backend, PROFILE, ["ab", "cd"])
+    assert result.windows == 1
+    assert backend.windows == [[1, *b"ab\ncd", 2]]
+
+
+def test_many_short_strings_no_longer_exhaust_the_window_cap() -> None:
+    # Before P3-09 these five strings needed five windows against a cap of three.
+    result = score_texts(FakeBackend(), PROFILE, ["a", "b", "c", "d", "e"])
+    assert (result.windows, result.complete) == (2, True)
+
+
+def test_the_cap_bounds_the_joined_length() -> None:
+    # 3 + 1 + 3 * 7 = 25 content tokens fit three windows exactly (8, then 6 new each).
+    exact = score_texts(FakeBackend(), PROFILE, ["aaa", "a" * 16])
+    assert (exact.windows, exact.complete) == (3, True)
+    over = score_texts(FakeBackend(), PROFILE, ["aaa", "a" * 17])
+    assert (over.windows, over.complete) == (3, False)

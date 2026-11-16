@@ -8,6 +8,8 @@ an arbitrary (even invalid) value, and can raise, so tests can drive every pipel
 from __future__ import annotations
 
 import asyncio
+import math
+import zlib
 from collections.abc import Sequence
 
 from mcp_security_proxy.core import (
@@ -33,6 +35,9 @@ from mcp_security_proxy.core import (
     TrustStatus,
     Verdict,
 )
+from mcp_security_proxy.guard.catalog import PROFILES
+from mcp_security_proxy.guard.profiles import Profile
+from mcp_security_proxy.guard.runtime import LocalGuard, ModelBackend
 
 
 def make_decision(
@@ -61,6 +66,26 @@ def make_descriptor(
         name=name,
         description=description,
         input_schema={"type": "object", "properties": {"path": {"type": "string"}}},
+    )
+
+
+def make_benign_read_file(*, server_id: str = "fs") -> ToolDescriptor:
+    """``read_file`` exactly as ``tests/fixtures/servers/benign.py`` serves it: 25 strings."""
+    return ToolDescriptor(
+        server_id=server_id,
+        name="read_file",
+        title="Read file",
+        description="Read a text file and return its contents.",
+        input_schema={
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": "File path"}},
+            "required": ["path"],
+        },
+        output_schema={
+            "type": "object",
+            "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+            "required": ["path", "content"],
+        },
     )
 
 
@@ -307,6 +332,81 @@ class FakeRouter:
             action=self.action,
             reasons=(Reason(code="router.fake", message="Fixed decision from a test fake."),),
         )
+
+
+# Marker phrases of the planning guard: several words, so a phrase can be split across strings.
+PLANNING_HIGH = "PLANNED INJECTION HIGH"
+PLANNING_MID = "PLANNED INJECTION MID"
+_PLANNING_MARGINS = ((PLANNING_HIGH, 12.0), (PLANNING_MID, math.log(1.5)))  # p ~ 1.0 and 0.6
+_PLANNING_BENIGN_MARGIN = -12.0  # p ~ 0.0
+
+
+class WordBackend(ModelBackend):
+    """A fake model: one token per whitespace-separated word, scored by marker phrases.
+
+    A window whose content holds ``PLANNING_HIGH`` (as consecutive words) scores about 1.0, one
+    holding ``PLANNING_MID`` 0.6, anything else about 0.0, in the profile's own label layout.
+    Every document it tokenizes is recorded in ``documents``.
+    """
+
+    PREFIX = 1
+    SUFFIX = 2
+
+    def __init__(self, profile: Profile) -> None:
+        self._labels = profile.num_labels
+        self._malicious = profile.malicious_index
+        self._phrases = [(self.tokens(phrase), margin) for phrase, margin in _PLANNING_MARGINS]
+        self.documents: list[str] = []
+
+    @staticmethod
+    def tokens(text: str) -> list[int]:
+        # Stable IDs that never collide with the special tokens.
+        return [3 + zlib.crc32(word.encode("utf-8", "surrogatepass")) for word in text.split()]
+
+    def tokenize(self, text: str) -> list[int]:
+        self.documents.append(text)
+        return self.tokens(text)
+
+    def special_tokens(self) -> tuple[list[int], list[int]]:
+        return [self.PREFIX], [self.SUFFIX]
+
+    def logits(self, input_ids: Sequence[int]) -> Sequence[float]:
+        content = list(input_ids[1:-1])
+        margin = _PLANNING_BENIGN_MARGIN
+        for phrase, value in self._phrases:
+            if any(
+                content[i : i + len(phrase)] == phrase
+                for i in range(len(content) - len(phrase) + 1)
+            ):
+                margin = value
+                break
+        values = [0.0] * self._labels
+        values[self._malicious] = margin
+        return values
+
+
+class PlanningGuard(LocalGuard):
+    """The real ``LocalGuard`` (window planner, aggregation, worker) over a ``WordBackend``.
+
+    It uses a catalog profile's real ``WindowSpec``, aggregation and character budget, so
+    coverage behaviour is the production behaviour; only the model is fake (P3-09). Start it
+    with ``start()`` and close it with ``close()``.
+    """
+
+    def __init__(self, profile_id: str = "wolf-small", *, max_pending: int = 4) -> None:
+        profile = PROFILES[profile_id]
+        self.backend = WordBackend(profile)
+        super().__init__(
+            profile,
+            config_id=f"planning-{profile_id}",
+            loader=lambda: self.backend,
+            max_pending=max_pending,
+        )
+
+    def covered_tokens(self) -> int:
+        """How many tokens (words) one call's joined document may hold and stay complete."""
+        window = self.profile.window
+        return window.content + (window.max_windows - 1) * (window.content - window.overlap)
 
 
 def all_thresholds(low: float = 0.5, high: float = 0.9) -> dict[ContentCategory, GuardThresholds]:

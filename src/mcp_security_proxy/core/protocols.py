@@ -138,11 +138,13 @@ class _Model(BaseModel):
 class GuardResult(_Model):
     """One classification by the local guard (Phase 3, ADR-0009). Never carries text.
 
-    ``score`` is the profile's aggregate over all windows of all input texts, the value the
-    thresholds apply to. ``max_window_score`` is kept separately for analysis; for a profile that
-    aggregates by maximum the two are equal. ``complete`` is false when the window cap stopped
-    scoring before the end of the input; the pipeline treats that as a failure (the input is
-    withheld), never as a score, so released content is always fully classified.
+    The input texts of one call are one document, joined in order with one newline (P3-09).
+    ``score`` is the profile's aggregate over that document's windows, the value the thresholds
+    apply to. ``max_window_score`` is kept separately for analysis; for a profile that
+    aggregates by maximum the two are equal. ``windows`` counts the windows scored. ``complete``
+    is false when the window cap stopped scoring before the end of the joined document; the
+    pipeline treats that as a failure (a result is withheld, a descriptor is ``incomplete``),
+    never as a score, so released content is always fully classified.
     """
 
     score: float = Field(ge=0.0, le=1.0)
@@ -198,8 +200,11 @@ class Guard(Protocol):
         ...
 
     async def classify(self, texts: Sequence[str], category: ContentCategory) -> GuardResult:
-        """Classify the agent-visible strings of one result or descriptor.
+        """Classify the agent-visible strings of one result category or descriptor.
 
+        The strings are one document: joined in order with one newline and windowed as a whole,
+        so the window cap limits the document's length, not the number of strings. A one-string
+        call scores exactly that string.
         Raises ``GuardBusyError`` when the queue is full and ``GuardUnavailableError`` (or any
         other exception) on failure; the pipeline then fails closed. The caller bounds the call
         with its own deadline; a cancelled call's inference may finish later and is discarded.

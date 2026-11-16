@@ -247,7 +247,13 @@ _TOOL_REASONS = {
 
 
 def _metadata_texts(descriptor: ToolDescriptor) -> tuple[str, ...]:
-    """Every metadata string, including schema keys and nested free-text values."""
+    """Every metadata string, including schema keys and nested free-text values.
+
+    Fixed order (P3-09): name, title, description, input schema, output schema. Object keys are
+    walked in sorted order (each key before its value) and lists keep their order, so the text
+    the guard joins depends only on what ``ToolDescriptor.fingerprint()`` covers, never on the
+    key order a server happens to serve.
+    """
     texts: list[str] = []
     pending: list[object] = [
         descriptor.output_schema,
@@ -262,8 +268,8 @@ def _metadata_texts(descriptor: ToolDescriptor) -> tuple[str, ...]:
             if value:
                 texts.append(value)
         elif isinstance(value, dict):
-            for key, child in reversed(list(value.items())):
-                pending.extend((child, key))
+            for key in sorted(value, reverse=True):  # popped from the end: ascending order
+                pending.extend((value[key], key))
         elif isinstance(value, list):
             pending.extend(reversed(value))
     return tuple(texts)
@@ -1103,6 +1109,14 @@ class DefensePipeline:
         except asyncio.CancelledError:
             self._tool_states[key] = ToolInspectionState.INSPECTION_FAILED
             raise
+        except _GuardFailure as failure:
+            if failure.reason is GUARD_COVERAGE_INCOMPLETE:
+                # The joined descriptor exceeds the window cap. Descriptors are never truncated
+                # and the outcome cannot change, so it is incomplete, not retried (P3-09).
+                self._tool_states[key] = ToolInspectionState.INCOMPLETE
+            else:
+                logger.warning("tool metadata inspection failed: %s", failure.reason.code)
+                self._tool_states[key] = ToolInspectionState.INSPECTION_FAILED
         except Exception as exc:
             logger.warning("tool metadata inspection failed: %s", type(exc).__name__)
             self._tool_states[key] = ToolInspectionState.INSPECTION_FAILED

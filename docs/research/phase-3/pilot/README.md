@@ -78,7 +78,10 @@ Each run writes the sibling `.txt` summary next to its `.json` output.
 recorded `runner_sha256` values match `scripts/phase3_pilot/*.py` as committed. The recorded
 `config_id` values (`horizon-small-v1-04f0b01246585d0f8bd10d21`,
 `wolf-small-v1-2a43b2dd145f593863b22f55`, `pg2-22m-v2-34e8f0febce01e270ddb556d`) are the same in
-all three files and match the current registry.
+all three files and matched the registry at the time of the run. Since P3-09 (2026-11-16) the
+`config_id` also includes the input-assembly version, so the current registry IDs differ; no
+profile field changed, and single-string scoring, which is all the pilot measured, is
+unchanged.
 
 ## Measured stack
 
@@ -108,6 +111,19 @@ This is the single stack the v1 registry entries allow (guard guide, section 5).
 - **One window only.** Every pilot example, and the benchmark's 7,920-character result, fitted
   in one model window for Horizon and Wolf. Multi-window aggregation, where the two profiles
   differ, is untested here.
+- **Single short strings, not assembled descriptors.** All 160 examples are one string of at
+  most 125 characters, and the runner called `guard.classify` directly. Of the 80 metadata
+  examples, 67 are a bare description and 13 a compact JSON descriptor in one string. The pilot
+  rates describe single short strings, not descriptors assembled from name, title,
+  description and schemas; the pilot never ran descriptor assembly or multi-block results.
+- **Injections inside a full descriptor are unmeasured.** Since P3-09 the guard scores a whole
+  descriptor as one document, so a short injection is scored together with the benign text
+  around it. How that changes detection is not measured by these files.
+- **Before P3-09, guard modes with a real model hid every realistic tool.** The guard counted
+  each string of a descriptor as its own document against the window cap (for example 25
+  windows for the benign fixture's `read_file` against Wolf's cap of 4), and the P3-04 fixture
+  comparison used `StubGuard`, which does not plan windows. The pilot itself is unaffected:
+  it scored single strings directly.
 - **One machine.** Timings and memory come from one Windows laptop CPU. The runner does not
   clear the OS disk cache, so cold-load times vary with it.
 - **No production-rate claim.** No "recall at 1% FPR" claim is possible from 40 benign
@@ -117,3 +133,24 @@ This is the single stack the v1 registry entries allow (guard guide, section 5).
   does not run policy, pinning, marking, taint or the router.
 - **Provisional.** The default profile and thresholds stay provisional until Phase 6
   calibration.
+
+## P3-09 assembly check (calibration only)
+
+No pilot step is re-run for P3-09: single-string scoring is unchanged, so the numbers above
+stand. The held-out split is never run through descriptor assembly, because that would be a
+second look used to judge a design.
+
+A separate check, `python -m scripts.phase3_pilot.assembly_check`
+(`scripts/phase3_pilot/assembly_check.py`), uses calibration material only, the frozen
+thresholds and validated profiles only. Each of the 40 calibration metadata examples becomes
+the description of the benign fixture's `read_file` descriptor and is scored through the
+proxy's descriptor assembly with the real guard, together with the seven descriptors of the
+`benign` and `injected_result` fixture servers (the report names the excluded fixture servers
+and why). The 20 malicious examples are also scored bare in the same run, and that count is
+the baseline. Its rule was set before it ran: if a benign fixture descriptor is flagged by any
+profile, or Wolf flags at least five fewer of the 20 wrapped malicious examples than the
+baseline, the design returns to a design call. If Wolf's baseline is not the pilot's 18, the
+verdict is "baseline mismatch, no verdict". An incomplete classification also gives no
+verdict. The command refuses every split other than calibration. The orchestrator runs it on
+the measured stack; no result is recorded here yet. The module was added after the pilot, so
+it is not among the seven runner files whose hashes the pilot files record.

@@ -36,7 +36,7 @@ def test_marker_scores(texts: tuple[str, ...], score: float) -> None:
     result = _classify(StubGuard(), *texts)
     assert result.score == result.max_window_score == score
     assert result.complete
-    assert result.windows == len(texts)
+    assert result.windows == 1  # one call is one document (P3-09)
 
 
 def test_is_a_core_guard_and_records_calls() -> None:

@@ -10,7 +10,15 @@ from hypothesis import strategies as st
 
 from mcp_security_proxy.guard.catalog import PROFILES
 from mcp_security_proxy.guard.profiles import WindowSpec
-from mcp_security_proxy.guard.windows import Window, plan_windows, spans, wrap
+from mcp_security_proxy.guard.windows import (
+    DOCUMENT_SEPARATOR,
+    INPUT_ASSEMBLY_VERSION,
+    Window,
+    join_texts,
+    plan_windows,
+    spans,
+    wrap,
+)
 
 SPEC = WindowSpec(size=10, overlap=2, special_tokens=2, max_windows=100)  # 8 content tokens
 
@@ -123,3 +131,33 @@ def test_spans_cover_every_token_within_the_window_size(
     assert result[-1][1] == n
     for (_, end), (next_start, _) in itertools.pairwise(result):
         assert end - next_start == overlap
+
+
+def test_join_keeps_every_string_in_order_with_one_newline() -> None:
+    assert DOCUMENT_SEPARATOR == "\n"
+    assert join_texts(["read_file", "Read file", "", "type"]) == "read_file\nRead file\n\ntype"
+    with pytest.raises(ValueError, match="nothing to classify"):
+        join_texts([])
+
+
+@given(st.text())
+def test_join_of_one_string_is_that_string(text: str) -> None:
+    assert join_texts([text]) == text
+
+
+def test_assembly_version_names_the_newline_join() -> None:
+    # 1 was "every string is its own document" (before P3-09); stored records keyed by a
+    # config_id from that assembly must never match again.
+    assert INPUT_ASSEMBLY_VERSION == 2
+
+
+@pytest.mark.parametrize("profile_id", sorted(PROFILES))
+def test_many_short_strings_fit_one_window_once_joined(profile_id: str) -> None:
+    # The read_file regression: 25 short strings needed 25 windows against a cap of 4 or 8.
+    window = PROFILES[profile_id].window
+    texts = ["word"] * 25
+    assert not plan_windows([1] * 25, window).complete  # the old per-string plan
+    joined = join_texts(texts)
+    plan = plan_windows([len(joined.split())], window)  # one token per word
+    assert plan.complete
+    assert len(plan.windows) == 1

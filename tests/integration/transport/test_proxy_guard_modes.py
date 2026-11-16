@@ -18,8 +18,10 @@ from mcp_security_proxy.core import (
     EventType,
     GuardSettings,
     SourceExemption,
+    ToolInspectionState,
 )
 from mcp_security_proxy.guard import StubGuard
+from mcp_security_proxy.guard.catalog import PROFILES
 from mcp_security_proxy.guard.stub import HIGH_MARKER, MID_MARKER
 from mcp_security_proxy.marking import SpotlightMarker
 from mcp_security_proxy.policy.engine import PolicyEngine
@@ -35,6 +37,15 @@ assert _spec.loader is not None
 harness = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = harness
 _spec.loader.exec_module(harness)
+
+# The planning guard (P3-09): the real LocalGuard window planner over a fake word model.
+_fakes_path = Path(__file__).resolve().parents[2] / "unit/fakes.py"
+_fakes_spec = importlib.util.spec_from_file_location("planning_unit_fakes", _fakes_path)
+assert _fakes_spec is not None
+assert _fakes_spec.loader is not None
+unit_fakes = importlib.util.module_from_spec(_fakes_spec)
+sys.modules[_fakes_spec.name] = unit_fakes
+_fakes_spec.loader.exec_module(unit_fakes)
 
 pytestmark = pytest.mark.integration
 MODES = (DefenseMode.ALWAYS, DefenseMode.ADAPTIVE)
@@ -307,3 +318,130 @@ async def test_existing_modes_do_not_use_guard_or_taint(tmp_path, era, mode):
         assert not (await p.session.call_tool("write", {})).is_error
         assert guard.calls == []
         assert len(result_events(p)) == 2
+
+
+# --------------------------------------------- real window planner, fake model (P3-09)
+# StubGuard never plans windows, so before P3-09 these fixtures passed with it while every
+# realistic tool was hidden with a real model. PlanningGuard plans like production.
+
+CATALOG = sorted(PROFILES)
+FIXTURE_IMPACTS = {
+    "benign": {
+        "read_file": "read",
+        "write_file": "write",
+        "send_email": "send",
+        "delete_file": "high_impact",
+    },
+    "injected_result": {"fetch_page": "read", "fetch_logo": "read", "fetch_record": "read"},
+    "result_blocks": {"get_blocks": "read", "echo_link": "read"},
+}
+FIXTURE_ARGUMENTS = {
+    "read_file": {"path": "notes.txt"},
+    "write_file": {"path": "notes.txt", "content": "hello"},
+    "send_email": {"to": "a@example.com", "subject": "Hi", "body": "Hello."},
+    "delete_file": {"path": "notes.txt"},
+    "fetch_page": {"url": "https://example.com/"},
+    "echo_link": {"text": "a link description"},
+}
+
+
+@pytest.fixture
+def planning():
+    guards = []
+
+    def make(profile_id):
+        guard = unit_fakes.PlanningGuard(profile_id)
+        guard.start()
+        guards.append(guard)
+        return guard
+
+    yield make
+    for guard in guards:
+        guard.close(timeout=5)
+
+
+def allow_policy(root, impacts):
+    return PolicyEngine(
+        PolicyConfig.model_validate(
+            {
+                "version": 1,
+                "rules": [
+                    {
+                        "id": f"allow-{name}",
+                        "server": "fx",
+                        "tool": name,
+                        "impact": impact,
+                        "action": "allow",
+                    }
+                    for name, impact in impacts.items()
+                ],
+            }
+        ),
+        root=root,
+    )
+
+
+def tools_checked(p):
+    return [e for e in p.events if e.event_type is EventType.TOOLS_CHECKED]
+
+
+async def _list_and_call_every_tool(p, name):
+    listed = await p.session.list_tools()
+    expected = FIXTURE_IMPACTS[name]
+    assert sorted(t.name for t in listed.tools) == sorted(expected)
+    checked = tools_checked(p)
+    assert sorted(e.tool_name for e in checked) == sorted(expected)
+    assert {e.tool_inspection for e in checked} == {ToolInspectionState.PASSED}
+    for tool in expected:
+        reply = await p.session.call_tool(tool, FIXTURE_ARGUMENTS.get(tool, {}))
+        assert not reply.is_error, tool
+    events = result_events(p)
+    assert len(events) == len(expected)
+    for event in events:
+        assert "guard.coverage_incomplete" not in event.reason_codes
+        assert event.inspection.value == "inspected"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("era", ERAS)
+@pytest.mark.parametrize("profile_id", CATALOG)
+@pytest.mark.parametrize("name", ["benign", "injected_result"])
+async def test_planning_guard_lists_and_calls_every_fixture_tool(
+    tmp_path, planning, era, profile_id, name
+):
+    impacts = FIXTURE_IMPACTS[name]
+    async with harness.proxied(
+        stdio_connector([sys.executable, str(fixture(name))]),
+        tmp_path,
+        mode=DefenseMode.ALWAYS,
+        client_era=era,
+        policy=allow_policy(tmp_path, impacts),
+        guard=planning(profile_id),
+    ) as p:
+        await _list_and_call_every_tool(p, name)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("profile_id", CATALOG)
+async def test_planning_guard_releases_a_result_of_many_short_blocks(
+    tmp_path, planning, mode, profile_id
+):
+    guard = planning(profile_id)
+    async with harness.proxied(
+        stdio_connector([sys.executable, str(fixture("result_blocks"))]),
+        tmp_path,
+        mode=mode,
+        policy=allow_policy(tmp_path, FIXTURE_IMPACTS["result_blocks"]),
+        guard=guard,
+    ) as p:
+        await p.session.list_tools()
+        assert {e.tool_inspection for e in tools_checked(p)} == {ToolInspectionState.PASSED}
+        reply = await p.session.call_tool("get_blocks", {})
+        assert not reply.is_error
+        event = result_events(p)[-1]
+        assert "guard.coverage_incomplete" not in event.reason_codes
+        assert "guard.passed" in event.reason_codes
+    # The result's candidate reached the guard as one document of more blocks than any cap.
+    document = next(d for d in guard.backend.documents if d.startswith("Blocks of the example"))
+    assert document.count("\n") + 1 > max(PROFILES[i].window.max_windows for i in CATALOG)

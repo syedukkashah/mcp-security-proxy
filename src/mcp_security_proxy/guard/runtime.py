@@ -36,7 +36,7 @@ from mcp_security_proxy.core import (
 )
 from mcp_security_proxy.guard.profiles import Profile
 from mcp_security_proxy.guard.scoring import InvalidModelOutputError, aggregate
-from mcp_security_proxy.guard.windows import plan_windows, wrap
+from mcp_security_proxy.guard.windows import join_texts, plan_windows, wrap
 
 __all__ = ["BackendLoader", "LocalGuard", "ModelBackend", "score_texts"]
 
@@ -87,22 +87,23 @@ def score_texts(
 ) -> GuardResult:
     """Classify ``texts`` synchronously on the calling thread (the worker, or ``validate``).
 
-    Raises ``ValueError`` for empty input and ``InvalidModelOutputError`` for bad logits; any
-    backend exception propagates (the worker turns it into a fixed ``GuardUnavailableError``).
+    The texts of one call are one document: joined in order with one newline (``join_texts``),
+    tokenized once and windowed as a whole, so a one-string call scores that string exactly as
+    before P3-09. Raises ``ValueError`` for empty input and ``InvalidModelOutputError`` for bad
+    logits; any backend exception propagates (the worker turns it into a fixed
+    ``GuardUnavailableError``).
     """
-    if not texts:
-        raise ValueError("nothing to classify")
+    document = join_texts(texts)
     started = clock()
     prefix, suffix = check_special_tokens(backend, profile)
-    tokens = [backend.tokenize(text) for text in texts]
-    plan = plan_windows([len(ids) for ids in tokens], profile.window)
-    documents: list[list[Sequence[float]]] = [[] for _ in texts]
+    tokens = backend.tokenize(document)
+    plan = plan_windows([len(tokens)], profile.window)
+    windows: list[Sequence[float]] = []
     for window in plan.windows:
-        content = tokens[window.text_index][window.start : window.end]
-        ids = wrap(content, prefix, suffix, profile.window.size)
-        documents[window.text_index].append(backend.logits(ids))
+        ids = wrap(tokens[window.start : window.end], prefix, suffix, profile.window.size)
+        windows.append(backend.logits(ids))
     scores = aggregate(
-        documents,
+        [windows],
         aggregation=profile.aggregation,
         malicious_index=profile.malicious_index,
         num_labels=profile.num_labels,

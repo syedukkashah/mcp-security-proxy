@@ -2,6 +2,7 @@
 
 - **Status:** Proposed (2026-11-14, revision 3). An earlier draft was marked Accepted after the
   Phase 3 approval; development was then stopped and this text awaits the owner's review.
+  Amended 2026-11-16 (P3-09, window coverage; [amendment](#amendment-2026-11-16-p3-09-window-coverage)).
 - **Deciders:** project owner; orchestrator
 - **Related:** [`../project-brief.md`](../project-brief.md) §3 C (C1–C6), D3, E3, §5;
   [S2](../research/S2-prompt-guard-2.md); [S3](../research/S3-client-capabilities.md);
@@ -27,7 +28,8 @@ and runtimes vary; no CPU latency figures exist; client timeouts are outside the
    revisions, preprocessing and normalization, malicious-class index, window size, overlap and
    special-token allowance, score transform, document aggregation, artifact identity, supported
    runtime. One shared inference path serves all profiles; model-specific behaviour (including
-   Wolf's aggregation) is preserved.
+   Wolf's aggregation) is preserved. *(Amended 2026-11-16: the document is the newline join of
+   one call's strings.)*
 3. **Registry of validated combinations** in package source: model ID, immutable revision,
    SHA-256 of every required file, profile version, runtime and dependency version ranges,
    precision, platform and CPU constraints. Anything else refuses to start; known-bad
@@ -55,7 +57,7 @@ and runtimes vary; no CPU latency figures exist; client timeouts are outside the
    `tool_result` (text items, rendered links, decoded text resources), `structured` (the item
    appended from structured output), `tool_metadata` (every free-text metadata string,
    including schema fields). Non-text blocks follow the `non_text` setting (`withhold` or
-   `forward` recorded as `not_inspected`).
+   `forward` recorded as `not_inspected`). *(Amended 2026-11-16: fixed metadata order.)*
 9. **Result order** (preserves one event per result, P2-09 m4): convert → select the bounded
    candidate → mark and rebuild (failure: `record_transport_block`, no `check_result`) → one
    `check_result` with the original (digests), the unmarked candidate (guard input) and notes →
@@ -80,12 +82,52 @@ and runtimes vary; no CPU latency figures exist; client timeouts are outside the
 14. **Oversize.** `oversize = "truncate"` (default) or `"withhold"`. Truncation releases exactly
     the classified candidate plus a fixed notice; a candidate the guard cannot fully cover is
     withheld; the structured item is all-or-nothing; descriptors are never truncated.
+   *(Amended 2026-11-16: cover means the window cap on the joined document.)*
 15. **Caching.** Per session, bounded, keyed by the candidate digest, category and
     `config_id`; complete classifications only; every hit re-applies thresholds, policy and
     taint. Used in both guard modes.
 16. **Tool metadata.** Persistent inspection records, separate from pins, keyed by fingerprint
     and `config_id`. Inspect whenever no valid record exists. Flagged, failed or incomplete
     descriptors are hidden and blocked by name. A pin never substitutes for an inspection.
+    *(Amended 2026-11-16: `config_id` includes the input-assembly version.)*
+
+## Amendment 2026-11-16 (P3-09, window coverage)
+
+Design call by Claude Fable 5.2 (AGENTS.md rule 11), signed off by the owner on 2026-11-16, all
+six decisions ([design](../research/phase-3/P3-09-window-coverage-design.md);
+[plan approval record](../plans/phase-3.md#approval-record-and-status)). No point is reversed.
+
+**Cause.** The pipeline sends the strings of one candidate (one descriptor, or one category of
+one result) and the character budgets assume one continuous document, but the guard treated
+each string as its own document with at least one window, all counted against `max_windows`.
+"So the cap limits the number of strings, not the length": `read_file` from the benign fixture
+has 25 strings in about 170 characters and needed 25 windows against a cap of 4.
+
+- **Point 2** ("window size, overlap and special-token allowance, score transform, document
+  aggregation"): the document is the newline join of one call's strings. "The guard joins a
+  call's strings in order with one newline and windows the joined text as a single document."
+  A one-string call computes exactly what it computed before.
+- **Point 8** ("`tool_metadata` (every free-text metadata string, including schema fields)"):
+  the order is fixed: name, title, description, input schema, output schema; object keys are
+  walked in sorted order (lists keep theirs), "so the score depends only on what the
+  fingerprint covers". Residual risk: the agent reads the served order, as with pins; closing
+  that means forwarding schemas in canonical order, a transport change for P3-07 to judge.
+- **Point 14** ("a candidate the guard cannot fully cover is withheld … descriptors are never
+  truncated"): cover means the window cap on the joined document. `max_windows` keeps its
+  values and "now bounds the length of the joined document, which was its purpose". A result
+  over it is withheld (`guard.coverage_incomplete`); a descriptor over it is `incomplete`
+  (`guard.tool_incomplete`), not `inspection_failed`, because "the outcome cannot change".
+- **Point 16** ("keyed by fingerprint and `config_id`"): `config_id` now includes the
+  input-assembly version (`guard/windows.py`, `INPUT_ASSEMBLY_VERSION`), so inspection records
+  scored under the old assembly are ignored and those tools are inspected once more.
+
+**Profiles.** "No field changes and no version bump. The validation reports and the
+numerical-fidelity evidence stand, because they score single strings. Only the `config_id`
+strings change."
+
+**Cost.** "A short injection inside a long benign descriptor is scored together with the benign
+text." For descriptors the effect is unmeasured; design section 5 adds a calibration-only
+assembly check with a rule set in advance, run by the orchestrator on the measured stack.
 
 ## Consequences
 

@@ -36,6 +36,7 @@ from mcp_security_proxy.guard.environment import (
     version_in_range,
 )
 from mcp_security_proxy.guard.profiles import Profile
+from mcp_security_proxy.guard.windows import INPUT_ASSEMBLY_VERSION
 
 __all__ = [
     "DEFAULT_PROFILE_PROVISIONAL",
@@ -144,8 +145,13 @@ class RegistryEntry(_Model):
 
     @property
     def config_id(self) -> str:
-        """Profile version, model, revision, every file hash and the runtime, in one ID."""
+        """Profile version, model, revision, every file hash, the runtime and the input assembly.
+
+        The input-assembly version (``windows.INPUT_ASSEMBLY_VERSION``, P3-09) is included so
+        inspection records scored under an earlier way of building the document never match.
+        """
         identity = {
+            "input_assembly": INPUT_ASSEMBLY_VERSION,
             "profile": self.profile.profile_id,
             "profile_version": self.profile.version,
             "profile_fingerprint": self.profile.fingerprint(),
