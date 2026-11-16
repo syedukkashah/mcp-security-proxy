@@ -20,6 +20,8 @@ from mcp_security_proxy.guard.registry import (
     RegistryEntry,
     RegistryError,
 )
+from mcp_security_proxy.guard.runtime import LocalGuard, ModelBackend
+from mcp_security_proxy.guard.stub import StubGuard
 
 __all__ = [
     "DEFAULT_PROFILE_PROVISIONAL",
@@ -27,9 +29,12 @@ __all__ = [
     "REGISTRY",
     "ArtifactError",
     "EntryStatus",
+    "LocalGuard",
+    "ModelBackend",
     "Profile",
     "Registry",
     "RegistryEntry",
     "RegistryError",
+    "StubGuard",
     "default_models_dir",
 ]
