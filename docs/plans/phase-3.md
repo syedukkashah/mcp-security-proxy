@@ -802,6 +802,19 @@ rewritten as Proposed for revision 3.
   ADR-0009 amendment (points 2, 8, 14, 16), no profile version bump; (6) pilot numbers stand,
   no held-out re-run, plus a calibration-only assembly check with its pre-set rule.
   Implementation is P3-09i. This sign-off authorizes no push or PR.
+- 2026-11-16: P3-09i implemented on `syedukkashah/p3-window-impl` (`582e008`, 10 commits);
+  the worker's focused checks passed. The orchestrator ran, on the measured stack: the
+  calibration-only assembly check (frozen thresholds; Wolf: 0 of 7 benign fixture descriptors
+  flagged, malicious wrapped 16/20 vs unwrapped 18/20; Horizon: 0 of 7, 18/20 vs 20/20; rule
+  not triggered), the opt-in real-guard transport test (7 passed; one Horizon case skipped
+  because Horizon flagged the `guard_pilot` `read` descriptor, a score and not coverage), and a
+  scripted dry run through the proxy (all benign and injected tools inspected and listed; the
+  injected `fetch_page` result quarantined). Output: `artifacts/phase3/p3-09/` (untracked).
+- 2026-11-16: owner changed the review process: **no Codex review**. Phase 3 gets **one final
+  whole-phase review by Claude Fable 5.2**, replacing P3-07; the Codex P3-09r review
+  (`ctx_55ff01e08ef5`) was stopped before it produced anything. Unmerged worker branches
+  (P3-09i) are merged into `phase-3/integration` once that review greenlights. Pushes, PRs and
+  `main` still need explicit go-ahead.
 
 ### Current status
 
@@ -870,8 +883,9 @@ Intermediate workers use focused checks; full suites are batched at integration 
 - [ ] **P3-06 docs:** Astra follow-up merged (`d4aa176`); remove the listing-limitation note;
    after the pilot, finalize the operator guide, README modes, roadmap
    and traceability (§5) with observed results and limitations.
-- [ ] **P3-07 independent review** by Codex (GPT-6 Astra, `high`), fresh and read-only, of the
-   integrated phase against the brief and §7. Findings go back to their owning tasks.
+- [ ] **P3-07 final review** by Claude Fable 5.2 (owner, 2026-11-16; replaces the planned Codex
+   review), fresh and read-only, of the integrated phase and the unmerged P3-09i branch against
+   the brief and §7. Findings go back to their owning tasks; P3-09i is merged after greenlight.
 - [ ] **P3-08.** Fix the findings, run the final checks, and prepare stacked PRs of about 1,000
    changed lines each. CI runs only on pull requests and on pushes to `main`, so CI evidence
    waits for the owner's go-ahead to open PRs. Reviewed local worker merges into this phase
