@@ -299,7 +299,10 @@ after start can wait up to `readiness_timeout_s` for warm-up.
 **Source exemptions** (`source_exemptions`) bypass result inspection for a whole server or one
 named tool. They are a bypass, never a benign verdict: exempted content is recorded as
 `not_inspected` (`router.operator_exemption`, `guard.source_exempted`) and reaches the agent
-unclassified (still content-marked). Limits, from the code:
+unclassified (still content-marked). When only part of a result is exempted (for example the
+text carries an injection indicator and is scored, while the appended structured output is
+exempted), the event's `inspection` describes the categories that were scored, and
+`guard.source_exempted` is still among its reason codes. Limits, from the code:
 
 - they apply **only in `adaptive` mode** (router row 5). In `always` mode every inspectable result
   is classified and source exemptions have no effect;

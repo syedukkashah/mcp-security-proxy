@@ -25,8 +25,11 @@ from mcp_security_proxy.core import (
     GuardSettings,
     GuardThresholds,
     InspectionStatus,
+    Reason,
     ResultNote,
     RouteAction,
+    RouteDecision,
+    RouteRequest,
     SecurityEvent,
     SourceExemption,
     ToolCall,
@@ -540,6 +543,40 @@ def test_adaptive_router_skip_is_not_inspected_and_never_benign() -> None:
     assert h.event.inspection is InspectionStatus.NOT_INSPECTED
     assert h.event.route is RouteAction.SKIP_GUARD
     assert h.guard.calls == []  # type: ignore[attr-defined]
+
+
+class SplitRouter(FakeRouter):
+    """Runs the guard on text and skips structured output, as an exemption can (row 5)."""
+
+    def route(self, request: RouteRequest) -> RouteDecision:
+        self.requests.append(request)
+        if request.category is ContentCategory.STRUCTURED:
+            return RouteDecision(
+                action=RouteAction.SKIP_GUARD,
+                reasons=(Reason(code="router.fake_skip", message="Fixed skip from a test fake."),),
+            )
+        return RouteDecision(
+            action=RouteAction.RUN_GUARD,
+            reasons=(Reason(code="router.fake", message="Fixed decision from a test fake."),),
+        )
+
+
+def test_partly_exempted_result_still_records_the_exemption() -> None:
+    settings = GuardSettings(source_exemptions=(SourceExemption(server_id="fs"),))
+    h = Harness(DefenseMode.ADAPTIVE, router=SplitRouter(), settings=settings)
+    decision = h.check(BENIGN, structured='{"note": "unscored"}')
+    assert decision.verdict is Verdict.ALLOW
+    # inspection describes the scored category; the exempted one is still recorded
+    assert codes(decision) == [
+        "guard.passed",
+        "router.fake",
+        "router.fake_skip",
+        "guard.source_exempted",
+    ]
+    assert h.event.inspection is InspectionStatus.INSPECTED
+    assert [category for _, category in h.guard.calls] == [  # type: ignore[attr-defined]
+        ContentCategory.TOOL_RESULT
+    ]
 
 
 def test_always_ignores_source_exemptions() -> None:

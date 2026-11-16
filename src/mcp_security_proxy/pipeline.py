@@ -1329,7 +1329,10 @@ class DefensePipeline:
                 routes.append(route.action)
                 telemetry.reasons.extend(route.reasons)
                 if route.action is RouteAction.SKIP_GUARD:
-                    continue  # an operator exemption: not inspected, never benign
+                    # An operator exemption: not inspected, never benign. Recorded even when
+                    # another category of the result is scored.
+                    telemetry.reasons.append(GUARD_SOURCE_EXEMPTED)
+                    continue
                 if route.action is RouteAction.ESCALATE:
                     escalated.add(category)
             to_run.append((category, texts, key))
