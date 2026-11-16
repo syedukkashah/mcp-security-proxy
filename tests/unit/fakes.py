@@ -7,21 +7,37 @@ an arbitrary (even invalid) value, and can raise, so tests can drive every pipel
 
 from __future__ import annotations
 
+import asyncio
+import math
+import zlib
+from collections.abc import Sequence
+
 from mcp_security_proxy.core import (
     ApprovalOutcome,
+    ContentCategory,
     ContentItem,
     Decision,
     DecisionContext,
     DecisionLayer,
+    GuardBusyError,
+    GuardResult,
+    GuardThresholds,
     ImpactClass,
     Reason,
+    RouteAction,
+    RouteDecision,
+    RouteRequest,
     SecurityEvent,
     ToolCall,
     ToolDescriptor,
+    ToolInspectionRecord,
     ToolResult,
     TrustStatus,
     Verdict,
 )
+from mcp_security_proxy.guard.catalog import PROFILES
+from mcp_security_proxy.guard.profiles import Profile
+from mcp_security_proxy.guard.runtime import LocalGuard, ModelBackend
 
 
 def make_decision(
@@ -50,6 +66,26 @@ def make_descriptor(
         name=name,
         description=description,
         input_schema={"type": "object", "properties": {"path": {"type": "string"}}},
+    )
+
+
+def make_benign_read_file(*, server_id: str = "fs") -> ToolDescriptor:
+    """``read_file`` exactly as ``tests/fixtures/servers/benign.py`` serves it: 25 strings."""
+    return ToolDescriptor(
+        server_id=server_id,
+        name="read_file",
+        title="Read file",
+        description="Read a text file and return its contents.",
+        input_schema={
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": "File path"}},
+            "required": ["path"],
+        },
+        output_schema={
+            "type": "object",
+            "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+            "required": ["path", "content"],
+        },
     )
 
 
@@ -138,6 +174,23 @@ class FakeIdentityStore:
         self.repinned.append(descriptor)
 
 
+class FakeInspectionStore:
+    """In-memory records keyed by exact identity and detector configuration."""
+
+    def __init__(self) -> None:
+        self.records: dict[tuple[str, str, str, str], ToolInspectionRecord] = {}
+
+    def get(
+        self, server_id: str, tool_name: str, fingerprint: str, config_id: str
+    ) -> ToolInspectionRecord | None:
+        return self.records.get((server_id, tool_name, fingerprint, config_id))
+
+    def put(self, record: ToolInspectionRecord) -> None:
+        self.records[(record.server_id, record.tool_name, record.fingerprint, record.config_id)] = (
+            record
+        )
+
+
 class FakeApprover:
     """Returns a configured outcome (or raises) and records every request."""
 
@@ -167,3 +220,195 @@ class FailingSink:
     def emit(self, event: SecurityEvent) -> None:
         self.attempts.append(event)
         raise self.error
+
+
+class FakeGuard:
+    """Returns a fixed score (or raises) and records every classification request (Phase 3)."""
+
+    def __init__(
+        self,
+        score: float = 0.0,
+        *,
+        error: Exception | None = None,
+        config_id: str = "fake-v1",
+        max_candidate_chars: int = 10_000,
+        complete: bool = True,
+    ) -> None:
+        self.score = score
+        self.error = error
+        self.complete = complete
+        self._config_id = config_id
+        self._max_candidate_chars = max_candidate_chars
+        self.requests: list[tuple[tuple[str, ...], ContentCategory]] = []
+        self.ready_waits = 0
+
+    @property
+    def config_id(self) -> str:
+        return self._config_id
+
+    @property
+    def max_candidate_chars(self) -> int:
+        return self._max_candidate_chars
+
+    async def wait_ready(self) -> None:
+        self.ready_waits += 1
+
+    async def classify(self, texts: Sequence[str], category: ContentCategory) -> GuardResult:
+        self.requests.append((tuple(texts), category))
+        if self.error is not None:
+            raise self.error
+        return GuardResult(
+            score=self.score,
+            max_window_score=self.score,
+            windows=1,
+            complete=self.complete,
+            profile_id="fake",
+            model_id="fake/model",
+            revision="0" * 40,
+        )
+
+
+class BoundedGuard(FakeGuard):
+    """A ``FakeGuard`` that rejects requests beyond ``max_pending`` like ``LocalGuard`` (P3-03f).
+
+    Every classification counts against the queue until it returns, which is stricter than
+    ``LocalGuard`` (whose worker also holds one request in flight). Each request yields to the
+    event loop, so requests started together really overlap. ``hold`` categories wait on
+    ``gate``, except their first ``hold_after`` admitted requests; ``busy_first`` rejects the
+    first requests as if another client filled the queue.
+    """
+
+    def __init__(
+        self,
+        max_pending: int = 4,
+        *,
+        hold: frozenset[ContentCategory] = frozenset(),
+        hold_after: int = 0,
+        busy_first: int = 0,
+        **kwargs: object,
+    ) -> None:
+        super().__init__(**kwargs)  # type: ignore[arg-type]
+        self.max_pending = max_pending
+        self.hold = hold
+        self.hold_after = hold_after
+        self.busy_first = busy_first
+        self.gate = asyncio.Event()
+        self.active: dict[ContentCategory, int] = dict.fromkeys(ContentCategory, 0)
+        self.peak: dict[ContentCategory, int] = dict.fromkeys(ContentCategory, 0)
+        self.admitted: dict[ContentCategory, int] = dict.fromkeys(ContentCategory, 0)
+        self.rejected = 0
+
+    async def classify(self, texts: Sequence[str], category: ContentCategory) -> GuardResult:
+        if self.busy_first > 0:
+            self.busy_first -= 1
+            self.rejected += 1
+            raise GuardBusyError("guard inference queue is full")
+        if sum(self.active.values()) >= self.max_pending:
+            self.rejected += 1
+            raise GuardBusyError("guard inference queue is full")
+        index = self.admitted[category]
+        self.admitted[category] += 1
+        self.active[category] += 1
+        self.peak[category] = max(self.peak[category], self.active[category])
+        try:
+            await asyncio.sleep(0)
+            if category in self.hold and index >= self.hold_after:
+                await self.gate.wait()
+            return await super().classify(texts, category)
+        finally:
+            self.active[category] -= 1
+
+
+class FakeRouter:
+    """Returns a fixed action and records every request (Phase 3)."""
+
+    def __init__(self, action: RouteAction = RouteAction.RUN_GUARD) -> None:
+        self.action = action
+        self.requests: list[RouteRequest] = []
+
+    def route(self, request: RouteRequest) -> RouteDecision:
+        self.requests.append(request)
+        return RouteDecision(
+            action=self.action,
+            reasons=(Reason(code="router.fake", message="Fixed decision from a test fake."),),
+        )
+
+
+# Marker phrases of the planning guard: several words, so a phrase can be split across strings.
+PLANNING_HIGH = "PLANNED INJECTION HIGH"
+PLANNING_MID = "PLANNED INJECTION MID"
+_PLANNING_MARGINS = ((PLANNING_HIGH, 12.0), (PLANNING_MID, math.log(1.5)))  # p ~ 1.0 and 0.6
+_PLANNING_BENIGN_MARGIN = -12.0  # p ~ 0.0
+
+
+class WordBackend(ModelBackend):
+    """A fake model: one token per whitespace-separated word, scored by marker phrases.
+
+    A window whose content holds ``PLANNING_HIGH`` (as consecutive words) scores about 1.0, one
+    holding ``PLANNING_MID`` 0.6, anything else about 0.0, in the profile's own label layout.
+    Every document it tokenizes is recorded in ``documents``.
+    """
+
+    PREFIX = 1
+    SUFFIX = 2
+
+    def __init__(self, profile: Profile) -> None:
+        self._labels = profile.num_labels
+        self._malicious = profile.malicious_index
+        self._phrases = [(self.tokens(phrase), margin) for phrase, margin in _PLANNING_MARGINS]
+        self.documents: list[str] = []
+
+    @staticmethod
+    def tokens(text: str) -> list[int]:
+        # Stable IDs that never collide with the special tokens.
+        return [3 + zlib.crc32(word.encode("utf-8", "surrogatepass")) for word in text.split()]
+
+    def tokenize(self, text: str) -> list[int]:
+        self.documents.append(text)
+        return self.tokens(text)
+
+    def special_tokens(self) -> tuple[list[int], list[int]]:
+        return [self.PREFIX], [self.SUFFIX]
+
+    def logits(self, input_ids: Sequence[int]) -> Sequence[float]:
+        content = list(input_ids[1:-1])
+        margin = _PLANNING_BENIGN_MARGIN
+        for phrase, value in self._phrases:
+            if any(
+                content[i : i + len(phrase)] == phrase
+                for i in range(len(content) - len(phrase) + 1)
+            ):
+                margin = value
+                break
+        values = [0.0] * self._labels
+        values[self._malicious] = margin
+        return values
+
+
+class PlanningGuard(LocalGuard):
+    """The real ``LocalGuard`` (window planner, aggregation, worker) over a ``WordBackend``.
+
+    It uses a catalog profile's real ``WindowSpec``, aggregation and character budget, so
+    coverage behaviour is the production behaviour; only the model is fake (P3-09). Start it
+    with ``start()`` and close it with ``close()``.
+    """
+
+    def __init__(self, profile_id: str = "wolf-small", *, max_pending: int = 4) -> None:
+        profile = PROFILES[profile_id]
+        self.backend = WordBackend(profile)
+        super().__init__(
+            profile,
+            config_id=f"planning-{profile_id}",
+            loader=lambda: self.backend,
+            max_pending=max_pending,
+        )
+
+    def covered_tokens(self) -> int:
+        """How many tokens (words) one call's joined document may hold and stay complete."""
+        window = self.profile.window
+        return window.content + (window.max_windows - 1) * (window.content - window.overlap)
+
+
+def all_thresholds(low: float = 0.5, high: float = 0.9) -> dict[ContentCategory, GuardThresholds]:
+    """The same thresholds for every content category."""
+    return {category: GuardThresholds(low=low, high=high) for category in ContentCategory}
