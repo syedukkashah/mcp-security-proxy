@@ -814,7 +814,9 @@ class DefensePipeline:
                     layer=DecisionLayer.PIPELINE,
                     reasons=(_RESULT_NOT_INSPECTED,),
                 )
-            decision = decision.model_copy(update={"reasons": (*decision.reasons, *extra)})
+            # One router call per category can repeat a reason; keep each code once.
+            reasons = tuple(dict.fromkeys((*decision.reasons, *extra)))
+            decision = decision.model_copy(update={"reasons": reasons})
         except Exception as exc:
             decision = _internal_error(exc, "check_result")
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
@@ -1144,12 +1146,14 @@ class DefensePipeline:
                 )
                 if not recorded:
                     self._tool_states[key] = ToolInspectionState.INSPECTION_FAILED
-                elif (
-                    current_state in (ToolInspectionState.PASSED, ToolInspectionState.FLAGGED)
-                    and current is not None
-                    and self._inspection_key(current[0]) == key
-                ):
-                    self._inspection_changed.set()
+                elif current_state in (ToolInspectionState.PASSED, ToolInspectionState.FLAGGED):
+                    # Reported once as inspected; a re-listing waiting on this task reports a
+                    # cache hit, as _begin_tool_inspection does for a settled state.
+                    telemetry.inspection = InspectionStatus.CACHE_HIT
+                    telemetry.guard_latency_ms = None
+                    telemetry.readiness_wait_ms = None
+                    if current is not None and self._inspection_key(current[0]) == key:
+                        self._inspection_changed.set()
                 telemetry.guard_invocations = 0
             self._tool_tasks.pop(key, None)
             self._deferred.discard(key)
@@ -1325,7 +1329,10 @@ class DefensePipeline:
                 routes.append(route.action)
                 telemetry.reasons.extend(route.reasons)
                 if route.action is RouteAction.SKIP_GUARD:
-                    continue  # an operator exemption: not inspected, never benign
+                    # An operator exemption: not inspected, never benign. Recorded even when
+                    # another category of the result is scored.
+                    telemetry.reasons.append(GUARD_SOURCE_EXEMPTED)
+                    continue
                 if route.action is RouteAction.ESCALATE:
                     escalated.add(category)
             to_run.append((category, texts, key))

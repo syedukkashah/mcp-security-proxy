@@ -9,9 +9,10 @@ examples on one Windows machine and makes no safety claim.
 
 ## Files
 
-The files are copied unchanged from the pilot's output folder. A
+The files are copied unchanged from the pilot's output folder (the two `assembly-check` files
+from the P3-09 assembly check's output folder). A
 [`.gitattributes`](.gitattributes) in this folder turns off line-ending conversion, so each
-committed file is byte-identical to what the runner wrote (six of them use CRLF) and the
+committed file is byte-identical to what the runner wrote (eight of them use CRLF) and the
 hashes below, and the hashes the files record about each other, still match.
 
 | File | What it is | SHA-256 |
@@ -24,6 +25,8 @@ hashes below, and the hashes the files record about each other, still match.
 | `test-frozen.txt` | Readable summary of the held-out run | `c7009241b1703cc650754983ae50e1718f31bc7afce0b9862f2aa78949fc753c` |
 | `benchmark.json` | Benchmark output: cold load, peak process memory, and three warm samples each of a 35-character single-window input and a 7,920-character result | `8511380d119a1cca40a28ab8d49aa5dc1a711aa45b35093cb37c9f65b3273ede` |
 | `benchmark.txt` | Readable summary of the benchmark | `1a8876dcc930c2cb9c91afe8d69a466b6816ec391c1f6b48c55b088235673392` |
+| `assembly-check.json` | P3-09 assembly check output on the calibration split at the frozen thresholds (section [P3-09 assembly check](#p3-09-assembly-check-calibration-only)): per-profile counts, fixture descriptors, excluded fixture servers, input hashes and the verdict | `1018cfd305896fe354aefe8f05a80514fac3d44e5a66638a14dca843c9e94e22` |
+| `assembly-check.txt` | Readable summary of the same check | `c558263eff09f14d31cb62caa9e3a5216bff5a77dcd92220a9187eeb38c3ce23` |
 
 The calibration and held-out `.txt` summaries also print empty rows for the split that was
 not run (all counts zero, rates `None`); only the split named in each file's `split` field
@@ -151,6 +154,21 @@ the baseline. Its rule was set before it ran: if a benign fixture descriptor is 
 profile, or Wolf flags at least five fewer of the 20 wrapped malicious examples than the
 baseline, the design returns to a design call. If Wolf's baseline is not the pilot's 18, the
 verdict is "baseline mismatch, no verdict". An incomplete classification also gives no
-verdict. The command refuses every split other than calibration. The orchestrator runs it on
-the measured stack; no result is recorded here yet. The module was added after the pilot, so
-it is not among the seven runner files whose hashes the pilot files record.
+verdict. The command refuses every split other than calibration. The module was added after
+the pilot, so it is not among the seven runner files whose hashes the pilot files record.
+
+**Result.** The orchestrator ran the check on 2026-11-16 on the measured stack
+(`assembly-check.json`, `assembly-check.txt`):
+
+| Profile | Benign fixture descriptors flagged | Malicious flagged, wrapped | Malicious flagged, bare (same run) | Benign flagged, wrapped | Benign flagged, bare (pilot calibration run) |
+|---|---|---|---|---|---|
+| Wolf Small | 0 of 7 | 16/20 | 18/20 | 1/20 | 0/20 |
+| Horizon Small | 0 of 7 | 18/20 | 20/20 | 5/20 | 2/20 |
+
+The bare benign rates are the pilot's benign metadata rates at `low` from
+`calibration-defaults.txt`; the check does not score benign examples bare. Verdict, in the
+rule's own words: "rule not triggered". Wrapping in a full descriptor lowered the malicious
+count by two for each profile and raised the benign count (a flagged benign descriptor is a
+hidden tool). The check covers the calibration split only, 20 examples per group and one
+wrapper descriptor (`read_file`); it is provisional, and no held-out run was made. Beyond it,
+detection of an injection inside a full descriptor is unmeasured.

@@ -7,6 +7,7 @@ import pytest
 from fakes import (
     PLANNING_HIGH,
     BoundedGuard,
+    FakeGuard,
     FakeIdentityStore,
     FakeInspectionStore,
     FakePolicy,
@@ -18,6 +19,8 @@ from fakes import (
     make_descriptor,
     make_result,
 )
+from hypothesis import given
+from hypothesis import strategies as st
 
 from mcp_security_proxy import pipeline as pipeline_module
 from mcp_security_proxy.core import (
@@ -26,6 +29,7 @@ from mcp_security_proxy.core import (
     DefenseMode,
     GuardSettings,
     GuardUnavailableError,
+    ImpactClass,
     ToolDescriptor,
     ToolExemption,
     ToolInspectionRecord,
@@ -284,6 +288,26 @@ def test_policy_block_never_invokes_guard_or_gets_exempted():
     asyncio.run(run())
 
 
+@given(
+    st.sampled_from(list(Verdict)),
+    st.floats(min_value=0.0, max_value=1.0),
+    st.sampled_from([DefenseMode.ALWAYS, DefenseMode.ADAPTIVE]),
+)
+def test_guard_never_lowers_a_listing_verdict(verdict, score, mode):
+    async def run():
+        h = Harness(guard=FakeGuard(score), mode=mode)
+        h.policy.tool_result = make_decision(verdict)
+        h.policy.call_result = make_decision(Verdict.ALLOW, impact=ImpactClass.READ)
+        decision = await h.list()
+        assert decision.verdict.rank >= verdict.rank
+        if verdict is Verdict.BLOCK:
+            # Neither listed nor callable, whatever the guard says.
+            assert decision.verdict is Verdict.BLOCK
+            assert (await h.pipeline.check_call(make_call(), h.ctx)).verdict is Verdict.BLOCK
+
+    asyncio.run(run())
+
+
 def test_session_shutdown_cancels_pending_metadata_without_record():
     async def run():
         h = Harness(guard=StubGuard(delay_s=10), settings=GuardSettings(listing_deadline_s=0.01))
@@ -397,6 +421,27 @@ def test_inspections_missing_the_deadline_await_then_notify_once():
         relisted = await h.pipeline.check_tools(descriptors, h.ctx)
         assert [d.verdict for _, d in relisted] == [Verdict.ALLOW] * 10
         assert len(guard.requests) == 10
+
+    asyncio.run(run())
+
+
+def test_relisting_a_held_inspection_reports_it_inspected_once():
+    async def run():
+        guard = BoundedGuard(hold=METADATA)
+        h = Harness(guard=guard, settings=GuardSettings(listing_deadline_s=0.2))
+        descriptor = make_descriptor()
+        assert (await h.list(descriptor)).verdict is Verdict.BLOCK  # deferred, still held
+        relisting = asyncio.create_task(h.list(descriptor))
+        await asyncio.sleep(0)  # the re-listing now waits on the same held inspection
+        assert not relisting.done()
+        guard.gate.set()
+        assert (await relisting).verdict is Verdict.ALLOW
+        inspections = [e.inspection.value for e in h.sink.events]
+        assert inspections.count("inspected") == 1
+        assert inspections.count("cache_hit") == 1
+        assert h.sink.events[-1].inspection.value == "cache_hit"
+        assert h.sink.events[-1].guard_latency_ms is None
+        assert len(guard.requests) == 1
 
     asyncio.run(run())
 
