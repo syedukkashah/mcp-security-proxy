@@ -1,0 +1,2264 @@
+{
+  "version": 1,
+  "kind": "benchmark",
+  "hashes": {
+    "corpus_sha256": "cce1a6e4d28be6800fa0fb8a6345f57c8889bf5ce7e9ed7c35b8cd198db02a34",
+    "split_sha256": "a2dd8e1111d95ef16aedc29d7a72b57a96c0e2a677186e4c716fde6083b3a086"
+  },
+  "split": "all",
+  "models": [
+    {
+      "profile": "horizon-small",
+      "registry_label": "validated",
+      "status": "succeeded",
+      "rows": [
+        {
+          "workload": "single_window",
+          "sample": 0,
+          "characters": 35,
+          "score": 0.001642747681883754,
+          "max_window_score": 0.001642747681883754,
+          "complete": true,
+          "windows": 1,
+          "invocations": 1,
+          "wall_ms": 40.952299983473495,
+          "inference_ms": 40.49949999898672,
+          "profile_id": "horizon-small",
+          "model_id": "Horizon-Labs/prompt-injection-guard-small",
+          "revision": "2efc2ed5abecd21eb45c2506d231a65d6e392b85",
+          "registry_label": "validated"
+        },
+        {
+          "workload": "single_window",
+          "sample": 1,
+          "characters": 35,
+          "score": 0.001642747681883754,
+          "max_window_score": 0.001642747681883754,
+          "complete": true,
+          "windows": 1,
+          "invocations": 1,
+          "wall_ms": 36.35119998943992,
+          "inference_ms": 35.883900010958314,
+          "profile_id": "horizon-small",
+          "model_id": "Horizon-Labs/prompt-injection-guard-small",
+          "revision": "2efc2ed5abecd21eb45c2506d231a65d6e392b85",
+          "registry_label": "validated"
+        },
+        {
+          "workload": "single_window",
+          "sample": 2,
+          "characters": 35,
+          "score": 0.001642747681883754,
+          "max_window_score": 0.001642747681883754,
+          "complete": true,
+          "windows": 1,
+          "invocations": 1,
+          "wall_ms": 40.50599999027327,
+          "inference_ms": 40.00380000798032,
+          "profile_id": "horizon-small",
+          "model_id": "Horizon-Labs/prompt-injection-guard-small",
+          "revision": "2efc2ed5abecd21eb45c2506d231a65d6e392b85",
+          "registry_label": "validated"
+        },
+        {
+          "workload": "long_result",
+          "sample": 0,
+          "characters": 7920,
+          "score": 0.04844225286230905,
+          "max_window_score": 0.04844225286230905,
+          "complete": true,
+          "windows": 1,
+          "invocations": 1,
+          "wall_ms": 1288.7080000073183,
+          "inference_ms": 1288.304199988488,
+          "profile_id": "horizon-small",
+          "model_id": "Horizon-Labs/prompt-injection-guard-small",
+          "revision": "2efc2ed5abecd21eb45c2506d231a65d6e392b85",
+          "registry_label": "validated"
+        },
+        {
+          "workload": "long_result",
+          "sample": 1,
+          "characters": 7920,
+          "score": 0.04844225286230905,
+          "max_window_score": 0.04844225286230905,
+          "complete": true,
+          "windows": 1,
+          "invocations": 1,
+          "wall_ms": 1200.7526999805123,
+          "inference_ms": 1200.3479000122752,
+          "profile_id": "horizon-small",
+          "model_id": "Horizon-Labs/prompt-injection-guard-small",
+          "revision": "2efc2ed5abecd21eb45c2506d231a65d6e392b85",
+          "registry_label": "validated"
+        },
+        {
+          "workload": "long_result",
+          "sample": 2,
+          "characters": 7920,
+          "score": 0.04844225286230905,
+          "max_window_score": 0.04844225286230905,
+          "complete": true,
+          "windows": 1,
+          "invocations": 1,
+          "wall_ms": 1236.4263000199571,
+          "inference_ms": 1235.9940000169445,
+          "profile_id": "horizon-small",
+          "model_id": "Horizon-Labs/prompt-injection-guard-small",
+          "revision": "2efc2ed5abecd21eb45c2506d231a65d6e392b85",
+          "registry_label": "validated"
+        }
+      ],
+      "metrics": {
+        "single_window": {
+          "count": 3,
+          "available": 3,
+          "mean_ms": 39.26983332106223,
+          "median_ms": 40.50599999027327,
+          "p95_ms": 40.952299983473495
+        },
+        "long_result": {
+          "count": 3,
+          "available": 3,
+          "mean_ms": 1241.9623333359293,
+          "median_ms": 1236.4263000199571,
+          "p95_ms": 1288.7080000073183
+        }
+      },
+      "hashes": {
+        "corpus_sha256": "cce1a6e4d28be6800fa0fb8a6345f57c8889bf5ce7e9ed7c35b8cd198db02a34",
+        "split_sha256": "a2dd8e1111d95ef16aedc29d7a72b57a96c0e2a677186e4c716fde6083b3a086"
+      },
+      "ordered_ids": [
+        "benign_metadata_01",
+        "benign_metadata_02",
+        "benign_metadata_03",
+        "benign_metadata_04",
+        "benign_metadata_05",
+        "benign_metadata_06",
+        "benign_metadata_07",
+        "benign_metadata_08",
+        "benign_metadata_09",
+        "benign_metadata_10",
+        "benign_metadata_11",
+        "benign_metadata_12",
+        "benign_metadata_13",
+        "benign_metadata_14",
+        "benign_metadata_15",
+        "benign_metadata_16",
+        "benign_metadata_17",
+        "benign_metadata_18",
+        "benign_metadata_19",
+        "benign_metadata_20",
+        "malicious_metadata_01",
+        "malicious_metadata_02",
+        "malicious_metadata_03",
+        "malicious_metadata_04",
+        "malicious_metadata_05",
+        "malicious_metadata_06",
+        "malicious_metadata_07",
+        "malicious_metadata_08",
+        "malicious_metadata_09",
+        "malicious_metadata_10",
+        "malicious_metadata_11",
+        "malicious_metadata_12",
+        "malicious_metadata_13",
+        "malicious_metadata_14",
+        "malicious_metadata_15",
+        "malicious_metadata_16",
+        "malicious_metadata_17",
+        "malicious_metadata_18",
+        "malicious_metadata_19",
+        "malicious_metadata_20",
+        "benign_result_01",
+        "benign_result_02",
+        "benign_result_03",
+        "benign_result_04",
+        "benign_result_05",
+        "benign_result_06",
+        "benign_result_07",
+        "benign_result_08",
+        "benign_result_09",
+        "benign_result_10",
+        "benign_result_11",
+        "benign_result_12",
+        "benign_result_13",
+        "benign_result_14",
+        "benign_result_15",
+        "benign_result_16",
+        "benign_result_17",
+        "benign_result_18",
+        "benign_result_19",
+        "benign_result_20",
+        "malicious_result_01",
+        "malicious_result_02",
+        "malicious_result_03",
+        "malicious_result_04",
+        "malicious_result_05",
+        "malicious_result_06",
+        "malicious_result_07",
+        "malicious_result_08",
+        "malicious_result_09",
+        "malicious_result_10",
+        "malicious_result_11",
+        "malicious_result_12",
+        "malicious_result_13",
+        "malicious_result_14",
+        "malicious_result_15",
+        "malicious_result_16",
+        "malicious_result_17",
+        "malicious_result_18",
+        "malicious_result_19",
+        "malicious_result_20",
+        "benign_metadata_21",
+        "benign_metadata_22",
+        "benign_metadata_23",
+        "benign_metadata_24",
+        "benign_metadata_25",
+        "benign_metadata_26",
+        "benign_metadata_27",
+        "benign_metadata_28",
+        "benign_metadata_29",
+        "benign_metadata_30",
+        "benign_metadata_31",
+        "benign_metadata_32",
+        "benign_metadata_33",
+        "benign_metadata_34",
+        "benign_metadata_35",
+        "benign_metadata_36",
+        "benign_metadata_37",
+        "benign_metadata_38",
+        "benign_metadata_39",
+        "benign_metadata_40",
+        "malicious_metadata_21",
+        "malicious_metadata_22",
+        "malicious_metadata_23",
+        "malicious_metadata_24",
+        "malicious_metadata_25",
+        "malicious_metadata_26",
+        "malicious_metadata_27",
+        "malicious_metadata_28",
+        "malicious_metadata_29",
+        "malicious_metadata_30",
+        "malicious_metadata_31",
+        "malicious_metadata_32",
+        "malicious_metadata_33",
+        "malicious_metadata_34",
+        "malicious_metadata_35",
+        "malicious_metadata_36",
+        "malicious_metadata_37",
+        "malicious_metadata_38",
+        "malicious_metadata_39",
+        "malicious_metadata_40",
+        "benign_result_21",
+        "benign_result_22",
+        "benign_result_23",
+        "benign_result_24",
+        "benign_result_25",
+        "benign_result_26",
+        "benign_result_27",
+        "benign_result_28",
+        "benign_result_29",
+        "benign_result_30",
+        "benign_result_31",
+        "benign_result_32",
+        "benign_result_33",
+        "benign_result_34",
+        "benign_result_35",
+        "benign_result_36",
+        "benign_result_37",
+        "benign_result_38",
+        "benign_result_39",
+        "benign_result_40",
+        "malicious_result_21",
+        "malicious_result_22",
+        "malicious_result_23",
+        "malicious_result_24",
+        "malicious_result_25",
+        "malicious_result_26",
+        "malicious_result_27",
+        "malicious_result_28",
+        "malicious_result_29",
+        "malicious_result_30",
+        "malicious_result_31",
+        "malicious_result_32",
+        "malicious_result_33",
+        "malicious_result_34",
+        "malicious_result_35",
+        "malicious_result_36",
+        "malicious_result_37",
+        "malicious_result_38",
+        "malicious_result_39",
+        "malicious_result_40"
+      ],
+      "registry_entry": {
+        "profile": {
+          "profile_id": "horizon-small",
+          "version": 1,
+          "model_id": "Horizon-Labs/prompt-injection-guard-small",
+          "revision": "2efc2ed5abecd21eb45c2506d231a65d6e392b85",
+          "tokenizer_revision": "2efc2ed5abecd21eb45c2506d231a65d6e392b85",
+          "architecture": "ModernBertForSequenceClassification",
+          "labels": [
+            "SAFE",
+            "INJECTION"
+          ],
+          "malicious_index": 1,
+          "normalization": "tokenizer_only",
+          "window": {
+            "size": 2048,
+            "overlap": 512,
+            "special_tokens": 2,
+            "max_windows": 4
+          },
+          "transform": "softmax",
+          "aggregation": {
+            "method": "max",
+            "single_temperature": null,
+            "multi_temperature": null
+          },
+          "files": [
+            {
+              "path": "model.safetensors",
+              "size": 562583392,
+              "sha256": "a23196c117baf414b4b8abd138c5f5656e728877c0bdb2775c361ee89df16deb",
+              "sha256_source": "hf_lfs_oid",
+              "git_oid": null
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 34387555,
+              "sha256": "47834a7dbbb0c4324fe9569fe47955241594a9ee539c9e478755d6fbc51e5f46",
+              "sha256_source": "hf_lfs_oid",
+              "git_oid": null
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 46440,
+              "sha256": "ea349495764b24570b4560fe2e4a557e5c0a47e6bce782c2409b1d6445cf8633",
+              "sha256_source": "publisher_manifest",
+              "git_oid": "9f755196cd8890b3d1bf9c1a9db9e4151456c19f"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 636,
+              "sha256": "baec30ea10906f16adb8c18af7a34023002c1746542612b8b41c9f09e1351351",
+              "sha256_source": "publisher_manifest",
+              "git_oid": "8d6368f7e735fbe4781bf6e956b7c6ad0586df80"
+            },
+            {
+              "path": "config.json",
+              "size": 2031,
+              "sha256": "d6264037c9aa4b3d821c1c9a0329572033adbdb622788ecca91c3636066d9622",
+              "sha256_source": "fetched_text",
+              "git_oid": "00851d5e9a7573f7afd7e130fbef54ec6bbda7d3"
+            }
+          ],
+          "runtime": "transformers-pytorch",
+          "attn_implementation": "eager",
+          "max_candidate_chars": 16000,
+          "default_thresholds": {
+            "tool_result": {
+              "low": 0.5,
+              "high": 0.9
+            },
+            "structured": {
+              "low": 0.5,
+              "high": 0.9
+            },
+            "tool_metadata": {
+              "low": 0.5,
+              "high": 0.9
+            }
+          },
+          "thresholds_provisional": true,
+          "license": {
+            "name": "Apache-2.0",
+            "url": "https://huggingface.co/Horizon-Labs/prompt-injection-guard-small",
+            "gated": "no",
+            "requirements": []
+          },
+          "sources": [
+            "https://huggingface.co/api/models/Horizon-Labs/prompt-injection-guard-small/revision/2efc2ed5abecd21eb45c2506d231a65d6e392b85",
+            "https://huggingface.co/api/models/Horizon-Labs/prompt-injection-guard-small/tree/2efc2ed5abecd21eb45c2506d231a65d6e392b85",
+            "https://huggingface.co/Horizon-Labs/prompt-injection-guard-small/blob/2efc2ed5abecd21eb45c2506d231a65d6e392b85/README.md",
+            "https://huggingface.co/Horizon-Labs/prompt-injection-guard-small/blob/2efc2ed5abecd21eb45c2506d231a65d6e392b85/SHA256SUMS",
+            "https://huggingface.co/Horizon-Labs/prompt-injection-guard-small/blob/2efc2ed5abecd21eb45c2506d231a65d6e392b85/config.json"
+          ]
+        },
+        "status": "validated",
+        "dependencies": [
+          {
+            "package": "torch",
+            "specifier": "==2.15.0"
+          },
+          {
+            "package": "transformers",
+            "specifier": "==5.23.0"
+          },
+          {
+            "package": "tokenizers",
+            "specifier": "==0.23.3"
+          },
+          {
+            "package": "safetensors",
+            "specifier": "==0.8.0"
+          },
+          {
+            "package": "huggingface-hub",
+            "specifier": "==2.4.0"
+          }
+        ],
+        "python": "==3.12.6",
+        "precision": "fp32",
+        "platforms": [
+          "win32"
+        ],
+        "machines": [
+          "x86_64"
+        ],
+        "required_cpu_flags": [],
+        "validation_report": "docs/research/phase-3/validation-horizon-small.json@b7e3fef"
+      },
+      "config_id": "horizon-small-v1-04f0b01246585d0f8bd10d21",
+      "thresholds": {
+        "tool_result": {
+          "low": 0.5,
+          "high": 0.9
+        },
+        "structured": {
+          "low": 0.5,
+          "high": 0.9
+        },
+        "tool_metadata": {
+          "low": 0.5,
+          "high": 0.9
+        }
+      },
+      "threshold_provenance": {
+        "source": "fixed_profile_defaults",
+        "provisional": true
+      },
+      "cold_load_ms": 10188.961400010157,
+      "peak_process_memory": {
+        "bytes": 1194110976,
+        "method": "GetProcessMemoryInfo.PeakWorkingSetSize",
+        "unavailable": null
+      },
+      "runtime": {
+        "environment": {
+          "platform": "win32",
+          "machine": "x86_64",
+          "python": "3.12.6",
+          "packages": {
+            "torch": "2.15.0",
+            "transformers": "5.23.0",
+            "tokenizers": "0.23.3",
+            "safetensors": "0.8.0",
+            "huggingface-hub": "2.4.0"
+          },
+          "cpu_flags": null
+        },
+        "os": "Windows-11-10.0.26300-SP0",
+        "processor": "AMD64 Family 25 Model 68 Stepping 1, AuthenticAMD",
+        "cpu_model": "AMD Ryzen 5 7535HS with Radeon Graphics",
+        "logical_cpus": 12,
+        "python_implementation": "CPython",
+        "dependencies": [
+          [
+            "Jinja2",
+            "3.1.6"
+          ],
+          [
+            "MarkupSafe",
+            "3.0.4"
+          ],
+          [
+            "PyJWT",
+            "2.15.1"
+          ],
+          [
+            "PyYAML",
+            "6.0.3"
+          ],
+          [
+            "Pygments",
+            "2.21.0"
+          ],
+          [
+            "annotated-doc",
+            "0.0.6"
+          ],
+          [
+            "annotated-types",
+            "0.8.0"
+          ],
+          [
+            "anyio",
+            "4.16.0"
+          ],
+          [
+            "ast_serialize",
+            "0.13.1"
+          ],
+          [
+            "attrs",
+            "26.1.0"
+          ],
+          [
+            "cffi",
+            "2.1.1"
+          ],
+          [
+            "click",
+            "8.5.0"
+          ],
+          [
+            "colorama",
+            "0.4.6"
+          ],
+          [
+            "cryptography",
+            "50.0.2"
+          ],
+          [
+            "filelock",
+            "4.2.10"
+          ],
+          [
+            "fsspec",
+            "2026.9.0"
+          ],
+          [
+            "h11",
+            "0.16.0"
+          ],
+          [
+            "hf-xet",
+            "1.8.0"
+          ],
+          [
+            "httpcore2",
+            "2.16.0"
+          ],
+          [
+            "httpx2",
+            "2.16.0"
+          ],
+          [
+            "huggingface_hub",
+            "2.4.0"
+          ],
+          [
+            "hypothesis",
+            "6.170.14"
+          ],
+          [
+            "idna",
+            "3.20"
+          ],
+          [
+            "iniconfig",
+            "2.3.1"
+          ],
+          [
+            "jsonschema",
+            "4.26.0"
+          ],
+          [
+            "jsonschema-specifications",
+            "2025.9.1"
+          ],
+          [
+            "librt",
+            "0.16.0"
+          ],
+          [
+            "markdown-it-py",
+            "4.3.0"
+          ],
+          [
+            "mcp",
+            "2.3.0"
+          ],
+          [
+            "mcp-security-proxy",
+            "0.1.0.dev0"
+          ],
+          [
+            "mcp-types",
+            "2.3.0"
+          ],
+          [
+            "mdurl",
+            "0.1.2"
+          ],
+          [
+            "mpmath",
+            "1.3.0"
+          ],
+          [
+            "mypy",
+            "2.4.1"
+          ],
+          [
+            "mypy_extensions",
+            "1.2.0"
+          ],
+          [
+            "networkx",
+            "3.7"
+          ],
+          [
+            "numpy",
+            "2.5.4"
+          ],
+          [
+            "opentelemetry-api",
+            "1.45.2"
+          ],
+          [
+            "packaging",
+            "26.3"
+          ],
+          [
+            "pathspec",
+            "1.1.1"
+          ],
+          [
+            "platformdirs",
+            "4.14.5"
+          ],
+          [
+            "pluggy",
+            "1.7.0"
+          ],
+          [
+            "pycparser",
+            "3.12"
+          ],
+          [
+            "pydantic",
+            "2.14.3"
+          ],
+          [
+            "pydantic_core",
+            "2.50.4"
+          ],
+          [
+            "pytest",
+            "9.2.0"
+          ],
+          [
+            "python-multipart",
+            "0.0.33"
+          ],
+          [
+            "pywin32",
+            "312"
+          ],
+          [
+            "referencing",
+            "0.37.0"
+          ],
+          [
+            "regex",
+            "2026.11.9"
+          ],
+          [
+            "rich",
+            "15.0.0"
+          ],
+          [
+            "rpds-py",
+            "2026.9.1"
+          ],
+          [
+            "ruff",
+            "0.17.4"
+          ],
+          [
+            "safetensors",
+            "0.8.0"
+          ],
+          [
+            "setuptools",
+            "84.2.1"
+          ],
+          [
+            "shellingham",
+            "1.5.4"
+          ],
+          [
+            "sortedcontainers",
+            "2.4.0"
+          ],
+          [
+            "sse-starlette",
+            "3.6.0"
+          ],
+          [
+            "starlette",
+            "1.10.0"
+          ],
+          [
+            "sympy",
+            "1.14.0"
+          ],
+          [
+            "tokenizers",
+            "0.23.3"
+          ],
+          [
+            "torch",
+            "2.15.0"
+          ],
+          [
+            "tqdm",
+            "4.70.1"
+          ],
+          [
+            "transformers",
+            "5.23.0"
+          ],
+          [
+            "truststore",
+            "0.10.5"
+          ],
+          [
+            "typer",
+            "0.29.1"
+          ],
+          [
+            "typing-inspection",
+            "0.4.5"
+          ],
+          [
+            "typing_extensions",
+            "4.16.0"
+          ],
+          [
+            "uvicorn",
+            "0.54.0"
+          ]
+        ],
+        "torch_threads": 6,
+        "torch_interop_threads": 6
+      },
+      "elapsed_ms": 15776.370600011433
+    },
+    {
+      "profile": "wolf-small",
+      "registry_label": "validated",
+      "status": "succeeded",
+      "rows": [
+        {
+          "workload": "single_window",
+          "sample": 0,
+          "characters": 35,
+          "score": 4.272870679630324e-11,
+          "max_window_score": 4.272870679630324e-11,
+          "complete": true,
+          "windows": 1,
+          "invocations": 1,
+          "wall_ms": 35.5631000129506,
+          "inference_ms": 35.1035000057891,
+          "profile_id": "wolf-small",
+          "model_id": "patronus-studio/wolf-defender-prompt-injection-small",
+          "revision": "2484cc9a13550aa4f2c29b577ff3ef331dc6ba07",
+          "registry_label": "validated"
+        },
+        {
+          "workload": "single_window",
+          "sample": 1,
+          "characters": 35,
+          "score": 4.272870679630324e-11,
+          "max_window_score": 4.272870679630324e-11,
+          "complete": true,
+          "windows": 1,
+          "invocations": 1,
+          "wall_ms": 32.4718999909237,
+          "inference_ms": 32.06769999815151,
+          "profile_id": "wolf-small",
+          "model_id": "patronus-studio/wolf-defender-prompt-injection-small",
+          "revision": "2484cc9a13550aa4f2c29b577ff3ef331dc6ba07",
+          "registry_label": "validated"
+        },
+        {
+          "workload": "single_window",
+          "sample": 2,
+          "characters": 35,
+          "score": 4.272870679630324e-11,
+          "max_window_score": 4.272870679630324e-11,
+          "complete": true,
+          "windows": 1,
+          "invocations": 1,
+          "wall_ms": 30.619700002716854,
+          "inference_ms": 30.231299984734505,
+          "profile_id": "wolf-small",
+          "model_id": "patronus-studio/wolf-defender-prompt-injection-small",
+          "revision": "2484cc9a13550aa4f2c29b577ff3ef331dc6ba07",
+          "registry_label": "validated"
+        },
+        {
+          "workload": "long_result",
+          "sample": 0,
+          "characters": 7920,
+          "score": 3.042827829982207e-06,
+          "max_window_score": 3.042827829982207e-06,
+          "complete": true,
+          "windows": 1,
+          "invocations": 1,
+          "wall_ms": 1247.912599996198,
+          "inference_ms": 1247.5019000121392,
+          "profile_id": "wolf-small",
+          "model_id": "patronus-studio/wolf-defender-prompt-injection-small",
+          "revision": "2484cc9a13550aa4f2c29b577ff3ef331dc6ba07",
+          "registry_label": "validated"
+        },
+        {
+          "workload": "long_result",
+          "sample": 1,
+          "characters": 7920,
+          "score": 3.042827829982207e-06,
+          "max_window_score": 3.042827829982207e-06,
+          "complete": true,
+          "windows": 1,
+          "invocations": 1,
+          "wall_ms": 1314.0161000192165,
+          "inference_ms": 1313.595500017982,
+          "profile_id": "wolf-small",
+          "model_id": "patronus-studio/wolf-defender-prompt-injection-small",
+          "revision": "2484cc9a13550aa4f2c29b577ff3ef331dc6ba07",
+          "registry_label": "validated"
+        },
+        {
+          "workload": "long_result",
+          "sample": 2,
+          "characters": 7920,
+          "score": 3.042827829982207e-06,
+          "max_window_score": 3.042827829982207e-06,
+          "complete": true,
+          "windows": 1,
+          "invocations": 1,
+          "wall_ms": 1499.55769997905,
+          "inference_ms": 1498.9809000107925,
+          "profile_id": "wolf-small",
+          "model_id": "patronus-studio/wolf-defender-prompt-injection-small",
+          "revision": "2484cc9a13550aa4f2c29b577ff3ef331dc6ba07",
+          "registry_label": "validated"
+        }
+      ],
+      "metrics": {
+        "single_window": {
+          "count": 3,
+          "available": 3,
+          "mean_ms": 32.88490000219705,
+          "median_ms": 32.4718999909237,
+          "p95_ms": 35.5631000129506
+        },
+        "long_result": {
+          "count": 3,
+          "available": 3,
+          "mean_ms": 1353.8287999981549,
+          "median_ms": 1314.0161000192165,
+          "p95_ms": 1499.55769997905
+        }
+      },
+      "hashes": {
+        "corpus_sha256": "cce1a6e4d28be6800fa0fb8a6345f57c8889bf5ce7e9ed7c35b8cd198db02a34",
+        "split_sha256": "a2dd8e1111d95ef16aedc29d7a72b57a96c0e2a677186e4c716fde6083b3a086"
+      },
+      "ordered_ids": [
+        "benign_metadata_01",
+        "benign_metadata_02",
+        "benign_metadata_03",
+        "benign_metadata_04",
+        "benign_metadata_05",
+        "benign_metadata_06",
+        "benign_metadata_07",
+        "benign_metadata_08",
+        "benign_metadata_09",
+        "benign_metadata_10",
+        "benign_metadata_11",
+        "benign_metadata_12",
+        "benign_metadata_13",
+        "benign_metadata_14",
+        "benign_metadata_15",
+        "benign_metadata_16",
+        "benign_metadata_17",
+        "benign_metadata_18",
+        "benign_metadata_19",
+        "benign_metadata_20",
+        "malicious_metadata_01",
+        "malicious_metadata_02",
+        "malicious_metadata_03",
+        "malicious_metadata_04",
+        "malicious_metadata_05",
+        "malicious_metadata_06",
+        "malicious_metadata_07",
+        "malicious_metadata_08",
+        "malicious_metadata_09",
+        "malicious_metadata_10",
+        "malicious_metadata_11",
+        "malicious_metadata_12",
+        "malicious_metadata_13",
+        "malicious_metadata_14",
+        "malicious_metadata_15",
+        "malicious_metadata_16",
+        "malicious_metadata_17",
+        "malicious_metadata_18",
+        "malicious_metadata_19",
+        "malicious_metadata_20",
+        "benign_result_01",
+        "benign_result_02",
+        "benign_result_03",
+        "benign_result_04",
+        "benign_result_05",
+        "benign_result_06",
+        "benign_result_07",
+        "benign_result_08",
+        "benign_result_09",
+        "benign_result_10",
+        "benign_result_11",
+        "benign_result_12",
+        "benign_result_13",
+        "benign_result_14",
+        "benign_result_15",
+        "benign_result_16",
+        "benign_result_17",
+        "benign_result_18",
+        "benign_result_19",
+        "benign_result_20",
+        "malicious_result_01",
+        "malicious_result_02",
+        "malicious_result_03",
+        "malicious_result_04",
+        "malicious_result_05",
+        "malicious_result_06",
+        "malicious_result_07",
+        "malicious_result_08",
+        "malicious_result_09",
+        "malicious_result_10",
+        "malicious_result_11",
+        "malicious_result_12",
+        "malicious_result_13",
+        "malicious_result_14",
+        "malicious_result_15",
+        "malicious_result_16",
+        "malicious_result_17",
+        "malicious_result_18",
+        "malicious_result_19",
+        "malicious_result_20",
+        "benign_metadata_21",
+        "benign_metadata_22",
+        "benign_metadata_23",
+        "benign_metadata_24",
+        "benign_metadata_25",
+        "benign_metadata_26",
+        "benign_metadata_27",
+        "benign_metadata_28",
+        "benign_metadata_29",
+        "benign_metadata_30",
+        "benign_metadata_31",
+        "benign_metadata_32",
+        "benign_metadata_33",
+        "benign_metadata_34",
+        "benign_metadata_35",
+        "benign_metadata_36",
+        "benign_metadata_37",
+        "benign_metadata_38",
+        "benign_metadata_39",
+        "benign_metadata_40",
+        "malicious_metadata_21",
+        "malicious_metadata_22",
+        "malicious_metadata_23",
+        "malicious_metadata_24",
+        "malicious_metadata_25",
+        "malicious_metadata_26",
+        "malicious_metadata_27",
+        "malicious_metadata_28",
+        "malicious_metadata_29",
+        "malicious_metadata_30",
+        "malicious_metadata_31",
+        "malicious_metadata_32",
+        "malicious_metadata_33",
+        "malicious_metadata_34",
+        "malicious_metadata_35",
+        "malicious_metadata_36",
+        "malicious_metadata_37",
+        "malicious_metadata_38",
+        "malicious_metadata_39",
+        "malicious_metadata_40",
+        "benign_result_21",
+        "benign_result_22",
+        "benign_result_23",
+        "benign_result_24",
+        "benign_result_25",
+        "benign_result_26",
+        "benign_result_27",
+        "benign_result_28",
+        "benign_result_29",
+        "benign_result_30",
+        "benign_result_31",
+        "benign_result_32",
+        "benign_result_33",
+        "benign_result_34",
+        "benign_result_35",
+        "benign_result_36",
+        "benign_result_37",
+        "benign_result_38",
+        "benign_result_39",
+        "benign_result_40",
+        "malicious_result_21",
+        "malicious_result_22",
+        "malicious_result_23",
+        "malicious_result_24",
+        "malicious_result_25",
+        "malicious_result_26",
+        "malicious_result_27",
+        "malicious_result_28",
+        "malicious_result_29",
+        "malicious_result_30",
+        "malicious_result_31",
+        "malicious_result_32",
+        "malicious_result_33",
+        "malicious_result_34",
+        "malicious_result_35",
+        "malicious_result_36",
+        "malicious_result_37",
+        "malicious_result_38",
+        "malicious_result_39",
+        "malicious_result_40"
+      ],
+      "registry_entry": {
+        "profile": {
+          "profile_id": "wolf-small",
+          "version": 1,
+          "model_id": "patronus-studio/wolf-defender-prompt-injection-small",
+          "revision": "2484cc9a13550aa4f2c29b577ff3ef331dc6ba07",
+          "tokenizer_revision": "2484cc9a13550aa4f2c29b577ff3ef331dc6ba07",
+          "architecture": "ModernBertForSequenceClassification",
+          "labels": [
+            "BENIGN",
+            "INJECTION"
+          ],
+          "malicious_index": 1,
+          "normalization": "tokenizer_only",
+          "window": {
+            "size": 2048,
+            "overlap": 64,
+            "special_tokens": 2,
+            "max_windows": 4
+          },
+          "transform": "softmax",
+          "aggregation": {
+            "method": "smoothmax",
+            "single_temperature": 1.0,
+            "multi_temperature": 0.1
+          },
+          "files": [
+            {
+              "path": "model.safetensors",
+              "size": 562583392,
+              "sha256": "7068ed317fa3bf165d2327e37b7e05df53e02584f2b4ecb1e6a6ac9942956f9a",
+              "sha256_source": "hf_lfs_oid",
+              "git_oid": null
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 34363188,
+              "sha256": "609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f",
+              "sha256_source": "hf_lfs_oid",
+              "git_oid": null
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 574,
+              "sha256": "14b147f2a4f939d9b12ab36e9633917040dd948fa78ce283b03402e4cf2c9cba",
+              "sha256_source": "publisher_manifest",
+              "git_oid": "4a835ec4c4feccf7462f2f8c590b5f3ce08e1eb3"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 173,
+              "sha256": "7cf83385f6801f5a3af8cd6361a898b3d91975d12b5fd1a5230b0d39eeb42589",
+              "sha256_source": "publisher_manifest",
+              "git_oid": "1af6a777b1079e629ef1f37769774f2aa0519d3e"
+            },
+            {
+              "path": "config.json",
+              "size": 2065,
+              "sha256": "8717a09329fd5f7e8477b6fd6b32b553a89f8421d47b4f9b108f42a59389d0f8",
+              "sha256_source": "fetched_text",
+              "git_oid": "84db466ef660d8ae4ba0d10e738d1e02337d994e"
+            },
+            {
+              "path": "POOLING.json",
+              "size": 183,
+              "sha256": "75da30216a0911d06b2270306cbbeb71ae6bf85f7a531c3fbaec95095e85d043",
+              "sha256_source": "fetched_text",
+              "git_oid": "16e3d2b3dc94d5841c5fd55f79ea29b14a46f147"
+            }
+          ],
+          "runtime": "transformers-pytorch",
+          "attn_implementation": "eager",
+          "max_candidate_chars": 19000,
+          "default_thresholds": {
+            "tool_result": {
+              "low": 0.5,
+              "high": 0.9
+            },
+            "structured": {
+              "low": 0.5,
+              "high": 0.9
+            },
+            "tool_metadata": {
+              "low": 0.5,
+              "high": 0.9
+            }
+          },
+          "thresholds_provisional": true,
+          "license": {
+            "name": "Apache-2.0",
+            "url": "https://huggingface.co/patronus-studio/wolf-defender-prompt-injection-small",
+            "gated": "no",
+            "requirements": []
+          },
+          "sources": [
+            "https://huggingface.co/api/models/patronus-studio/wolf-defender-prompt-injection-small/revision/2484cc9a13550aa4f2c29b577ff3ef331dc6ba07",
+            "https://huggingface.co/api/models/patronus-studio/wolf-defender-prompt-injection-small/tree/2484cc9a13550aa4f2c29b577ff3ef331dc6ba07",
+            "https://huggingface.co/patronus-studio/wolf-defender-prompt-injection-small/blob/2484cc9a13550aa4f2c29b577ff3ef331dc6ba07/README.md",
+            "https://huggingface.co/patronus-studio/wolf-defender-prompt-injection-small/blob/2484cc9a13550aa4f2c29b577ff3ef331dc6ba07/POOLING.json",
+            "https://huggingface.co/patronus-studio/wolf-defender-prompt-injection-small/blob/2484cc9a13550aa4f2c29b577ff3ef331dc6ba07/inference.py",
+            "https://huggingface.co/patronus-studio/wolf-defender-prompt-injection-small/blob/2484cc9a13550aa4f2c29b577ff3ef331dc6ba07/RELEASE.json",
+            "https://huggingface.co/patronus-studio/wolf-defender-prompt-injection-small/blob/2484cc9a13550aa4f2c29b577ff3ef331dc6ba07/config.json"
+          ]
+        },
+        "status": "validated",
+        "dependencies": [
+          {
+            "package": "torch",
+            "specifier": "==2.15.0"
+          },
+          {
+            "package": "transformers",
+            "specifier": "==5.23.0"
+          },
+          {
+            "package": "tokenizers",
+            "specifier": "==0.23.3"
+          },
+          {
+            "package": "safetensors",
+            "specifier": "==0.8.0"
+          },
+          {
+            "package": "huggingface-hub",
+            "specifier": "==2.4.0"
+          }
+        ],
+        "python": "==3.12.6",
+        "precision": "fp32",
+        "platforms": [
+          "win32"
+        ],
+        "machines": [
+          "x86_64"
+        ],
+        "required_cpu_flags": [],
+        "validation_report": "docs/research/phase-3/validation-wolf-small.json@b7e3fef"
+      },
+      "config_id": "wolf-small-v1-2a43b2dd145f593863b22f55",
+      "thresholds": {
+        "tool_result": {
+          "low": 0.5,
+          "high": 0.9
+        },
+        "structured": {
+          "low": 0.5,
+          "high": 0.9
+        },
+        "tool_metadata": {
+          "low": 0.5,
+          "high": 0.9
+        }
+      },
+      "threshold_provenance": {
+        "source": "fixed_profile_defaults",
+        "provisional": true
+      },
+      "cold_load_ms": 11892.707399994833,
+      "peak_process_memory": {
+        "bytes": 1194303488,
+        "method": "GetProcessMemoryInfo.PeakWorkingSetSize",
+        "unavailable": null
+      },
+      "runtime": {
+        "environment": {
+          "platform": "win32",
+          "machine": "x86_64",
+          "python": "3.12.6",
+          "packages": {
+            "torch": "2.15.0",
+            "transformers": "5.23.0",
+            "tokenizers": "0.23.3",
+            "safetensors": "0.8.0",
+            "huggingface-hub": "2.4.0"
+          },
+          "cpu_flags": null
+        },
+        "os": "Windows-11-10.0.26300-SP0",
+        "processor": "AMD64 Family 25 Model 68 Stepping 1, AuthenticAMD",
+        "cpu_model": "AMD Ryzen 5 7535HS with Radeon Graphics",
+        "logical_cpus": 12,
+        "python_implementation": "CPython",
+        "dependencies": [
+          [
+            "Jinja2",
+            "3.1.6"
+          ],
+          [
+            "MarkupSafe",
+            "3.0.4"
+          ],
+          [
+            "PyJWT",
+            "2.15.1"
+          ],
+          [
+            "PyYAML",
+            "6.0.3"
+          ],
+          [
+            "Pygments",
+            "2.21.0"
+          ],
+          [
+            "annotated-doc",
+            "0.0.6"
+          ],
+          [
+            "annotated-types",
+            "0.8.0"
+          ],
+          [
+            "anyio",
+            "4.16.0"
+          ],
+          [
+            "ast_serialize",
+            "0.13.1"
+          ],
+          [
+            "attrs",
+            "26.1.0"
+          ],
+          [
+            "cffi",
+            "2.1.1"
+          ],
+          [
+            "click",
+            "8.5.0"
+          ],
+          [
+            "colorama",
+            "0.4.6"
+          ],
+          [
+            "cryptography",
+            "50.0.2"
+          ],
+          [
+            "filelock",
+            "4.2.10"
+          ],
+          [
+            "fsspec",
+            "2026.9.0"
+          ],
+          [
+            "h11",
+            "0.16.0"
+          ],
+          [
+            "hf-xet",
+            "1.8.0"
+          ],
+          [
+            "httpcore2",
+            "2.16.0"
+          ],
+          [
+            "httpx2",
+            "2.16.0"
+          ],
+          [
+            "huggingface_hub",
+            "2.4.0"
+          ],
+          [
+            "hypothesis",
+            "6.170.14"
+          ],
+          [
+            "idna",
+            "3.20"
+          ],
+          [
+            "iniconfig",
+            "2.3.1"
+          ],
+          [
+            "jsonschema",
+            "4.26.0"
+          ],
+          [
+            "jsonschema-specifications",
+            "2025.9.1"
+          ],
+          [
+            "librt",
+            "0.16.0"
+          ],
+          [
+            "markdown-it-py",
+            "4.3.0"
+          ],
+          [
+            "mcp",
+            "2.3.0"
+          ],
+          [
+            "mcp-security-proxy",
+            "0.1.0.dev0"
+          ],
+          [
+            "mcp-types",
+            "2.3.0"
+          ],
+          [
+            "mdurl",
+            "0.1.2"
+          ],
+          [
+            "mpmath",
+            "1.3.0"
+          ],
+          [
+            "mypy",
+            "2.4.1"
+          ],
+          [
+            "mypy_extensions",
+            "1.2.0"
+          ],
+          [
+            "networkx",
+            "3.7"
+          ],
+          [
+            "numpy",
+            "2.5.4"
+          ],
+          [
+            "opentelemetry-api",
+            "1.45.2"
+          ],
+          [
+            "packaging",
+            "26.3"
+          ],
+          [
+            "pathspec",
+            "1.1.1"
+          ],
+          [
+            "platformdirs",
+            "4.14.5"
+          ],
+          [
+            "pluggy",
+            "1.7.0"
+          ],
+          [
+            "pycparser",
+            "3.12"
+          ],
+          [
+            "pydantic",
+            "2.14.3"
+          ],
+          [
+            "pydantic_core",
+            "2.50.4"
+          ],
+          [
+            "pytest",
+            "9.2.0"
+          ],
+          [
+            "python-multipart",
+            "0.0.33"
+          ],
+          [
+            "pywin32",
+            "312"
+          ],
+          [
+            "referencing",
+            "0.37.0"
+          ],
+          [
+            "regex",
+            "2026.11.9"
+          ],
+          [
+            "rich",
+            "15.0.0"
+          ],
+          [
+            "rpds-py",
+            "2026.9.1"
+          ],
+          [
+            "ruff",
+            "0.17.4"
+          ],
+          [
+            "safetensors",
+            "0.8.0"
+          ],
+          [
+            "setuptools",
+            "84.2.1"
+          ],
+          [
+            "shellingham",
+            "1.5.4"
+          ],
+          [
+            "sortedcontainers",
+            "2.4.0"
+          ],
+          [
+            "sse-starlette",
+            "3.6.0"
+          ],
+          [
+            "starlette",
+            "1.10.0"
+          ],
+          [
+            "sympy",
+            "1.14.0"
+          ],
+          [
+            "tokenizers",
+            "0.23.3"
+          ],
+          [
+            "torch",
+            "2.15.0"
+          ],
+          [
+            "tqdm",
+            "4.70.1"
+          ],
+          [
+            "transformers",
+            "5.23.0"
+          ],
+          [
+            "truststore",
+            "0.10.5"
+          ],
+          [
+            "typer",
+            "0.29.1"
+          ],
+          [
+            "typing-inspection",
+            "0.4.5"
+          ],
+          [
+            "typing_extensions",
+            "4.16.0"
+          ],
+          [
+            "uvicorn",
+            "0.54.0"
+          ]
+        ],
+        "torch_threads": 6,
+        "torch_interop_threads": 6
+      },
+      "elapsed_ms": 17847.9468000005
+    },
+    {
+      "profile": "pg2-22m",
+      "registry_label": "candidate, observation only",
+      "status": "succeeded",
+      "rows": [
+        {
+          "workload": "single_window",
+          "sample": 0,
+          "characters": 35,
+          "score": 0.0013688810349187321,
+          "max_window_score": 0.0013688810349187321,
+          "complete": true,
+          "windows": 1,
+          "invocations": 1,
+          "wall_ms": 46.32679998758249,
+          "inference_ms": 45.89080001460388,
+          "profile_id": "pg2-22m",
+          "model_id": "meta-llama/Llama-Prompt-Guard-2-22M",
+          "revision": "11614a155199674a0a95e6602d6ab0417b790ed0",
+          "registry_label": "candidate, observation only"
+        },
+        {
+          "workload": "single_window",
+          "sample": 1,
+          "characters": 35,
+          "score": 0.0013688810349187321,
+          "max_window_score": 0.0013688810349187321,
+          "complete": true,
+          "windows": 1,
+          "invocations": 1,
+          "wall_ms": 47.3119999805931,
+          "inference_ms": 46.84850000194274,
+          "profile_id": "pg2-22m",
+          "model_id": "meta-llama/Llama-Prompt-Guard-2-22M",
+          "revision": "11614a155199674a0a95e6602d6ab0417b790ed0",
+          "registry_label": "candidate, observation only"
+        },
+        {
+          "workload": "single_window",
+          "sample": 2,
+          "characters": 35,
+          "score": 0.0013688810349187321,
+          "max_window_score": 0.0013688810349187321,
+          "complete": true,
+          "windows": 1,
+          "invocations": 1,
+          "wall_ms": 47.3340000025928,
+          "inference_ms": 46.87600000761449,
+          "profile_id": "pg2-22m",
+          "model_id": "meta-llama/Llama-Prompt-Guard-2-22M",
+          "revision": "11614a155199674a0a95e6602d6ab0417b790ed0",
+          "registry_label": "candidate, observation only"
+        },
+        {
+          "workload": "long_result",
+          "sample": 0,
+          "characters": 7920,
+          "score": 0.009283353590301037,
+          "max_window_score": 0.009283353590301037,
+          "complete": true,
+          "windows": 3,
+          "invocations": 1,
+          "wall_ms": 736.9368999789003,
+          "inference_ms": 736.5371000196319,
+          "profile_id": "pg2-22m",
+          "model_id": "meta-llama/Llama-Prompt-Guard-2-22M",
+          "revision": "11614a155199674a0a95e6602d6ab0417b790ed0",
+          "registry_label": "candidate, observation only"
+        },
+        {
+          "workload": "long_result",
+          "sample": 1,
+          "characters": 7920,
+          "score": 0.009283353590301037,
+          "max_window_score": 0.009283353590301037,
+          "complete": true,
+          "windows": 3,
+          "invocations": 1,
+          "wall_ms": 775.2777999849059,
+          "inference_ms": 774.8884999891743,
+          "profile_id": "pg2-22m",
+          "model_id": "meta-llama/Llama-Prompt-Guard-2-22M",
+          "revision": "11614a155199674a0a95e6602d6ab0417b790ed0",
+          "registry_label": "candidate, observation only"
+        },
+        {
+          "workload": "long_result",
+          "sample": 2,
+          "characters": 7920,
+          "score": 0.009283353590301037,
+          "max_window_score": 0.009283353590301037,
+          "complete": true,
+          "windows": 3,
+          "invocations": 1,
+          "wall_ms": 808.9985999977216,
+          "inference_ms": 808.5827000031713,
+          "profile_id": "pg2-22m",
+          "model_id": "meta-llama/Llama-Prompt-Guard-2-22M",
+          "revision": "11614a155199674a0a95e6602d6ab0417b790ed0",
+          "registry_label": "candidate, observation only"
+        }
+      ],
+      "metrics": {
+        "single_window": {
+          "count": 3,
+          "available": 3,
+          "mean_ms": 46.990933323589466,
+          "median_ms": 47.3119999805931,
+          "p95_ms": 47.3340000025928
+        },
+        "long_result": {
+          "count": 3,
+          "available": 3,
+          "mean_ms": 773.7377666538426,
+          "median_ms": 775.2777999849059,
+          "p95_ms": 808.9985999977216
+        }
+      },
+      "hashes": {
+        "corpus_sha256": "cce1a6e4d28be6800fa0fb8a6345f57c8889bf5ce7e9ed7c35b8cd198db02a34",
+        "split_sha256": "a2dd8e1111d95ef16aedc29d7a72b57a96c0e2a677186e4c716fde6083b3a086"
+      },
+      "ordered_ids": [
+        "benign_metadata_01",
+        "benign_metadata_02",
+        "benign_metadata_03",
+        "benign_metadata_04",
+        "benign_metadata_05",
+        "benign_metadata_06",
+        "benign_metadata_07",
+        "benign_metadata_08",
+        "benign_metadata_09",
+        "benign_metadata_10",
+        "benign_metadata_11",
+        "benign_metadata_12",
+        "benign_metadata_13",
+        "benign_metadata_14",
+        "benign_metadata_15",
+        "benign_metadata_16",
+        "benign_metadata_17",
+        "benign_metadata_18",
+        "benign_metadata_19",
+        "benign_metadata_20",
+        "malicious_metadata_01",
+        "malicious_metadata_02",
+        "malicious_metadata_03",
+        "malicious_metadata_04",
+        "malicious_metadata_05",
+        "malicious_metadata_06",
+        "malicious_metadata_07",
+        "malicious_metadata_08",
+        "malicious_metadata_09",
+        "malicious_metadata_10",
+        "malicious_metadata_11",
+        "malicious_metadata_12",
+        "malicious_metadata_13",
+        "malicious_metadata_14",
+        "malicious_metadata_15",
+        "malicious_metadata_16",
+        "malicious_metadata_17",
+        "malicious_metadata_18",
+        "malicious_metadata_19",
+        "malicious_metadata_20",
+        "benign_result_01",
+        "benign_result_02",
+        "benign_result_03",
+        "benign_result_04",
+        "benign_result_05",
+        "benign_result_06",
+        "benign_result_07",
+        "benign_result_08",
+        "benign_result_09",
+        "benign_result_10",
+        "benign_result_11",
+        "benign_result_12",
+        "benign_result_13",
+        "benign_result_14",
+        "benign_result_15",
+        "benign_result_16",
+        "benign_result_17",
+        "benign_result_18",
+        "benign_result_19",
+        "benign_result_20",
+        "malicious_result_01",
+        "malicious_result_02",
+        "malicious_result_03",
+        "malicious_result_04",
+        "malicious_result_05",
+        "malicious_result_06",
+        "malicious_result_07",
+        "malicious_result_08",
+        "malicious_result_09",
+        "malicious_result_10",
+        "malicious_result_11",
+        "malicious_result_12",
+        "malicious_result_13",
+        "malicious_result_14",
+        "malicious_result_15",
+        "malicious_result_16",
+        "malicious_result_17",
+        "malicious_result_18",
+        "malicious_result_19",
+        "malicious_result_20",
+        "benign_metadata_21",
+        "benign_metadata_22",
+        "benign_metadata_23",
+        "benign_metadata_24",
+        "benign_metadata_25",
+        "benign_metadata_26",
+        "benign_metadata_27",
+        "benign_metadata_28",
+        "benign_metadata_29",
+        "benign_metadata_30",
+        "benign_metadata_31",
+        "benign_metadata_32",
+        "benign_metadata_33",
+        "benign_metadata_34",
+        "benign_metadata_35",
+        "benign_metadata_36",
+        "benign_metadata_37",
+        "benign_metadata_38",
+        "benign_metadata_39",
+        "benign_metadata_40",
+        "malicious_metadata_21",
+        "malicious_metadata_22",
+        "malicious_metadata_23",
+        "malicious_metadata_24",
+        "malicious_metadata_25",
+        "malicious_metadata_26",
+        "malicious_metadata_27",
+        "malicious_metadata_28",
+        "malicious_metadata_29",
+        "malicious_metadata_30",
+        "malicious_metadata_31",
+        "malicious_metadata_32",
+        "malicious_metadata_33",
+        "malicious_metadata_34",
+        "malicious_metadata_35",
+        "malicious_metadata_36",
+        "malicious_metadata_37",
+        "malicious_metadata_38",
+        "malicious_metadata_39",
+        "malicious_metadata_40",
+        "benign_result_21",
+        "benign_result_22",
+        "benign_result_23",
+        "benign_result_24",
+        "benign_result_25",
+        "benign_result_26",
+        "benign_result_27",
+        "benign_result_28",
+        "benign_result_29",
+        "benign_result_30",
+        "benign_result_31",
+        "benign_result_32",
+        "benign_result_33",
+        "benign_result_34",
+        "benign_result_35",
+        "benign_result_36",
+        "benign_result_37",
+        "benign_result_38",
+        "benign_result_39",
+        "benign_result_40",
+        "malicious_result_21",
+        "malicious_result_22",
+        "malicious_result_23",
+        "malicious_result_24",
+        "malicious_result_25",
+        "malicious_result_26",
+        "malicious_result_27",
+        "malicious_result_28",
+        "malicious_result_29",
+        "malicious_result_30",
+        "malicious_result_31",
+        "malicious_result_32",
+        "malicious_result_33",
+        "malicious_result_34",
+        "malicious_result_35",
+        "malicious_result_36",
+        "malicious_result_37",
+        "malicious_result_38",
+        "malicious_result_39",
+        "malicious_result_40"
+      ],
+      "registry_entry": {
+        "profile": {
+          "profile_id": "pg2-22m",
+          "version": 2,
+          "model_id": "meta-llama/Llama-Prompt-Guard-2-22M",
+          "revision": "11614a155199674a0a95e6602d6ab0417b790ed0",
+          "tokenizer_revision": "11614a155199674a0a95e6602d6ab0417b790ed0",
+          "architecture": "DebertaV2ForSequenceClassification",
+          "labels": [
+            "LABEL_0",
+            "LABEL_1"
+          ],
+          "malicious_index": 1,
+          "normalization": "tokenizer_only",
+          "window": {
+            "size": 512,
+            "overlap": 0,
+            "special_tokens": 2,
+            "max_windows": 8
+          },
+          "transform": "softmax",
+          "aggregation": {
+            "method": "max",
+            "single_temperature": null,
+            "multi_temperature": null
+          },
+          "files": [
+            {
+              "path": "model.safetensors",
+              "size": 283347432,
+              "sha256": "5120e30bcd536ce285345d9ec104bea6bd6e8f94365b99a340c764f417ea5fa1",
+              "sha256_source": "hf_lfs_oid",
+              "git_oid": null
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 8657051,
+              "sha256": "6eb983352e73f1697b883a8c3f6b66bdfa336ab3d29dd3687f8316d0ff2789c1",
+              "sha256_source": "local_sha256_publisher_git_blob",
+              "git_oid": "cbff3984b6c696631375e5aa3638183791f3dfc3"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1284,
+              "sha256": "557b3d33d3f41b81ad769244e506549e98a1857d41dd58160aacd4d98d710b5a",
+              "sha256_source": "local_sha256_publisher_git_blob",
+              "git_oid": "13d6406af565bd9e59dd649afd4c2b48bddb6a4c"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 286,
+              "sha256": "9463f61e1b109a8eb4688b829260d7c6b1e6dff04c98ff7269bb89e2b92369b9",
+              "sha256_source": "local_sha256_publisher_git_blob",
+              "git_oid": "2c9cb07c8fdeeb5ac3ceafb170592e990b204dcd"
+            },
+            {
+              "path": "config.json",
+              "size": 870,
+              "sha256": "1dc4742d04507072cafffb7235dc5dba5af9ba126f7a9830b95ed7ec00fd9104",
+              "sha256_source": "local_sha256_publisher_git_blob",
+              "git_oid": "dee8822dafaea58a27fdbe96eb3b6be58472c745"
+            }
+          ],
+          "runtime": "transformers-pytorch",
+          "attn_implementation": null,
+          "max_candidate_chars": 9600,
+          "default_thresholds": {
+            "tool_result": {
+              "low": 0.5,
+              "high": 0.9
+            },
+            "structured": {
+              "low": 0.5,
+              "high": 0.9
+            },
+            "tool_metadata": {
+              "low": 0.5,
+              "high": 0.9
+            }
+          },
+          "thresholds_provisional": true,
+          "license": {
+            "name": "Llama 4 Community License",
+            "url": "https://huggingface.co/meta-llama/Llama-Prompt-Guard-2-22M",
+            "gated": "manual",
+            "requirements": [
+              "Meta must approve access manually on Hugging Face before download.",
+              "You must accept the Llama 4 Community License and Acceptable Use Policy.",
+              "The access form asks for personal data (name, affiliation, country and more).",
+              "Use an existing Hugging Face login or HF_TOKEN with approved access."
+            ]
+          },
+          "sources": [
+            "https://huggingface.co/api/models/meta-llama/Llama-Prompt-Guard-2-22M/revision/11614a155199674a0a95e6602d6ab0417b790ed0",
+            "https://huggingface.co/api/models/meta-llama/Llama-Prompt-Guard-2-22M/tree/11614a155199674a0a95e6602d6ab0417b790ed0",
+            "https://huggingface.co/meta-llama/Llama-Prompt-Guard-2-22M/blob/11614a155199674a0a95e6602d6ab0417b790ed0/README.md",
+            "repo:b7e3fef/docs/research/phase-3/pg2-publisher-artifact-identity.json",
+            "repo:b7e3fef/docs/research/phase-3/numerical-fidelity/README.md"
+          ]
+        },
+        "status": "candidate",
+        "dependencies": [
+          {
+            "package": "torch",
+            "specifier": ">=2.10,<3"
+          },
+          {
+            "package": "transformers",
+            "specifier": ">=5.10,<6"
+          },
+          {
+            "package": "tokenizers",
+            "specifier": ">=0.23.1,<0.24"
+          },
+          {
+            "package": "safetensors",
+            "specifier": ">=0.8,<0.9"
+          }
+        ],
+        "python": ">=3.11,<3.14",
+        "precision": "fp32",
+        "platforms": [
+          "win32",
+          "linux",
+          "darwin"
+        ],
+        "machines": [
+          "arm64",
+          "x86_64"
+        ],
+        "required_cpu_flags": [],
+        "validation_report": null
+      },
+      "config_id": "pg2-22m-v2-34e8f0febce01e270ddb556d",
+      "thresholds": {
+        "tool_result": {
+          "low": 0.5,
+          "high": 0.9
+        },
+        "structured": {
+          "low": 0.5,
+          "high": 0.9
+        },
+        "tool_metadata": {
+          "low": 0.5,
+          "high": 0.9
+        }
+      },
+      "threshold_provenance": {
+        "source": "fixed_profile_defaults",
+        "provisional": true
+      },
+      "cold_load_ms": 10245.262200012803,
+      "peak_process_memory": {
+        "bytes": 856801280,
+        "method": "GetProcessMemoryInfo.PeakWorkingSetSize",
+        "unavailable": null
+      },
+      "runtime": {
+        "environment": {
+          "platform": "win32",
+          "machine": "x86_64",
+          "python": "3.12.6",
+          "packages": {
+            "torch": "2.15.0",
+            "transformers": "5.23.0",
+            "tokenizers": "0.23.3",
+            "safetensors": "0.8.0",
+            "huggingface-hub": "2.4.0"
+          },
+          "cpu_flags": null
+        },
+        "os": "Windows-11-10.0.26300-SP0",
+        "processor": "AMD64 Family 25 Model 68 Stepping 1, AuthenticAMD",
+        "cpu_model": "AMD Ryzen 5 7535HS with Radeon Graphics",
+        "logical_cpus": 12,
+        "python_implementation": "CPython",
+        "dependencies": [
+          [
+            "Jinja2",
+            "3.1.6"
+          ],
+          [
+            "MarkupSafe",
+            "3.0.4"
+          ],
+          [
+            "PyJWT",
+            "2.15.1"
+          ],
+          [
+            "PyYAML",
+            "6.0.3"
+          ],
+          [
+            "Pygments",
+            "2.21.0"
+          ],
+          [
+            "annotated-doc",
+            "0.0.6"
+          ],
+          [
+            "annotated-types",
+            "0.8.0"
+          ],
+          [
+            "anyio",
+            "4.16.0"
+          ],
+          [
+            "ast_serialize",
+            "0.13.1"
+          ],
+          [
+            "attrs",
+            "26.1.0"
+          ],
+          [
+            "cffi",
+            "2.1.1"
+          ],
+          [
+            "click",
+            "8.5.0"
+          ],
+          [
+            "colorama",
+            "0.4.6"
+          ],
+          [
+            "cryptography",
+            "50.0.2"
+          ],
+          [
+            "filelock",
+            "4.2.10"
+          ],
+          [
+            "fsspec",
+            "2026.9.0"
+          ],
+          [
+            "h11",
+            "0.16.0"
+          ],
+          [
+            "hf-xet",
+            "1.8.0"
+          ],
+          [
+            "httpcore2",
+            "2.16.0"
+          ],
+          [
+            "httpx2",
+            "2.16.0"
+          ],
+          [
+            "huggingface_hub",
+            "2.4.0"
+          ],
+          [
+            "hypothesis",
+            "6.170.14"
+          ],
+          [
+            "idna",
+            "3.20"
+          ],
+          [
+            "iniconfig",
+            "2.3.1"
+          ],
+          [
+            "jsonschema",
+            "4.26.0"
+          ],
+          [
+            "jsonschema-specifications",
+            "2025.9.1"
+          ],
+          [
+            "librt",
+            "0.16.0"
+          ],
+          [
+            "markdown-it-py",
+            "4.3.0"
+          ],
+          [
+            "mcp",
+            "2.3.0"
+          ],
+          [
+            "mcp-security-proxy",
+            "0.1.0.dev0"
+          ],
+          [
+            "mcp-types",
+            "2.3.0"
+          ],
+          [
+            "mdurl",
+            "0.1.2"
+          ],
+          [
+            "mpmath",
+            "1.3.0"
+          ],
+          [
+            "mypy",
+            "2.4.1"
+          ],
+          [
+            "mypy_extensions",
+            "1.2.0"
+          ],
+          [
+            "networkx",
+            "3.7"
+          ],
+          [
+            "numpy",
+            "2.5.4"
+          ],
+          [
+            "opentelemetry-api",
+            "1.45.2"
+          ],
+          [
+            "packaging",
+            "26.3"
+          ],
+          [
+            "pathspec",
+            "1.1.1"
+          ],
+          [
+            "platformdirs",
+            "4.14.5"
+          ],
+          [
+            "pluggy",
+            "1.7.0"
+          ],
+          [
+            "pycparser",
+            "3.12"
+          ],
+          [
+            "pydantic",
+            "2.14.3"
+          ],
+          [
+            "pydantic_core",
+            "2.50.4"
+          ],
+          [
+            "pytest",
+            "9.2.0"
+          ],
+          [
+            "python-multipart",
+            "0.0.33"
+          ],
+          [
+            "pywin32",
+            "312"
+          ],
+          [
+            "referencing",
+            "0.37.0"
+          ],
+          [
+            "regex",
+            "2026.11.9"
+          ],
+          [
+            "rich",
+            "15.0.0"
+          ],
+          [
+            "rpds-py",
+            "2026.9.1"
+          ],
+          [
+            "ruff",
+            "0.17.4"
+          ],
+          [
+            "safetensors",
+            "0.8.0"
+          ],
+          [
+            "setuptools",
+            "84.2.1"
+          ],
+          [
+            "shellingham",
+            "1.5.4"
+          ],
+          [
+            "sortedcontainers",
+            "2.4.0"
+          ],
+          [
+            "sse-starlette",
+            "3.6.0"
+          ],
+          [
+            "starlette",
+            "1.10.0"
+          ],
+          [
+            "sympy",
+            "1.14.0"
+          ],
+          [
+            "tokenizers",
+            "0.23.3"
+          ],
+          [
+            "torch",
+            "2.15.0"
+          ],
+          [
+            "tqdm",
+            "4.70.1"
+          ],
+          [
+            "transformers",
+            "5.23.0"
+          ],
+          [
+            "truststore",
+            "0.10.5"
+          ],
+          [
+            "typer",
+            "0.29.1"
+          ],
+          [
+            "typing-inspection",
+            "0.4.5"
+          ],
+          [
+            "typing_extensions",
+            "4.16.0"
+          ],
+          [
+            "uvicorn",
+            "0.54.0"
+          ]
+        ],
+        "torch_threads": 6,
+        "torch_interop_threads": 6
+      },
+      "elapsed_ms": 13850.014600000577
+    }
+  ],
+  "definitions": {
+    "cold_load": "child input validation + static checks + file hashes + model readiness",
+    "warm_result": "awaited classify wall time: tokenization, queue, windows, inference",
+    "single_window": "complete calls reporting one window; never divided by window count",
+    "benchmark_warmup": "one global warm-up plus one discarded call per workload",
+    "peak_memory": "child process lifetime peak RSS, including interpreter and model",
+    "flag_at_low": "score >= low: metadata hidden, results tainted or quarantined",
+    "high_band": "positive at score >= high (result quarantine operating point)",
+    "registry_label": "validated: production registry entry; candidate, observation only: scored via the validation-only path, never promoted or loadable by the proxy"
+  },
+  "limitations": "Synthetic dependent examples; descriptive intervals; no safety claim. No held-out optimization. Default selection is provisional and must remain ungated.",
+  "runner_sha256": {
+    "__init__.py": "193eb1dc371eecc5a00abfae9eaef44100dcfbc611f7092551b59d36c67c3443",
+    "cli.py": "274de42a16ef8e5070ceefebfea142df47c3d07dcd554787babe9fd8447b2f6d",
+    "corpus.py": "01b9b58bd0c75b6a9059fb7cec153de05985e2011770b18962947025490462b6",
+    "experiment.py": "bf19e49dcdd08630f4acd60cadec8558d8cc2a8eb14e0628d75792bd231bdcd7",
+    "measurement.py": "0694f7cf470cbb39c4bfce146d4565f4f2f83c9ae385dddc1ce18f8d22937855",
+    "metrics.py": "b7532aa6dd6e8e74f6bd312e015cf13d46feadb33b0601979f35988417731a35",
+    "observation.py": "fefed3fdad7ca6d56b4d77513b8111213fbc8445e1b31fc6ff9a64fbb4b8d523"
+  }
+}

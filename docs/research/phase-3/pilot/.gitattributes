@@ -1,0 +1,6 @@
+# Byte-identical pilot evidence: keep each file exactly as produced (CRLF included), so the
+# SHA-256 values recorded in README.md and inside the evidence still match. Hand-written
+# files in this folder follow the repository default.
+* -text
+.gitattributes text eol=lf
+README.md text eol=lf
