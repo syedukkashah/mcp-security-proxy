@@ -240,6 +240,20 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 
 ## Phase 3: Local guard and adaptive router (capabilities C, D)
 
+> **Status (2026-11-16): in progress** on `phase-3/integration`, under
+> [`phase-3.md`](phase-3.md) revision 4 and its later approval entries. Done: guard, router and
+> pipeline integration (P3-01 to P3-03, P3-03f), corpus/runner/benchmark (P3-04), validation
+> evidence and P3-05e, the calibration/held-out pilot and benchmark, P3-05w and the P3-06 docs.
+> Horizon Small and Wolf Small are `validated` under v1 with the
+> [exact permitted field pins](../guard.md#5-supported-environment); PG2 22M remains a failed-v1
+> `candidate`, observation-only in the pilot. **Wolf Small is the provisional ungated default.**
+> The P3-09 window coverage fix (one `classify` call scored as one document) and the isolated
+> manual smoke run with Claude Code are done on `phase-3/final-candidate`, pending the final
+> review. Pending: P3-07 final review (Claude Fable 5.2), P3-08 PR/CI gates and gate G3; the
+> broader runtime matrix remains unvalidated. The task list below is the original roadmap text;
+> where it differs (for example `NullGuard`, PG2 as default, ProtectAI as fallback), the phase
+> plan supersedes it. Operator guide: [`../guard.md`](../guard.md).
+
 **Goal.** Optional local guard inference, invoked only when a deterministic router decides it's needed.
 
 **Tasks**
@@ -275,6 +289,10 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 **Open questions:** 22M vs 86M model; score threshold(s); fallback model if PG2 is gated or weak on indirect injection (depends on S2).
 
 ---
+
+> **Signed-off input for Phases 4, 5 and 7 (owner, 2026-11-15):**
+> [PX-01 product and UX proposal](../research/PX-01-product-ux-proposal.md). Its plan changes
+> (section 4) are applied when each phase's plan is written; nothing below is changed yet.
 
 ## Phase 4: Escalation, approval and optional intent hooks (capabilities E, G)
 
