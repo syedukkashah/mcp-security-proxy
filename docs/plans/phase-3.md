@@ -791,6 +791,17 @@ rewritten as Proposed for revision 3.
   accepted for Phase 3. The default-profile code change is made once, after the held-out run.
   The owner also asked how to reduce misses and false positives; that is input for later
   design work, not a Phase 3 change.
+- 2026-11-16: smoke-run preparation found a blocker: the guard counted each string of one
+  check as its own document against `max_windows`, so in guard modes with a real model every
+  realistic tool was hidden (`guard.coverage_incomplete`). The owner **signed off the P3-09
+  design call** (Claude Fable 5.2, `docs/research/phase-3/P3-09-window-coverage-design.md`),
+  all six decisions: (1) one `classify` call is one document, its strings joined with a newline
+  in the guard; (2) descriptor object keys walked in sorted order, with the stated residual
+  risk; (3) an input-assembly version in `config_id`, so old inspection records are re-inspected;
+  (4) `max_windows` unchanged, and a descriptor over the cap is `incomplete`; (5) a dated
+  ADR-0009 amendment (points 2, 8, 14, 16), no profile version bump; (6) pilot numbers stand,
+  no held-out re-run, plus a calibration-only assembly check with its pre-set rule.
+  Implementation is P3-09i. This sign-off authorizes no push or PR.
 
 ### Current status
 
