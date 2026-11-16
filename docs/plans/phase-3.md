@@ -844,6 +844,11 @@ rewritten as Proposed for revision 3.
   ADR-0009 Accepted, dated 2026-11-16. The remaining MINOR findings and the small OPTIONAL ones
   (9, 10, 14, 15) go to P3-08a; OPTIONAL 8, 11 and 12 are recorded for later phases, not fixed
   in Phase 3. Fixes made after the review are not reviewed again (owner, 2026-11-16).
+- 2026-11-16: P3-08a (final-review fixes) merged as `5b5f5be`: findings 1-7 and OPTIONAL 9, 14
+  and 15 fixed; OPTIONAL 10 skipped (an early incomplete result would need a fabricated score
+  that `guard validate` or the pilot could read as benign). Full checks on `5b5f5be`, without the
+  guard extra: format, Ruff and mypy pass; pytest 2,265 passed, 13 skipped on Python 3.12.6 and on
+  3.11.18. **Phase 3 is ready for the P3-08 pull requests**, which need the owner's go-ahead.
 
 ### Current status
 
@@ -865,16 +870,15 @@ signed-off option B and parked v2 branches remain unchanged.
 | P3-05 pilot and manual smoke run | Orchestrator, owner | pilot done (held-out: Wolf 27/40 attacks, 1/40 benign; Horizon 31/40, 5/40); P3-05w default switch, evidence and docs merged (`2aea926`); smoke run done 2026-11-16 on the P3-09i code (see the approval record) |
 | P3-06 docs | Worker E, then Astra, Worker G | initial docs merged (`1731e9f`); follow-up merged (`d4aa176`); pilot results and listing-note removal merged in P3-05w (`2aea926`); P3-09 and smoke-run status added on `phase-3/final-candidate` |
 | P3-09 window coverage | Fable 5.2 (design), Opus worker (P3-09i) | design signed off (`76f85b0`); implementation `582e008` merged into `phase-3/final-candidate` for the final review; real-model checks and dry run passed |
-| P3-07 final review | Claude Fable 5.2 | not started; reviews `phase-3/final-candidate` |
-| P3-08 fixes, stacked PRs, G3 | Orchestrator | not started |
+| P3-07 final review | Claude Fable 5.2 | done: GREENLIGHT WITH FIXES (`docs/research/phase-3/P3-07-final-review.md`); integration fast-forwarded (`11fa57b`) |
+| P3-08 fixes, stacked PRs, G3 | Orchestrator | P3-08a review fixes merged (`5b5f5be`); stacked PRs await the owner's go-ahead |
 
 - **Registry:** Horizon Small and Wolf Small are `validated` on `phase-3/integration` with
   the approved v1 measured-stack pins; PG2 remains `candidate`, observation-only in the pilot.
   Wolf Small is the provisional default (P3-05t sign-off, kept after the held-out check;
   merged in P3-05w, `2aea926`).
-- **Last full verification:** on `d4aa176` (P3-05e, P3-03f and the P3-06 follow-up
-  merged), format, Ruff and mypy passed, and both suites recorded 2,191 passed with five
-  expected model skips (Python 3.12.6 and 3.11).
+- **Last full verification:** on `5b5f5be` (2026-11-16), without the guard extra: format,
+  Ruff and mypy passed; 2,265 passed, 13 skipped (opt-in model tests) on Python 3.12.6 and 3.11.18.
 - **Fixture comparison (P3-04, `StubGuard`):** `adaptive` and `always` blocked the same attack
   fixtures, with zero adaptive savings on that workload. This measures control flow, not a
   real model.
@@ -913,7 +917,7 @@ Intermediate workers use focused checks; full suites are batched at integration 
 - [ ] **P3-06 docs:** Astra follow-up merged (`d4aa176`); remove the listing-limitation note;
    after the pilot, finalize the operator guide, README modes, roadmap
    and traceability (§5) with observed results and limitations.
-- [ ] **P3-07 final review** by Claude Fable 5.2 (owner, 2026-11-16; replaces the planned Codex
+- [x] **P3-07 final review** by Claude Fable 5.2 (owner, 2026-11-16; replaces the planned Codex
    review), fresh and read-only, of the integrated phase and the unmerged P3-09i branch against
    the brief and §7. Findings go back to their owning tasks; P3-09i is merged after greenlight.
 - [ ] **P3-08.** Fix the findings, run the final checks, and prepare stacked PRs of about 1,000
