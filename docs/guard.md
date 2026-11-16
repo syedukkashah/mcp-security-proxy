@@ -773,9 +773,9 @@ Held-out split, frozen thresholds:
   67 are a bare description and 13 a compact JSON descriptor in one string. The rates above
   describe single short strings, not descriptors assembled from name, title, description and
   schemas, and not multi-block results. **Detection of an injection inside a full descriptor is
-  unmeasured.** Single-string scoring did not change in P3-09, so the pilot numbers stand; a
-  calibration-only assembly check (`python -m scripts.guard_assembly_check`) is planned to
-  measure the effect of assembly, and the held-out split is never run through it.
+  unmeasured.** Single-string scoring did not change in P3-09, so the pilot numbers stand. A
+  calibration-only assembly check (`python -m scripts.phase3_pilot.assembly_check`) is planned
+  to measure the effect of assembly; the held-out split is never run through it.
 - **Before P3-09, guard modes with a real model hid every realistic tool.** The guard counted
   each string of a descriptor as its own document against the window cap, so descriptors such
   as the benign fixture's `read_file` (25 strings) were hidden for incomplete coverage. The P3-04
