@@ -580,7 +580,7 @@ workers on GPT-6 Astra, both at effort `high` (AGENTS.md rule 11, approval recor
 | P3-04 | Worker B | Integration tests through the proxy with `StubGuard` (both eras); pilot corpus (four groups, calibration/test split, licenses recorded); pilot runner; latency and memory benchmark script; opt-in model tests | Exit criteria §7 measurable; runner unit-tested | P3-03 |
 | P3-05 | Orchestrator, with the owner; Worker D for P3-05e | Done: downloads (owner consent per model), `guard validate` per profile, numerical-fidelity comparison, PG2 publisher identity. Remaining: P3-05e, the option B changes (reviewed v1 promotion of Horizon Small and Wolf Small pinned to the measured stack; observation-only PG2 path in `scripts/phase3_pilot`); pilot run and report on Horizon and Wolf with PG2 observation-only; isolated manual run with Claude Code | Report per §4.2; `open_guard` still refuses candidates; no unobserved claims | P3-04, owner consent |
 | P3-06 | Worker E | Docs: operator guide (deadlines table, reset procedure, measured-stack scope, what `validated` means, residual risk), README modes, roadmap Phase 3 update | Docs match behaviour | P3-05 for pilot results |
-| P3-07 | Reviewer (Codex, GPT-6 Astra, `high`; fresh, read-only) | Independent review, CRITICAL/MAJOR/MINOR/OPTIONAL, verdict | Report | P3-06 |
+| P3-07 | Reviewer (Claude Fable 5.2; fresh, read-only; owner, 2026-11-16, replaces the planned Codex review) | One final whole-phase review, CRITICAL/MAJOR/MINOR/OPTIONAL, verdict | Report | P3-06, P3-09i, smoke run |
 | P3-08 | Orchestrator | Fix loop, stacked PRs of about 1,000 lines, gate G3 with owner approval | Owner approves integration | P3-07 |
 
 ## 6. Execution order
@@ -831,9 +831,9 @@ rewritten as Proposed for revision 3.
 
 ### Current status
 
-Last updated: 2026-11-15 (revision 4, Codex continuation). The owner resumed Codex
-coordination with Astra workers to finish this existing checklist. No new design or scope
-is introduced; the signed-off option B and parked v2 branches remain unchanged.
+Last updated: 2026-11-16 (Claude orchestrating). Since revision 4: the pilot and the P3-05t
+default, the P3-09 window coverage fix and the smoke run, recorded in the approval record. The
+signed-off option B and parked v2 branches remain unchanged.
 
 | Task | Owner | Status |
 |---|---|---|
@@ -846,9 +846,10 @@ is introduced; the signed-off option B and parked v2 branches remain unchanged.
 | P3-05 downloads, validation, fidelity, PG2 identity | Codex workers, owner | done; evidence merged per option (b) (`614f286`) |
 | P3-00c validation v2 contract, P3-05d registry identity | Codex workers | **parked unmerged** (option B); not Phase 3 work |
 | P3-05e option B changes | Worker D | merged (`2c89e6a`) |
-| P3-05 pilot and manual smoke run | Orchestrator, owner | pilot done (held-out: Wolf 27/40 attacks, 1/40 benign; Horizon 31/40, 5/40); P3-05w default switch, evidence and docs merged (`2aea926`); smoke run not started |
-| P3-06 docs | Worker E, then Astra | initial docs merged (`1731e9f`); follow-up merged (`d4aa176`); listing-note removal and pilot results pending |
-| P3-07 independent review | Codex (GPT-6 Astra, `high`) | not started |
+| P3-05 pilot and manual smoke run | Orchestrator, owner | pilot done (held-out: Wolf 27/40 attacks, 1/40 benign; Horizon 31/40, 5/40); P3-05w default switch, evidence and docs merged (`2aea926`); smoke run done 2026-11-16 on the P3-09i code (see the approval record) |
+| P3-06 docs | Worker E, then Astra, Worker G | initial docs merged (`1731e9f`); follow-up merged (`d4aa176`); pilot results and listing-note removal merged in P3-05w (`2aea926`); P3-09 and smoke-run status added on `phase-3/final-candidate` |
+| P3-09 window coverage | Fable 5.2 (design), Opus worker (P3-09i) | design signed off (`76f85b0`); implementation `582e008` merged into `phase-3/final-candidate` for the final review; real-model checks and dry run passed |
+| P3-07 final review | Claude Fable 5.2 | not started; reviews `phase-3/final-candidate` |
 | P3-08 fixes, stacked PRs, G3 | Orchestrator | not started |
 
 - **Registry:** Horizon Small and Wolf Small are `validated` on `phase-3/integration` with
