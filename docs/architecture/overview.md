@@ -162,8 +162,8 @@ without its guard (or, in `adaptive`, its router) blocks every check.
 - [ADR-0001](../decisions/0001-record-architecture-decisions.md): record decisions as ADRs.
 - [ADR-0002](../decisions/0002-python-tooling-stack.md): Python tooling stack.
 - [ADR-0003](../decisions/0003-mcp-foundation.md): MCP foundation.
-- [ADR-0008](../decisions/0008-adaptive-router.md): adaptive router decision table (Proposed).
-- [ADR-0009](../decisions/0009-local-guard.md): local guard and flagged-content handling (Proposed).
+- [ADR-0008](../decisions/0008-adaptive-router.md): adaptive router decision table (Accepted, 2026-11-16).
+- [ADR-0009](../decisions/0009-local-guard.md): local guard and flagged-content handling (Accepted, 2026-11-16).
 
 ## 9. Phase 3 guard path
 

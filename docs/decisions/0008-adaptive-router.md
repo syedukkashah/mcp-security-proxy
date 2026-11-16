@@ -1,6 +1,8 @@
 # ADR-0008: Adaptive router decision table
 
-- **Status:** Proposed (2026-11-15); the owner's answers are folded in; accepted when P3-02 lands
+- **Status:** Accepted (2026-11-16), by the owner, under the owner's Phase 3 approval (plan
+  revision 3, 2026-11-15; [approval record](../plans/phase-3.md#approval-record-and-status)).
+  Proposed 2026-11-15, with the owner's answers folded in.
 - **Deciders:** project owner; orchestrator
 - **Related:** [`../project-brief.md`](../project-brief.md) §3 D (D1–D3);
   [ADR-0009](0009-local-guard.md); [`../plans/phase-3.md`](../plans/phase-3.md) §4.11
