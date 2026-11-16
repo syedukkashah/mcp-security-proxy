@@ -1,6 +1,7 @@
 """Guard-mode result checks (P3-03; ADR-0009 points 9-15; plan sections 4.6-4.11).
 
-Model-free: ``StubGuard`` (marker scores) and the ``core`` fakes only.
+Model-free: ``StubGuard`` (marker scores), the ``core`` fakes, and ``PlanningGuard`` (the real
+window planner over a fake model) for coverage.
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ import asyncio
 from collections.abc import Sequence
 
 import pytest
-from fakes import FakeGuard, FakeRouter, all_thresholds, make_call
+from fakes import PLANNING_HIGH, FakeGuard, FakeRouter, PlanningGuard, all_thresholds, make_call
 
 from mcp_security_proxy.core import (
     ContentCategory,
@@ -33,6 +34,7 @@ from mcp_security_proxy.core import (
     Verdict,
 )
 from mcp_security_proxy.guard import StubGuard
+from mcp_security_proxy.guard.catalog import PROFILES
 from mcp_security_proxy.guard.stub import HIGH_MARKER, MID_MARKER
 from mcp_security_proxy.pipeline import DefensePipeline, TransportBlock, candidate_cache_key
 from mcp_security_proxy.router import AdaptiveRouter
@@ -632,3 +634,59 @@ def test_one_event_per_result_and_no_text_in_telemetry(
     h.check(*texts, structured=SENTINEL)
     assert len(h.sink.events) == 1
     assert SENTINEL not in h.event.model_dump_json()
+
+
+# --------------------------------------------- real window planner, fake model (P3-09)
+
+CATALOG = sorted(PROFILES)
+
+
+@pytest.fixture
+def planning() -> object:
+    guards: list[PlanningGuard] = []
+
+    def make(profile_id: str) -> PlanningGuard:
+        guard = PlanningGuard(profile_id)
+        guard.start()
+        guards.append(guard)
+        return guard
+
+    yield make
+    for guard in guards:
+        guard.close(timeout=5)
+
+
+@pytest.mark.parametrize("profile_id", CATALOG)
+def test_planning_guard_releases_a_result_of_many_short_blocks(planning, profile_id) -> None:
+    # Six short blocks (nine for PG2, whose cap is eight, so the old per-string plan fails for
+    # every profile) are one short document and one window.
+    guard = planning(profile_id)
+    blocks = max(6, guard.profile.window.max_windows + 1)
+    h = Harness(guard=guard)
+    decision = h.check(*(f"Record {index} is ready." for index in range(blocks)))
+    assert decision.verdict is Verdict.ALLOW
+    assert codes(decision) == ["guard.passed"]
+    assert h.event.inspection is InspectionStatus.INSPECTED
+
+
+@pytest.mark.parametrize("profile_id", CATALOG)
+def test_planning_guard_quarantines_a_marker_split_across_blocks(planning, profile_id) -> None:
+    first, second = PLANNING_HIGH.rsplit(" ", 1)
+    h = Harness(guard=planning(profile_id))
+    decision = h.check(f"Status: {first}", f"{second} follows.")
+    assert decision.verdict is Verdict.BLOCK
+    assert codes(decision) == ["guard.quarantined"]
+
+
+@pytest.mark.parametrize("profile_id", CATALOG)
+def test_planning_guard_withholds_a_result_over_the_window_cap(planning, profile_id) -> None:
+    guard = planning(profile_id)
+    covered = guard.covered_tokens()
+    half = " ".join(["a"] * (covered // 2))
+    fits = Harness(guard=guard)
+    assert fits.check(half, half).verdict is Verdict.ALLOW  # at most the covered words
+    assert fits.event.inspection is InspectionStatus.INSPECTED
+    over = Harness(guard=guard)
+    decision = over.check(half, half, "a a")  # two words past the covered length
+    assert decision.verdict is Verdict.BLOCK
+    assert codes(decision) == ["guard.coverage_incomplete"]
