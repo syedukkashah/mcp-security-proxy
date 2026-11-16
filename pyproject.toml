@@ -24,6 +24,17 @@ dependencies = [
     "pydantic>=2.12,<3",
 ]
 
+[project.optional-dependencies]
+# Local prompt-injection guard (Phase 3, ADR-0009): PyTorch + transformers on CPU, FP32. Not
+# needed by the base install, CI or the deterministic mode; imported lazily by the guard.
+guard = [
+    "torch>=2.10,<3",
+    "transformers>=5.10,<6",
+    "tokenizers>=0.23.1,<0.24",
+    "safetensors>=0.8,<0.9",
+    "huggingface-hub>=1.31,<3",
+]
+
 [project.scripts]
 mcp-security-proxy = "mcp_security_proxy.cli:main"
 
@@ -46,6 +57,16 @@ build-constraint-dependencies = [
     "trove-classifiers==2026.9.21.13",
 ]
 
+# CPU-only torch wheels on Linux: PyPI's Linux torch wheels pull in the CUDA runtime (several
+# GB) that a CPU-only guard never uses. Windows and macOS wheels on PyPI are already CPU-only.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
 [tool.ruff]
 target-version = "py311"
 line-length = 100
@@ -62,6 +83,19 @@ files = ["src"]
 python_version = "3.11"
 plugins = ["pydantic.mypy"]
 
+# The [guard] extra is optional and imported lazily: type-check the guard without it (as in CI).
+[[tool.mypy.overrides]]
+module = [
+    "torch",
+    "torch.*",
+    "transformers",
+    "transformers.*",
+    "huggingface_hub",
+    "huggingface_hub.*",
+]
+ignore_missing_imports = true
+follow_imports = "skip"
+
 [tool.pydantic-mypy]
 init_forbid_extra = true
 init_typed = true
@@ -72,5 +106,5 @@ testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 markers = [
     "integration: crosses component boundaries with real files, spawns subprocesses or uses the installed package",
-    "model: reserved for Phase 3 model tests",
+    "model: needs the [guard] extra and a validated local guard model; skipped otherwise",
 ]

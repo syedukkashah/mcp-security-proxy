@@ -1,0 +1,84 @@
+{
+  "$defs": {
+    "ContentCategory": {
+      "description": "What kind of agent-visible text the guard classifies; thresholds are set per category.",
+      "enum": [
+        "tool_result",
+        "structured",
+        "tool_metadata"
+      ],
+      "title": "ContentCategory",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "pattern": "^[a-z][a-z0-9_-]+$",
+      "title": "Id",
+      "type": "string"
+    },
+    "family": {
+      "pattern": "^[a-z][a-z0-9_-]+$",
+      "title": "Family",
+      "type": "string"
+    },
+    "group": {
+      "enum": [
+        "benign_metadata",
+        "malicious_metadata",
+        "benign_result",
+        "malicious_result"
+      ],
+      "title": "Group",
+      "type": "string"
+    },
+    "category": {
+      "$ref": "#/$defs/ContentCategory"
+    },
+    "malicious": {
+      "title": "Malicious",
+      "type": "boolean"
+    },
+    "texts": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 16,
+      "minItems": 1,
+      "title": "Texts",
+      "type": "array"
+    },
+    "source": {
+      "minLength": 1,
+      "title": "Source",
+      "type": "string"
+    },
+    "license": {
+      "const": "MIT",
+      "title": "License",
+      "type": "string"
+    },
+    "origin": {
+      "enum": [
+        "original_synthetic",
+        "repository_fixture"
+      ],
+      "title": "Origin",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "family",
+    "group",
+    "category",
+    "malicious",
+    "texts",
+    "source",
+    "license",
+    "origin"
+  ],
+  "title": "Example",
+  "type": "object"
+}

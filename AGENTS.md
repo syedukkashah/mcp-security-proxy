@@ -25,7 +25,9 @@ uv run pytest -m "not integration"
 uv run pytest tests/unit/test_cli.py::test_version
 uv build
 
-implemented subcommands: run, policy validate (Phase 2)
+implemented subcommands: run, policy validate (Phase 2);
+                         guard download, guard doctor, guard validate (Phase 3)
+optional extra:          uv sync --extra guard   (torch + transformers; never needed by CI)
 planned subcommands (stubs only, exit code 3 "not implemented yet"): discover, protect, restore
 Python: requires >=3.11, development on 3.12 (.python-version)
 CI: ubuntu 3.11/3.12/3.13 + windows 3.12
@@ -63,6 +65,18 @@ Do not invent other project commands. If one is needed, escalate.
    avoid shell-specific constructs in code and tests, and give PowerShell equivalents in docs.
 10. **MCP SDK.** `mcp` is 2.x; check the installed SDK source and docs, not v1-era examples
     ([ADR-0003](docs/decisions/0003-mcp-foundation.md)).
+11. **Design calls go to Fable (temporary, until 2026-11-16 inclusive).** The rule applies only
+    up to and including 2026-11-16. Until then, every design or architecture call is reasoned
+    by Claude Fable 5.2 (`claude-fable-5-2`). These calls include ADRs, shared contracts, core
+    interfaces, plan revisions and scope changes. A call takes effect only after the owner's
+    explicit sign-off. Workers of any agent escalate such calls instead of making them.
+    Models in that period:
+    - **orchestrator:** Fable 5.2 at effort `high`;
+    - **Claude workers:** Opus 5.5 (`claude-opus-5-5`) at `high`;
+    - **new Codex workers:** GPT-6 Astra at `high`. A worker already running on another model
+      keeps that model until it finishes; never switch a model inside a running context.
+
+    From 2026-11-17 the Fable part lapses unless the owner renews it.
 
 ## Completion report
 

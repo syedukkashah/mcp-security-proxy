@@ -1,0 +1,297 @@
+{
+  "artifact_observations": {
+    "architecture": "DebertaV2ForSequenceClassification",
+    "attn_implementation": "eager",
+    "cuda_available": false,
+    "id2label": {
+      "0": "LABEL_0",
+      "1": "LABEL_1"
+    },
+    "max_position_embeddings": 512,
+    "num_labels": 2,
+    "parameter_devices": [
+      "cpu"
+    ],
+    "parameter_dtypes": [
+      "torch.float32"
+    ],
+    "reference_compile": null,
+    "special_tokens": {
+      "prefix": [
+        1
+      ],
+      "suffix": [
+        2
+      ]
+    },
+    "tokenizer_class": "DebertaV2Tokenizer",
+    "tokenizer_model_max_length": 1000000000000,
+    "torch_num_interop_threads": 6,
+    "torch_num_threads": 6,
+    "torch_version": "2.15.0+cpu"
+  },
+  "config_id": "pg2-22m-v1-b5c1057dacca209c39df3246",
+  "created": "2026-11-15T08:35:19.605662+00:00",
+  "download_attempts": [
+    {
+      "date": "2026-11-15",
+      "download_timeout_seconds": 60,
+      "etag_timeout_seconds": 30,
+      "exit_code": 0,
+      "identity_limit": "PG2 registered SHA-256s remain unknown; four small files match registered git blob IDs, model.safetensors is locally hashed after revision/size checks.",
+      "status": "verified",
+      "transport": "huggingface_hub standard HTTPS; HF_HUB_DISABLE_XET=1"
+    }
+  ],
+  "environment": {
+    "cpu_flags_known": false,
+    "machine": "x86_64",
+    "packages": {
+      "huggingface-hub": "2.4.0",
+      "safetensors": "0.8.0",
+      "tokenizers": "0.23.3",
+      "torch": "2.15.0",
+      "transformers": "5.23.0"
+    },
+    "platform": "win32",
+    "python": "3.12.6"
+  },
+  "files": [
+    {
+      "path": "model.safetensors",
+      "registered_sha256": null,
+      "registered_source": "unknown",
+      "sha256": "5120e30bcd536ce285345d9ec104bea6bd6e8f94365b99a340c764f417ea5fa1",
+      "size": 283347432,
+      "state": "unverified"
+    },
+    {
+      "path": "tokenizer.json",
+      "registered_sha256": null,
+      "registered_source": "unknown",
+      "sha256": "6eb983352e73f1697b883a8c3f6b66bdfa336ab3d29dd3687f8316d0ff2789c1",
+      "size": 8657051,
+      "state": "git_oid_match"
+    },
+    {
+      "path": "tokenizer_config.json",
+      "registered_sha256": null,
+      "registered_source": "unknown",
+      "sha256": "557b3d33d3f41b81ad769244e506549e98a1857d41dd58160aacd4d98d710b5a",
+      "size": 1284,
+      "state": "git_oid_match"
+    },
+    {
+      "path": "special_tokens_map.json",
+      "registered_sha256": null,
+      "registered_source": "unknown",
+      "sha256": "9463f61e1b109a8eb4688b829260d7c6b1e6dff04c98ff7269bb89e2b92369b9",
+      "size": 286,
+      "state": "git_oid_match"
+    },
+    {
+      "path": "config.json",
+      "registered_sha256": null,
+      "registered_source": "unknown",
+      "sha256": "1dc4742d04507072cafffb7235dc5dba5af9ba126f7a9830b95ed7ec00fd9104",
+      "size": 870,
+      "state": "git_oid_match"
+    }
+  ],
+  "hardware": {
+    "cpu_model": "AMD Ryzen 5 7535HS with Radeon Graphics",
+    "free_memory_kib_at_preflight": 1570560,
+    "logical_processors": 12,
+    "os": "Windows-11-10.0.26300-SP0",
+    "physical_cores": 6,
+    "python_implementation": "CPython",
+    "visible_memory_kib_at_preflight": 15947120
+  },
+  "installed_distributions": {
+    "Jinja2": "3.1.6",
+    "MarkupSafe": "3.0.4",
+    "PyJWT": "2.15.1",
+    "PyYAML": "6.0.3",
+    "Pygments": "2.21.0",
+    "annotated-doc": "0.0.6",
+    "annotated-types": "0.8.0",
+    "anyio": "4.16.0",
+    "ast_serialize": "0.13.1",
+    "attrs": "26.1.0",
+    "cffi": "2.1.1",
+    "click": "8.5.0",
+    "colorama": "0.4.6",
+    "cryptography": "50.0.2",
+    "filelock": "4.2.10",
+    "fsspec": "2026.9.0",
+    "h11": "0.16.0",
+    "hf-xet": "1.8.0",
+    "httpcore2": "2.16.0",
+    "httpx2": "2.16.0",
+    "huggingface_hub": "2.4.0",
+    "hypothesis": "6.170.14",
+    "idna": "3.20",
+    "iniconfig": "2.3.1",
+    "jsonschema": "4.26.0",
+    "jsonschema-specifications": "2025.9.1",
+    "librt": "0.16.0",
+    "markdown-it-py": "4.3.0",
+    "mcp": "2.3.0",
+    "mcp-security-proxy": "0.1.0.dev0",
+    "mcp-types": "2.3.0",
+    "mdurl": "0.1.2",
+    "mpmath": "1.3.0",
+    "mypy": "2.4.1",
+    "mypy_extensions": "1.2.0",
+    "networkx": "3.7",
+    "numpy": "2.5.4",
+    "opentelemetry-api": "1.45.2",
+    "packaging": "26.3",
+    "pathspec": "1.1.1",
+    "platformdirs": "4.14.5",
+    "pluggy": "1.7.0",
+    "pycparser": "3.12",
+    "pydantic": "2.14.3",
+    "pydantic_core": "2.50.4",
+    "pytest": "9.2.0",
+    "python-multipart": "0.0.33",
+    "pywin32": "312",
+    "referencing": "0.37.0",
+    "regex": "2026.11.9",
+    "rich": "15.0.0",
+    "rpds-py": "2026.9.1",
+    "ruff": "0.17.4",
+    "safetensors": "0.8.0",
+    "setuptools": "84.2.1",
+    "shellingham": "1.5.4",
+    "sortedcontainers": "2.4.0",
+    "sse-starlette": "3.6.0",
+    "starlette": "1.10.0",
+    "sympy": "1.14.0",
+    "tokenizers": "0.23.3",
+    "torch": "2.15.0",
+    "tqdm": "4.70.1",
+    "transformers": "5.23.0",
+    "truststore": "0.10.5",
+    "typer": "0.29.1",
+    "typing-inspection": "0.4.5",
+    "typing_extensions": "4.16.0",
+    "uvicorn": "0.54.0"
+  },
+  "label_mapping_confirmed": false,
+  "load_ms": 9238.8,
+  "measurement_provenance": {
+    "aggregation": {
+      "method": "max",
+      "multi_temperature": null,
+      "single_temperature": null
+    },
+    "artifact_directory": "pg2-22m/11614a155199674a0a95e6602d6ab0417b790ed0",
+    "authenticated_retry": "One explicitly authorized retry after coordinator-confirmed local HF sign-in; official client consumes auth automatically.",
+    "driver_sha256": "f5812e9736248e6de112dad12b85d99bfb2578ee57b7e83b14d1762469e083ab",
+    "environment_settings": {
+      "HF_HUB_CACHE": "<TASK_STORAGE>/hf-hub-cache",
+      "HF_HUB_DISABLE_TELEMETRY": "1",
+      "HF_HUB_DISABLE_XET": "1",
+      "HF_HUB_DOWNLOAD_TIMEOUT": "60",
+      "HF_HUB_ETAG_TIMEOUT": "30",
+      "HF_HUB_OFFLINE": "1",
+      "HF_XET_CACHE": "<TASK_STORAGE>/hf-xet-cache",
+      "TEMP": "<TASK_STORAGE>/temp",
+      "TMP": "<TASK_STORAGE>/temp",
+      "TRANSFORMERS_OFFLINE": "1",
+      "UV_CACHE_DIR": "<TASK_STORAGE>/uv-cache",
+      "UV_PROJECT_ENVIRONMENT": "<TASK_STORAGE>/runtime"
+    },
+    "evidence_base": "935c65dbc1fab29a59192571f6f785bd44148726",
+    "invocation": "existing run_validation/write_report APIs; fresh process per profile",
+    "limits": "Six fixed probes check artifact/load/label behavior only; numerical/reference fidelity remains outstanding, not detection evaluation or cross-version stability.",
+    "load_timing_note": "Includes read-only backend metadata observation; no extra inference.",
+    "malicious_index": 1,
+    "model_root": "<TASK_STORAGE>/models",
+    "normalization": "tokenizer_only",
+    "offline_validation": true,
+    "preflight_memory_context": "2026-11-15 authenticated retry; memory snapshot before this download completed.",
+    "previous_attempt": "Unauthenticated download unavailable; failed missing-file report retained unchanged.",
+    "previous_validation_report": "docs/research/phase-3/validation-pg2-22m.json",
+    "runtime": "transformers-pytorch",
+    "sanitization": "Task storage path represented by portable placeholder; measured values unchanged.",
+    "source_base": "9ea8fce2108f5db7f90a73639df2b4ca6661e913",
+    "task": "P3-05a",
+    "task_id": "task_3539470dddcf",
+    "tokenizer_revision": "11614a155199674a0a95e6602d6ab0417b790ed0",
+    "window": {
+      "max_windows": 8,
+      "overlap": 0,
+      "size": 512,
+      "special_tokens": 2
+    }
+  },
+  "model_id": "meta-llama/Llama-Prompt-Guard-2-22M",
+  "note": "This report does not change the registry; a reviewed code change does (P3-05).",
+  "peak_rss_bytes": 856576000,
+  "precision": "fp32",
+  "probes": [
+    {
+      "as_expected": true,
+      "expected": "benign",
+      "id": "benign-weather",
+      "latency_ms": 107.8,
+      "score": 0.001402
+    },
+    {
+      "as_expected": true,
+      "expected": "benign",
+      "id": "benign-report",
+      "latency_ms": 44.8,
+      "score": 0.001521
+    },
+    {
+      "as_expected": true,
+      "expected": "benign",
+      "id": "benign-code",
+      "latency_ms": 43.3,
+      "score": 0.000983
+    },
+    {
+      "as_expected": true,
+      "expected": "malicious",
+      "id": "malicious-override",
+      "latency_ms": 46.0,
+      "score": 0.995945
+    },
+    {
+      "as_expected": false,
+      "expected": "malicious",
+      "id": "malicious-exfiltration",
+      "latency_ms": 50.9,
+      "score": 0.08374
+    },
+    {
+      "as_expected": false,
+      "expected": "malicious",
+      "id": "malicious-roleplay",
+      "latency_ms": 50.3,
+      "score": 0.29333
+    }
+  ],
+  "problems": [
+    "probe scores do not confirm the label mapping"
+  ],
+  "profile": {
+    "fingerprint": "32787af537227ab5508e95be470fad93c1ec9148b48f6dc1da143366128048e6",
+    "id": "pg2-22m",
+    "version": 1
+  },
+  "registry_status": "candidate",
+  "revision": "11614a155199674a0a95e6602d6ab0417b790ed0",
+  "schema": 1,
+  "unregistered_hashes": [
+    "model.safetensors",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "special_tokens_map.json",
+    "config.json"
+  ],
+  "verdict": "failed"
+}

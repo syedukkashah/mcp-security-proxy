@@ -27,21 +27,40 @@ from mcp_security_proxy import __version__
 from mcp_security_proxy.core import (
     DecisionContext,
     DefenseMode,
+    GuardSettings,
     ResultMarker,
     marks_results,
+    uses_guard,
     validate_server_id,
 )
+from mcp_security_proxy.guard import (
+    REGISTRY,
+    ArtifactError,
+    DownloadError,
+    RegistryError,
+    default_models_dir,
+    describe,
+    download,
+    open_guard,
+    run_doctor,
+    run_validation,
+    write_report,
+)
+from mcp_security_proxy.guard.validate import default_report_path
 from mcp_security_proxy.marking import new_marker
 from mcp_security_proxy.pipeline import DefensePipeline
 from mcp_security_proxy.policy.engine import PolicyEngine
+from mcp_security_proxy.policy.inspections import InspectionStoreError, JsonInspectionStore
 from mcp_security_proxy.policy.loader import PolicyError, load_policy
 from mcp_security_proxy.policy.pinning import JsonPinStore
+from mcp_security_proxy.router import AdaptiveRouter
 from mcp_security_proxy.telemetry import JsonlEventSink, default_events_path
 from mcp_security_proxy.transport import run_stdio
 
 EXIT_OK = 0
 EXIT_USAGE = 2
 EXIT_NOT_IMPLEMENTED = 3
+_EXIT_FAILED = 1  # guard doctor: not ready; guard download/validate: failed
 
 _STUB_COMMANDS = (
     ("discover", "Discover MCP configurations"),
@@ -60,6 +79,7 @@ class RunOptions:
     events: Path | None  # None: the default sanitized events path
     pins: Path | None  # None: the default pin store path
     upstream: tuple[str, ...]  # the upstream command and its arguments, never empty
+    inspections: Path | None = None  # separate completed metadata inspections
 
 
 def _server_id(value: str) -> str:
@@ -85,8 +105,9 @@ def _build_parser() -> argparse.ArgumentParser:
             "The upstream command follows a literal '--'."
         ),
         usage=(
-            "mcp-security-proxy run --server-id ID [--policy PATH] [--mode {none,deterministic}] "
-            "[--events PATH] [--pins PATH] -- COMMAND [ARG ...]"
+            "mcp-security-proxy run --server-id ID [--policy PATH] "
+            "[--mode {none,deterministic,always,adaptive}] "
+            "[--events PATH] [--pins PATH] [--inspections PATH] -- COMMAND [ARG ...]"
         ),
     )
     run.add_argument("--server-id", required=True, type=_server_id, help="proxy-assigned server ID")
@@ -99,6 +120,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--events", type=Path, help="JSONL events file (default: user state dir)")
     run.add_argument("--pins", type=Path, help="tool pin store (default: user state dir)")
+    run.add_argument(
+        "--inspections", type=Path, help="tool inspection records (default: user state dir)"
+    )
 
     policy = commands.add_parser(
         "policy", help="Work with policy files", description="Work with policy files"
@@ -109,6 +133,8 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     validate.add_argument("path", type=Path, help="policy file to validate")
 
+    _add_guard_parser(commands)
+
     for command, description in _STUB_COMMANDS:
         commands.add_parser(
             command,
@@ -116,6 +142,127 @@ def _build_parser() -> argparse.ArgumentParser:
             description=f"{description} (not implemented yet)",
         )
     return parser
+
+
+def _add_guard_parser(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    """``guard download|doctor|validate`` (Phase 3, P3-01; ADR-0009 points 3 and 5)."""
+    profiles = list(REGISTRY.profile_ids)
+    guard = commands.add_parser(
+        "guard",
+        help="Manage the local prompt-injection guard models",
+        description="Manage the local prompt-injection guard models (ADR-0009)",
+    )
+    guard_commands = guard.add_subparsers(dest="guard_command", required=True)
+    download_parser = guard_commands.add_parser(
+        "download",
+        help="Show a model's license terms; download it with --accept-license",
+        description=(
+            "Show a guard model's license and access terms. Nothing is downloaded unless "
+            "--accept-license is given."
+        ),
+    )
+    download_parser.add_argument("profile", choices=profiles, help="guard profile")
+    download_parser.add_argument(
+        "--accept-license", action="store_true", help="accept the terms shown and download"
+    )
+    doctor_parser = guard_commands.add_parser(
+        "doctor",
+        help="Check whether a guard profile is ready (read-only)",
+        description="Check whether a guard profile is ready. Read-only: never downloads.",
+    )
+    doctor_parser.add_argument(
+        "--profile", choices=profiles, help="guard profile (default: the registry default)"
+    )
+    doctor_parser.add_argument(
+        "--self-test", action="store_true", help="also load the model offline and score probes"
+    )
+    validate_parser = guard_commands.add_parser(
+        "validate",
+        help="Validate a downloaded guard profile and write a report",
+        description=(
+            "Load a guard profile on a validation-only path, check hashes and label mapping, "
+            "and write a JSON report. Never changes the registry."
+        ),
+    )
+    validate_parser.add_argument("profile", choices=profiles, help="guard profile")
+    validate_parser.add_argument(
+        "--output", type=Path, help="report path (default: user data directory)"
+    )
+
+
+_GUARD_FILE_NOTES = {
+    "ok": "verified (SHA-256)",
+    "git_oid_match": "verified (git blob id; SHA-256 recorded for review)",
+    "unverified": "unverified (no registered hash; SHA-256 recorded for review)",
+    "missing": "missing",
+    "size_mismatch": "wrong size (deleted)",
+    "hash_mismatch": "hash mismatch (deleted)",
+}
+
+
+def _guard_download_command(profile_id: str, accept_license: bool) -> int:
+    """Show the terms; download only with ``--accept-license`` (ADR-0009 point 5)."""
+    entry = REGISTRY.get(profile_id)
+    for line in describe(entry.profile):
+        print(line)
+    print(f"registry:  {entry.status.value}")
+    if not accept_license:
+        print(
+            "mcp-security-proxy guard download: nothing was downloaded; review the terms above "
+            "and re-run with --accept-license",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
+    try:
+        result = download(entry.profile, default_models_dir())
+    except DownloadError as exc:
+        print(f"mcp-security-proxy guard download: {exc}", file=sys.stderr)
+        return _EXIT_FAILED
+    for check in result.checks:
+        note = _GUARD_FILE_NOTES.get(check.state.value, check.state.value)
+        digest = f" sha256={check.sha256}" if check.state.value != "ok" and check.sha256 else ""
+        print(f"  {check.path}: {note}{digest}")
+    if not result.ok:
+        print(
+            "mcp-security-proxy guard download: files failed verification and were deleted",
+            file=sys.stderr,
+        )
+        return _EXIT_FAILED
+    print(f"downloaded to {result.directory}")
+    return EXIT_OK
+
+
+def _guard_doctor_command(profile_id: str | None, self_test: bool) -> int:
+    """Read-only diagnosis. Exit 0 ready, 1 not ready."""
+    report = run_doctor(profile_id, models_dir=default_models_dir(), self_test=self_test)
+    for line in report.lines:
+        print(line)
+    return EXIT_OK if report.ready else _EXIT_FAILED
+
+
+def _guard_validate_command(profile_id: str, output: Path | None) -> int:
+    """Validation-only load and report. Exit 0 passed, 1 failed or refused."""
+    try:
+        report = run_validation(profile_id, models_dir=default_models_dir())
+    except RegistryError as exc:
+        print(f"mcp-security-proxy guard validate: {exc}", file=sys.stderr)
+        return _EXIT_FAILED
+    path = output if output is not None else default_report_path(profile_id, datetime.now(UTC))
+    write_report(report, path)
+    print(f"verdict: {report['verdict']}")
+    for problem in report["problems"]:
+        print(f"  - {problem}")
+    print(f"report:  {path}")
+    print("the registry is unchanged: a reviewed code change marks an entry validated")
+    return EXIT_OK if report["verdict"] == "passed" else _EXIT_FAILED
+
+
+def _guard_command(parsed: argparse.Namespace) -> int:
+    if parsed.guard_command == "download":
+        return _guard_download_command(parsed.profile, parsed.accept_license)
+    if parsed.guard_command == "doctor":
+        return _guard_doctor_command(parsed.profile, parsed.self_test)
+    return _guard_validate_command(parsed.profile, parsed.output)
 
 
 def _not_implemented(command: str) -> int:
@@ -170,17 +317,38 @@ def _run_command(options: RunOptions) -> int:
     policy: PolicyEngine | None = None
     pins: JsonPinStore | None = None
     marker: ResultMarker | None = None  # mode none: no marking (ADR-0006 §7)
+    local_guard = None
+    inspections = None
+    settings = GuardSettings()
     if marks_results(options.mode):
         policy_path = options.policy if options.policy is not None else _default_policy_path()
         try:
             # Relative path constraints resolve against the working directory, which the
             # upstream inherits (cwd=None).
-            policy = PolicyEngine(load_policy(policy_path), root=Path.cwd())
+            config = load_policy(policy_path)
+            policy = PolicyEngine(config, root=Path.cwd())
+            settings = config.guard or GuardSettings()
         except PolicyError as exc:
             print(f"mcp-security-proxy run: {exc}", file=sys.stderr)
             return EXIT_USAGE
         pins = JsonPinStore(options.pins)  # selects the path only; no disk access yet
         marker = new_marker()  # fresh session boundary per process (ADR-0007)
+
+    if uses_guard(options.mode):
+        try:
+            inspections = JsonInspectionStore(options.inspections)
+            inspections.validate()
+        except InspectionStoreError:
+            print("mcp-security-proxy run: cannot read tool inspection records", file=sys.stderr)
+            return EXIT_USAGE
+        try:
+            local_guard = open_guard(settings)  # static checks before upstream startup
+        except (RegistryError, ArtifactError):
+            print(
+                "mcp-security-proxy run: local guard is unavailable; run guard doctor",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE
 
     configure_logging(sys.stderr)
     session_id = uuid.uuid4().hex  # once per process, never from the client
@@ -191,15 +359,29 @@ def _run_command(options: RunOptions) -> int:
     )
     sink = JsonlEventSink(events_path)
     try:
+        pipeline = DefensePipeline(
+            policy,
+            pins,
+            sink,
+            guard=local_guard,
+            router=AdaptiveRouter() if options.mode is DefenseMode.ADAPTIVE else None,
+            thresholds=local_guard.profile.default_thresholds if local_guard is not None else None,
+            guard_settings=settings,
+            inspection_store=inspections,
+        )
+        if local_guard is not None:
+            local_guard.start()  # background warm-up; never waits for model readiness
         return run_stdio(
             server_id=options.server_id,
             upstream_command=options.upstream,
-            pipeline=DefensePipeline(policy, pins, sink),
+            pipeline=pipeline,
             ctx=DecisionContext(session_id=session_id, mode=options.mode),
             marker=marker,
             server_version=__version__,
         )
     finally:
+        if local_guard is not None:
+            local_guard.close(timeout=0)  # do not hold client shutdown for in-flight inference
         sink.close()
 
 
@@ -214,6 +396,12 @@ def _policy_validate_command(path: Path) -> int:
         f"policy is valid: version {config.version}, {len(config.servers)} server(s), "
         f"{len(config.rules)} rule(s)"
     )
+    if config.guard is not None:
+        print(
+            f"guard: profile={'explicit' if config.guard.profile else 'registry default'}, "
+            f"oversize={config.guard.oversize}, non_text={config.guard.non_text}; "
+            "thresholds provisional"
+        )
     return EXIT_OK
 
 
@@ -252,8 +440,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 events=parsed.events,
                 pins=parsed.pins,
                 upstream=tuple(upstream),
+                inspections=parsed.inspections,
             )
         )
     if parsed.command == "policy":
         return _policy_validate_command(parsed.path)
+    if parsed.command == "guard":
+        return _guard_command(parsed)
     return _not_implemented(parsed.command)

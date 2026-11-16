@@ -1,9 +1,9 @@
 """The defense pipeline: composes the security layers and enforces fail-closed rules (ADR-0004).
 
 One ``DefensePipeline`` serves one proxy session. It checks advertised tools (identity pinning,
-then policy), outgoing calls (policy, then escalation) and returned results (no content
-inspection in Phase 1), and makes exactly one attempt to record a ``SecurityEvent`` per
-decision.
+then policy and optional metadata inspection), outgoing calls (policy, then escalation and
+session taint) and returned results (optional local guard), and makes exactly one attempt to
+record a ``SecurityEvent`` per decision.
 
 Invariants enforced here:
 
@@ -24,44 +24,76 @@ Invariants enforced here:
 * Blocks decided by the transport (an upstream failure, an invalid or duplicate tool name) are
   recorded through ``record_transport_block``, so every decision, wherever it is made, has one
   emission attempt.
+* Guard modes (``always``, ``adaptive``; Phase 3, ADR-0009) fail closed: every check in such a
+  mode is ``BLOCK`` (``pipeline.internal_error``) when the guard, or in ``adaptive`` the router,
+  is missing. Uninspected descriptors stay hidden and are blocked by name.
 
 Nothing sensitive is logged: exceptions are logged by type only (their messages may echo
-content), reason messages are fixed templates, and ``ctx.intent`` is never read.
+content), reason messages are fixed templates, and only the presence of intent is routed.
 """
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import logging
 import time
-from collections.abc import Callable, Collection, Sequence
+from collections import OrderedDict
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Any, Literal
 
 from mcp_security_proxy.core import (
     ApprovalOutcome,
     Approver,
+    ContentCategory,
     ContentDigest,
+    ContentItem,
+    Coverage,
     Decision,
     DecisionContext,
     DecisionLayer,
     DefenseMode,
     EventSink,
     EventType,
+    Guard,
+    GuardBusyError,
+    GuardResult,
+    GuardSettings,
+    GuardThresholds,
     IdentityStore,
+    ImpactClass,
+    InspectionStatus,
+    InspectionStore,
     Policy,
     Reason,
     ResultNote,
+    RouteAction,
+    RouteDecision,
+    Router,
+    RouteRequest,
     SecurityEvent,
     ToolCall,
     ToolDescriptor,
+    ToolInspectionRecord,
+    ToolInspectionState,
     ToolResult,
     TrustStatus,
     Verdict,
     combine_verdicts,
     max_impact,
+    uses_guard,
 )
 
-__all__ = ["DefensePipeline", "TransportBlock", "merge_decisions"]
+__all__ = [
+    "GUARD_FAILURE_CODES",
+    "DefensePipeline",
+    "TransportBlock",
+    "candidate_cache_key",
+    "merge_decisions",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +127,14 @@ _RESULT_NOTE_REASONS: dict[ResultNote, Reason] = {
         code=ResultNote.MARKING_COLLISION_WITHHELD.value,
         message="Result text contained the content-marking boundary; that text was withheld.",
     ),
+    ResultNote.OUTPUT_TRUNCATED: Reason(
+        code=ResultNote.OUTPUT_TRUNCATED.value,
+        message="The result exceeded the inspection budget; only the inspected part was kept.",
+    ),
+    ResultNote.NON_TEXT_WITHHELD: Reason(
+        code=ResultNote.NON_TEXT_WITHHELD.value,
+        message="Non-text content cannot be inspected; it was replaced by a notice.",
+    ),
 }
 _STRUCTURED_DIGEST_UNAVAILABLE = Reason(
     code="result.structured_digest_unavailable",
@@ -120,6 +160,264 @@ _ESCALATION_BLOCK_REASONS: dict[ApprovalOutcome, Reason] = {
     ApprovalOutcome.UNAVAILABLE: _ESCALATION_UNAVAILABLE,
 }
 
+# Guard modes (ADR-0009). Fixed texts: no score, content, tool name or exception text.
+GUARD_PASSED = Reason(
+    code="guard.passed",
+    message="The local guard scored the result below the low threshold.",
+)
+GUARD_MID_CONFIDENCE = Reason(
+    code="guard.mid_confidence",
+    message="The local guard found possible prompt injection; the result was released marked "
+    "and the session is now tainted.",
+)
+GUARD_QUARANTINED = Reason(
+    code="guard.quarantined",
+    message="The local guard found likely prompt injection; the whole result was withheld.",
+)
+GUARD_UNAVAILABLE = Reason(
+    code="guard.unavailable",
+    message="The local guard is unavailable; the content was withheld.",
+)
+GUARD_BUSY = Reason(
+    code="guard.busy",
+    message="The local guard is busy; the content was withheld.",
+)
+GUARD_TIMEOUT = Reason(
+    code="guard.timeout",
+    message="The local guard did not finish in time; the content was withheld.",
+)
+GUARD_DEADLINE = Reason(
+    code="guard.deadline",
+    message="Too little time was left before the request deadline; the result was withheld.",
+)
+GUARD_INVALID_OUTPUT = Reason(
+    code="guard.invalid_output",
+    message="The local guard returned an invalid classification; the content was withheld.",
+)
+GUARD_COVERAGE_INCOMPLETE = Reason(
+    code="guard.coverage_incomplete",
+    message="The local guard could not classify the whole result; it was withheld.",
+)
+GUARD_OVERSIZE_WITHHELD = Reason(
+    code="guard.oversize_withheld",
+    message="The result exceeded the inspection budget and oversize results are withheld.",
+)
+GUARD_NO_TEXT = Reason(
+    code="guard.no_text",
+    message="The result has no text to inspect; it was not inspected.",
+)
+GUARD_SOURCE_EXEMPTED = Reason(
+    code="guard.source_exempted",
+    message="An operator exemption bypassed inspection; the result was not inspected.",
+)
+GUARD_NON_TEXT_NOT_INSPECTED = Reason(
+    code="guard.non_text_not_inspected",
+    message="Non-text content was forwarded without inspection (operator setting).",
+)
+GUARD_SESSION_TAINTED = Reason(
+    code="guard.session_tainted",
+    message="The session is tainted; this call requires explicit approval.",
+)
+GUARD_TAINT_SCOPE_NARROWED = Reason(
+    code="guard.taint_scope_narrowed",
+    message="Operator configuration limits session taint to send and high-impact calls; "
+    "write calls are excluded.",
+)
+_TOOL_REASONS = {
+    state: Reason(code=f"guard.tool_{suffix}", message=message)
+    for state, suffix, message in (
+        (ToolInspectionState.FLAGGED, "flagged", "The tool metadata was flagged by the guard."),
+        (
+            ToolInspectionState.AWAITING_INSPECTION,
+            "awaiting_inspection",
+            "The tool metadata is awaiting inspection.",
+        ),
+        (
+            ToolInspectionState.INSPECTION_FAILED,
+            "inspection_failed",
+            "The tool metadata inspection failed.",
+        ),
+        (
+            ToolInspectionState.INCOMPLETE,
+            "incomplete",
+            "The tool metadata exceeds the inspection budget.",
+        ),
+    )
+}
+
+
+def _metadata_texts(descriptor: ToolDescriptor) -> tuple[str, ...]:
+    """Every metadata string, including schema keys and nested free-text values.
+
+    Fixed order (P3-09): name, title, description, input schema, output schema. Object keys are
+    walked in sorted order (each key before its value) and lists keep their order, so the text
+    the guard joins depends only on what ``ToolDescriptor.fingerprint()`` covers, never on the
+    key order a server happens to serve.
+    """
+    texts: list[str] = []
+    pending: list[object] = [
+        descriptor.output_schema,
+        descriptor.input_schema,
+        descriptor.description,
+        descriptor.title,
+        descriptor.name,
+    ]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str):
+            if value:
+                texts.append(value)
+        elif isinstance(value, dict):
+            for key in sorted(value, reverse=True):  # popped from the end: ascending order
+                pending.extend((value[key], key))
+        elif isinstance(value, list):
+            pending.extend(reversed(value))
+    return tuple(texts)
+
+
+# Guard failures, all of which withhold (plan section 4.7). Never a downgrade.
+GUARD_FAILURE_CODES = frozenset(
+    reason.code
+    for reason in (
+        GUARD_UNAVAILABLE,
+        GUARD_BUSY,
+        GUARD_TIMEOUT,
+        GUARD_DEADLINE,
+        GUARD_INVALID_OUTPUT,
+    )
+)
+
+# The order in which a combined route is reported: the most demanding action wins.
+_ROUTE_RANK: dict[RouteAction, int] = {
+    RouteAction.SKIP_GUARD: 0,
+    RouteAction.RUN_GUARD: 1,
+    RouteAction.ESCALATE: 2,
+}
+# Calls whose result has not arrived yet (impact and start time per call_id). Bounded, so calls
+# whose results never come (upstream failure) cannot grow it without limit.
+_MAX_PENDING_CALLS = 4096
+# Tool metadata inspections are queued in the pipeline (P3-03f): at most half of the guard's
+# queue (``max_pending``, at least one), so a large first listing never overflows it and result
+# inspections keep the other half. One inference runs at a time, so two requests already keep
+# the guard busy and more would only delay results. A busy guard (another session's requests)
+# is retried with doubling backoff; after the last attempt the tool stays awaiting and the next
+# listing tries again.
+_METADATA_BUSY_ATTEMPTS = 5
+_METADATA_BUSY_BACKOFF_S = 0.1
+
+
+class _Band(StrEnum):
+    """Score band of one classified category, from least to most restrictive."""
+
+    PASSED = "passed"
+    MID = "mid"
+    QUARANTINE = "quarantine"
+
+
+_BAND_RANK = {_Band.PASSED: 0, _Band.MID: 1, _Band.QUARANTINE: 2}
+
+
+class _GuardFailure(Exception):
+    """The guard could not give a usable classification; carries the fixed reason."""
+
+    def __init__(self, reason: Reason) -> None:
+        super().__init__(reason.code)
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class _Score:
+    """A complete, valid classification of one category (also what the cache stores)."""
+
+    score: float
+    profile_id: str
+
+
+@dataclass(frozen=True)
+class _PendingCall:
+    """What ``check_result`` needs from the allowed call: its impact and start time."""
+
+    impact: ImpactClass | None
+    verdict: Verdict
+    started: float  # receive-time time.monotonic(), before upstream readiness
+
+
+@dataclass
+class _GuardTelemetry:
+    """The guard-mode event fields (ADR-0009 point 10). Never any text."""
+
+    inspection: InspectionStatus | None = None
+    route: RouteAction | None = None
+    guard_profile: str | None = None
+    guard_score: float | None = None
+    guard_latency_ms: float | None = None
+    readiness_wait_ms: float | None = None
+    coverage: Coverage | None = None
+    delivered_content: ContentDigest | None = None
+    session_tainted: bool | None = None
+    tool_inspection: ToolInspectionState | None = None
+    guard_invocations: int = 0
+    reasons: list[Reason] = field(default_factory=list)  # extra reasons (router, coverage)
+
+    def fields(self) -> dict[str, Any]:
+        return {
+            "inspection": self.inspection,
+            "route": self.route,
+            "guard_profile": self.guard_profile,
+            "guard_score": self.guard_score,
+            "guard_latency_ms": self.guard_latency_ms,
+            "readiness_wait_ms": self.readiness_wait_ms,
+            "coverage": self.coverage,
+            "delivered_content": self.delivered_content,
+            "session_tainted": self.session_tainted,
+            "tool_inspection": self.tool_inspection,
+            "guard_invocations": self.guard_invocations,
+        }
+
+
+def candidate_cache_key(texts: Sequence[str], category: ContentCategory, config_id: str) -> str:
+    """SHA-256 over an unambiguous encoding of the exact texts, the category and ``config_id``.
+
+    Every part is length-prefixed (8 bytes, big-endian) after a part count, so no two different
+    inputs share an encoding (``["ab"]`` vs ``["a", "b"]``). ``surrogatepass`` keeps lone
+    surrogates, which JSON can carry, from raising.
+    """
+    parts = (config_id, category.value, *texts)
+    digest = hashlib.sha256(len(parts).to_bytes(8, "big"))
+    for part in parts:
+        data = part.encode("utf-8", "surrogatepass")
+        digest.update(len(data).to_bytes(8, "big"))
+        digest.update(data)
+    return digest.hexdigest()
+
+
+def _validated_guard_result(value: object) -> GuardResult:
+    """``value`` re-validated as a complete ``GuardResult``, or a fixed guard failure."""
+    if not isinstance(value, GuardResult):
+        raise _GuardFailure(GUARD_INVALID_OUTPUT)
+    try:
+        # Strict re-validation: model_construct can carry out-of-range or wrongly typed values
+        # (a score of "0.1", complete="yes") past the model.
+        checked = GuardResult.model_validate(dict(value), strict=True)
+    except Exception:
+        raise _GuardFailure(GUARD_INVALID_OUTPUT) from None
+    if not checked.complete:
+        raise _GuardFailure(GUARD_COVERAGE_INCOMPLETE)
+    return checked
+
+
+def _texts(items: Sequence[ContentItem]) -> tuple[str, ...]:
+    """The non-empty texts of ``items``, in order: what the guard classifies."""
+    return tuple(item.text for item in items if item.text)
+
+
+def _band(score: float, thresholds: GuardThresholds, *, escalated: bool) -> _Band:
+    if score >= thresholds.high:
+        return _Band.QUARANTINE
+    if score >= thresholds.low or escalated:
+        return _Band.MID
+    return _Band.PASSED
+
 
 class InvalidDependencyResultError(TypeError):
     """A dependency returned a value of the wrong type; the pipeline treats it as a failure."""
@@ -136,9 +434,11 @@ class TransportBlock(StrEnum):
     INVALID_TOOL_NAME = "transport.invalid_tool_name"
     DUPLICATE_TOOL_NAME = "transport.duplicate_tool_name"
     MARKING_FAILURE = "transport.marking_failure"
+    REQUEST_DEADLINE = "guard.deadline"
 
 
 _TRANSPORT_REASONS: dict[TransportBlock, Reason] = {
+    TransportBlock.REQUEST_DEADLINE: GUARD_DEADLINE,
     TransportBlock.UPSTREAM_FAILURE: Reason(
         code=TransportBlock.UPSTREAM_FAILURE.value,
         message="The upstream MCP server failed; no result was delivered.",
@@ -240,7 +540,44 @@ class DefensePipeline:
         *,
         approver: Approver | None = None,
         clock: Callable[[], datetime] | None = None,
+        guard: Guard | None = None,
+        router: Router | None = None,
+        thresholds: Mapping[ContentCategory, GuardThresholds] | None = None,
+        guard_settings: GuardSettings | None = None,
+        inspection_store: InspectionStore | None = None,
     ) -> None:
+        """Wire one session's layers.
+
+        ``guard``, ``router``, ``thresholds`` (the guard profile's provisional defaults) and
+        ``guard_settings`` serve the guard modes (ADR-0008, ADR-0009); thresholds given in
+        ``guard_settings`` override ``thresholds`` per category. A guard needs thresholds for
+        every ``ContentCategory``; a missing category raises ``ValueError`` here rather than
+        leaving content unjudged later.
+        """
+        if guard is not None:
+            given = thresholds if thresholds is not None else {}
+            missing = [category.value for category in ContentCategory if category not in given]
+            if missing:
+                raise ValueError(f"guard thresholds missing for: {', '.join(missing)}")
+        self._guard = guard
+        self._router = router
+        self._guard_settings = guard_settings if guard_settings is not None else GuardSettings()
+        # The profile's provisional defaults, overridden per category by the operator's settings.
+        self._thresholds = {
+            **(dict(thresholds) if thresholds is not None else {}),
+            **self._guard_settings.thresholds,
+        }
+        # Per-session guard state (ADR-0009): candidate cache, pending calls, session taint.
+        self._cache: OrderedDict[str, _Score] = OrderedDict()
+        self._pending_calls: OrderedDict[str, _PendingCall] = OrderedDict()
+        self._tainted = False
+        self._inspection_store = inspection_store
+        self._tool_states: dict[tuple[str, str, str, str], ToolInspectionState] = {}
+        self._tool_tasks: dict[tuple[str, str, str, str], asyncio.Task[None]] = {}
+        self._tool_telemetry: dict[tuple[str, str, str, str], _GuardTelemetry] = {}
+        self._deferred: set[tuple[str, str, str, str]] = set()
+        self._metadata_slots = asyncio.Semaphore(max(1, self._guard_settings.max_pending // 2))
+        self._inspection_changed = asyncio.Event()
         self._policy = policy
         self._identity_store = identity_store
         self._sink = sink
@@ -250,6 +587,35 @@ class DefensePipeline:
         self._tools: dict[tuple[str, str], tuple[ToolDescriptor, TrustStatus]] = {}
 
     # ----------------------------------------------------------------------- public checks
+
+    @property
+    def guard_settings(self) -> GuardSettings:
+        """The session's validated operator settings, shared with candidate selection."""
+        return self._guard_settings
+
+    @property
+    def max_candidate_chars(self) -> int:
+        """The selected guard profile's character budget."""
+        if self._guard is None:
+            raise MissingDependencyError("no guard configured")
+        return self._guard.max_candidate_chars
+
+    def request_budget(self, received_at: float) -> float | None:
+        """Seconds remaining before the guarded request's delivery margin, or no limit."""
+        settings = self._guard_settings
+        if settings.request_deadline_s is None:
+            return None
+        return max(
+            0.0,
+            settings.request_deadline_s
+            - settings.delivery_margin_s
+            - (time.monotonic() - received_at),
+        )
+
+    def _request_expired(self, received_at: float | None) -> bool:
+        return self._guard_settings.request_deadline_s is not None and (
+            received_at is None or self.request_budget(received_at) == 0.0
+        )
 
     async def check_tools(
         self,
@@ -267,7 +633,12 @@ class DefensePipeline:
         tool set. Cached descriptors for the server whose names are absent from the listing are
         then dropped, so a tool the server stopped listing is evaluated as unknown if called.
         """
-        decisions = [(descriptor, self._check_tool(descriptor, ctx)) for descriptor in descriptors]
+        if uses_guard(ctx.mode):
+            decisions = await self._check_guard_tools(descriptors, ctx)
+        else:
+            decisions = [
+                (descriptor, self._check_tool(descriptor, ctx)) for descriptor in descriptors
+            ]
         if complete_for is not None:
             listed = {d.name for d in descriptors if d.server_id == complete_for}
             stale = [key for key in self._tools if key[0] == complete_for and key[1] not in listed]
@@ -275,28 +646,84 @@ class DefensePipeline:
                 del self._tools[key]
         return decisions
 
-    async def check_call(self, call: ToolCall, ctx: DecisionContext) -> Decision:
+    async def check_call(
+        self, call: ToolCall, ctx: DecisionContext, *, received_at: float | None = None
+    ) -> Decision:
         """Decide whether a call may be forwarded upstream; one event."""
         start = time.perf_counter()
+        started = time.monotonic() if received_at is None else received_at
         trust: TrustStatus | None = None
         try:
             if ctx.mode is DefenseMode.NONE:
                 decision = _disabled()
             else:
+                self._require_guard_path(ctx)
                 cached = self._tools.get((call.server_id, call.tool_name))
                 descriptor, trust = cached if cached is not None else (None, None)
                 decision = _validated_decision(
                     self._require_policy().evaluate_call(call, descriptor, trust, ctx)
                 )
+                if uses_guard(ctx.mode):
+                    state = self._call_tool_state(descriptor)
+                    if state in _TOOL_REASONS:
+                        decision = merge_decisions(
+                            decision, _blocked(_TOOL_REASONS[state], DecisionLayer.GUARD)
+                        )
                 if decision.verdict is Verdict.ESCALATE:
                     decision = await self._escalate(decision, call, ctx)
+                # Last authorization step, after every policy approval await. There is no
+                # suspension from here through the transport starting its upstream send.
+                if (
+                    uses_guard(ctx.mode)
+                    and self._tainted
+                    and decision.verdict is Verdict.ALLOW
+                    and decision.impact in self._guard_settings.taint_impacts
+                ):
+                    decision = await self._escalate(
+                        merge_decisions(
+                            decision,
+                            Decision(
+                                verdict=Verdict.ESCALATE,
+                                layer=DecisionLayer.GUARD,
+                                reasons=(GUARD_SESSION_TAINTED,),
+                            ),
+                        ),
+                        call,
+                        ctx,
+                    )
         except Exception as exc:
             decision = _internal_error(exc, "check_call")
+        if (
+            uses_guard(ctx.mode)
+            and self._tainted
+            and ImpactClass.WRITE not in self._guard_settings.taint_impacts
+        ):
+            decision = decision.model_copy(
+                update={"reasons": (*decision.reasons, GUARD_TAINT_SCOPE_NARROWED)}
+            )
+        if (
+            uses_guard(ctx.mode)
+            and decision.verdict is Verdict.ALLOW
+            and self._request_expired(started)
+        ):
+            decision = merge_decisions(decision, _blocked(GUARD_DEADLINE, DecisionLayer.GUARD))
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
         if not self._emit(
-            EventType.CALL_CHECKED, ctx, call.server_id, call.tool_name, decision, trust
+            EventType.CALL_CHECKED,
+            ctx,
+            call.server_id,
+            call.tool_name,
+            decision,
+            trust,
+            guard=_GuardTelemetry(session_tainted=self._tainted) if uses_guard(ctx.mode) else None,
         ):
             return _unrecorded(decision)
+        if uses_guard(ctx.mode) and decision.verdict is Verdict.ALLOW:
+            self._pending_calls[call.call_id] = _PendingCall(
+                impact=decision.impact, verdict=decision.verdict, started=started
+            )
+            while len(self._pending_calls) > _MAX_PENDING_CALLS:
+                self._pending_calls.popitem(last=False)
         return decision
 
     async def check_result(
@@ -306,6 +733,9 @@ class DefensePipeline:
         ctx: DecisionContext,
         *,
         notes: Collection[ResultNote] = (),
+        inspected: ToolResult | None = None,
+        synthesized: int = 0,
+        delivery_digest: Callable[[Decision], ContentDigest | None] | None = None,
     ) -> Decision:
         """Decide whether a result may reach the agent; one event with content digests.
 
@@ -315,25 +745,68 @@ class DefensePipeline:
         section 5); each is recorded as an extra reason code. Anything that is not a
         ``ResultNote`` fails closed.
 
-        Phase 2 has no content inspection, so the decision is an explicit ``ALLOW`` whose reason
-        says so. The event carries only digests, never content.
+        Guard modes (ADR-0009 result order): ``inspected`` is the converted, **unmarked**
+        candidate the agent would see, and ``synthesized`` the number of items appended at its
+        end from structured output (category ``structured``). Both are ignored in other modes.
+        ``delivery_digest`` hashes the transport's rebuilt reply selected by the final decision,
+        including marking and proxy notices. Without it delivery is unknown, never approximated
+        by the candidate. It runs before the single event emission.
+        Precedence: policy and trust, then no text (``not_inspected``), then a cache hit, then
+        ``always`` runs the guard while ``adaptive`` asks the router first; then the bands
+        (``>= high`` quarantine; ``>= low`` or a router ``ESCALATE``: mid confidence plus
+        session taint; else passed). Guard failures and timeouts ``BLOCK`` with fixed reasons,
+        never a downgrade.
+
+        ``none`` and ``deterministic`` have no content inspection, so the decision is an
+        explicit ``ALLOW`` whose reason says so. The event carries only digests, never content.
         """
         start = time.perf_counter()
+        pending_request = self._pending_calls.get(call.call_id)
         trust: TrustStatus | None = None
         content: ContentDigest | None = None
         structured: ContentDigest | None = None
+        telemetry = (
+            _GuardTelemetry(inspection=InspectionStatus.NOT_INSPECTED)
+            if uses_guard(ctx.mode)
+            else None
+        )
         try:
             given = tuple(notes)
             if not all(isinstance(note, ResultNote) for note in given):
                 raise InvalidDependencyResultError("expected ResultNote members")
-            content = ContentDigest.of_result(result)
-            structured = ContentDigest.of_structured(result.structured)
+            digest_failed = False
+            try:
+                content = ContentDigest.of_result(result)
+            except Exception as exc:
+                logger.warning("original content digest failed: %s", type(exc).__name__)
+                digest_failed = True
+            try:
+                structured = ContentDigest.of_structured(result.structured)
+            except Exception as exc:
+                logger.warning("original structured digest failed: %s", type(exc).__name__)
+                digest_failed = True
+            if digest_failed:
+                raise InvalidDependencyResultError("an original digest is unavailable")
             extra = tuple(_RESULT_NOTE_REASONS[note] for note in ResultNote if note in given)
             if result.structured is not None and structured is None:
                 extra = (*extra, _STRUCTURED_DIGEST_UNAVAILABLE)
             if ctx.mode is DefenseMode.NONE:
                 decision = _disabled()
+            elif uses_guard(ctx.mode):
+                self._require_guard_path(ctx)
+                cached = self._tools.get((call.server_id, call.tool_name))
+                trust = cached[1] if cached is not None else None
+                telemetry = _GuardTelemetry(
+                    coverage=Coverage.TRUNCATED
+                    if ResultNote.OUTPUT_TRUNCATED in given
+                    else Coverage.COMPLETE
+                )
+                decision = await self._inspect_result(
+                    call, inspected, synthesized, given, ctx, trust, telemetry
+                )
+                extra = (*telemetry.reasons, *extra)
             else:
+                self._require_guard_path(ctx)
                 cached = self._tools.get((call.server_id, call.tool_name))
                 trust = cached[1] if cached is not None else None
                 decision = Decision(
@@ -341,9 +814,37 @@ class DefensePipeline:
                     layer=DecisionLayer.PIPELINE,
                     reasons=(_RESULT_NOT_INSPECTED,),
                 )
-            decision = decision.model_copy(update={"reasons": (*decision.reasons, *extra)})
+            # One router call per category can repeat a reason; keep each code once.
+            reasons = tuple(dict.fromkeys((*decision.reasons, *extra)))
+            decision = decision.model_copy(update={"reasons": reasons})
         except Exception as exc:
             decision = _internal_error(exc, "check_result")
+        decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
+        if telemetry is not None:
+            telemetry.session_tainted = self._tainted
+            received_at = pending_request.started if pending_request is not None else None
+            if decision.verdict is Verdict.ALLOW and self._request_expired(received_at):
+                decision = merge_decisions(decision, _blocked(GUARD_DEADLINE, DecisionLayer.GUARD))
+            try:
+                if delivery_digest is not None:
+                    telemetry.delivered_content = delivery_digest(decision)
+                # Hashing the full rebuilt delivery consumes the request budget too. If it
+                # expires here, select and hash the fixed response before the single event.
+                if decision.verdict is Verdict.ALLOW and self._request_expired(received_at):
+                    decision = merge_decisions(
+                        decision, _blocked(GUARD_DEADLINE, DecisionLayer.GUARD)
+                    )
+                    telemetry.delivered_content = (
+                        delivery_digest(decision) if delivery_digest else None
+                    )
+            except Exception as exc:
+                decision = _internal_error(exc, "delivery_digest")
+                telemetry.delivered_content = None
+                try:
+                    if delivery_digest is not None:
+                        telemetry.delivered_content = delivery_digest(decision)
+                except Exception as blocked_exc:
+                    logger.warning("blocked delivery digest failed: %s", type(blocked_exc).__name__)
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
         if not self._emit(
             EventType.RESULT_CHECKED,
@@ -354,6 +855,7 @@ class DefensePipeline:
             trust,
             content=content,
             structured_content=structured,
+            guard=telemetry,
         ):
             return _unrecorded(decision)
         return decision
@@ -365,6 +867,10 @@ class DefensePipeline:
         server_id: str,
         tool_name: str | None,
         ctx: DecisionContext,
+        *,
+        original: ToolResult | None = None,
+        delivery_digest: Callable[[Decision], ContentDigest | None] | None = None,
+        call_id: str | None = None,
     ) -> Decision:
         """Record a ``BLOCK`` that the transport decided; one emission attempt.
 
@@ -372,8 +878,42 @@ class DefensePipeline:
         ``tool_name=None`` when the name itself failed validation, so untrusted text never
         reaches telemetry. The decision is ``BLOCK`` whether or not the event was recorded.
         """
-        decision = _blocked(_TRANSPORT_REASONS[TransportBlock(block)], DecisionLayer.PIPELINE)
-        self._emit(event_type, ctx, server_id, tool_name, decision, None)
+        block = TransportBlock(block)
+        decision = _blocked(
+            _TRANSPORT_REASONS[TransportBlock(block)],
+            DecisionLayer.GUARD
+            if uses_guard(ctx.mode) and block is TransportBlock.REQUEST_DEADLINE
+            else DecisionLayer.PIPELINE,
+        )
+        if call_id is not None:
+            self._pending_calls.pop(call_id, None)
+        telemetry = _GuardTelemetry(session_tainted=self._tainted) if uses_guard(ctx.mode) else None
+        content = structured = None
+        if original is not None:
+            try:
+                content = ContentDigest.of_result(original)
+            except Exception as exc:
+                logger.warning("original content digest failed: %s", type(exc).__name__)
+            try:
+                structured = ContentDigest.of_structured(original.structured)
+            except Exception as exc:
+                logger.warning("original structured digest failed: %s", type(exc).__name__)
+        try:
+            if telemetry is not None and delivery_digest is not None:
+                telemetry.delivered_content = delivery_digest(decision)
+        except Exception as exc:
+            logger.warning("transport delivery digest failed: %s", type(exc).__name__)
+        self._emit(
+            event_type,
+            ctx,
+            server_id,
+            tool_name,
+            decision,
+            None,
+            content=content,
+            structured_content=structured,
+            guard=telemetry,
+        )
         return decision
 
     # ----------------------------------------------------------------------- internals
@@ -383,12 +923,28 @@ class DefensePipeline:
             raise MissingDependencyError("no policy configured")
         return self._policy
 
+    def _require_guard_path(self, ctx: DecisionContext) -> Guard | None:
+        """The guard if ``ctx.mode`` uses one and its guard path is fully configured.
+
+        ``None`` for a mode without a guard. Raises ``MissingDependencyError`` when a guard mode
+        lacks its guard (or, for ``adaptive``, its router).
+        """
+        if not uses_guard(ctx.mode):
+            return None
+        if self._guard is None:
+            raise MissingDependencyError("no guard configured")
+        if ctx.mode is DefenseMode.ADAPTIVE and self._router is None:
+            raise MissingDependencyError("no router configured")
+        return self._guard
+
     def _require_identity_store(self) -> IdentityStore:
         if self._identity_store is None:
             raise MissingDependencyError("no identity store configured")
         return self._identity_store
 
-    def _check_tool(self, descriptor: ToolDescriptor, ctx: DecisionContext) -> Decision:
+    def _check_tool(
+        self, descriptor: ToolDescriptor, ctx: DecisionContext, *, emit: bool = True
+    ) -> Decision:
         start = time.perf_counter()
         key: tuple[str, str] | None = None
         trust: TrustStatus | None = None
@@ -397,6 +953,7 @@ class DefensePipeline:
                 # Baseline: no pinning, no policy, and nothing cached for check_call.
                 decision = _disabled()
             else:
+                self._require_guard_path(ctx)
                 key = (descriptor.server_id, descriptor.name)
                 checked = self._require_identity_store().check(descriptor)
                 if not isinstance(checked, TrustStatus):
@@ -414,11 +971,282 @@ class DefensePipeline:
             decision = _internal_error(exc, "check_tools")
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
         # One attempt per descriptor: a failure blocks this descriptor only.
-        if not self._emit(
+        if emit and not self._emit(
             EventType.TOOLS_CHECKED, ctx, descriptor.server_id, descriptor.name, decision, trust
         ):
             return _unrecorded(decision)
         return decision
+
+    def _inspection_key(self, descriptor: ToolDescriptor) -> tuple[str, str, str, str]:
+        if self._guard is None:
+            raise MissingDependencyError("no guard configured")
+        return (
+            descriptor.server_id,
+            descriptor.name,
+            descriptor.fingerprint(),
+            self._guard.config_id,
+        )
+
+    def _call_tool_state(self, descriptor: ToolDescriptor | None) -> ToolInspectionState:
+        if descriptor is None:
+            return ToolInspectionState.AWAITING_INSPECTION
+        return self._tool_states.get(
+            self._inspection_key(descriptor), ToolInspectionState.AWAITING_INSPECTION
+        )
+
+    def _begin_tool_inspection(
+        self, descriptor: ToolDescriptor, ctx: DecisionContext, decision: Decision
+    ) -> tuple[str, str, str, str]:
+        key = self._inspection_key(descriptor)
+        state = self._tool_states.get(key)
+        if state is ToolInspectionState.INSPECTION_FAILED or (
+            state is ToolInspectionState.AWAITING_INSPECTION and key not in self._tool_tasks
+        ):
+            # A failure is not a persistent finding, and an inspection that gave up on a busy
+            # guard is still awaiting. Calls remain blocked until an explicit re-list completes
+            # a new successful inspection (plan section 4.12).
+            del self._tool_states[key]
+        if key in self._tool_states:
+            telemetry = self._tool_telemetry.get(key)
+            if telemetry is not None and self._tool_states[key] in (
+                ToolInspectionState.PASSED,
+                ToolInspectionState.FLAGGED,
+            ):
+                telemetry.inspection = InspectionStatus.CACHE_HIT
+                telemetry.guard_latency_ms = None
+                telemetry.readiness_wait_ms = None
+            return key
+        server, name, fingerprint, config = key
+        exempted = any(
+            (e.server_id, e.tool_name, e.fingerprint) == key[:3]
+            for e in self._guard_settings.tool_exemptions
+        )
+        if self._inspection_store is None:
+            raise MissingDependencyError("no inspection store configured")
+        record = self._inspection_store.get(server, name, fingerprint, config)
+        if record is not None:
+            record = ToolInspectionRecord.model_validate(dict(record), strict=True)
+            if (record.server_id, record.tool_name, record.fingerprint, record.config_id) != key:
+                raise InvalidDependencyResultError("inspection record does not match")
+            self._tool_telemetry[key] = _GuardTelemetry(
+                inspection=InspectionStatus.NOT_INSPECTED
+                if exempted
+                else InspectionStatus.CACHE_HIT,
+                guard_score=record.score,
+                guard_profile=record.profile_id,
+                coverage=Coverage.COMPLETE,
+            )
+        if exempted:
+            self._tool_states[key] = ToolInspectionState.EXEMPTED
+            self._tool_telemetry.setdefault(
+                key, _GuardTelemetry(inspection=InspectionStatus.NOT_INSPECTED)
+            )
+            return key
+        if record is not None:
+            # Reapply current operator thresholds even when the detector config is unchanged.
+            self._tool_states[key] = (
+                ToolInspectionState.FLAGGED
+                if record.score >= self._thresholds[ContentCategory.TOOL_METADATA].low
+                else ToolInspectionState.PASSED
+            )
+            return key
+        texts = _metadata_texts(descriptor)
+        guard = self._guard
+        if guard is None:
+            raise MissingDependencyError("no guard configured")
+        self._tool_telemetry[key] = _GuardTelemetry(inspection=InspectionStatus.NOT_INSPECTED)
+        if sum(map(len, texts)) > guard.max_candidate_chars:
+            self._tool_states[key] = ToolInspectionState.INCOMPLETE
+        else:
+            self._tool_states[key] = ToolInspectionState.AWAITING_INSPECTION
+            self._tool_tasks[key] = asyncio.create_task(
+                self._inspect_tool(descriptor, texts, key, ctx, decision)
+            )
+        return key
+
+    async def _inspect_tool(
+        self,
+        descriptor: ToolDescriptor,
+        texts: tuple[str, ...],
+        key: tuple[str, str, str, str],
+        ctx: DecisionContext,
+        base: Decision,
+    ) -> None:
+        telemetry = self._tool_telemetry[key]
+        try:
+            guard, store = self._guard, self._inspection_store
+            if guard is None or store is None:
+                raise MissingDependencyError("missing metadata dependency")
+            await self._wait_ready(guard, None, telemetry)
+            async with self._metadata_slots:  # queued here, never cancelled by the listing
+                # Include the tool name when the descriptor has no other strings.
+                result = await self._classify_metadata(
+                    guard, texts or (descriptor.name,), telemetry
+                )
+            if result is None:
+                self._tool_states[key] = ToolInspectionState.AWAITING_INSPECTION
+                return
+            telemetry.inspection = InspectionStatus.INSPECTED
+            telemetry.guard_score = result.score
+            telemetry.guard_profile = result.profile_id
+            telemetry.coverage = Coverage.COMPLETE
+            state: Literal[ToolInspectionState.FLAGGED, ToolInspectionState.PASSED] = (
+                ToolInspectionState.FLAGGED
+                if result.score >= self._thresholds[ContentCategory.TOOL_METADATA].low
+                else ToolInspectionState.PASSED
+            )
+            store.put(
+                ToolInspectionRecord(
+                    server_id=key[0],
+                    tool_name=key[1],
+                    fingerprint=key[2],
+                    config_id=key[3],
+                    state=state,
+                    score=result.score,
+                    profile_id=result.profile_id,
+                    recorded_at=self._clock(),
+                )
+            )
+            self._tool_states[key] = state
+        except asyncio.CancelledError:
+            self._tool_states[key] = ToolInspectionState.INSPECTION_FAILED
+            raise
+        except _GuardFailure as failure:
+            if failure.reason is GUARD_COVERAGE_INCOMPLETE:
+                # The joined descriptor exceeds the window cap. Descriptors are never truncated
+                # and the outcome cannot change, so it is incomplete, not retried (P3-09).
+                self._tool_states[key] = ToolInspectionState.INCOMPLETE
+            else:
+                logger.warning("tool metadata inspection failed: %s", failure.reason.code)
+                self._tool_states[key] = ToolInspectionState.INSPECTION_FAILED
+        except Exception as exc:
+            logger.warning("tool metadata inspection failed: %s", type(exc).__name__)
+            self._tool_states[key] = ToolInspectionState.INSPECTION_FAILED
+        finally:
+            if key in self._deferred:
+                current = self._tools.get(key[:2])
+                current_state = self._tool_states[key]
+                telemetry.tool_inspection = current_state
+                telemetry.session_tainted = self._tainted
+                decision = (
+                    merge_decisions(
+                        base, _blocked(_TOOL_REASONS[current_state], DecisionLayer.GUARD)
+                    )
+                    if current_state in _TOOL_REASONS
+                    else base
+                )
+                recorded = self._emit(
+                    EventType.TOOLS_CHECKED,
+                    ctx,
+                    key[0],
+                    key[1],
+                    decision,
+                    current[1] if current else None,
+                    guard=telemetry,
+                )
+                if not recorded:
+                    self._tool_states[key] = ToolInspectionState.INSPECTION_FAILED
+                elif current_state in (ToolInspectionState.PASSED, ToolInspectionState.FLAGGED):
+                    # Reported once as inspected; a re-listing waiting on this task reports a
+                    # cache hit, as _begin_tool_inspection does for a settled state.
+                    telemetry.inspection = InspectionStatus.CACHE_HIT
+                    telemetry.guard_latency_ms = None
+                    telemetry.readiness_wait_ms = None
+                    if current is not None and self._inspection_key(current[0]) == key:
+                        self._inspection_changed.set()
+                telemetry.guard_invocations = 0
+            self._tool_tasks.pop(key, None)
+            self._deferred.discard(key)
+
+    async def _classify_metadata(
+        self, guard: Guard, texts: tuple[str, ...], telemetry: _GuardTelemetry
+    ) -> GuardResult | None:
+        """Classify one descriptor, retrying a busy guard; ``None`` if it stayed busy.
+
+        Busy here means contention from outside this pipeline's metadata queue, so it is not
+        an inspection failure. Every other failure propagates as before.
+        """
+        to_run = [(ContentCategory.TOOL_METADATA, texts, "")]
+        for attempt in range(_METADATA_BUSY_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(_METADATA_BUSY_BACKOFF_S * 2 ** (attempt - 1))
+            try:
+                return (await self._classify_all(guard, to_run, None, telemetry))[0]
+            except _GuardFailure as failure:
+                if failure.reason is not GUARD_BUSY:
+                    raise
+        return None
+
+    async def _check_guard_tools(
+        self, descriptors: Sequence[ToolDescriptor], ctx: DecisionContext
+    ) -> list[tuple[ToolDescriptor, Decision]]:
+        start = time.perf_counter()
+        checked: list[tuple[ToolDescriptor, Decision, tuple[str, str, str, str] | None]] = []
+        for descriptor in descriptors:
+            decision = self._check_tool(descriptor, ctx, emit=False)
+            key = None
+            if decision.verdict is not Verdict.BLOCK:
+                try:
+                    key = self._begin_tool_inspection(descriptor, ctx, decision)
+                except Exception as exc:
+                    logger.warning("tool inspection store failed: %s", type(exc).__name__)
+                    key = self._inspection_key(descriptor)
+                    self._tool_states[key] = ToolInspectionState.INSPECTION_FAILED
+            checked.append((descriptor, decision, key))
+        tasks = {self._tool_tasks[key] for _, _, key in checked if key in self._tool_tasks}
+        if tasks:
+            remaining = max(
+                0.0, self._guard_settings.listing_deadline_s - (time.perf_counter() - start)
+            )
+            await asyncio.wait(tasks, timeout=remaining)  # never cancel pending inspections
+        output: list[tuple[ToolDescriptor, Decision]] = []
+        for descriptor, decision, key in checked:
+            state = self._tool_states[key] if key is not None else None
+            if state is ToolInspectionState.AWAITING_INSPECTION and key in self._tool_tasks:
+                # Still running or queued: its completion emits the deferred event. One that
+                # already gave up on a busy guard is retried by the next listing instead.
+                self._deferred.add(key)
+            if state in _TOOL_REASONS:
+                decision = merge_decisions(
+                    decision, _blocked(_TOOL_REASONS[state], DecisionLayer.GUARD)
+                )
+            telemetry = (
+                self._tool_telemetry.get(
+                    key, _GuardTelemetry(inspection=InspectionStatus.NOT_INSPECTED)
+                )
+                if key is not None
+                else _GuardTelemetry()
+            )
+            telemetry.tool_inspection = state
+            telemetry.session_tainted = self._tainted
+            decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
+            cached = self._tools.get((descriptor.server_id, descriptor.name))
+            if not self._emit(
+                EventType.TOOLS_CHECKED,
+                ctx,
+                descriptor.server_id,
+                descriptor.name,
+                decision,
+                cached[1] if cached else None,
+                guard=telemetry,
+            ):
+                decision = _unrecorded(decision)
+            output.append((descriptor, decision))
+            telemetry.guard_invocations = 0  # attributed to this event already
+        return output
+
+    async def wait_tools_changed(self) -> None:
+        """Consume one coalesced notification after deferred current metadata completes."""
+        await self._inspection_changed.wait()
+        self._inspection_changed.clear()
+
+    async def close(self) -> None:
+        """Cancel session-owned metadata work before the transport exits."""
+        tasks = tuple(self._tool_tasks.values())
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _escalate(self, decision: Decision, call: ToolCall, ctx: DecisionContext) -> Decision:
         """Resolve an ``ESCALATE`` policy decision; anything but explicit approval blocks."""
@@ -442,6 +1270,231 @@ class DefensePipeline:
         reason = _ESCALATION_BLOCK_REASONS.get(outcome, _ESCALATION_UNAVAILABLE)
         return merge_decisions(decision, _blocked(reason, DecisionLayer.ESCALATION))
 
+    # ----------------------------------------------------------------------- guard: results
+
+    async def _inspect_result(
+        self,
+        call: ToolCall,
+        inspected: ToolResult | None,
+        synthesized: int,
+        notes: tuple[ResultNote, ...],
+        ctx: DecisionContext,
+        trust: TrustStatus | None,
+        telemetry: _GuardTelemetry,
+    ) -> Decision:
+        """The guard path of ``check_result`` (ADR-0009 points 9-15); fills ``telemetry``."""
+        if not isinstance(inspected, ToolResult):
+            raise InvalidDependencyResultError("guard modes need the unmarked candidate")
+        if type(synthesized) is not int or not 0 <= synthesized <= len(inspected.items):
+            raise InvalidDependencyResultError("invalid synthesized count")
+        pending = self._pending_calls.pop(call.call_id, None)
+        telemetry.inspection = InspectionStatus.NOT_INSPECTED
+        if self._request_expired(pending.started if pending is not None else None):
+            return _blocked(GUARD_DEADLINE, DecisionLayer.GUARD)
+        if ResultNote.OUTPUT_TRUNCATED in notes and self._guard_settings.oversize == "withhold":
+            return _blocked(GUARD_OVERSIZE_WITHHELD, DecisionLayer.GUARD)
+        if any(item.text is None for item in inspected.items):
+            # Only forwarded non-text blocks reach the candidate (``non_text = "forward"``).
+            telemetry.reasons.append(GUARD_NON_TEXT_NOT_INSPECTED)
+        count = len(inspected.items) - synthesized
+        parts = [
+            (category, texts)
+            for category, texts in (
+                (ContentCategory.TOOL_RESULT, _texts(inspected.items[:count])),
+                (ContentCategory.STRUCTURED, _texts(inspected.items[count:])),
+            )
+            if texts
+        ]
+        if not parts:
+            return Decision(
+                verdict=Verdict.ALLOW, layer=DecisionLayer.GUARD, reasons=(GUARD_NO_TEXT,)
+            )
+
+        guard = self._guard
+        if guard is None:  # pragma: no cover - refused by _require_guard_path
+            raise MissingDependencyError("no guard configured")
+        config_id = guard.config_id
+        scores: dict[ContentCategory, _Score] = {}
+        escalated: set[ContentCategory] = set()
+        routes: list[RouteAction] = []
+        to_run: list[tuple[ContentCategory, tuple[str, ...], str]] = []
+        for category, texts in parts:
+            key = candidate_cache_key(texts, category, config_id)
+            hit = self._cache_get(key)
+            if hit is not None:
+                scores[category] = hit
+                continue
+            if ctx.mode is DefenseMode.ADAPTIVE:
+                route = self._route(call, category, texts, pending, trust, ctx)
+                routes.append(route.action)
+                telemetry.reasons.extend(route.reasons)
+                if route.action is RouteAction.SKIP_GUARD:
+                    # An operator exemption: not inspected, never benign. Recorded even when
+                    # another category of the result is scored.
+                    telemetry.reasons.append(GUARD_SOURCE_EXEMPTED)
+                    continue
+                if route.action is RouteAction.ESCALATE:
+                    escalated.add(category)
+            to_run.append((category, texts, key))
+        if routes:
+            telemetry.route = max(routes, key=lambda action: _ROUTE_RANK[action])
+
+        if to_run:
+            started = pending.started if pending is not None else None
+            try:
+                await self._wait_ready(guard, started, telemetry)
+                results = await self._classify_all(guard, to_run, started, telemetry)
+            except _GuardFailure as failure:
+                return _blocked(failure.reason, DecisionLayer.GUARD)
+            for (category, _texts_run, key), result in zip(to_run, results, strict=True):
+                score = _Score(score=result.score, profile_id=result.profile_id)
+                scores[category] = score
+                self._cache_put(key, score)
+            telemetry.inspection = InspectionStatus.INSPECTED
+        elif scores:
+            telemetry.inspection = InspectionStatus.CACHE_HIT
+
+        if not scores:
+            # Every category skipped by an operator exemption (ADR-0008 row 5).
+            return Decision(
+                verdict=Verdict.ALLOW, layer=DecisionLayer.ROUTER, reasons=(GUARD_SOURCE_EXEMPTED,)
+            )
+        strongest = max(scores.values(), key=lambda score: score.score)
+        telemetry.guard_score = strongest.score
+        telemetry.guard_profile = strongest.profile_id
+        band = max(
+            (
+                _band(score.score, self._thresholds[category], escalated=category in escalated)
+                for category, score in scores.items()
+            ),
+            key=lambda value: _BAND_RANK[value],
+        )
+        if band is _Band.QUARANTINE:
+            return _blocked(GUARD_QUARANTINED, DecisionLayer.GUARD)
+        if band is _Band.MID:
+            # Set synchronously, before any later check_call can run (ADR-0009 point 13).
+            self._tainted = True
+            reason = GUARD_MID_CONFIDENCE
+        else:
+            reason = GUARD_PASSED
+        return Decision(verdict=Verdict.ALLOW, layer=DecisionLayer.GUARD, reasons=(reason,))
+
+    def _route(
+        self,
+        call: ToolCall,
+        category: ContentCategory,
+        texts: tuple[str, ...],
+        pending: _PendingCall | None,
+        trust: TrustStatus | None,
+        ctx: DecisionContext,
+    ) -> RouteDecision:
+        router = self._router
+        if router is None:  # pragma: no cover - refused by _require_guard_path
+            raise MissingDependencyError("no router configured")
+        exempted = any(
+            exemption.server_id == call.server_id and exemption.tool_name in (None, call.tool_name)
+            for exemption in self._guard_settings.source_exemptions
+        )
+        request = RouteRequest(
+            server_id=call.server_id,
+            tool_name=call.tool_name,
+            category=category,
+            texts=texts,
+            impact=pending.impact if pending is not None else None,
+            policy_verdict=pending.verdict if pending is not None else Verdict.ALLOW,
+            tool_trust=trust,
+            exempted=exempted,
+            intent_present=ctx.intent is not None,  # never the intent itself
+        )
+        decision = router.route(request)
+        if not isinstance(decision, RouteDecision) or not isinstance(decision.action, RouteAction):
+            raise InvalidDependencyResultError("expected a RouteDecision")
+        return RouteDecision.model_validate(decision.model_dump())
+
+    def _budget(self, limit: float, started: float | None, reason: Reason) -> tuple[float, Reason]:
+        """The wait allowed for one guard step and the reason to give if it expires.
+
+        With ``request_deadline_s`` set, the step also ends ``delivery_margin_s`` before the
+        request deadline, counted from receiving the call; when that leaves no time the
+        result is withheld at once (``guard.deadline``).
+        """
+        settings = self._guard_settings
+        if settings.request_deadline_s is None or started is None:
+            return limit, reason
+        left = self.request_budget(started)
+        if left is None:
+            return limit, reason
+        if left <= 0:
+            raise _GuardFailure(GUARD_DEADLINE)
+        if left < limit:
+            return left, GUARD_DEADLINE
+        return limit, reason
+
+    async def _wait_ready(
+        self, guard: Guard, started: float | None, telemetry: _GuardTelemetry
+    ) -> None:
+        budget, on_timeout = self._budget(
+            self._guard_settings.readiness_timeout_s, started, GUARD_TIMEOUT
+        )
+        begin = time.perf_counter()
+        try:
+            await asyncio.wait_for(guard.wait_ready(), budget)
+        except TimeoutError:
+            raise _GuardFailure(on_timeout) from None
+        except Exception as exc:
+            logger.warning("guard readiness failed: %s", type(exc).__name__)
+            raise _GuardFailure(GUARD_UNAVAILABLE) from None
+        finally:
+            telemetry.readiness_wait_ms = _elapsed_ms(begin)
+
+    async def _classify_all(
+        self,
+        guard: Guard,
+        to_run: Sequence[tuple[ContentCategory, tuple[str, ...], str]],
+        started: float | None,
+        telemetry: _GuardTelemetry,
+    ) -> list[GuardResult]:
+        """Classify each category separately, all within one inspection budget."""
+        budget, on_timeout = self._budget(
+            self._guard_settings.inspection_timeout_s, started, GUARD_TIMEOUT
+        )
+
+        async def run() -> list[object]:
+            outputs: list[object] = []
+            for category, texts, _key in to_run:
+                telemetry.guard_invocations += 1
+                outputs.append(await guard.classify(texts, category))
+            return outputs
+
+        begin = time.perf_counter()
+        try:
+            outputs = await asyncio.wait_for(run(), budget)
+        except TimeoutError:
+            raise _GuardFailure(on_timeout) from None
+        except GuardBusyError:
+            raise _GuardFailure(GUARD_BUSY) from None
+        except Exception as exc:
+            logger.warning("guard classification failed: %s", type(exc).__name__)
+            raise _GuardFailure(GUARD_UNAVAILABLE) from None
+        finally:
+            telemetry.guard_latency_ms = _elapsed_ms(begin)
+        return [_validated_guard_result(output) for output in outputs]
+
+    def _cache_get(self, key: str) -> _Score | None:
+        hit = self._cache.get(key)
+        if hit is not None:
+            self._cache.move_to_end(key)
+        return hit
+
+    def _cache_put(self, key: str, score: _Score) -> None:
+        limit = self._guard_settings.cache_entries
+        if limit == 0:
+            return
+        self._cache[key] = score
+        self._cache.move_to_end(key)
+        while len(self._cache) > limit:
+            self._cache.popitem(last=False)
+
     def _emit(
         self,
         event_type: EventType,
@@ -453,6 +1506,7 @@ class DefensePipeline:
         *,
         content: ContentDigest | None = None,
         structured_content: ContentDigest | None = None,
+        guard: _GuardTelemetry | None = None,
     ) -> bool:
         """Make the single attempt to record one event; return whether it was recorded.
 
@@ -477,9 +1531,9 @@ class DefensePipeline:
                 impact=decision.impact,
                 trust=trust,
                 latency_ms=decision.latency_ms,
-                guard_invocations=0,
                 content=content,
                 structured_content=structured_content,
+                **(guard.fields() if guard is not None else {}),
             )
             self._sink.emit(event)
         except Exception as exc:
