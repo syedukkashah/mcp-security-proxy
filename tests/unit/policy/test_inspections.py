@@ -181,7 +181,9 @@ def test_unwritable_store_raises_without_leaving_files(tmp_path: Path) -> None:
     blocker = tmp_path / "file"
     blocker.write_text("x", encoding="utf-8")
     store = JsonInspectionStore(blocker / "inspections.json")  # parent is a file
-    with pytest.raises(InspectionStoreError, match="Cannot write inspection store"):
+    # Windows reports the missing parent as absent, so the write fails; Linux raises
+    # NotADirectoryError on the read first. Both fail closed with the store error.
+    with pytest.raises(InspectionStoreError, match=r"Cannot (read|write) inspection store"):
         store.put(record())
     assert sorted(path.name for path in tmp_path.iterdir()) == ["file"]
 
