@@ -11,6 +11,8 @@ imported lazily, only when a model is actually loaded (plan section 4.3). Entry 
 
 from mcp_security_proxy.guard.artifacts import ArtifactError, default_models_dir
 from mcp_security_proxy.guard.catalog import PROFILES
+from mcp_security_proxy.guard.doctor import DoctorReport, run_doctor
+from mcp_security_proxy.guard.download import DownloadError, describe, download
 from mcp_security_proxy.guard.loading import open_guard
 from mcp_security_proxy.guard.profiles import Profile
 from mcp_security_proxy.guard.registry import (
@@ -23,12 +25,15 @@ from mcp_security_proxy.guard.registry import (
 )
 from mcp_security_proxy.guard.runtime import LocalGuard, ModelBackend
 from mcp_security_proxy.guard.stub import StubGuard
+from mcp_security_proxy.guard.validate import run_validation, write_report
 
 __all__ = [
     "DEFAULT_PROFILE_PROVISIONAL",
     "PROFILES",
     "REGISTRY",
     "ArtifactError",
+    "DoctorReport",
+    "DownloadError",
     "EntryStatus",
     "LocalGuard",
     "ModelBackend",
@@ -38,5 +43,10 @@ __all__ = [
     "RegistryError",
     "StubGuard",
     "default_models_dir",
+    "describe",
+    "download",
     "open_guard",
+    "run_doctor",
+    "run_validation",
+    "write_report",
 ]
