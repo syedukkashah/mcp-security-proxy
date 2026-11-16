@@ -362,9 +362,12 @@ reason code, a tool name or upstream content; the reason codes are in the event.
   `[proxy notice: output is incomplete; N of M characters retained]`. The event records
   `coverage: truncated` and the reason `result.output_truncated`. The omitted remainder is never
   delivered. Truncation can drop qualifications and change meaning.
-- **Coverage.** If the candidate still needs more model windows than the profile allows (dense
-  text such as base64 or CJK), the guard reports incomplete coverage and the result is withheld
-  (`guard.coverage_incomplete`); it is never cut again after scoring.
+- **Coverage.** The guard scores the text items of one category as **one document**: joined in
+  order with one newline and split into the profile's windows as a whole (P3-09). Many short
+  blocks therefore cost one window, not one window each; only length counts against the
+  window cap. If the joined candidate still needs more model windows than the profile allows
+  (dense text such as base64 or CJK), the guard reports incomplete coverage and the result is
+  withheld (`guard.coverage_incomplete`); it is never cut again after scoring.
 - **Omitted structured output** gets the notice
   `[proxy notice: structured output was omitted because it exceeds the inspection budget]`.
 - **Non-text blocks** (images, audio, binary resources, unknown kinds) cannot be classified. With
@@ -421,9 +424,18 @@ agent's own tools (shell, file edits) or the integrity of the agent's answers.
 
 In both guard modes a tool is shown only with a valid, passing inspection of its **exact**
 descriptor under the current detector configuration (`config_id`: profile, model, revision,
-file hashes, runtime and dependency ranges). The guard reads every agent-visible string: name,
-title, description, and every key and string value inside the input and output schemas.
-Descriptors are never truncated, and metadata never taints the session.
+file hashes, runtime, dependency ranges and the input-assembly version). The guard reads every
+agent-visible string: name, title, description, and every key and string value inside the
+input and output schemas. Descriptors are never truncated, and metadata never taints the
+session.
+
+**One descriptor is one document** (P3-09). The strings are joined with one newline in a fixed
+order: name, title, description, input schema, output schema. Schema object keys are taken in
+sorted order (each key before its value) and lists keep their order, so the score depends only
+on what the descriptor fingerprint covers, not on the key order a server serves. The agent
+still reads the served order, as with pins. A descriptor whose joined text needs more windows
+than the profile allows is `incomplete`; that outcome cannot change, so it is not inspected
+again on the next listing.
 
 | State | Shown | Calls by name | Reason code |
 |---|---|---|---|
@@ -432,7 +444,7 @@ Descriptors are never truncated, and metadata never taints the session.
 | `flagged` (score at or above the `tool_metadata` `low`) | no | blocked | `guard.tool_flagged` |
 | `awaiting_inspection` (warm-up or deadline still pending) | no | blocked | `guard.tool_awaiting_inspection` |
 | `inspection_failed` (guard error, timeout, busy) | no | blocked | `guard.tool_inspection_failed` |
-| `incomplete` (metadata longer than the profile's character budget) | no | blocked | `guard.tool_incomplete` |
+| `incomplete` (metadata longer than the profile's character budget, or more windows than its cap once joined) | no | blocked | `guard.tool_incomplete` |
 
 The `tool_metadata` `high` threshold is not used: descriptors cannot be marked, so any flag hides
 the tool. A `tools/list` waits at most `listing_deadline_s`; tools still pending are left out of
@@ -460,7 +472,9 @@ store: `run --inspections PATH`, default `<user state dir>/inspections.json` nex
 state, score, profile ID and a timestamp; never descriptor text. Failures are not recorded.
 
 - A record is reused across restarts only for the same fingerprint and `config_id`; a changed
-  descriptor, profile, model revision or dependency range means a new inspection.
+  descriptor, profile, model revision, dependency range or input assembly means a new
+  inspection. P3-09 changed the input assembly, so records written before it no longer match
+  and every tool is inspected once more.
 - A stored score is re-judged against the current `tool_metadata` thresholds when the record is
   loaded, so a threshold change in the policy applies to old records.
 - Writes are atomic. A corrupt or unreadable store is never reset: `run` refuses to start
@@ -754,6 +768,19 @@ Held-out split, frozen thresholds:
   window for Horizon and Wolf; multi-window aggregation, where the profiles differ, is untested.
 - **Classifier only.** The pilot scored text against thresholds. It did not exercise the full
   proxy with a real client; that manual run is planned separately.
+- **Single short strings, not assembled descriptors.** Every pilot example is one string of at
+  most 125 characters, and the runner called the guard directly. Of the 80 metadata examples,
+  67 are a bare description and 13 a compact JSON descriptor in one string. The rates above
+  describe single short strings, not descriptors assembled from name, title, description and
+  schemas, and not multi-block results. **Detection of an injection inside a full descriptor is
+  unmeasured.** Single-string scoring did not change in P3-09, so the pilot numbers stand; a
+  calibration-only assembly check (`python -m scripts.guard_assembly_check`) is planned to
+  measure the effect of assembly, and the held-out split is never run through it.
+- **Before P3-09, guard modes with a real model hid every realistic tool.** The guard counted
+  each string of a descriptor as its own document against the window cap, so descriptors such
+  as the benign fixture's `read_file` (25 strings) were hidden for incomplete coverage. The P3-04
+  fixture comparison (section 9) used `StubGuard`, which does not plan windows, so it did not
+  show this.
 - **No low-rate claim.** No "recall at 1% FPR" claim is possible: Wolf's 0 of 40 benign
   examples at `high` on the held-out split still allows a true rate of up to about 9%.
 - **Provisional until Phase 6.** The default profile and the thresholds are revisited in Phase 6
