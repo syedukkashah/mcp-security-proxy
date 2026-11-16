@@ -1,4 +1,8 @@
-"""Validated, versioned policy configuration from ADR-0005."""
+"""Validated, versioned policy configuration from ADR-0005.
+
+The optional ``[guard]`` section (Phase 3, ADR-0009) is parsed into ``core.GuardSettings``,
+which rejects unknown keys like every other section.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +11,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from mcp_security_proxy.core import ImpactClass, Verdict
+from mcp_security_proxy.core import GuardSettings, ImpactClass, Verdict
 
 NonEmptyStr = Annotated[str, Field(min_length=1)]
 RestrictiveAction = Literal["escalate", "block"]
@@ -69,6 +73,7 @@ class PolicyConfig(_Model):
     defaults: PolicyDefaults = Field(default_factory=PolicyDefaults)
     servers: list[ServerConfig] = Field(default_factory=list)
     rules: list[Rule] = Field(default_factory=list)
+    guard: GuardSettings | None = None  # only the guard modes read it; None: all defaults
 
     @field_validator("version", mode="before")
     @classmethod

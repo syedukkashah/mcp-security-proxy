@@ -352,7 +352,10 @@ async def test_mode_none_forwards_schema_and_structured_content_unchanged(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("mode", list(DefenseMode))
+# Guard modes join once the transport harness supplies a guard (Phase 3, PR 14).
+@pytest.mark.parametrize(
+    "mode", [m for m in DefenseMode if m not in (DefenseMode.ALWAYS, DefenseMode.ADAPTIVE)]
+)
 async def test_every_mode_either_marks_or_forwards_structured_output(
     tmp_path: Path, mode: DefenseMode
 ) -> None:

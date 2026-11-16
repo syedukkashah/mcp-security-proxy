@@ -93,7 +93,12 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument("--policy", type=Path, help="policy file (default: user config directory)")
     run.add_argument(
         "--mode",
-        choices=[mode.value for mode in DefenseMode],
+        # Guard modes are offered only once the guard is wired in (Phase 3, PR 15).
+        choices=[
+            mode.value
+            for mode in DefenseMode
+            if mode not in (DefenseMode.ALWAYS, DefenseMode.ADAPTIVE)
+        ],
         default=DefenseMode.DETERMINISTIC.value,
         help="defense mode (default: deterministic)",
     )
