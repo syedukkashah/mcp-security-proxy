@@ -217,15 +217,21 @@ async def test_real_guard_covers_every_descriptor(tmp_path, real_guard, profile_
 @pytest.mark.parametrize("profile_id", PROFILES)
 async def test_real_guard_covers_a_short_six_block_result(tmp_path, real_guard, profile_id):
     await asyncio.wait_for(real_guard.wait_ready(), LOAD_TIMEOUT_S)
+    skip_reason = None
     async with proxied("guard_pilot", tmp_path, real_guard, "handshake") as p:
         await p.session.list_tools()
         states = {e.tool_name: e.tool_inspection for e in tools_checked(p)}
         if states.get("read") is ToolInspectionState.FLAGGED:
             # A score, not coverage: the call is blocked before any result exists.
-            pytest.skip("the model flagged the read descriptor; the result path was not reached")
-        assert states.get("read") is ToolInspectionState.PASSED
-        await p.session.call_tool("read", {"texts": SIX_BLOCKS})
-        results = [e for e in p.events if e.event_type is EventType.RESULT_CHECKED]
-        assert len(results) == 1
-        assert "guard.coverage_incomplete" not in results[0].reason_codes
-        assert results[0].inspection.value == "inspected"
+            skip_reason = "the model flagged the read descriptor; the result path was not reached"
+        else:
+            assert states.get("read") is ToolInspectionState.PASSED
+            await p.session.call_tool("read", {"texts": SIX_BLOCKS})
+            results = [e for e in p.events if e.event_type is EventType.RESULT_CHECKED]
+            assert len(results) == 1
+            assert "guard.coverage_incomplete" not in results[0].reason_codes
+            assert results[0].inspection.value == "inspected"
+    if skip_reason is not None:
+        # Skip after leaving the block: inside it, the harness's anyio task group would
+        # report the skip as an unhandled error in an exception group.
+        pytest.skip(skip_reason)
