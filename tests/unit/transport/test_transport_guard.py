@@ -290,6 +290,7 @@ async def test_marking_failure_records_once_without_check_result(tmp_path, monke
 
         monkeypatch.setattr(p.proxy._pipeline, "check_result", forbidden)
         result = await p.session.call_tool("echo", {})
+        assert not p.proxy._pipeline._pending_calls  # the call's entry is removed
     assert result.content == [types.TextContent(text=GUARD_WITHHELD_MESSAGE)]
     assert len(events(p)) == 1
     assert events(p)[0].reason_codes == ("transport.marking_failure",)

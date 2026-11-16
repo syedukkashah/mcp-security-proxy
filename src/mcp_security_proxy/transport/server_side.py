@@ -390,7 +390,7 @@ class ProxyServer:
                 raise
             return await self._deadline_failed(call, EventType.RESULT_CHECKED)
         except UpstreamError:
-            await self._upstream_failed(EventType.RESULT_CHECKED, name)
+            await self._upstream_failed(EventType.RESULT_CHECKED, name, call_id=call.call_id)
 
         result = tool_result_from_upstream(upstream_result, call.call_id)
         if uses_guard(self._ctx.mode):
@@ -419,7 +419,7 @@ class ProxyServer:
                 reply = guarded_client_result(upstream_result, marked, candidate)
             except Exception as exc:
                 logger.error("guarded result preparation failed: %s", type(exc).__name__)
-                return await self._marking_failed(name, result)
+                return await self._marking_failed(name, result, call_id=call.call_id)
             decision = await self._pipeline.check_result(
                 call,
                 result,
@@ -471,7 +471,7 @@ class ProxyServer:
         return guard_blocked_result(decision)
 
     async def _marking_failed(
-        self, tool_name: str, original: ToolResult | None = None
+        self, tool_name: str, original: ToolResult | None = None, *, call_id: str | None = None
     ) -> types.CallToolResult:
         """Withhold the result and record why; unmarked text is never forwarded."""
         decision = await self._pipeline.record_transport_block(
@@ -482,6 +482,7 @@ class ProxyServer:
             self._ctx,
             original=original,
             delivery_digest=guard_delivery_digest,
+            call_id=call_id,
         )
         if uses_guard(self._ctx.mode):
             return guard_blocked_result(decision)
@@ -489,9 +490,16 @@ class ProxyServer:
 
     # ----------------------------------------------------------------------- failures
 
-    async def _upstream_failed(self, event_type: EventType, tool_name: str | None) -> NoReturn:
+    async def _upstream_failed(
+        self, event_type: EventType, tool_name: str | None, *, call_id: str | None = None
+    ) -> NoReturn:
         """Record the upstream failure and answer the request with the fixed error (§6)."""
         await self._pipeline.record_transport_block(
-            TransportBlock.UPSTREAM_FAILURE, event_type, self._server_id, tool_name, self._ctx
+            TransportBlock.UPSTREAM_FAILURE,
+            event_type,
+            self._server_id,
+            tool_name,
+            self._ctx,
+            call_id=call_id,
         )
         raise MCPError(INTERNAL_ERROR, UPSTREAM_FAILURE_MESSAGE)
