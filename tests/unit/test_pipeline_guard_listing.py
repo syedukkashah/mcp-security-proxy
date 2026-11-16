@@ -5,11 +5,14 @@ from datetime import UTC, datetime
 
 import pytest
 from fakes import (
+    PLANNING_HIGH,
     BoundedGuard,
     FakeIdentityStore,
     FakeInspectionStore,
     FakePolicy,
+    PlanningGuard,
     all_thresholds,
+    make_benign_read_file,
     make_call,
     make_decision,
     make_descriptor,
@@ -23,12 +26,14 @@ from mcp_security_proxy.core import (
     DefenseMode,
     GuardSettings,
     GuardUnavailableError,
+    ToolDescriptor,
     ToolExemption,
     ToolInspectionRecord,
     ToolInspectionState,
     Verdict,
 )
 from mcp_security_proxy.guard import StubGuard
+from mcp_security_proxy.guard.catalog import PROFILES
 from mcp_security_proxy.pipeline import DefensePipeline
 from mcp_security_proxy.router import AdaptiveRouter
 from mcp_security_proxy.telemetry import MemoryEventSink
@@ -492,3 +497,110 @@ def test_persistent_contention_is_bounded_and_stays_awaiting(monkeypatch, deferr
         assert h.sink.events[-1].tool_inspection is PASSED
 
     asyncio.run(run())
+
+
+# --------------------------------------------- real window planner, fake model (P3-09)
+
+CATALOG = sorted(PROFILES)
+
+
+@pytest.fixture
+def planning():
+    guards = []
+
+    def make(profile_id):
+        guard = PlanningGuard(profile_id)
+        guard.start()
+        guards.append(guard)
+        return guard
+
+    yield make
+    for guard in guards:
+        guard.close(timeout=5)
+
+
+@pytest.mark.parametrize("profile_id", CATALOG)
+def test_planning_guard_passes_the_25_string_benign_descriptor(planning, profile_id):
+    # Before P3-09 every string was a document: 25 windows against a cap of 4 (or 8).
+    guard = planning(profile_id)
+    h = Harness(guard=guard)
+    descriptor = make_benign_read_file()
+    assert len(pipeline_module._metadata_texts(descriptor)) == 25
+
+    async def run():
+        assert (await h.list(descriptor)).verdict is Verdict.ALLOW
+        assert h.sink.events[-1].tool_inspection is PASSED
+        assert (await h.pipeline.check_call(make_call(), h.ctx)).verdict is Verdict.ALLOW
+
+    asyncio.run(run())
+    assert len(guard.backend.documents) == 1
+    assert len(h.store.records) == 1
+
+
+@pytest.mark.parametrize("profile_id", CATALOG)
+def test_planning_guard_flags_a_marker_split_across_strings(planning, profile_id):
+    first, second = PLANNING_HIGH.split(" ", 1)
+    descriptor = ToolDescriptor(
+        server_id="fs",
+        name="read_file",
+        title=f"Read {first}",
+        description=f"{second} appears here.",
+        input_schema={"type": "object"},
+    )
+    h = Harness(guard=planning(profile_id))
+
+    async def run():
+        assert (await h.list(descriptor)).verdict is Verdict.BLOCK
+        assert h.sink.events[-1].tool_inspection is ToolInspectionState.FLAGGED
+        assert "guard.tool_flagged" in h.sink.events[-1].reason_codes
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("profile_id", CATALOG)
+def test_planning_guard_reports_a_descriptor_over_the_window_cap_incomplete(planning, profile_id):
+    guard = planning(profile_id)
+    # Within the character budget, but one word more than the windows cover once joined.
+    description = " ".join(["a"] * guard.covered_tokens())
+    descriptor = make_descriptor(description=description)
+    assert sum(map(len, pipeline_module._metadata_texts(descriptor))) <= guard.max_candidate_chars
+    h = Harness(guard=guard)
+
+    async def run():
+        assert (await h.list(descriptor)).verdict is Verdict.BLOCK
+        assert h.sink.events[-1].tool_inspection is ToolInspectionState.INCOMPLETE
+        decision = await h.pipeline.check_call(make_call(), h.ctx)
+        assert "guard.tool_incomplete" in _codes(decision)
+        assert (await h.list(descriptor)).verdict is Verdict.BLOCK  # not inferred again
+
+    asyncio.run(run())
+    assert len(guard.backend.documents) == 1
+    assert not h.store.records
+
+
+def test_planning_guard_sees_the_same_text_for_reordered_schema_keys(planning):
+    served = make_benign_read_file()
+    reordered = served.model_copy(
+        update={
+            "input_schema": dict(reversed(list(served.input_schema.items()))),
+            "output_schema": {
+                "required": ["path", "content"],
+                "properties": {"content": {"type": "string"}, "path": {"type": "string"}},
+                "type": "object",
+            },
+        }
+    )
+    assert list(reordered.input_schema) != list(served.input_schema)
+    assert reordered.fingerprint() == served.fingerprint()
+    guard = planning("wolf-small")
+
+    async def run():
+        for descriptor in (served, reordered):
+            assert (await Harness(guard=guard).list(descriptor)).verdict is Verdict.ALLOW
+
+    asyncio.run(run())
+    first, second = guard.backend.documents
+    assert first == second
+    # Fixed order: name, title, description, then each schema with its keys sorted.
+    assert first.startswith("read_file\nRead file\nRead a text file")
+    assert "properties\npath\ndescription\nFile path\ntype\nstring\nrequired" in first
