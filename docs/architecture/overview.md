@@ -192,8 +192,8 @@ Operator view: [`../guard.md`](../guard.md). Component view, as implemented on
 - **Listing (`check_tools`).** Pinning and policy as in Phase 2, then a valid inspection record
   for the exact descriptor fingerprint and the guard's `config_id`, or a new inspection bounded
   by `listing_deadline_s`. Descriptors that are flagged, awaiting, failed or over budget are
-  hidden and blocked by name; a completed deferred inspection triggers one coalesced
-  `tools/list_changed`.
+  hidden and blocked by name; completed deferred inspections trigger at least one
+  `tools/list_changed` notification; completions that coincide are combined.
 - **Call (`check_call`).** Policy, the tool's inspection state, escalation, then, as the last
   step before dispatch, **session taint**: a tainted session raises `ALLOW` calls with impact
   in `taint_impacts` to `ESCALATE`, which is `BLOCK` without an approver.

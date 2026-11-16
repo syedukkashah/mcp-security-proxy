@@ -449,8 +449,9 @@ again on the next listing.
 The `tool_metadata` `high` threshold is not used: descriptors cannot be marked, so any flag hides
 the tool. A `tools/list` waits at most `listing_deadline_s`; tools still pending are left out of
 that listing and their inspection continues in the background. When such an inspection completes
-(passed or flagged), the proxy sends one coalesced `notifications/tools/list_changed`; clients
-that ignore it need to list again. A
+(passed or flagged), the proxy sends at least one `notifications/tools/list_changed`
+notification; completions that coincide are combined. Clients that ignore it need to list
+again. A
 failed inspection is retried on the next listing and never restores visibility by itself. A
 pin never stands in for an inspection: a tool pinned before guard modes were used is inspected.
 
