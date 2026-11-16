@@ -509,6 +509,9 @@ the agent received, separate from the upstream `content` digest), `session_taint
 - **Quarantine, taint, truncation and hidden tools cost utility** on false positives.
 - **Exemptions and `non_text = "forward"`** deliver content without inspection (sections 7.2,
   8.3).
+- **Schema key order.** The guard reads descriptor schema keys in sorted order, while the agent
+  reads the order the server serves (section 11), so text arranged across keys can read
+  differently to the two; forwarding schemas in canonical order is a separate design call.
 - **Client timeouts** the proxy cannot see may expire before a guarded reply (section 7.1).
 - **Scope.** The proxy sees only MCP traffic routed through it. There are no formal security
   guarantees.
