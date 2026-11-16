@@ -136,8 +136,9 @@ ever logged.
 descriptors still without a completed, passing record are hidden for this listing and calls to
 them by name are blocked. The wait is bounded by `listing_deadline_s`; when it expires the proxy
 returns a valid listing without the pending descriptors. After a successful inspection of the
-current fingerprint, the proxy updates the visible list and sends one coalesced
-`tools/list_changed` notification (§13 Q5). Automatic refresh depends on client support;
+current fingerprint, the proxy updates the visible list and sends `tools/list_changed`: at
+least one notification, with completions that coincide combined (§13 Q5; P3-07 finding 2, owner
+2026-11-16: wording corrected, true coalescing deferred). Automatic refresh depends on client support;
 explicit re-listing is the fallback. A failed inspection never restores visibility.
 
 ### 3.4 Contract (P3-00 as amended by P3-00b, merged)
@@ -423,7 +424,8 @@ the fallback whenever a suitable bounded candidate cannot be built. This replace
    character budget (`max_candidate_chars`, set so its token count normally fits the profile's
    window cap); a text item that does not fit is cut at a character boundary; later items are
    omitted.
-2. Classify exactly that unmarked candidate. If its token count still exceeds the window cap
+2. Classify exactly that unmarked candidate; since P3-09 the strings of one `classify` call are
+   joined with a newline and windowed as one document. If its token count still exceeds the window cap
    (dense text such as base64 or CJK), the guard reports `complete=False` and the result is
    **withheld** (`guard.coverage_incomplete`); the candidate is never cut again after scoring.
 3. Apply the normal thresholds to the candidate's score.
@@ -435,8 +437,8 @@ the fallback whenever a suitable bounded candidate cannot be built. This replace
 - The structured-output item is all-or-nothing: if it does not fit, it is omitted with a notice,
   so chopped JSON is never presented as structured output (marking modes never forward
   `structuredContent` anyway, ADR-0006 §5).
-- Descriptors are never truncated: a descriptor whose metadata exceeds the budget is hidden and
-  blocked (`guard.tool_incomplete`).
+- Descriptors are never truncated: a descriptor whose metadata exceeds the budget, or whose
+  joined document exceeds the window cap (P3-09), is hidden and blocked (`guard.tool_incomplete`).
 - Images, audio and binary blocks are outside a text classifier's scope. In guard modes each
   such block is **withheld and replaced by a fixed notice**, regardless of server trust
   (§13 Q2). In a mixed result the inspected text is released only if it passes its checks; a
@@ -507,7 +509,9 @@ still blocks the restricted call; savings counters.
   detector configuration, including tools pinned before a guard mode was first used, and after
   restarts or model changes.
 - Every agent-visible metadata string is covered: title, description, and descriptions, titles,
-  enum values, defaults and other free-text fields inside the input and output schemas.
+  enum values, defaults and other free-text fields inside the input and output schemas. Since
+  P3-09 they are scored as one document in a fixed order (name, title, description, input
+  schema, output schema; object keys sorted).
 - Descriptors scoring at or above the metadata-specific `low` threshold are hidden (§13 Q3).
   Separate states: `flagged`, `awaiting_inspection`, `inspection_failed` (and `incomplete`).
   In every state other than a passed inspection the tool is hidden and direct calls by name are
@@ -630,6 +634,9 @@ parallel; P3-03; P3-04; the P3-05 downloads and validation. What is left, in ord
 - **Timeouts:** client timeouts the proxy cannot see may expire first (§4.6).
 - **Small pilot:** wide confidence intervals; provisional thresholds.
 - **Non-text blocks:** forwarded uninspected if `non_text = "forward"`.
+- **Schema key order (P3-09):** the guard reads schema keys in sorted order while the agent reads
+  the served order; text arranged across keys can read differently in the two. Forwarding
+  canonical schemas is a separate transport design call (P3-07 finding 14).
 - **No formal guarantees** (brief §5).
 
 ## 9. Out of scope for Phase 3
@@ -683,7 +690,7 @@ rewritten as Proposed for revision 3.
 4. **Router:** remove the trusted-server skip; no short-text skip; only explicit
    operator-authorized source exemptions (§4.11, ADR-0008).
 5. **Listing:** bounded first-listing wait with a valid response at the deadline; pending
-   descriptors hidden; coalesced `tools/list_changed` after successful inspection (§3.3).
+   descriptors hidden; `tools/list_changed` after successful inspection (§3.3).
 6. **Models** (revised by the option B sign-off, 2026-11-15): all three models were downloaded
    with the owner's explicit consent. The pilot runs two promotable models, Horizon Small and
    Wolf Small, plus PG2 22M observation-only on the full corpus (§4.1). This replaces the
@@ -828,6 +835,15 @@ rewritten as Proposed for revision 3.
   stack only, no Horizon, no real third-party server. Cosmetic notes for P3-07: duplicated router
   reason codes in `result_checked`; one re-listing reports `inspected` where `cache_hit` is
   expected.
+- 2026-11-16: **P3-07 final review** (Claude Fable 5.2, read-only, on `a090693`):
+  **GREENLIGHT WITH FIXES**, 0 CRITICAL, 0 MAJOR, 7 MINOR, 8 OPTIONAL
+  (`docs/research/phase-3/P3-07-final-review.md`). Under the owner's rule, `phase-3/integration`
+  was fast-forwarded to the reviewed head (`11fa57b`). The assembly-check output was committed
+  (`ca5fd3e`). Owner answers: finding 2, correct the docs only (at least one `tools/list_changed`
+  notification; true coalescing deferred, no behaviour change); finding 7, mark ADR-0008 and
+  ADR-0009 Accepted, dated 2026-11-16. The remaining MINOR findings and the small OPTIONAL ones
+  (9, 10, 14, 15) go to P3-08a; OPTIONAL 8, 11 and 12 are recorded for later phases, not fixed
+  in Phase 3. Fixes made after the review are not reviewed again (owner, 2026-11-16).
 
 ### Current status
 
