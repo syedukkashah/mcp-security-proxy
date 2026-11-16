@@ -7,6 +7,7 @@ import pytest
 from fakes import (
     PLANNING_HIGH,
     BoundedGuard,
+    FakeGuard,
     FakeIdentityStore,
     FakeInspectionStore,
     FakePolicy,
@@ -18,6 +19,8 @@ from fakes import (
     make_descriptor,
     make_result,
 )
+from hypothesis import given
+from hypothesis import strategies as st
 
 from mcp_security_proxy import pipeline as pipeline_module
 from mcp_security_proxy.core import (
@@ -26,6 +29,7 @@ from mcp_security_proxy.core import (
     DefenseMode,
     GuardSettings,
     GuardUnavailableError,
+    ImpactClass,
     ToolDescriptor,
     ToolExemption,
     ToolInspectionRecord,
@@ -280,6 +284,26 @@ def test_policy_block_never_invokes_guard_or_gets_exempted():
         h.policy.tool_result = make_decision(Verdict.BLOCK)
         assert (await h.list()).verdict is Verdict.BLOCK
         assert not h.guard.calls
+
+    asyncio.run(run())
+
+
+@given(
+    st.sampled_from(list(Verdict)),
+    st.floats(min_value=0.0, max_value=1.0),
+    st.sampled_from([DefenseMode.ALWAYS, DefenseMode.ADAPTIVE]),
+)
+def test_guard_never_lowers_a_listing_verdict(verdict, score, mode):
+    async def run():
+        h = Harness(guard=FakeGuard(score), mode=mode)
+        h.policy.tool_result = make_decision(verdict)
+        h.policy.call_result = make_decision(Verdict.ALLOW, impact=ImpactClass.READ)
+        decision = await h.list()
+        assert decision.verdict.rank >= verdict.rank
+        if verdict is Verdict.BLOCK:
+            # Neither listed nor callable, whatever the guard says.
+            assert decision.verdict is Verdict.BLOCK
+            assert (await h.pipeline.check_call(make_call(), h.ctx)).verdict is Verdict.BLOCK
 
     asyncio.run(run())
 
