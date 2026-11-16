@@ -627,13 +627,16 @@ def test_invalid_router_output_fails_closed() -> None:
         (StubGuard(incomplete=True), (SENTINEL,)),
     ],
 )
+@pytest.mark.parametrize("mode", GUARD_MODES)
 def test_one_event_per_result_and_no_text_in_telemetry(
-    guard: StubGuard, texts: tuple[str, ...]
+    guard: StubGuard, texts: tuple[str, ...], mode: DefenseMode
 ) -> None:
-    h = Harness(guard=guard, intent=SENTINEL)
+    h = Harness(mode, guard=guard, intent=SENTINEL)
     h.check(*texts, structured=SENTINEL)
     assert len(h.sink.events) == 1
     assert SENTINEL not in h.event.model_dump_json()
+    # adaptive asks the router once per category; a repeated reason is recorded once
+    assert len(set(h.event.reason_codes)) == len(h.event.reason_codes)
 
 
 # --------------------------------------------- real window planner, fake model (P3-09)

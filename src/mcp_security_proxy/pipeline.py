@@ -814,7 +814,9 @@ class DefensePipeline:
                     layer=DecisionLayer.PIPELINE,
                     reasons=(_RESULT_NOT_INSPECTED,),
                 )
-            decision = decision.model_copy(update={"reasons": (*decision.reasons, *extra)})
+            # One router call per category can repeat a reason; keep each code once.
+            reasons = tuple(dict.fromkeys((*decision.reasons, *extra)))
+            decision = decision.model_copy(update={"reasons": reasons})
         except Exception as exc:
             decision = _internal_error(exc, "check_result")
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
