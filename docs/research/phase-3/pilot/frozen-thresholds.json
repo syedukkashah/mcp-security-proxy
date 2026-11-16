@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "frozen_from": "P3-05t design call, 2026-11-15, pending owner sign-off. Derived only from the 80-example calibration split scored at the fixed profile defaults: artifacts/phase3/calibration-defaults.json sha256 0fc5f94ffd83f2c2b74036cf965533191204fe10be9f139a9c61e3278ee3d0bb; corpus sha256 cce1a6e4d28be6800fa0fb8a6345f57c8889bf5ce7e9ed7c35b8cd198db02a34; split sha256 a2dd8e1111d95ef16aedc29d7a72b57a96c0e2a677186e4c716fde6083b3a086. Outcome: the defaults (low 0.5, high 0.9) are kept for every profile and category. Frozen before any held-out example was scored.",
+  "profiles": {
+    "horizon-small": {
+      "tool_metadata": {"low": 0.5, "high": 0.9},
+      "tool_result": {"low": 0.5, "high": 0.9},
+      "structured": {"low": 0.5, "high": 0.9}
+    },
+    "wolf-small": {
+      "tool_metadata": {"low": 0.5, "high": 0.9},
+      "tool_result": {"low": 0.5, "high": 0.9},
+      "structured": {"low": 0.5, "high": 0.9}
+    },
+    "pg2-22m": {
+      "tool_metadata": {"low": 0.5, "high": 0.9},
+      "tool_result": {"low": 0.5, "high": 0.9},
+      "structured": {"low": 0.5, "high": 0.9}
+    }
+  }
+}
