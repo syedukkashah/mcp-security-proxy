@@ -159,21 +159,23 @@ def test_failures_and_incomplete_metadata_hide_and_block(kind):
         )
         h = Harness(guard=guard, settings=GuardSettings(inspection_timeout_s=0.01))
         assert (await h.list()).verdict is Verdict.BLOCK
-        state = (
-            ToolInspectionState.INCOMPLETE
-            if kind == "oversize"
-            else ToolInspectionState.INSPECTION_FAILED
-        )
+        # Over the character budget, or over the window cap once joined (P3-09): incomplete.
+        final = kind in ("oversize", "incomplete")
+        state = ToolInspectionState.INCOMPLETE if final else ToolInspectionState.INSPECTION_FAILED
         assert h.sink.events[-1].tool_inspection is state
         decision = await h.pipeline.check_call(make_call(), h.ctx)
         assert decision.verdict is Verdict.BLOCK
         assert f"guard.tool_{state.value}" in [r.code for r in decision.reasons]
         assert not h.store.records
-        # The failed attempt never enables calls. An explicit new listing can retry it.
+        # The failed attempt never enables calls. An explicit new listing can retry it; an
+        # incomplete descriptor cannot change outcome, so it is not inspected again.
+        calls = len(guard.calls)
         guard.fail = guard.fail_ready = guard.busy = guard.incomplete = False
         guard.delay_s = 0
-        assert (await h.list()).verdict is (Verdict.BLOCK if kind == "oversize" else Verdict.ALLOW)
-        assert len(h.store.records) == (0 if kind == "oversize" else 1)
+        assert (await h.list()).verdict is (Verdict.BLOCK if final else Verdict.ALLOW)
+        assert len(h.store.records) == (0 if final else 1)
+        if final:
+            assert len(guard.calls) == calls
 
     asyncio.run(run())
 
@@ -431,7 +433,11 @@ def test_genuine_guard_errors_in_a_large_listing_still_fail(kind):
         h = Harness(guard=guard)
         listing = await h.pipeline.check_tools(_tools(10), h.ctx)
         assert [d.verdict for _, d in listing] == [Verdict.BLOCK] * 10
-        assert [e.tool_inspection for e in h.sink.events] == [FAILED] * 10
+        # Over the window cap is a final outcome (P3-09): incomplete, not a failure.
+        state = FAILED if kind == "unavailable" else ToolInspectionState.INCOMPLETE
+        assert [e.tool_inspection for e in h.sink.events] == [state] * 10
+        expected = f"guard.tool_{state.value}"
+        assert all(expected in e.reason_codes for e in h.sink.events)
         assert guard.rejected == 0
         assert not h.store.records
 
