@@ -36,17 +36,25 @@ from mcp_types import UNSUPPORTED_PROTOCOL_VERSION, ErrorData, JSONRPCError
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 from mcp_security_proxy.core import (
+    ContentCategory,
     DecisionContext,
     DefenseMode,
+    Guard,
+    GuardSettings,
+    GuardThresholds,
     ResultMarker,
     SecurityEvent,
     ToolResult,
     marks_results,
+    uses_guard,
 )
+from mcp_security_proxy.guard import StubGuard
 from mcp_security_proxy.pipeline import DefensePipeline
 from mcp_security_proxy.policy.engine import PolicyEngine
+from mcp_security_proxy.policy.inspections import JsonInspectionStore
 from mcp_security_proxy.policy.model import PolicyConfig
 from mcp_security_proxy.policy.pinning import JsonPinStore
+from mcp_security_proxy.router import AdaptiveRouter
 from mcp_security_proxy.telemetry import MemoryEventSink
 from mcp_security_proxy.transport.server_side import ProxyServer
 from mcp_security_proxy.transport.upstream import Connector, StreamPair
@@ -399,13 +407,22 @@ async def proxied(
     policy: PolicyEngine | None = None,
     pins_path: Path | None = None,
     initialize: bool = True,
+    guard: Guard | None = None,
+    guard_settings: GuardSettings | None = None,
 ) -> AsyncIterator[Proxied]:
-    deterministic = mode is DefenseMode.DETERMINISTIC
+    deterministic = marks_results(mode)
     sink = MemoryEventSink()
     pipeline = DefensePipeline(
         (policy or default_policy(tmp_path)) if deterministic else None,
         JsonPinStore(pins_path or tmp_path / "pins.json") if deterministic else None,
         sink,
+        guard=(guard or StubGuard()) if uses_guard(mode) else None,
+        router=AdaptiveRouter() if mode is DefenseMode.ADAPTIVE else None,
+        thresholds={category: GuardThresholds(low=0.5, high=0.9) for category in ContentCategory},
+        guard_settings=guard_settings,
+        inspection_store=JsonInspectionStore(tmp_path / "inspections.json")
+        if uses_guard(mode)
+        else None,
     )
     if marker is None and marks_results(mode):
         marker = PassThroughMarker()
