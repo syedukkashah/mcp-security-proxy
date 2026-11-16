@@ -401,6 +401,27 @@ def test_inspections_missing_the_deadline_await_then_notify_once():
     asyncio.run(run())
 
 
+def test_relisting_a_held_inspection_reports_it_inspected_once():
+    async def run():
+        guard = BoundedGuard(hold=METADATA)
+        h = Harness(guard=guard, settings=GuardSettings(listing_deadline_s=0.2))
+        descriptor = make_descriptor()
+        assert (await h.list(descriptor)).verdict is Verdict.BLOCK  # deferred, still held
+        relisting = asyncio.create_task(h.list(descriptor))
+        await asyncio.sleep(0)  # the re-listing now waits on the same held inspection
+        assert not relisting.done()
+        guard.gate.set()
+        assert (await relisting).verdict is Verdict.ALLOW
+        inspections = [e.inspection.value for e in h.sink.events]
+        assert inspections.count("inspected") == 1
+        assert inspections.count("cache_hit") == 1
+        assert h.sink.events[-1].inspection.value == "cache_hit"
+        assert h.sink.events[-1].guard_latency_ms is None
+        assert len(guard.requests) == 1
+
+    asyncio.run(run())
+
+
 def test_result_inspection_is_not_starved_by_a_large_listing():
     async def run():
         guard = BoundedGuard(hold=METADATA)

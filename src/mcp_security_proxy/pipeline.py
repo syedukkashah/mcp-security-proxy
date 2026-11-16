@@ -1144,12 +1144,14 @@ class DefensePipeline:
                 )
                 if not recorded:
                     self._tool_states[key] = ToolInspectionState.INSPECTION_FAILED
-                elif (
-                    current_state in (ToolInspectionState.PASSED, ToolInspectionState.FLAGGED)
-                    and current is not None
-                    and self._inspection_key(current[0]) == key
-                ):
-                    self._inspection_changed.set()
+                elif current_state in (ToolInspectionState.PASSED, ToolInspectionState.FLAGGED):
+                    # Reported once as inspected; a re-listing waiting on this task reports a
+                    # cache hit, as _begin_tool_inspection does for a settled state.
+                    telemetry.inspection = InspectionStatus.CACHE_HIT
+                    telemetry.guard_latency_ms = None
+                    telemetry.readiness_wait_ms = None
+                    if current is not None and self._inspection_key(current[0]) == key:
+                        self._inspection_changed.set()
                 telemetry.guard_invocations = 0
             self._tool_tasks.pop(key, None)
             self._deferred.discard(key)
