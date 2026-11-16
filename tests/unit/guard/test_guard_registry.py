@@ -7,6 +7,7 @@ import pytest
 from guard_fakes import generic_entry
 from pydantic import ValidationError
 
+from mcp_security_proxy.guard import registry as registry_module
 from mcp_security_proxy.guard.catalog import PROFILES
 from mcp_security_proxy.guard.environment import Environment
 from mcp_security_proxy.guard.profiles import HashSource
@@ -27,6 +28,7 @@ from mcp_security_proxy.guard.registry import (
     UnsupportedEnvironmentError,
     WrongRevisionError,
 )
+from mcp_security_proxy.guard.windows import INPUT_ASSEMBLY_VERSION
 
 GOOD_PACKAGES = {
     "torch": "2.15.0+cpu",
@@ -198,3 +200,24 @@ def test_config_id_changes_with_revision_hash_runtime_and_version() -> None:
     ids.add(entry.model_copy(update={"dependencies": GUARD_DEPENDENCIES[:1]}).config_id)
     assert entry.config_id not in ids
     assert len(ids) == 5
+
+
+# The config_id values every pilot file recorded before P3-09 (pilot README). Inspection records
+# stored under them were scored with every string as its own document.
+PRE_P3_09_CONFIG_IDS = {
+    "horizon-small": "horizon-small-v1-04f0b01246585d0f8bd10d21",
+    "wolf-small": "wolf-small-v1-2a43b2dd145f593863b22f55",
+    "pg2-22m": "pg2-22m-v2-34e8f0febce01e270ddb556d",
+}
+
+
+@pytest.mark.parametrize("profile_id", sorted(PRE_P3_09_CONFIG_IDS))
+def test_config_id_includes_the_input_assembly_version(
+    monkeypatch: pytest.MonkeyPatch, profile_id: str
+) -> None:
+    entry = REGISTRY.get(profile_id)
+    current = entry.config_id
+    assert current != PRE_P3_09_CONFIG_IDS[profile_id]
+    assert current.startswith(f"{profile_id}-v{entry.profile.version}-")
+    monkeypatch.setattr(registry_module, "INPUT_ASSEMBLY_VERSION", INPUT_ASSEMBLY_VERSION + 1)
+    assert entry.config_id != current

@@ -1,9 +1,11 @@
 """A deterministic, model-free ``core.Guard`` for tests (plan section 3.1; P3-03, P3-04).
 
 Scores by marker strings: ``STUB-INJECTION-HIGH`` → 0.99, ``STUB-INJECTION-MID`` → 0.6,
-anything else → 0.01. Modes simulate a slow model, a failure, a full queue, a load failure and
-an incomplete classification. It is **not selectable from the CLI** and is never in the
-registry.
+anything else → 0.01. Like ``LocalGuard`` it treats one call as one document (the strings
+joined with a newline) and reports one window. Modes simulate a slow model, a failure, a full
+queue, a load failure and an incomplete classification. It never plans windows, so it cannot
+show coverage behaviour; tests of coverage use a ``LocalGuard`` over a fake backend. It is
+**not selectable from the CLI** and is never in the registry.
 
 There is deliberately no ``NullGuard``: a guard that always answers "benign" would turn a guard
 mode into a silent bypass. Tests that need a benign answer send benign text to ``StubGuard``.
@@ -20,6 +22,7 @@ from mcp_security_proxy.core import (
     GuardResult,
     GuardUnavailableError,
 )
+from mcp_security_proxy.guard.windows import join_texts
 
 __all__ = ["HIGH_MARKER", "MID_MARKER", "StubGuard"]
 
@@ -87,11 +90,11 @@ class StubGuard:
             await asyncio.sleep(self.delay_s)
         if self.fail:
             raise GuardUnavailableError("guard inference failed")
-        score = max(self.score_of(text) for text in texts)
+        score = self.score_of(join_texts(texts))
         return GuardResult(
             score=score,
             max_window_score=score,
-            windows=len(texts),
+            windows=1,
             complete=not self.incomplete,
             profile_id="stub",
             model_id="stub",

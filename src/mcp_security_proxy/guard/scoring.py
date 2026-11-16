@@ -10,9 +10,11 @@
   ``T`` is the single-window temperature for one window (1.0: the logits unchanged) and the
   multi-window temperature otherwise (0.1). Then softmax over the pooled logits.
 
-Each input string is one document; the score of a ``classify`` call is the maximum over its
-documents. ``max_window_score`` is always the largest per-window probability, kept apart for
-analysis (for ``max`` profiles the two are equal).
+The guard passes one document per ``classify`` call: the call's strings joined with a newline
+(``windows.join_texts``, P3-09). ``aggregate`` still accepts several documents and returns the
+maximum over them, but the runtime never relies on that. ``max_window_score`` is always the
+largest per-window probability, kept apart for analysis (for ``max`` profiles the two are
+equal).
 """
 
 from __future__ import annotations
