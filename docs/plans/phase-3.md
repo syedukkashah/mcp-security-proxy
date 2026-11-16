@@ -815,6 +815,19 @@ rewritten as Proposed for revision 3.
   (`ctx_55ff01e08ef5`) was stopped before it produced anything. Unmerged worker branches
   (P3-09i) are merged into `phase-3/integration` once that review greenlights. Pushes, PRs and
   `main` still need explicit go-ahead.
+- 2026-11-16: **manual smoke run done** by the owner: one Claude Code session in an isolated
+  folder with its own `CLAUDE_CONFIG_DIR` and `--strict-mcp-config` (no real client configuration
+  read or modified), mode `adaptive`, Wolf Small, the `benign` and `injected_result` fixture
+  servers, proxy code from the unmerged P3-09i branch. Observed (client transcript and proxy
+  events): the first listing showed every tool `awaiting_inspection` while Wolf loaded; about
+  six seconds later all six tools passed inspection and Claude Code re-listed after
+  `tools/list_changed`; `delete_file` stayed hidden by policy; `read_file` was released with
+  untrusted-output markers (text and structured blocks); the injected `fetch_page` result scored
+  0.99999 and was quarantined; `send_email` was blocked (`policy.rule_escalate`,
+  `escalation.unavailable`). Limits: fixture servers only, one session, the measured Windows
+  stack only, no Horizon, no real third-party server. Cosmetic notes for P3-07: duplicated router
+  reason codes in `result_checked`; one re-listing reports `inspected` where `cache_hit` is
+  expected.
 
 ### Current status
 
@@ -878,7 +891,7 @@ Intermediate workers use focused checks; full suites are batched at integration 
    then the latency and memory benchmark. Report per-category and per-group TP, FP, TN, FN
    with confidence intervals, misses and limits, and the provisional ungated default and
    thresholds (§4.2).
-- [ ] **Manual smoke run.** One isolated Claude Code run through the proxy, without reading or
+- [x] **Manual smoke run** (done 2026-11-16, see the approval record). One isolated Claude Code run through the proxy, without reading or
    modifying any real MCP client configuration; record what was observed and its limits.
 - [ ] **P3-06 docs:** Astra follow-up merged (`d4aa176`); remove the listing-limitation note;
    after the pilot, finalize the operator guide, README modes, roadmap
