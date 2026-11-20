@@ -2,7 +2,9 @@
 
 import io
 import os
+import sys
 from collections import deque
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,6 +24,9 @@ class ScriptConsole(Console):
 
     def drain(self):
         self.drains += 1
+
+    def _viewport(self):
+        return 80, 24
 
     def _character(self, refresh):
         if refresh is not None and refresh():
@@ -51,8 +56,8 @@ def test_controls_unicode_and_ansi_are_escaped_but_fixed_newlines_remain():
 
 
 def test_paging_requires_each_continuation_and_never_handles_mode_keys(monkeypatch):
-    monkeypatch.setattr("shutil.get_terminal_size", lambda *a: os.terminal_size((20, 7)))
-    console = ScriptConsole("  ")
+    monkeypatch.setattr(ScriptConsole, "_viewport", lambda self: (20, 7))
+    console = ScriptConsole(" " * 10)
     text = "\n".join(str(i) for i in range(8))
     assert console.page(text)
     assert "7" in console.stdout.getvalue()
@@ -63,11 +68,17 @@ def test_paging_requires_each_continuation_and_never_handles_mode_keys(monkeypat
 
 
 def test_full_long_line_is_wrapped_without_omission(monkeypatch):
-    monkeypatch.setattr("shutil.get_terminal_size", lambda *a: os.terminal_size((20, 7)))
-    console = ScriptConsole("  ")
+    monkeypatch.setattr(ScriptConsole, "_viewport", lambda self: (20, 7))
+    console = ScriptConsole(" " * 10)
     assert console.page("x" * 137)
     rendered = console.stdout.getvalue()
-    assert sum(line.count("x") for line in rendered.splitlines()) == 137
+    assert sum(len(line) for line in rendered.splitlines() if line.startswith("x")) == 137
+
+
+def test_even_last_page_needs_explicit_acknowledgement():
+    with pytest.raises(EOFError):
+        ScriptConsole().page("complete subject")
+    assert not ScriptConsole("y").page("complete subject")
 
 
 def test_confirm_drains_before_reading_and_menu_key_is_not_consent():
@@ -99,3 +110,84 @@ def test_confirmation_is_bounded_and_eof_or_interrupt_never_confirms():
         ScriptConsole().confirm("Confirm? [y/N]")
     with pytest.raises(KeyboardInterrupt):
         ScriptConsole("\x03").confirm("Confirm? [y/N]")
+
+
+def test_windows_drain_discards_queued_keys_before_fresh_confirmation(monkeypatch):
+    queued = deque("222yes\r")
+    api = SimpleNamespace(kbhit=lambda: bool(queued), getwch=queued.popleft)
+    monkeypatch.setitem(sys.modules, "msvcrt", api)
+    monkeypatch.setattr("mcp_security_proxy.escalation.console.sys.platform", "win32")
+    console = Console(io.StringIO(), io.StringIO())
+
+    def fresh(prompt, refresh):
+        assert not queued
+        return ""
+
+    monkeypatch.setattr(console, "line", fresh)
+    assert not console.confirm("Approve this one call? [y/N]")
+    assert not queued
+
+
+def test_narrow_pager_reserves_wrapped_prompt_echo_and_margin(monkeypatch):
+    monkeypatch.setattr(ScriptConsole, "_viewport", lambda self: (10, 6))
+    console = ScriptConsole(" " * 10)
+    assert console.page("x" * 37)
+    output = console.stdout.getvalue().splitlines()
+    content = [line for line in output if line.startswith("x")]
+    assert max(map(len, content)) <= 9
+    assert sum(map(len, content)) == 37
+    assert len(content) == 5  # one physical content row, three prompt rows, echo, margin
+    assert output.count("Space: next; q: cancel") == 5
+
+
+@pytest.mark.parametrize("geometry", [(10, 5), (80, 3), (1, 80)])
+def test_unusable_viewport_refuses_before_display(monkeypatch, geometry):
+    monkeypatch.setattr(ScriptConsole, "_viewport", lambda self: geometry)
+    console = ScriptConsole(" ")
+    with pytest.raises(OSError, match="Terminal viewport too small"):
+        console.page("UNREAD SUBJECT")
+    assert "UNREAD SUBJECT" not in console.stdout.getvalue()
+
+
+def test_resize_reflows_and_repeats_current_page_before_advancing():
+    class ResizingConsole(ScriptConsole):
+        geometry = 20, 7
+        resized = False
+        content = ""
+
+        def _viewport(self):
+            return self.geometry
+
+        def write(self, text):
+            if text and set(text) <= {"x", "\n"}:
+                self.content += text.replace("\n", "")
+            super().write(text)
+
+        def _character(self, refresh):
+            if not self.resized:
+                self.geometry, self.resized = (10, 8), True
+            return super()._character(refresh)
+
+    console = ResizingConsole(" " * 20)
+    assert console.page("x" * 137)
+    # The first 57 chars are redisplayed after resize, then all 137 are paged at new width.
+    assert len(console.content) == 57 + 137
+    assert console.stdout.getvalue().count("Space: next; q: cancel") == 7
+
+
+def test_terminal_geometry_uses_output_descriptor_and_ignores_environment(monkeypatch):
+    class Output(io.StringIO):
+        def fileno(self):
+            return 42
+
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("LINES", "100")
+    seen = []
+
+    def actual(descriptor):
+        seen.append(descriptor)
+        return os.terminal_size((10, 6))
+
+    monkeypatch.setattr(os, "get_terminal_size", actual)
+    assert Console(io.StringIO(), Output())._viewport() == (10, 6)
+    assert seen == [42]

@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import os
 import select
-import shutil
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -16,6 +15,10 @@ Refresh = Callable[[], bool]
 
 class ScreenChanged(Exception):
     """A displayed consent snapshot is stale and must be reopened."""
+
+
+class _ViewportChanged(Exception):
+    """Repeat the current page at the new geometry before advancing."""
 
 
 def safe_text(text: str) -> str:
@@ -129,22 +132,51 @@ class Console:
         self.drain()
         return accepts(self.line(prompt, refresh))
 
+    def _viewport(self) -> tuple[int, int]:
+        # Query the actual output terminal, never COLUMNS/LINES or an assumed minimum.
+        size = os.get_terminal_size(self.stdout.fileno())
+        return size.columns, size.lines
+
     def page(self, text: str, refresh: Refresh | None = None) -> bool:
-        """Wrap complete escaped text internally; only Space continues, q cancels."""
-        size = shutil.get_terminal_size((80, 24))
-        width, height = max(20, min(size.columns, 160)), max(3, min(size.lines - 4, 40))
-        rows: list[str] = []
-        for line in safe_text(text).split("\n"):
-            rows.extend(line[start : start + width] for start in range(0, len(line), width))
-            if not line:
-                rows.append("")
-        for start in range(0, len(rows), height):
+        """Every complete page is acknowledged, with room for prompt/echo/margin (R-C1)."""
+        prompt = "Space: next; q: cancel"
+        lines = safe_text(text).split("\n")
+        index, offset = 0, 0
+        while index < len(lines):
             if refresh is not None and refresh():
                 raise ScreenChanged
-            self.write("\n".join(rows[start : start + height]))
-            if (
-                start + height < len(rows)
-                and self.key("Space: continue full display; q: cancel", refresh) != " "
-            ):
+            viewport = self._viewport()
+            columns, count = viewport
+            if columns < 2:
+                raise OSError("Terminal viewport too small")
+            width = min(columns - 1, 160)  # avoid last-column automatic wrap before newline
+            prompt_rows = (len(prompt) + width - 1) // width
+            height = min(count - prompt_rows - 2, 40)  # key echo and bottom margin
+            if height < 1:
+                raise OSError("Terminal viewport too small")
+            start = index, offset
+            rows: list[str] = []
+            while index < len(lines) and len(rows) < height:
+                part = lines[index][offset : offset + width]
+                rows.append(part)
+                offset += len(part)
+                if offset >= len(lines[index]):
+                    index, offset = index + 1, 0
+            self.write("\n".join(rows))
+
+            def watch_page(expected: tuple[int, int] = viewport) -> bool:
+                if refresh is not None and refresh():
+                    raise ScreenChanged
+                if self._viewport() != expected:
+                    raise _ViewportChanged
+                return False
+
+            try:
+                choice = self.key(prompt, watch_page)
+                watch_page()  # catch a resize between the last poll and the keypress
+            except _ViewportChanged:
+                index, offset = start
+                continue
+            if choice != " ":
                 return False  # m/y/yes and every other key are data, never commands
         return True
