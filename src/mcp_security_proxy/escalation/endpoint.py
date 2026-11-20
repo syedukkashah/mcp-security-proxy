@@ -82,6 +82,7 @@ class ApprovalEndpoint:
         listener: PosixSocket | WindowsPipe | None = None
         files: PrivateFiles | None = None
         published: bytes | None = None
+        published_identity: tuple[int, int] | None = None
         owned_directory = False
         directory_identity: tuple[int, int] | None = None
         try:
@@ -101,6 +102,8 @@ class ApprovalEndpoint:
                         else PosixSocket.create(Path(self.instance.endpoint))
                     )
                     published = publish(files, self.instance)
+                    info = self.instance.path.lstat()
+                    published_identity = info.st_dev, info.st_ino
             self._ready.set_result(True)
             while not self._stop.is_set():
                 connection: PosixSocket | WindowsPipe | None = None
@@ -127,8 +130,8 @@ class ApprovalEndpoint:
             if listener is not None:
                 with contextlib.suppress(OSError):
                     listener.close()
-            if files is not None and published is not None:
-                remove_owned(files, self.instance, published)
+            if files is not None and published is not None and published_identity is not None:
+                remove_owned(files, self.instance, published, published_identity)
             if owned_directory and directory_identity is not None:
                 with contextlib.suppress(OSError):
                     info = self.instance.directory.lstat()

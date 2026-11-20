@@ -158,11 +158,14 @@ def publish(files: PrivateFiles, instance: Instance) -> bytes:
     return raw
 
 
-def remove_owned(files: PrivateFiles, instance: Instance, raw: bytes) -> None:
+def remove_owned(
+    files: PrivateFiles, instance: Instance, raw: bytes, identity: tuple[int, int]
+) -> None:
     """Never delete a stale neighbour or a replacement record, even after endpoint failure."""
     try:
         with files.directory(instance.directory):
-            if files.read(instance.path) == raw:
+            info = instance.path.lstat()
+            if (info.st_dev, info.st_ino) == identity and files.read(instance.path) == raw:
                 instance.path.unlink()
     except (OSError, ValueError):
         pass

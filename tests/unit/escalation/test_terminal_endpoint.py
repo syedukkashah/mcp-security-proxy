@@ -142,6 +142,22 @@ def test_cleanup_preserves_replaced_discovery_record(tmp_path):
     asyncio.run(scenario())
 
 
+def test_cleanup_preserves_even_identical_bytes_in_a_different_discovery_inode(tmp_path):
+    async def scenario():
+        endpoint, client, _, _ = build(tmp_path / "private")
+        async with endpoint:
+            files = PrivateFiles()
+            raw = files.read(client.instance.path)
+            original = client.instance.path.with_name("original.fixture")
+            client.instance.path.rename(original)  # keep original inode alive to prevent reuse
+            files.write(client.instance.path, raw)
+            assert original.stat().st_ino != client.instance.path.stat().st_ino
+        assert files.read(client.instance.path) == raw
+        assert original.exists()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize(
     "changes",
     [
