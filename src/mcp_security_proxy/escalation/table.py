@@ -66,6 +66,7 @@ class ApprovalEntry:
     code: str
     channel: ApprovalChannelKind
     deadline: float  # on the table's monotonic clock
+    display: str | None = None  # immutable complete terminal snapshot; never logged
     state: EntryState = EntryState.PENDING
 
     def __repr__(self) -> str:  # keep the code, the ID and the basis out of any output
@@ -103,6 +104,7 @@ class ApprovalTable:
         code: str,
         channel: ApprovalChannelKind,
         deadline: float,
+        display: str | None = None,
     ) -> ApprovalEntry:
         """Record a pending question usable until ``deadline`` (on the table's clock).
 
@@ -120,6 +122,7 @@ class ApprovalTable:
             code=code,
             channel=channel,
             deadline=deadline,
+            display=display,
         )
         self._entries[entry.approval_id] = entry
         return entry
@@ -193,6 +196,21 @@ class ApprovalTable:
         entry.state = EntryState.GRANTED
         entry.deadline = self._clock() + ttl_s
         return True
+
+    def terminal_entries(self) -> tuple[ApprovalEntry, ...]:
+        """Live terminal entries, in creation order; event-loop owner only."""
+        self.sweep()
+        return tuple(e for e in self._entries.values() if e.channel is ApprovalChannelKind.TERMINAL)
+
+    def terminal_entry(self, approval_id: str) -> ApprovalEntry | None:
+        """Look up a live terminal entry without exposing a form or its code."""
+        return next((e for e in self.terminal_entries() if e.approval_id == approval_id), None)
+
+    def clear(self) -> None:
+        """Invalidate all process-local consent on endpoint shutdown."""
+        for entry in tuple(self._entries.values()):
+            self._release(entry)
+        self._expired.clear()
 
     def use_grant(
         self, *, session_id: str, revision: int, channel: ApprovalChannelKind, basis: str
