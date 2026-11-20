@@ -29,8 +29,8 @@ def tmp_path():
         yield Path(directory)
 
 
-def build(root):
-    _clock, table, terminal, approver, service = setup()
+def build(root, **settings):
+    _clock, table, terminal, approver, service = setup(**settings)
     terminal.available = False
     instance = Instance.new(root)
     service.instance_id, service._token = instance.instance_id, instance.token
@@ -266,5 +266,23 @@ def test_startup_cancellation_cleans_published_discovery_and_native_listener(tmp
         assert not client.instance.path.exists()
         assert not client.instance.directory.exists()
         assert not endpoint.service.terminal.available
+
+    asyncio.run(scenario())
+
+
+def test_background_timer_expires_lease_without_foreground_requests(tmp_path):
+    async def scenario():
+        endpoint, _, approver, table = build(tmp_path / "private", downgrade="confirm", lease_s=30)
+        async with endpoint:
+            modes = endpoint.service.modes
+            prepared = modes.prepare("in-chat", expected_revision=0).prepared
+            assert modes.commit(prepared.prepared_id, confirmed=True).result == "applied"
+            await approver.request(make_subject(impact=None), make_ctx(), None)
+            assert len(table) == 1
+            table._clock.advance(30)
+            await asyncio.sleep(0.4)
+            assert modes._revision == 2  # observe directly, without invoking an expiry gate
+            assert modes._fallback is None
+            assert len(table) == 0
 
     asyncio.run(scenario())

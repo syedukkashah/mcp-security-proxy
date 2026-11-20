@@ -89,7 +89,7 @@ def test_with_approval_the_controller_records_through_the_session_sink(
     assert pipeline.approval_enabled is True
     assert isinstance(pipeline._approver, ElicitationApprover)
     assert isinstance(pipeline._mode_source, ApprovalModeController)
-    # No client channel here and no terminal yet (P4-01c): the call is blocked.
+    # This stub never enters the endpoint lifecycle, so terminal approval stays unavailable.
     assert call["decision"].verdict is Verdict.BLOCK
     assert call["decision"].reasons[-1].code == "escalation.unavailable"
     events = _events(tmp_path)
