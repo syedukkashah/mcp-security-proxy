@@ -1,0 +1,101 @@
+"""Deliberate ASCII confirmation and full internal paging, without a real user terminal."""
+
+import io
+import os
+from collections import deque
+
+import pytest
+
+from mcp_security_proxy.escalation.console import Console, ScreenChanged, accepts, safe_text
+
+
+class ScriptConsole(Console):
+    def __init__(self, text="", *, tty=True):
+        super().__init__(io.StringIO(), io.StringIO())
+        self.keys = deque(text)
+        self.tty = tty
+        self.drains = 0
+
+    @property
+    def interactive(self):
+        return self.tty
+
+    def drain(self):
+        self.drains += 1
+
+    def _character(self, refresh):
+        if refresh is not None and refresh():
+            raise ScreenChanged
+        if not self.keys:
+            raise EOFError
+        char = self.keys.popleft()
+        if char == "\x03":
+            raise KeyboardInterrupt
+        return char
+
+
+@pytest.mark.parametrize("text", ["y", "Y", "yes", "YES", " \tyes\r\n"])
+def test_only_deliberate_ascii_yes_is_confirmation(text):
+    assert accepts(text)
+
+
+@pytest.mark.parametrize(
+    "text", ["", "n", "yes please", "yes\x00", "\uff4d", "\uff4dyes", "\uff59", "yes\u00a0"]
+)
+def test_every_other_answer_defaults_no(text):
+    assert not accepts(text)
+
+
+def test_controls_unicode_and_ansi_are_escaped_but_fixed_newlines_remain():
+    assert safe_text("\x1b[2Jé\u202e\n\x7f") == "\\u001b[2J\\u00e9\\u202e\n\\u007f"
+
+
+def test_paging_requires_each_continuation_and_never_handles_mode_keys(monkeypatch):
+    monkeypatch.setattr("shutil.get_terminal_size", lambda *a: os.terminal_size((20, 7)))
+    console = ScriptConsole("  ")
+    text = "\n".join(str(i) for i in range(8))
+    assert console.page(text)
+    assert "7" in console.stdout.getvalue()
+    console = ScriptConsole("m")
+    assert not console.page(text)
+    assert "7" not in console.stdout.getvalue()
+    assert console.drains == 0
+
+
+def test_full_long_line_is_wrapped_without_omission(monkeypatch):
+    monkeypatch.setattr("shutil.get_terminal_size", lambda *a: os.terminal_size((20, 7)))
+    console = ScriptConsole("  ")
+    assert console.page("x" * 137)
+    rendered = console.stdout.getvalue()
+    assert sum(line.count("x") for line in rendered.splitlines()) == 137
+
+
+def test_confirm_drains_before_reading_and_menu_key_is_not_consent():
+    console = ScriptConsole("m\n")
+    assert not console.confirm("Approve this one call? [y/N]")
+    assert console.drains == 1
+    console = ScriptConsole("yes\n")
+    assert console.confirm("Approve this one call? [y/N]")
+
+
+def test_stale_screen_interrupts_input_and_paging():
+    console = ScriptConsole("yes\n")
+    with pytest.raises(ScreenChanged):
+        console.confirm("Confirm? [y/N]", lambda: True)
+    with pytest.raises(ScreenChanged):
+        console.page("Never displayed", lambda: True)
+    assert "Never displayed" not in console.stdout.getvalue()
+
+
+def test_non_tty_session_fails_before_reading():
+    console = ScriptConsole(tty=False)
+    with pytest.raises(OSError, match="TTYs are required"), console.session():
+        pytest.fail("non-TTY session entered")
+
+
+def test_confirmation_is_bounded_and_eof_or_interrupt_never_confirms():
+    assert not ScriptConsole("y" * 129).confirm("Confirm? [y/N]")
+    with pytest.raises(EOFError):
+        ScriptConsole().confirm("Confirm? [y/N]")
+    with pytest.raises(KeyboardInterrupt):
+        ScriptConsole("\x03").confirm("Confirm? [y/N]")
