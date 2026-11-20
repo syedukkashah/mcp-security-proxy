@@ -49,6 +49,45 @@ class TerminalApprover:
         self.modes, self.table = modes, table
         self.available = False  # published endpoint lifecycle enables it, never configuration alone
 
+    def reuse(
+        self, ctx: DecisionContext, *, basis: str, mode_revision: int
+    ) -> ApprovalResult | None:
+        """Reuse exact pending/granted consent before the retry chooses a new channel (R-T1)."""
+        snap = self.modes.snapshot()
+        if (
+            not self.available
+            or snap.dispatch_blocked
+            or not snap.settings.terminal
+            or snap.revision != mode_revision
+        ):
+            return None
+        entry = self.table.use_grant(
+            session_id=ctx.session_id,
+            revision=mode_revision,
+            channel=ApprovalChannelKind.TERMINAL,
+            basis=basis,
+        )
+        approved = entry is not None
+        if entry is None:
+            entry = next(
+                (
+                    e
+                    for e in self.table.terminal_entries()
+                    if (e.session_id, e.revision, e.basis) == (ctx.session_id, mode_revision, basis)
+                ),
+                None,
+            )
+        if entry is None:
+            return None
+        return ApprovalResult(
+            outcome=ApprovalOutcome.APPROVED if approved else ApprovalOutcome.PENDING,
+            code=EscalationCode.APPROVED if approved else EscalationCode.PENDING,
+            channel=ApprovalChannelKind.TERMINAL,
+            mode_revision=mode_revision,
+            basis=basis if approved else None,
+            approval_ref=entry.approval_ref,
+        )
+
     async def request(
         self,
         subject: ApprovalSubject,
@@ -77,21 +116,9 @@ class TerminalApprover:
             return result(ApprovalOutcome.UNAVAILABLE, EscalationCode.UNAVAILABLE)
         if snap.revision != mode_revision:
             return result(ApprovalOutcome.DENIED, EscalationCode.STALE)
-        grant = self.table.use_grant(
-            session_id=ctx.session_id,
-            revision=mode_revision,
-            channel=ApprovalChannelKind.TERMINAL,
-            basis=basis,
-        )
-        if grant is not None:
-            return result(ApprovalOutcome.APPROVED, EscalationCode.APPROVED, grant.approval_ref)
-        for entry in self.table.terminal_entries():
-            if (entry.session_id, entry.revision, entry.basis) == (
-                ctx.session_id,
-                mode_revision,
-                basis,
-            ):
-                return result(ApprovalOutcome.PENDING, EscalationCode.PENDING, entry.approval_ref)
+        reusable = self.reuse(ctx, basis=basis, mode_revision=mode_revision)
+        if reusable is not None:
+            return reusable
         display = full_display(subject)
         # Reserve the entire inspect envelope including worst-case identifiers/deadline.
         try:

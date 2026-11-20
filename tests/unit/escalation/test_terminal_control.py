@@ -157,6 +157,26 @@ def test_form_and_terminal_share_global_budget():
     assert ask(approver).code.value == "escalation.prompt_limit"
 
 
+@pytest.mark.parametrize("budget", [1, 20])
+def test_terminal_consent_survives_new_form_capability_without_new_question(budget):
+    _, table, _, approver, service = setup(max_prompts=budget)
+    subject = make_subject(impact=ImpactClass.READ)
+    first = ask(approver, subject)
+    entry = inspected(service)
+    channel = Channel(ApprovalChannelKind.INPUT_REQUIRED)
+    assert ask(approver, subject, channel=channel).approval_ref == first.approval_ref
+    assert not channel.forms
+    grant(service, entry)
+    used = ask(approver, subject, channel=channel)
+    assert used.outcome is ApprovalOutcome.APPROVED
+    assert used.approval_ref == first.approval_ref
+    assert used.channel is ApprovalChannelKind.TERMINAL
+    assert not channel.forms
+    assert len(table) == 0
+    if budget == 1:
+        assert ask(approver, subject, channel=channel).code.value == "escalation.prompt_limit"
+
+
 def test_unavailable_terminal_does_not_enable_chat_for_terminal_only_impact():
     _, _, terminal, approver, _ = setup()
     terminal.available = False
