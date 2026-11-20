@@ -1,14 +1,16 @@
 """The defense pipeline: composes the security layers and enforces fail-closed rules (ADR-0004).
 
 One ``DefensePipeline`` serves one proxy session. It checks advertised tools (identity pinning,
-then policy and optional metadata inspection), outgoing calls (policy, then escalation and
-session taint) and returned results (optional local guard), and makes exactly one attempt to
-record a ``SecurityEvent`` per decision.
+then policy and optional metadata inspection), outgoing calls (policy, tool state and session
+taint, then one escalation) and returned results (optional local guard), and makes exactly one
+attempt to record a ``SecurityEvent`` per decision.
 
 Invariants enforced here:
 
 * Most restrictive wins: later layers modify a decision only through ``merge_decisions``.
-* The approver is consulted only for ``ESCALATE``; only ``APPROVED`` turns it into ``ALLOW``.
+* The approver is consulted only for ``ESCALATE``, at most once per call, with every reason;
+  only ``APPROVED`` turns it into ``ALLOW``, and only if a fresh re-check gives the same
+  basis and the approval's mode revision is still current (ADR-0011 sections 1c and 3).
 * ``ESCALATE`` without an approver, and every outcome other than ``APPROVED``, is ``BLOCK``.
 * Any exception or invalid return value from a dependency is ``BLOCK``
   (``pipeline.internal_error``).
@@ -46,7 +48,13 @@ from enum import StrEnum
 from typing import Any, Literal
 
 from mcp_security_proxy.core import (
+    ApprovalChannel,
+    ApprovalModeSnapshot,
+    ApprovalModeSource,
+    ApprovalModeTelemetry,
     ApprovalOutcome,
+    ApprovalResult,
+    ApprovalSubject,
     Approver,
     ContentCategory,
     ContentDigest,
@@ -56,6 +64,7 @@ from mcp_security_proxy.core import (
     DecisionContext,
     DecisionLayer,
     DefenseMode,
+    EscalationCode,
     EventSink,
     EventType,
     Guard,
@@ -148,17 +157,40 @@ _ESCALATION_UNAVAILABLE = Reason(
     code="escalation.unavailable",
     message="Approval could not be obtained; the escalated call was blocked.",
 )
-_ESCALATION_BLOCK_REASONS: dict[ApprovalOutcome, Reason] = {
-    ApprovalOutcome.DENIED: Reason(
-        code="escalation.denied",
+# One fixed message per code an approver may report (ADR-0011); the approver never adds text.
+_ESCALATION_BLOCK_REASONS: dict[EscalationCode, Reason] = {
+    EscalationCode.DENIED: Reason(
+        code=EscalationCode.DENIED.value,
         message="Approval was denied; the escalated call was blocked.",
     ),
-    ApprovalOutcome.TIMEOUT: Reason(
-        code="escalation.timeout",
+    EscalationCode.TIMEOUT: Reason(
+        code=EscalationCode.TIMEOUT.value,
         message="Approval timed out; the escalated call was blocked.",
     ),
-    ApprovalOutcome.UNAVAILABLE: _ESCALATION_UNAVAILABLE,
+    EscalationCode.UNAVAILABLE: _ESCALATION_UNAVAILABLE,
+    EscalationCode.PENDING: Reason(
+        code=EscalationCode.PENDING.value,
+        message="Approval is pending; the call was not run. It may be repeated once approved.",
+    ),
+    EscalationCode.STALE: Reason(
+        code=EscalationCode.STALE.value,
+        message="The call changed after approval was asked; the escalated call was blocked.",
+    ),
+    EscalationCode.PROMPT_LIMIT: Reason(
+        code=EscalationCode.PROMPT_LIMIT.value,
+        message="The session's approval limit was reached; the escalated call was blocked.",
+    ),
+    EscalationCode.OVERSIZE: Reason(
+        code=EscalationCode.OVERSIZE.value,
+        message="The call is too large to show for approval; the escalated call was blocked.",
+    ),
 }
+_STALE = _ESCALATION_BLOCK_REASONS[EscalationCode.STALE]
+# ADR-0011 section 1d: a control-audit failure latches defended tool dispatch closed.
+_DISPATCH_BLOCKED = Reason(
+    code="escalation.dispatch_blocked",
+    message="Approval-mode auditing failed; tool calls are blocked until the proxy restarts.",
+)
 
 # Guard modes (ADR-0009). Fixed texts: no score, content, tool name or exception text.
 GUARD_PASSED = Reason(
@@ -523,6 +555,51 @@ def _elapsed_ms(start: float) -> float:
     return max(0.0, (time.perf_counter() - start) * 1000.0)
 
 
+def _stale(decision: Decision) -> Decision:
+    """An approved or pending decision whose consent is no longer current: a stale block."""
+    return Decision(
+        verdict=Verdict.BLOCK,
+        layer=DecisionLayer.ESCALATION,
+        reasons=(
+            *(
+                r
+                for r in decision.reasons
+                if r.code not in (EscalationCode.APPROVED.value, EscalationCode.PENDING.value)
+            ),
+            _STALE,
+        ),
+        impact=decision.impact,
+        latency_ms=decision.latency_ms,
+    )
+
+
+def _mode_telemetry(snapshot: ApprovalModeSnapshot) -> ApprovalModeTelemetry:
+    return ApprovalModeTelemetry(
+        settings=snapshot.settings,
+        revision=snapshot.revision,
+        custom=snapshot.custom,
+        fallback_mode=None if snapshot.fallback is None else snapshot.fallback.mode,
+        lease_remaining_s=snapshot.lease_remaining_s,
+    )
+
+
+def _approval_fields(
+    result: ApprovalResult | None, snapshot: ApprovalModeSnapshot | None
+) -> dict[str, Any]:
+    """The approval fields of a ``call_checked`` event: fixed values only, never the ID."""
+    fields: dict[str, Any] = {}
+    if result is not None:
+        fields.update(
+            approval_outcome=result.outcome,
+            approval_channel=result.channel,
+            approval_wait_ms=result.wait_ms,
+            approval_ref=result.approval_ref,
+        )
+    if snapshot is not None:
+        fields["approval_mode"] = _mode_telemetry(snapshot)
+    return fields
+
+
 def _disabled() -> Decision:
     return Decision(
         verdict=Verdict.ALLOW, layer=DecisionLayer.PIPELINE, reasons=(_DEFENSE_DISABLED,)
@@ -545,6 +622,7 @@ class DefensePipeline:
         thresholds: Mapping[ContentCategory, GuardThresholds] | None = None,
         guard_settings: GuardSettings | None = None,
         inspection_store: InspectionStore | None = None,
+        mode_source: ApprovalModeSource | None = None,
     ) -> None:
         """Wire one session's layers.
 
@@ -553,6 +631,10 @@ class DefensePipeline:
         ``guard_settings`` override ``thresholds`` per category. A guard needs thresholds for
         every ``ContentCategory``; a missing category raises ``ValueError`` here rather than
         leaving content unjudged later.
+
+        ``approver`` and ``mode_source`` serve approval (ADR-0011): without an approver every
+        ``ESCALATE`` blocks (``escalation.unavailable``). ``mode_source`` is the running
+        approval mode; without one an approver is a fixed configuration at revision 0.
         """
         if guard is not None:
             given = thresholds if thresholds is not None else {}
@@ -582,6 +664,7 @@ class DefensePipeline:
         self._identity_store = identity_store
         self._sink = sink
         self._approver = approver
+        self._mode_source = mode_source
         self._clock = clock if clock is not None else _utc_now
         # (server_id, tool_name) -> descriptor and trust from the latest successful listing.
         self._tools: dict[tuple[str, str], tuple[ToolDescriptor, TrustStatus]] = {}
@@ -600,8 +683,21 @@ class DefensePipeline:
             raise MissingDependencyError("no guard configured")
         return self._guard.max_candidate_chars
 
-    def request_budget(self, received_at: float) -> float | None:
-        """Seconds remaining before the guarded request's delivery margin, or no limit."""
+    @property
+    def approval_enabled(self) -> bool:
+        """Whether an approver is configured (the policy file has an ``[approval]`` section)."""
+        return self._approver is not None
+
+    def request_budget(self, received_at: float, *, call_id: str | None = None) -> float | None:
+        """Seconds remaining before the guarded request's delivery margin, or no limit.
+
+        With the ``call_id`` of an allowed call, time spent waiting for a person to approve it
+        is not counted (ADR-0011 section 3): the approver's own monotonic wait is added to
+        ``received_at``.
+        """
+        pending = self._pending_calls.get(call_id) if call_id is not None else None
+        if pending is not None:
+            received_at = max(received_at, pending.started)
         settings = self._guard_settings
         if settings.request_deadline_s is None:
             return None
@@ -647,52 +743,55 @@ class DefensePipeline:
         return decisions
 
     async def check_call(
-        self, call: ToolCall, ctx: DecisionContext, *, received_at: float | None = None
+        self,
+        call: ToolCall,
+        ctx: DecisionContext,
+        *,
+        received_at: float | None = None,
+        channel: ApprovalChannel | None = None,
     ) -> Decision:
-        """Decide whether a call may be forwarded upstream; one event."""
+        """Decide whether a call may be forwarded upstream; one event.
+
+        ``channel`` is this request's way to show an approval form, when the request declares
+        form elicitation (ADR-0011); without one, an approver can only use its other channels.
+
+        Order (ADR-0011 section 3): policy, the guard's tool state and session taint are merged
+        into one decision, each only raising it. An ``ESCALATE`` asks the approver once, with
+        every reason. After an approval the same steps run again on fresh state, without asking
+        again: the call is allowed only if it is still ``ESCALATE`` with an equal basis, else it
+        is blocked (``escalation.stale``, or the fresh block's own reasons).
+
+        The final gate (ADR-0011 sections 1c and 1d) is the last step before the event: the
+        approved or pending decision's revision must equal the mode source's revision; a latched
+        control-audit failure blocks every defended call (``escalation.dispatch_blocked``). No
+        ``await`` follows the approver's answer: the re-check, the gate, the event and the
+        return to the transport run in one step of the event loop, so no mode change can come
+        between them. The transport settles upstream readiness before calling this method and
+        starts the upstream send right after it returns. The start of the SDK send is the
+        hand-off: the SDK's own write may yield once before enqueueing, and a call handed over
+        is not retracted by a later mode change (ADR-0011 E9).
+
+        Time spent waiting for a person (``ApprovalResult.wait_ms``, the approver's monotonic
+        measurement) does not count against the guard request deadline (ADR-0011 section 3).
+        """
         start = time.perf_counter()
         started = time.monotonic() if received_at is None else received_at
         trust: TrustStatus | None = None
+        result: ApprovalResult | None = None
         try:
             if ctx.mode is DefenseMode.NONE:
                 decision = _disabled()
             else:
-                self._require_guard_path(ctx)
-                cached = self._tools.get((call.server_id, call.tool_name))
-                descriptor, trust = cached if cached is not None else (None, None)
-                decision = _validated_decision(
-                    self._require_policy().evaluate_call(call, descriptor, trust, ctx)
-                )
-                if uses_guard(ctx.mode):
-                    state = self._call_tool_state(descriptor)
-                    if state in _TOOL_REASONS:
-                        decision = merge_decisions(
-                            decision, _blocked(_TOOL_REASONS[state], DecisionLayer.GUARD)
-                        )
+                decision, trust, fingerprint = self._authorize_call(call, ctx)
                 if decision.verdict is Verdict.ESCALATE:
-                    decision = await self._escalate(decision, call, ctx)
-                # Last authorization step, after every policy approval await. There is no
-                # suspension from here through the transport starting its upstream send.
-                if (
-                    uses_guard(ctx.mode)
-                    and self._tainted
-                    and decision.verdict is Verdict.ALLOW
-                    and decision.impact in self._guard_settings.taint_impacts
-                ):
-                    decision = await self._escalate(
-                        merge_decisions(
-                            decision,
-                            Decision(
-                                verdict=Verdict.ESCALATE,
-                                layer=DecisionLayer.GUARD,
-                                reasons=(GUARD_SESSION_TAINTED,),
-                            ),
-                        ),
-                        call,
-                        ctx,
+                    decision, result, trust = await self._escalate(
+                        decision, fingerprint, trust, call, ctx, channel
                     )
         except Exception as exc:
             decision = _internal_error(exc, "check_call")
+        # From here to the return there is no await (the final gate above).
+        if result is not None:
+            started += result.wait_ms / 1000.0
         if (
             uses_guard(ctx.mode)
             and self._tainted
@@ -707,6 +806,7 @@ class DefensePipeline:
             and self._request_expired(started)
         ):
             decision = merge_decisions(decision, _blocked(GUARD_DEADLINE, DecisionLayer.GUARD))
+        decision, snapshot = self._final_gate(decision, ctx)
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
         if not self._emit(
             EventType.CALL_CHECKED,
@@ -716,6 +816,7 @@ class DefensePipeline:
             decision,
             trust,
             guard=_GuardTelemetry(session_tainted=self._tainted) if uses_guard(ctx.mode) else None,
+            approval=_approval_fields(result, snapshot),
         ):
             return _unrecorded(decision)
         if uses_guard(ctx.mode) and decision.verdict is Verdict.ALLOW:
@@ -725,6 +826,74 @@ class DefensePipeline:
             while len(self._pending_calls) > _MAX_PENDING_CALLS:
                 self._pending_calls.popitem(last=False)
         return decision
+
+    def _authorize_call(
+        self, call: ToolCall, ctx: DecisionContext
+    ) -> tuple[Decision, TrustStatus | None, str | None]:
+        """Policy, the guard's tool state and session taint for ``call``; synchronous.
+
+        Returns the merged decision, the cached trust and the fingerprint of the listed
+        descriptor the call was checked against (``None`` for a tool never listed). Runs once
+        before asking and again, on fresh state, after an approval.
+        """
+        self._require_guard_path(ctx)
+        cached = self._tools.get((call.server_id, call.tool_name))
+        descriptor, trust = cached if cached is not None else (None, None)
+        decision = _validated_decision(
+            self._require_policy().evaluate_call(call, descriptor, trust, ctx)
+        )
+        if uses_guard(ctx.mode):
+            state = self._call_tool_state(descriptor)
+            if state in _TOOL_REASONS:
+                decision = merge_decisions(
+                    decision, _blocked(_TOOL_REASONS[state], DecisionLayer.GUARD)
+                )
+            if (
+                self._tainted
+                and decision.verdict in (Verdict.ALLOW, Verdict.ESCALATE)
+                and decision.impact in self._guard_settings.taint_impacts
+            ):
+                decision = merge_decisions(
+                    decision,
+                    Decision(
+                        verdict=Verdict.ESCALATE,
+                        layer=DecisionLayer.GUARD,
+                        reasons=(GUARD_SESSION_TAINTED,),
+                    ),
+                )
+        fingerprint = descriptor.fingerprint() if descriptor is not None else None
+        return decision, trust, fingerprint
+
+    def _final_gate(
+        self, decision: Decision, ctx: DecisionContext
+    ) -> tuple[Decision, ApprovalModeSnapshot | None]:
+        """The approval-mode gate right before the event (ADR-0011 sections 1c and 1d).
+
+        Returns the gated decision and the snapshot it used, which the event records. Without a
+        mode source an approver is a fixed configuration at revision 0. Synchronous.
+        """
+        if ctx.mode is DefenseMode.NONE or (self._mode_source is None and self._approver is None):
+            return decision, None
+        snapshot: ApprovalModeSnapshot | None = None
+        try:
+            if self._mode_source is not None:
+                value = self._mode_source.snapshot()
+                if not isinstance(value, ApprovalModeSnapshot):
+                    raise InvalidDependencyResultError("expected an ApprovalModeSnapshot")
+                snapshot = ApprovalModeSnapshot.model_validate(value.model_dump())
+        except Exception as exc:
+            return _internal_error(exc, "approval mode"), None
+        revision = snapshot.revision if snapshot is not None else 0
+        if (
+            decision.approval in (ApprovalOutcome.APPROVED, ApprovalOutcome.PENDING)
+            and decision.approval_mode_revision != revision
+        ):
+            decision = _stale(decision)
+        if snapshot is not None and snapshot.dispatch_blocked:
+            decision = merge_decisions(
+                decision, _blocked(_DISPATCH_BLOCKED, DecisionLayer.ESCALATION)
+            )
+        return decision, snapshot
 
     async def check_result(
         self,
@@ -1248,27 +1417,73 @@ class DefensePipeline:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _escalate(self, decision: Decision, call: ToolCall, ctx: DecisionContext) -> Decision:
-        """Resolve an ``ESCALATE`` policy decision; anything but explicit approval blocks."""
+    async def _escalate(
+        self,
+        decision: Decision,
+        fingerprint: str | None,
+        trust: TrustStatus | None,
+        call: ToolCall,
+        ctx: DecisionContext,
+        channel: ApprovalChannel | None,
+    ) -> tuple[Decision, ApprovalResult | None, TrustStatus | None]:
+        """Ask once about a merged ``ESCALATE``; anything but a fresh, equal approval blocks.
+
+        Returns the decision, the approver's result (``None`` without an approver) and the
+        trust the decision was made with. After ``APPROVED`` the call is authorized again,
+        synchronously and without asking: a fresh ``BLOCK`` keeps its own reasons; a fresh
+        ``ESCALATE`` with the approved basis allows; anything else, even a fresh ``ALLOW``, is
+        stale (ADR-0011 section 3). Cancellation or a failed re-check never refunds the grant.
+        """
         if self._approver is None:
-            return merge_decisions(
-                decision, _blocked(_ESCALATION_UNAVAILABLE, DecisionLayer.ESCALATION)
+            return (
+                merge_decisions(
+                    decision, _blocked(_ESCALATION_UNAVAILABLE, DecisionLayer.ESCALATION)
+                ),
+                None,
+                trust,
             )
-        outcome = await self._approver.request(decision, call, ctx)
-        if not isinstance(outcome, ApprovalOutcome):
-            # A plain string such as "approved" compares equal to the enum; never accept it.
-            raise InvalidDependencyResultError("expected an ApprovalOutcome")
-        if outcome is ApprovalOutcome.APPROVED:
+        subject = ApprovalSubject(call=call, decision=decision, descriptor_fingerprint=fingerprint)
+        result = await self._approver.request(subject, ctx, channel)
+        if not isinstance(result, ApprovalResult):
+            raise InvalidDependencyResultError("expected an ApprovalResult")
+        # Re-validate: an instance built with ``model_construct`` skips the model's checks.
+        result = ApprovalResult.model_validate(result.model_dump())
+        if result.outcome is ApprovalOutcome.APPROVED:
+            fresh, trust, fresh_fingerprint = self._authorize_call(call, ctx)
+            if fresh.verdict is Verdict.BLOCK:
+                return fresh, result, trust
+            if fresh.verdict is not Verdict.ESCALATE:
+                return (
+                    merge_decisions(decision, _blocked(_STALE, DecisionLayer.ESCALATION)),
+                    (result),
+                    trust,
+                )
+            basis = ApprovalSubject(
+                call=call, decision=fresh, descriptor_fingerprint=fresh_fingerprint
+            ).basis()
+            if basis != result.basis:
+                return (
+                    merge_decisions(fresh, _blocked(_STALE, DecisionLayer.ESCALATION)),
+                    (result),
+                    trust,
+                )
             # The one sanctioned downgrade (ADR-0004 section 3): ESCALATE -> ALLOW on approval.
-            return Decision(
+            approved = Decision(
                 verdict=Verdict.ALLOW,
                 layer=DecisionLayer.ESCALATION,
-                reasons=(*decision.reasons, _ESCALATION_APPROVED),
-                impact=decision.impact,
-                latency_ms=decision.latency_ms,
+                reasons=(*fresh.reasons, _ESCALATION_APPROVED),
+                impact=fresh.impact,
+                latency_ms=fresh.latency_ms,
+                approval=ApprovalOutcome.APPROVED,
+                approval_mode_revision=result.mode_revision,
             )
-        reason = _ESCALATION_BLOCK_REASONS.get(outcome, _ESCALATION_UNAVAILABLE)
-        return merge_decisions(decision, _blocked(reason, DecisionLayer.ESCALATION))
+            return approved, result, trust
+        reason = _ESCALATION_BLOCK_REASONS[result.code]
+        update: dict[str, object] = {"approval": result.outcome}
+        if result.outcome is ApprovalOutcome.PENDING:
+            update["approval_mode_revision"] = result.mode_revision
+        blocked = merge_decisions(decision, _blocked(reason, DecisionLayer.ESCALATION))
+        return blocked.model_copy(update=update), result, trust
 
     # ----------------------------------------------------------------------- guard: results
 
@@ -1507,6 +1722,7 @@ class DefensePipeline:
         content: ContentDigest | None = None,
         structured_content: ContentDigest | None = None,
         guard: _GuardTelemetry | None = None,
+        approval: Mapping[str, Any] | None = None,
     ) -> bool:
         """Make the single attempt to record one event; return whether it was recorded.
 
@@ -1534,6 +1750,7 @@ class DefensePipeline:
                 content=content,
                 structured_content=structured_content,
                 **(guard.fields() if guard is not None else {}),
+                **(approval if approval is not None else {}),
             )
             self._sink.emit(event)
         except Exception as exc:

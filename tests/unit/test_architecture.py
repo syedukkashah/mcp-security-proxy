@@ -35,6 +35,19 @@ UNRESTRICTED = {"cli", "__init__", "__main__"}
 # Only the transport may talk to the MCP SDK.
 SDK_MODULES = {"mcp", "mcp_types"}
 SDK_ALLOWED = {"transport"}
+# Only the guard may load model libraries (ADR-0009); the approval and intent paths stay light.
+GUARD_ONLY_MODULES = {"torch", "transformers", "huggingface_hub", "safetensors", "tokenizers"}
+# Per-component bans on standard-library modules (ADR-0011, ADR-0012, ADR-0013):
+# the intent hook is synchronous, offline and runs no processes; the approval endpoint speaks
+# length-prefixed JSON and never deserializes Python objects.
+FORBIDDEN_STDLIB: dict[str, set[str]] = {
+    "intent": {"asyncio", "http", "socket", "ssl", "subprocess", "urllib.request"},
+    "escalation": {"marshal", "pickle", "shelve"},
+}
+
+
+def _matches(name: str, modules: set[str]) -> bool:
+    return any(name == module or name.startswith(module + ".") for module in modules)
 
 
 def _component(path: Path) -> str:
@@ -117,6 +130,30 @@ def test_dynamic_import_detector_catches_known_forms(tmp_path: Path, source: str
 
 def test_source_tree_is_found() -> None:
     assert (SRC / "core" / "models.py") in MODULES
+
+
+@pytest.mark.parametrize("path", MODULES, ids=lambda p: p.relative_to(SRC).as_posix())
+def test_model_libraries_and_banned_modules_stay_out(path: Path) -> None:
+    component = _component(path)
+    for name in _imports(path):
+        if _matches(name, GUARD_ONLY_MODULES):
+            assert component == "guard", f"{component} must not import a model library ({name})"
+        banned = FORBIDDEN_STDLIB.get(component, set())
+        assert not _matches(name, banned), f"{component} must not import {name}"
+
+
+@pytest.mark.parametrize(
+    ("name", "modules", "expected"),
+    [
+        ("urllib.request", {"urllib.request"}, True),
+        ("urllib.parse", {"urllib.request"}, False),
+        ("socketserver", {"socket"}, False),
+        ("http.client", {"http"}, True),
+        ("transformers.pipelines", {"transformers"}, True),
+    ],
+)
+def test_module_matcher(name: str, modules: set[str], expected: bool) -> None:
+    assert _matches(name, modules) is expected
 
 
 @pytest.mark.parametrize("path", MODULES, ids=lambda p: p.relative_to(SRC).as_posix())

@@ -9,6 +9,7 @@ from fakes import (
     FakeInspectionStore,
     FakePolicy,
     all_thresholds,
+    approval_result,
     make_call,
     make_decision,
     make_descriptor,
@@ -133,10 +134,10 @@ def test_taint_after_policy_await_blocks_every_later_call():
         entered, release = asyncio.Event(), asyncio.Event()
 
         class DelayedApprover(FakeApprover):
-            async def request(self, *args):
+            async def request(self, subject, ctx, channel):
                 entered.set()
                 await release.wait()
-                return ApprovalOutcome.APPROVED
+                return approval_result(ApprovalOutcome.APPROVED, subject)
 
         pipeline, policy, _ = build(verdict=Verdict.ESCALATE, approver=DelayedApprover())
         await pipeline.check_tools([make_descriptor()], CTX)

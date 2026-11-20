@@ -14,11 +14,16 @@ from pathlib import Path
 import pytest
 
 from mcp_security_proxy.core import (
+    ApprovalChannel,
+    ApprovalChannelKind,
     ApprovalOutcome,
+    ApprovalResult,
+    ApprovalSubject,
     ContentDigest,
     ContentItem,
     Decision,
     DecisionContext,
+    EscalationCode,
     SecurityEvent,
     ToolCall,
     ToolDescriptor,
@@ -46,10 +51,19 @@ class RecordingApprover:
         self.calls: list[ToolCall] = []
 
     async def request(
-        self, decision: Decision, call: ToolCall, ctx: DecisionContext
-    ) -> ApprovalOutcome:
-        self.calls.append(call)
-        return self.outcome
+        self, subject: ApprovalSubject, ctx: DecisionContext, channel: ApprovalChannel | None
+    ) -> ApprovalResult:
+        self.calls.append(subject.call)
+        if self.outcome is ApprovalOutcome.APPROVED:
+            return ApprovalResult(
+                outcome=self.outcome,
+                code=EscalationCode.APPROVED,
+                channel=ApprovalChannelKind.TERMINAL,
+                basis=subject.basis(),
+                approval_ref="0" * 32,
+                mode_revision=0,
+            )
+        return ApprovalResult(outcome=ApprovalOutcome.DENIED, code=EscalationCode.DENIED)
 
 
 def _tools(description_suffix: str = "") -> list[ToolDescriptor]:
