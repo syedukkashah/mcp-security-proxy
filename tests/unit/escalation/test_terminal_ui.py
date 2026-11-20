@@ -207,6 +207,33 @@ def test_foreground_watch_detects_new_entries_and_lease_expiry(tmp_path, monkeyp
     assert watch()
 
 
+def test_countdown_refreshes_menus_without_invalidating_prepared_consent(tmp_path, monkeypatch):
+    client, clock, _, _, _ = client_fixture(
+        tmp_path, monkeypatch, mode=ApprovalMode.TERMINAL_ONLY, downgrade="confirm", lease_s=30
+    )
+    now = [100.0]
+    monkeypatch.setattr(ui.time, "monotonic", lambda: now[0])
+    assert ui.choose_mode(MenuConsole("yes\n"), client, "secure", client.service.status())
+    status = client.service.status()
+    consent = ui._watch(client, status)
+    menu = ui._watch(client, status, countdown=True)
+    assert not consent()
+    assert not menu()
+    clock.advance(1)
+    now[0] += 1
+    assert not consent()  # countdown is not a subject/mode revision equality key
+    assert menu()  # the foreground header still refreshes its countdown
+    console = MenuConsole("yes\n")
+
+    def reading_time():
+        clock.advance(5)
+        now[0] += 5
+
+    console.on_confirm = reading_time
+    assert ui.choose_mode(console, client, "in-chat", client.service.status())
+    assert client.service.status()["lease_remaining_s"] == 24  # original lease was not renewed
+
+
 def test_lost_commit_response_is_never_reprepared_or_reconfirmed(tmp_path, monkeypatch):
     client, *_ = client_fixture(tmp_path, monkeypatch, downgrade="confirm")
     original = client.request

@@ -65,6 +65,8 @@ def _watch(
     client: ControlClient,
     status: dict[str, object],
     extra: Callable[[], bool] | None = None,
+    *,
+    countdown: bool = False,
 ) -> Callable[[], bool]:
     checked = 0.0
 
@@ -75,10 +77,10 @@ def _watch(
             return False
         checked = now
         current = _status(client)
-        if any(
-            current.get(k) != status.get(k)
-            for k in ("revision", "lease_remaining_s", "dispatch_blocked")
-        ):
+        fields: tuple[str, ...] = ("revision", "dispatch_blocked")
+        if countdown:
+            fields += ("lease_remaining_s",)
+        if any(current.get(k) != status.get(k) for k in fields):
             return True
         return extra() if extra is not None else False
 
@@ -169,7 +171,7 @@ def mode_menu(console: Console, client: ControlClient) -> None:
         try:
             choice = console.key(
                 "1: Secure; 2: Terminal only; 3: In-chat convenience; q: return",
-                _watch(client, status),
+                _watch(client, status, countdown=True),
             )
             if choice == "q":
                 return
@@ -248,7 +250,7 @@ def approve_menu(console: Console, client: ControlClient) -> None:
         try:
             choice = console.key(
                 "Select one entry; m: mode; n: next page; r: refresh; q: quit",
-                _watch(client, status, changed_list),
+                _watch(client, status, changed_list, countdown=True),
             )
             if choice == "q":
                 return
