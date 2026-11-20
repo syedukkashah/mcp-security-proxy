@@ -19,7 +19,7 @@ from mcp_security_proxy.core import (
 from mcp_security_proxy.policy.engine import PolicyEngine
 from mcp_security_proxy.policy.model import Constraint, PolicyConfig, PolicyDefaults, Rule
 
-CTX = DecisionContext(session_id="test", intent="SENSITIVE_INTENT")
+CTX = DecisionContext(session_id="test")
 TOOL = ToolDescriptor(server_id="fs", name="read_file", description="SENSITIVE_DESCRIPTION")
 CALL = ToolCall(server_id="fs", tool_name="read_file", arguments={"path": "SENSITIVE_ARGUMENT"})
 

@@ -787,17 +787,13 @@ class Decision(_Model):
 class DecisionContext(_Model):
     """Per-session context passed to every check.
 
-    ``intent`` is the user's original request when an optional hook captured it. It is
-    sensitive: it must never be logged, and its absence is never evidence of authorization.
-    Superseded by ADR-0013: the proxy stores no prompt text and reads intent only through an
-    ``IntentSource``. Nothing sets this field; it is removed with the intent step (Phase 4).
+    Intent is assessed through ``IntentSource`` (ADR-0013); no prompt text is carried here.
 
     ``mode`` selects the defenses for the session; it defaults to ``DETERMINISTIC`` so that a
     context built without one is never silently undefended.
     """
 
     session_id: NonEmptyStr
-    intent: str | None = None
     mode: DefenseMode = DefenseMode.DETERMINISTIC
 
 

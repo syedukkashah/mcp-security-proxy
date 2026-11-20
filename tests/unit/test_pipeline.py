@@ -266,7 +266,7 @@ def test_every_approval_outcome(outcome: ApprovalOutcome, verdict: Verdict, code
     escalate = make_decision(Verdict.ESCALATE, code="policy.ask", impact=ImpactClass.HIGH_IMPACT)
     approver = FakeApprover(outcome)
     pipeline, events = _pipeline(FakePolicy(call_result=escalate), approver=approver)
-    call, ctx = make_call(), make_ctx(intent="please do it")
+    call, ctx = make_call(), make_ctx()
 
     decision = asyncio.run(pipeline.check_call(call, ctx))
 
@@ -558,7 +558,7 @@ def test_clock_failures_block(check: str, clock: Callable[[], datetime]) -> None
 @pytest.mark.parametrize("check", CHECKS)
 def test_event_validation_failure_blocks(check: str) -> None:
     # A context that skipped validation has an empty session ID, which SecurityEvent rejects.
-    hollow_ctx = DecisionContext.model_construct(session_id="", intent=None)
+    hollow_ctx = DecisionContext.model_construct(session_id="")
     sink = MemoryEventSink()
     pipeline = DefensePipeline(FakePolicy(), FakeIdentityStore(), sink)
     _assert_internal_error(_run_check(pipeline, check, hollow_ctx))
@@ -581,7 +581,7 @@ def test_pipeline_reason_messages_are_fixed_templates() -> None:
     escalate = make_decision(Verdict.ESCALATE)
     approver = FakeApprover(ApprovalOutcome.DENIED)
     pipeline, events = _pipeline(FakePolicy(call_result=escalate), approver=approver)
-    ctx = make_ctx(intent=sentinel)
+    ctx = make_ctx()
     call = make_call(arguments={"path": sentinel})
 
     decision = asyncio.run(pipeline.check_call(call, ctx))

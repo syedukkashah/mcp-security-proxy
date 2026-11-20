@@ -76,6 +76,9 @@ from mcp_security_proxy.core import (
     ImpactClass,
     InspectionStatus,
     InspectionStore,
+    IntentSettings,
+    IntentSource,
+    IntentState,
     Policy,
     Reason,
     ResultNote,
@@ -186,6 +189,10 @@ _ESCALATION_BLOCK_REASONS: dict[EscalationCode, Reason] = {
     ),
 }
 _STALE = _ESCALATION_BLOCK_REASONS[EscalationCode.STALE]
+_INTENT_UNMENTIONED = Reason(
+    code="intent.destination_unmentioned",
+    message="The complete destination set could not be confirmed against the user's intent record.",
+)
 # ADR-0011 section 1d: a control-audit failure latches defended tool dispatch closed.
 _DISPATCH_BLOCKED = Reason(
     code="escalation.dispatch_blocked",
@@ -367,11 +374,12 @@ class _Score:
 
 @dataclass(frozen=True)
 class _PendingCall:
-    """What ``check_result`` needs from the allowed call: its impact and start time."""
+    """Admitted call state for its result; no later prompt can change the intent flag."""
 
     impact: ImpactClass | None
     verdict: Verdict
     started: float  # receive-time time.monotonic(), before upstream readiness
+    intent_state: IntentState | None
 
 
 @dataclass
@@ -623,6 +631,8 @@ class DefensePipeline:
         guard_settings: GuardSettings | None = None,
         inspection_store: InspectionStore | None = None,
         mode_source: ApprovalModeSource | None = None,
+        intent_source: IntentSource | None = None,
+        intent_settings: IntentSettings | None = None,
     ) -> None:
         """Wire one session's layers.
 
@@ -635,6 +645,10 @@ class DefensePipeline:
         ``approver`` and ``mode_source`` serve approval (ADR-0011): without an approver every
         ``ESCALATE`` blocks (``escalation.unavailable``). ``mode_source`` is the running
         approval mode; without one an approver is a fixed configuration at revision 0.
+
+        ``intent_settings`` enables synchronous, local ``intent_source`` assessment
+        (ADR-0013). Without settings the source is never consulted. A configured but
+        missing source fails closed when checking a defended call.
         """
         if guard is not None:
             given = thresholds if thresholds is not None else {}
@@ -665,6 +679,8 @@ class DefensePipeline:
         self._sink = sink
         self._approver = approver
         self._mode_source = mode_source
+        self._intent_source = intent_source
+        self._intent_settings = intent_settings
         self._clock = clock if clock is not None else _utc_now
         # (server_id, tool_name) -> descriptor and trust from the latest successful listing.
         self._tools: dict[tuple[str, str], tuple[ToolDescriptor, TrustStatus]] = {}
@@ -778,14 +794,15 @@ class DefensePipeline:
         started = time.monotonic() if received_at is None else received_at
         trust: TrustStatus | None = None
         result: ApprovalResult | None = None
+        intent_state: IntentState | None = None
         try:
             if ctx.mode is DefenseMode.NONE:
                 decision = _disabled()
             else:
-                decision, trust, fingerprint = self._authorize_call(call, ctx)
+                decision, trust, fingerprint, intent_state = self._authorize_call(call, ctx)
                 if decision.verdict is Verdict.ESCALATE:
-                    decision, result, trust = await self._escalate(
-                        decision, fingerprint, trust, call, ctx, channel
+                    decision, result, trust, intent_state = await self._escalate(
+                        decision, fingerprint, trust, call, ctx, channel, intent_state
                     )
         except Exception as exc:
             decision = _internal_error(exc, "check_call")
@@ -817,11 +834,19 @@ class DefensePipeline:
             trust,
             guard=_GuardTelemetry(session_tainted=self._tainted) if uses_guard(ctx.mode) else None,
             approval=_approval_fields(result, snapshot),
+            intent_state=intent_state,
         ):
             return _unrecorded(decision)
-        if uses_guard(ctx.mode) and decision.verdict is Verdict.ALLOW:
+        if (
+            ctx.mode is not DefenseMode.NONE
+            and (uses_guard(ctx.mode) or self._intent_settings is not None)
+            and decision.verdict is Verdict.ALLOW
+        ):
             self._pending_calls[call.call_id] = _PendingCall(
-                impact=decision.impact, verdict=decision.verdict, started=started
+                impact=decision.impact,
+                verdict=decision.verdict,
+                started=started,
+                intent_state=intent_state,
             )
             while len(self._pending_calls) > _MAX_PENDING_CALLS:
                 self._pending_calls.popitem(last=False)
@@ -829,12 +854,11 @@ class DefensePipeline:
 
     def _authorize_call(
         self, call: ToolCall, ctx: DecisionContext
-    ) -> tuple[Decision, TrustStatus | None, str | None]:
+    ) -> tuple[Decision, TrustStatus | None, str | None, IntentState | None]:
         """Policy, the guard's tool state and session taint for ``call``; synchronous.
 
-        Returns the merged decision, the cached trust and the fingerprint of the listed
-        descriptor the call was checked against (``None`` for a tool never listed). Runs once
-        before asking and again, on fresh state, after an approval.
+        Returns the merged decision, cached trust, listed descriptor fingerprint and intent
+        state. Runs once before asking and again, on fresh state, after an approval.
         """
         self._require_guard_path(ctx)
         cached = self._tools.get((call.server_id, call.tool_name))
@@ -848,21 +872,48 @@ class DefensePipeline:
                 decision = merge_decisions(
                     decision, _blocked(_TOOL_REASONS[state], DecisionLayer.GUARD)
                 )
-            if (
-                self._tainted
-                and decision.verdict in (Verdict.ALLOW, Verdict.ESCALATE)
-                and decision.impact in self._guard_settings.taint_impacts
-            ):
-                decision = merge_decisions(
-                    decision,
-                    Decision(
-                        verdict=Verdict.ESCALATE,
-                        layer=DecisionLayer.GUARD,
-                        reasons=(GUARD_SESSION_TAINTED,),
-                    ),
-                )
+        intent_state = self._assess_intent(call, ctx)
+        if (
+            intent_state is IntentState.UNMENTIONED
+            and decision.verdict is not Verdict.BLOCK
+            and self._intent_settings is not None
+            and (decision.impact is None or decision.impact in self._intent_settings.raise_on)
+        ):
+            decision = merge_decisions(
+                decision,
+                Decision(
+                    verdict=Verdict.ESCALATE,
+                    layer=DecisionLayer.INTENT,
+                    reasons=(_INTENT_UNMENTIONED,),
+                ),
+            )
+        if (
+            uses_guard(ctx.mode)
+            and self._tainted
+            and decision.verdict in (Verdict.ALLOW, Verdict.ESCALATE)
+            and decision.impact in self._guard_settings.taint_impacts
+        ):
+            decision = merge_decisions(
+                decision,
+                Decision(
+                    verdict=Verdict.ESCALATE,
+                    layer=DecisionLayer.GUARD,
+                    reasons=(GUARD_SESSION_TAINTED,),
+                ),
+            )
         fingerprint = descriptor.fingerprint() if descriptor is not None else None
-        return decision, trust, fingerprint
+        return decision, trust, fingerprint, intent_state
+
+    def _assess_intent(self, call: ToolCall, ctx: DecisionContext) -> IntentState | None:
+        """No prompt or digest crosses this boundary; unexpected failures block the call."""
+        if self._intent_settings is None:
+            return None
+        if self._intent_source is None:
+            raise MissingDependencyError("no intent source configured")
+        state = self._intent_source.assess(call, ctx)
+        if not isinstance(state, IntentState):
+            raise InvalidDependencyResultError("expected an IntentState")
+        return state
 
     def _final_gate(
         self, decision: Decision, ctx: DecisionContext
@@ -930,7 +981,7 @@ class DefensePipeline:
         explicit ``ALLOW`` whose reason says so. The event carries only digests, never content.
         """
         start = time.perf_counter()
-        pending_request = self._pending_calls.get(call.call_id)
+        pending_request = self._pending_calls.pop(call.call_id, None)
         trust: TrustStatus | None = None
         content: ContentDigest | None = None
         structured: ContentDigest | None = None
@@ -971,7 +1022,7 @@ class DefensePipeline:
                     else Coverage.COMPLETE
                 )
                 decision = await self._inspect_result(
-                    call, inspected, synthesized, given, ctx, trust, telemetry
+                    call, inspected, synthesized, given, ctx, trust, telemetry, pending_request
                 )
                 extra = (*telemetry.reasons, *extra)
             else:
@@ -1025,6 +1076,7 @@ class DefensePipeline:
             content=content,
             structured_content=structured,
             guard=telemetry,
+            intent_state=pending_request.intent_state if pending_request is not None else None,
         ):
             return _unrecorded(decision)
         return decision
@@ -1411,6 +1463,7 @@ class DefensePipeline:
 
     async def close(self) -> None:
         """Cancel session-owned metadata work before the transport exits."""
+        self._pending_calls.clear()
         tasks = tuple(self._tool_tasks.values())
         for task in tasks:
             task.cancel()
@@ -1425,11 +1478,12 @@ class DefensePipeline:
         call: ToolCall,
         ctx: DecisionContext,
         channel: ApprovalChannel | None,
-    ) -> tuple[Decision, ApprovalResult | None, TrustStatus | None]:
+        intent_state: IntentState | None,
+    ) -> tuple[Decision, ApprovalResult | None, TrustStatus | None, IntentState | None]:
         """Ask once about a merged ``ESCALATE``; anything but a fresh, equal approval blocks.
 
-        Returns the decision, the approver's result (``None`` without an approver) and the
-        trust the decision was made with. After ``APPROVED`` the call is authorized again,
+        Returns the decision, approver result, trust and intent state. After ``APPROVED``
+        the call is authorized again,
         synchronously and without asking: a fresh ``BLOCK`` keeps its own reasons; a fresh
         ``ESCALATE`` with the approved basis allows; anything else, even a fresh ``ALLOW``, is
         stale (ADR-0011 section 3). Cancellation or a failed re-check never refunds the grant.
@@ -1441,6 +1495,7 @@ class DefensePipeline:
                 ),
                 None,
                 trust,
+                intent_state,
             )
         subject = ApprovalSubject(call=call, decision=decision, descriptor_fingerprint=fingerprint)
         result = await self._approver.request(subject, ctx, channel)
@@ -1449,14 +1504,15 @@ class DefensePipeline:
         # Re-validate: an instance built with ``model_construct`` skips the model's checks.
         result = ApprovalResult.model_validate(result.model_dump())
         if result.outcome is ApprovalOutcome.APPROVED:
-            fresh, trust, fresh_fingerprint = self._authorize_call(call, ctx)
+            fresh, trust, fresh_fingerprint, intent_state = self._authorize_call(call, ctx)
             if fresh.verdict is Verdict.BLOCK:
-                return fresh, result, trust
+                return fresh, result, trust, intent_state
             if fresh.verdict is not Verdict.ESCALATE:
                 return (
                     merge_decisions(decision, _blocked(_STALE, DecisionLayer.ESCALATION)),
                     (result),
                     trust,
+                    intent_state,
                 )
             basis = ApprovalSubject(
                 call=call, decision=fresh, descriptor_fingerprint=fresh_fingerprint
@@ -1466,6 +1522,7 @@ class DefensePipeline:
                     merge_decisions(fresh, _blocked(_STALE, DecisionLayer.ESCALATION)),
                     (result),
                     trust,
+                    intent_state,
                 )
             # The one sanctioned downgrade (ADR-0004 section 3): ESCALATE -> ALLOW on approval.
             approved = Decision(
@@ -1477,13 +1534,13 @@ class DefensePipeline:
                 approval=ApprovalOutcome.APPROVED,
                 approval_mode_revision=result.mode_revision,
             )
-            return approved, result, trust
+            return approved, result, trust, intent_state
         reason = _ESCALATION_BLOCK_REASONS[result.code]
         update: dict[str, object] = {"approval": result.outcome}
         if result.outcome is ApprovalOutcome.PENDING:
             update["approval_mode_revision"] = result.mode_revision
         blocked = merge_decisions(decision, _blocked(reason, DecisionLayer.ESCALATION))
-        return blocked.model_copy(update=update), result, trust
+        return blocked.model_copy(update=update), result, trust, intent_state
 
     # ----------------------------------------------------------------------- guard: results
 
@@ -1496,13 +1553,17 @@ class DefensePipeline:
         ctx: DecisionContext,
         trust: TrustStatus | None,
         telemetry: _GuardTelemetry,
+        pending: _PendingCall | None,
     ) -> Decision:
         """The guard path of ``check_result`` (ADR-0009 points 9-15); fills ``telemetry``."""
         if not isinstance(inspected, ToolResult):
             raise InvalidDependencyResultError("guard modes need the unmarked candidate")
         if type(synthesized) is not int or not 0 <= synthesized <= len(inspected.items):
             raise InvalidDependencyResultError("invalid synthesized count")
-        pending = self._pending_calls.pop(call.call_id, None)
+        if self._intent_settings is not None and pending is None:
+            # Bounded pending state may have been evicted. Never lose forced inspection by
+            # pretending a missing admitted state is an absent intent record.
+            raise InvalidDependencyResultError("missing admitted intent state")
         telemetry.inspection = InspectionStatus.NOT_INSPECTED
         if self._request_expired(pending.started if pending is not None else None):
             return _blocked(GUARD_DEADLINE, DecisionLayer.GUARD)
@@ -1619,7 +1680,10 @@ class DefensePipeline:
             policy_verdict=pending.verdict if pending is not None else Verdict.ALLOW,
             tool_trust=trust,
             exempted=exempted,
-            intent_present=ctx.intent is not None,  # never the intent itself
+            intent_present=pending is not None
+            and pending.intent_state in (IntentState.PRESENT, IntentState.UNMENTIONED),
+            intent_unmentioned=pending is not None
+            and pending.intent_state is IntentState.UNMENTIONED,
         )
         decision = router.route(request)
         if not isinstance(decision, RouteDecision) or not isinstance(decision.action, RouteAction):
@@ -1723,6 +1787,7 @@ class DefensePipeline:
         structured_content: ContentDigest | None = None,
         guard: _GuardTelemetry | None = None,
         approval: Mapping[str, Any] | None = None,
+        intent_state: IntentState | None = None,
     ) -> bool:
         """Make the single attempt to record one event; return whether it was recorded.
 
@@ -1749,6 +1814,7 @@ class DefensePipeline:
                 latency_ms=decision.latency_ms,
                 content=content,
                 structured_content=structured_content,
+                intent_state=intent_state,
                 **(guard.fields() if guard is not None else {}),
                 **(approval if approval is not None else {}),
             )

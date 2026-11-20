@@ -115,8 +115,8 @@ def make_result(call: ToolCall, *texts: str) -> ToolResult:
     )
 
 
-def make_ctx(session_id: str = "session-1", intent: str | None = None) -> DecisionContext:
-    return DecisionContext(session_id=session_id, intent=intent)
+def make_ctx(session_id: str = "session-1") -> DecisionContext:
+    return DecisionContext(session_id=session_id)
 
 
 class FakePolicy:

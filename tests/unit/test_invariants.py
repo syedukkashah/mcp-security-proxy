@@ -519,7 +519,7 @@ def test_no_content_or_intent_leaks_into_events_reasons_or_logs(
                     policy.call_error = error
                 if approver is not None and "approver" in failing:
                     approver.error = error
-                ctx: DecisionContext = make_ctx(intent=f"user asked: {sentinel}")
+                ctx: DecisionContext = make_ctx()
 
                 async def scenario() -> list[Decision]:
                     listed = await pipeline.check_tools(
