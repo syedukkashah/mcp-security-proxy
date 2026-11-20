@@ -24,6 +24,16 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, m
 from mcp_security_proxy.core.structured import lenient_json
 
 __all__ = [
+    "ALLOWED_CODES",
+    "ApprovalChannelKind",
+    "ApprovalMode",
+    "ApprovalModeCode",
+    "ApprovalModePolicy",
+    "ApprovalModeSnapshot",
+    "ApprovalModeTelemetry",
+    "ApprovalOutcome",
+    "ApprovalOverrideField",
+    "ApprovalSettings",
     "ContentCategory",
     "ContentDigest",
     "ContentItem",
@@ -32,11 +42,14 @@ __all__ = [
     "DecisionContext",
     "DecisionLayer",
     "DefenseMode",
+    "EscalationCode",
     "EventType",
     "GuardSettings",
     "GuardThresholds",
     "ImpactClass",
     "InspectionStatus",
+    "IntentSettings",
+    "IntentState",
     "Reason",
     "ResultNote",
     "RouteAction",
@@ -54,6 +67,7 @@ __all__ = [
     "combine_verdicts",
     "marks_results",
     "max_impact",
+    "resolve_approval_mode",
     "uses_guard",
 ]
 
@@ -142,6 +156,100 @@ class DecisionLayer(StrEnum):
     ROUTER = "router"
     GUARD = "guard"
     ESCALATION = "escalation"
+    INTENT = "intent"  # ADR-0013: may only raise a verdict
+
+
+class ApprovalOutcome(StrEnum):
+    """Result of asking for approval of an escalated call (ADR-0011).
+
+    Only ``APPROVED`` permits the call. ``PENDING`` means a question is open and the call is
+    blocked for now: the client will retry with the answer (modern-era form) or the user will
+    answer with the ``approve`` command and the agent repeats the call (terminal channel).
+    Every outcome other than ``APPROVED`` is a block for the request being decided.
+    """
+
+    APPROVED = "approved"
+    DENIED = "denied"
+    TIMEOUT = "timeout"
+    UNAVAILABLE = "unavailable"
+    PENDING = "pending"
+
+
+class ApprovalChannelKind(StrEnum):
+    """How an approval question reaches the user (ADR-0011, ADR-0012)."""
+
+    ELICITATION = "elicitation"  # handshake era: the form is sent and awaited in one request
+    INPUT_REQUIRED = "input_required"  # 2026-07-28 era: the answer arrives on the client's retry
+    TERMINAL = "terminal"  # the second-terminal ``approve`` command; never a client channel
+
+
+class EscalationCode(StrEnum):
+    """The closed set of reason codes an approver may report (ADR-0011).
+
+    The approver returns a code, never text; the pipeline owns the fixed message for each.
+    ``ALLOWED_CODES`` says which codes each outcome may carry.
+    """
+
+    APPROVED = "escalation.approved"
+    DENIED = "escalation.denied"
+    TIMEOUT = "escalation.timeout"
+    UNAVAILABLE = "escalation.unavailable"
+    PENDING = "escalation.pending"
+    STALE = "escalation.stale"  # what was shown changed before the answer was used
+    PROMPT_LIMIT = "escalation.prompt_limit"  # the session's question budget is spent
+    OVERSIZE = "escalation.oversize"  # the call cannot be shown in full on any allowed channel
+
+
+ALLOWED_CODES: dict[ApprovalOutcome, frozenset[EscalationCode]] = {
+    ApprovalOutcome.APPROVED: frozenset({EscalationCode.APPROVED}),
+    ApprovalOutcome.PENDING: frozenset({EscalationCode.PENDING}),
+    ApprovalOutcome.TIMEOUT: frozenset({EscalationCode.TIMEOUT}),
+    ApprovalOutcome.DENIED: frozenset(
+        {EscalationCode.DENIED, EscalationCode.STALE, EscalationCode.PROMPT_LIMIT}
+    ),
+    ApprovalOutcome.UNAVAILABLE: frozenset({EscalationCode.UNAVAILABLE, EscalationCode.OVERSIZE}),
+}
+
+
+class ApprovalMode(StrEnum):
+    """A named approval preset (ADR-0011 section 1a): it selects approval channels only.
+
+    A mode never approves a call and never changes policy, defense mode, guard, intent or any
+    approval invariant. Names are not a security ordering: explicit overrides can make two
+    modes equivalent, so whether a change weakens approval is decided on the effective
+    settings (ADR-0011 section 1b).
+    """
+
+    SECURE = "secure"
+    TERMINAL_ONLY = "terminal-only"
+    IN_CHAT = "in-chat"
+
+
+class ApprovalModeCode(StrEnum):
+    """The fixed reason codes of an ``APPROVAL_MODE_CONTROL`` event (ADR-0011 section 1d).
+
+    A closed set, so no operator input reaches telemetry; unknown target text is rejected,
+    never echoed or logged.
+    """
+
+    STARTED = "approval.mode_started"
+    CHANGED = "approval.mode_changed"
+    EXPIRED = "approval.mode_expired"
+    DENIED = "approval.mode_denied"
+    STALE = "approval.mode_stale"
+    UNCHANGED = "approval.mode_unchanged"
+
+
+class IntentState(StrEnum):
+    """What the optional intent record said about one call (ADR-0013). Never carries text.
+
+    ``ABSENT`` covers every case without a usable record: no hook, no session link, an expired,
+    unreadable or foreign record. It behaves exactly like a proxy without intent.
+    """
+
+    ABSENT = "absent"
+    PRESENT = "present"  # a record applied and every destination in the call was named
+    UNMENTIONED = "unmentioned"  # the call names a destination the user's prompts did not
 
 
 class DefenseMode(StrEnum):
@@ -254,11 +362,17 @@ class RouteAction(StrEnum):
 
 
 class EventType(StrEnum):
-    """Kind of pipeline check that produced a telemetry event."""
+    """Kind of pipeline check that produced a telemetry event.
+
+    ``APPROVAL_MODE_CONTROL`` (ADR-0011 section 1d) records a startup mode, a runtime mode
+    request or a lease expiry; its verdict says whether the control request was accepted, never
+    that a tool call was permitted, so evaluation must filter by event type.
+    """
 
     TOOLS_CHECKED = "tools_checked"
     CALL_CHECKED = "call_checked"
     RESULT_CHECKED = "result_checked"
+    APPROVAL_MODE_CONTROL = "approval_mode_control"
 
 
 # --------------------------------------------------------------------------- tools
@@ -414,6 +528,189 @@ class GuardSettings(_Model):
         return value
 
 
+class ApprovalSettings(_Model):
+    """Operator settings for approval: the policy file's ``[approval]`` section (ADR-0011).
+
+    Without the section no approver is built and every ``ESCALATE`` blocks
+    (``escalation.unavailable``), as in Phases 2 and 3. The numbers are provisional.
+    """
+
+    in_chat: bool = True  # a form with a typed code, where the request declares elicitation
+    terminal: bool = True  # the second-terminal ``approve`` command (ADR-0012)
+    # Impacts a form may not approve; an unknown impact is always terminal-only (ADR-0011 §1).
+    terminal_only: frozenset[ImpactClass] = frozenset({ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
+    oversize: Literal["terminal", "deny"] = "terminal"  # never a partial display
+    timeout_s: float = Field(default=120.0, gt=0.0, le=3600.0)
+    max_prompts: int = Field(default=20, ge=1, le=1000)
+    # ADR-0011 section 1a: the active mode, and two startup-only runtime controls that no mode
+    # change can edit: whether a weaker mode may be selected at runtime, and for how long.
+    mode: ApprovalMode = ApprovalMode.SECURE
+    runtime_downgrade: Literal["deny", "confirm"] = "deny"
+    mode_lease_s: int = Field(default=300, ge=30, le=900)
+
+    @field_validator("oversize", mode="before")
+    @classmethod
+    def _no_truncate(cls, value: object) -> object:
+        if value == "truncate":
+            raise ValueError(
+                'oversize = "truncate" was removed: a call must be shown in full to be '
+                'approved; use "terminal" or "deny"'
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _some_channel(self) -> ApprovalSettings:
+        if not (self.in_chat or self.terminal):
+            raise ValueError("[approval] needs in_chat or terminal; remove the section to deny")
+        return self
+
+
+# The approval fields an operator may set explicitly; each mode presets all of them.
+ApprovalOverrideField = Literal[
+    "in_chat", "terminal", "terminal_only", "oversize", "timeout_s", "max_prompts"
+]
+
+
+def _preset(*, in_chat: bool, terminal_only: frozenset[ImpactClass]) -> dict[str, object]:
+    # Every preset keeps the terminal, terminal fallback for oversize, and the default numbers.
+    return {
+        "in_chat": in_chat,
+        "terminal": True,
+        "terminal_only": terminal_only,
+        "oversize": "terminal",
+        "timeout_s": 120.0,
+        "max_prompts": 20,
+    }
+
+
+_EGRESS = frozenset({ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
+
+# ADR-0011 section 1a. Unknown impact stays terminal-only in every mode (section 1).
+_MODE_PRESETS: dict[ApprovalMode, dict[str, object]] = {
+    ApprovalMode.SECURE: _preset(in_chat=True, terminal_only=_EGRESS),
+    ApprovalMode.TERMINAL_ONLY: _preset(in_chat=False, terminal_only=_EGRESS),
+    ApprovalMode.IN_CHAT: _preset(in_chat=True, terminal_only=frozenset()),
+}
+
+
+class ApprovalModePolicy(_Model):
+    """The startup approval policy every runtime mode is resolved from (ADR-0011 section 1a).
+
+    ``startup`` holds the settings resolved once at startup: the selected mode's preset, then
+    the fields the operator wrote. ``explicit_fields`` names exactly those written fields; a
+    default filled in by validation is not one. Both are fixed for the process lifetime: the
+    explicit values are reapplied to every runtime target and nothing at runtime edits them.
+    """
+
+    startup: ApprovalSettings
+    explicit_fields: frozenset[ApprovalOverrideField] = frozenset()
+
+    @model_validator(mode="after")
+    def _startup_is_resolved(self) -> ApprovalModePolicy:
+        # Selecting the startup mode again must be a no-op, so every field the operator did
+        # not write holds the startup preset's value.
+        preset = _MODE_PRESETS[self.startup.mode]
+        for field, value in preset.items():
+            if field not in self.explicit_fields and getattr(self.startup, field) != value:
+                raise ValueError(
+                    f"{field} differs from the {self.startup.mode.value} preset "
+                    "but is not an explicit field"
+                )
+        return self
+
+
+def resolve_approval_mode(policy: ApprovalModePolicy, target: ApprovalMode) -> ApprovalSettings:
+    """The effective approval settings of ``target`` (ADR-0011 section 1a). Pure, no I/O.
+
+    The target's preset, then the original explicit fields of the startup policy, keeping the
+    startup-only ``runtime_downgrade`` and ``mode_lease_s``. Resolving the startup mode returns
+    the startup settings. Raises ``ValueError`` (a pydantic ``ValidationError``) for an unknown
+    target or an invalid combination, such as terminal-only with an explicit
+    ``terminal = false``: that target is unavailable, never a reason for a startup failure.
+    """
+    mode = ApprovalMode(target)
+    values = dict(_MODE_PRESETS[mode])
+    for field in policy.explicit_fields:
+        values[field] = getattr(policy.startup, field)
+    values["mode"] = mode
+    values["runtime_downgrade"] = policy.startup.runtime_downgrade
+    values["mode_lease_s"] = policy.startup.mode_lease_s
+    return ApprovalSettings.model_validate(values)
+
+
+class ApprovalModeSnapshot(_Model):
+    """The approval mode in force at one instant (ADR-0011 sections 1b and 1c).
+
+    ``settings`` are the effective settings. ``revision`` is the process-local mode revision:
+    zero at startup, incremented by every applied change or expiry, never by a no-op; consent
+    from another revision is stale. ``custom`` is true when explicit fields changed the
+    preset, so the mode name alone must not be shown as its restrictions. During a lease after
+    a weaker change, ``fallback`` is the stronger configuration it returns to and
+    ``lease_remaining_s`` the remaining seconds, for display only (the controller's monotonic
+    deadline is authoritative). ``dispatch_blocked`` means a control-audit failure has latched
+    defended tool dispatch closed until restart.
+    """
+
+    settings: ApprovalSettings
+    revision: int = Field(ge=0)
+    custom: bool
+    fallback: ApprovalSettings | None = None
+    lease_remaining_s: int | None = Field(default=None, ge=0, le=900)
+    dispatch_blocked: bool = False
+
+    @model_validator(mode="after")
+    def _lease_is_whole(self) -> ApprovalModeSnapshot:
+        if (self.fallback is None) != (self.lease_remaining_s is None):
+            raise ValueError("a lease has both a fallback and a remaining time")
+        return self
+
+
+class ApprovalModeTelemetry(_Model):
+    """The approval mode as recorded in an event (ADR-0011 section 1d).
+
+    Only enum settings, booleans and bounded numbers: the full effective settings, so explicit
+    overrides cannot hide behind a preset name. ``fallback_mode`` and ``lease_remaining_s``
+    describe an active lease and are set together.
+    """
+
+    settings: ApprovalSettings
+    revision: int = Field(ge=0)
+    custom: bool
+    fallback_mode: ApprovalMode | None = None
+    lease_remaining_s: int | None = Field(default=None, ge=0, le=900)
+
+    @model_validator(mode="after")
+    def _lease_is_whole(self) -> ApprovalModeTelemetry:
+        if (self.fallback_mode is None) != (self.lease_remaining_s is None):
+            raise ValueError("a lease has both a fallback mode and a remaining time")
+        return self
+
+
+_ApprovalModeAction = Literal["startup", "tighten", "relax", "expire", "request"]
+_ApprovalModeResult = Literal["applied", "denied", "noop"]
+
+
+class IntentSettings(_Model):
+    """Operator settings for intent capture: the policy file's ``[intent]`` section (ADR-0013).
+
+    Without the section no intent record is read. Every switch may only widen what is
+    checked or what counts as mentioned within the user's own prompts; none lowers a verdict.
+    """
+
+    ttl_s: float = Field(default=43200.0, gt=0.0, le=604800.0)
+    scope: Literal["latest_prompt", "session"] = "latest_prompt"
+    host_match: Literal["exact", "subdomains"] = "exact"
+    raise_on: frozenset[ImpactClass] = frozenset({ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
+
+    @field_validator("raise_on")
+    @classmethod
+    def _covers_egress(cls, value: frozenset[ImpactClass]) -> frozenset[ImpactClass]:
+        # Operators may add read or write, never drop send or high_impact (ADR-0013 §5).
+        if not {ImpactClass.SEND, ImpactClass.HIGH_IMPACT} <= value:
+            raise ValueError("raise_on must include send and high_impact")
+        return value
+
+
 class ToolInspectionRecord(_Model):
     """A completed inspection of one exact descriptor under one detector configuration.
 
@@ -452,20 +749,48 @@ class Reason(_Model):
 
 
 class Decision(_Model):
-    """The outcome of one layer, or of the whole pipeline, for a single check."""
+    """The outcome of one layer, or of the whole pipeline, for a single check.
+
+    ``approval`` is set only by the pipeline's escalation step (ADR-0011): it tells the transport
+    that an approval question was asked for this call and how it ended, so a ``PENDING`` block
+    can be returned as a request for input. ``merge_decisions`` drops it, so any later layer that
+    blocks turns the result back into an ordinary block.
+
+    ``approval_mode_revision`` is the approval-mode revision of an ``APPROVED`` or ``PENDING``
+    approval (ADR-0011 section 1c), set only alongside one and dropped with it by the merge.
+    It never changes the verdict: an approval still allows and every other outcome blocks.
+    """
 
     verdict: Verdict
     layer: DecisionLayer
     reasons: tuple[Reason, ...] = Field(min_length=1)
     impact: ImpactClass | None = None
     latency_ms: float = Field(default=0.0, ge=0.0)
+    approval: ApprovalOutcome | None = None
+    approval_mode_revision: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _approval_matches_verdict(self) -> Decision:
+        if self.approval_mode_revision is not None and self.approval not in (
+            ApprovalOutcome.APPROVED,
+            ApprovalOutcome.PENDING,
+        ):
+            raise ValueError("a mode revision belongs only to an approved or pending approval")
+        if self.approval is None:
+            return self
+        expected = Verdict.ALLOW if self.approval is ApprovalOutcome.APPROVED else Verdict.BLOCK
+        if self.verdict is not expected:
+            raise ValueError("an approved escalation allows; every other outcome blocks")
+        return self
 
 
 class DecisionContext(_Model):
     """Per-session context passed to every check.
 
-    ``intent`` is the user's original request when an optional hook captured it (Phase 4). It is
+    ``intent`` is the user's original request when an optional hook captured it. It is
     sensitive: it must never be logged, and its absence is never evidence of authorization.
+    Superseded by ADR-0013: the proxy stores no prompt text and reads intent only through an
+    ``IntentSource``. Nothing sets this field; it is removed with the intent step (Phase 4).
 
     ``mode`` selects the defenses for the session; it defaults to ``DETERMINISTIC`` so that a
     context built without one is never silently undefended.
@@ -523,7 +848,13 @@ class SecurityEvent(_Model):
     (Phase 3) add ``inspection``, ``route``, ``guard_profile`` (which names the model and
     revision), ``guard_score`` (the profile's aggregate score), guard and readiness latency,
     ``coverage`` and ``delivered_content`` (what the agent received, apart from what the
-    upstream sent), ``session_tainted`` and ``tool_inspection``; never any text.
+    upstream sent), ``session_tainted`` and ``tool_inspection``; never any text. Approval and
+    intent (Phase 4) add ``approval_outcome``, ``approval_channel``, ``approval_wait_ms`` (time
+    spent waiting for a person), ``approval_ref`` (a random value shared by the two requests of
+    one modern-era or terminal approval, never the approval ID itself) and ``intent_state``.
+    Approval modes (ADR-0011 section 1d) add ``approval_mode`` (the mode a call's final check
+    used, or a control event's mode afterwards), and for ``APPROVAL_MODE_CONTROL`` events only
+    ``approval_mode_previous``, ``approval_mode_action`` and ``approval_mode_result``.
 
     Versioning rule (ADR-0004 section 6): adding an optional field does not change the schema
     version. Readers must come from the same release: older code rejects newer events, because
@@ -558,6 +889,16 @@ class SecurityEvent(_Model):
     delivered_content: ContentDigest | None = None
     session_tainted: bool | None = None
     tool_inspection: ToolInspectionState | None = None
+    # Phase 4 (ADR-0011, ADR-0013): never an argument, code, prompt text or destination.
+    approval_outcome: ApprovalOutcome | None = None
+    approval_channel: ApprovalChannelKind | None = None
+    approval_wait_ms: float | None = Field(default=None, ge=0.0)
+    approval_ref: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
+    intent_state: IntentState | None = None
+    approval_mode: ApprovalModeTelemetry | None = None
+    approval_mode_previous: ApprovalModeTelemetry | None = None
+    approval_mode_action: _ApprovalModeAction | None = None
+    approval_mode_result: _ApprovalModeResult | None = None
 
     @field_validator("timestamp")
     @classmethod
@@ -565,3 +906,33 @@ class SecurityEvent(_Model):
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("timestamp must be timezone-aware")
         return value
+
+    @model_validator(mode="after")
+    def _approval_mode_fields(self) -> SecurityEvent:
+        if self.event_type is not EventType.APPROVAL_MODE_CONTROL:
+            if (
+                self.approval_mode_previous is not None
+                or self.approval_mode_action is not None
+                or self.approval_mode_result is not None
+            ):
+                raise ValueError("only an approval_mode_control event records a mode change")
+            if self.approval_mode is not None and self.event_type is not EventType.CALL_CHECKED:
+                raise ValueError("only call and mode control events carry an approval mode")
+            return self
+        if (
+            self.approval_mode is None
+            or self.approval_mode_action is None
+            or self.approval_mode_result is None
+        ):
+            raise ValueError("a mode control event records the mode, action and result")
+        if self.tool_name is not None or self.layer is not DecisionLayer.ESCALATION:
+            raise ValueError("a mode control event has layer escalation and no tool name")
+        accepted = Verdict.BLOCK if self.approval_mode_result == "denied" else Verdict.ALLOW
+        if self.verdict is not accepted:
+            raise ValueError("a denied mode request blocks; an applied or unchanged one allows")
+        if self.approval_mode_action == "startup":
+            if self.approval_mode_result != "applied" or self.approval_mode_previous is not None:
+                raise ValueError("a startup mode is applied and has no previous mode")
+        elif self.approval_mode_result == "applied" and self.approval_mode_previous is None:
+            raise ValueError("an applied mode change records the previous mode")
+        return self
