@@ -174,6 +174,42 @@ bounded-lifecycle test verifies normal cleanup. Forced process termination may
 leave only this test fixture's temporary files; do not call that successful
 cleanup. No background service is installed or left running.
 
+### Automated probe startup and operation deadlines (CI follow-up)
+
+The automated same-user control uses the fixture-only `-WaitForStart` switch.
+The helper flushes `IPC_PROBE compiling` before `Add-Type`, then completes
+compilation and the unchanged SID/administrator checks before flushing
+`IPC_PROBE ready`. The test allows up to 60 seconds for that cold startup phase.
+It then sends the fixed `probe` line on stdin and starts a separate 15-second
+deadline covering raw access checks and process exit. The helper flushes
+`IPC_PROBE probing` before the first raw open. This handshake controls only an
+isolated test process; it is not an approval or human-presence check. The manual
+commands above omit the switch and run the same access checks directly.
+
+The parent captures fixture stdout/stderr in test-owned files instead of output
+pipes, avoiding a wait for EOF from an output handle a compiler child might
+inherit. A failure includes phase/output diagnostics; timeout kills and reaps
+the launched probe process within a separate five-second cleanup wait. There is
+no automatic retry, execution-policy change, new skip or altered access right.
+
+This follows inspection of
+[CI run 44752027708](https://github.com/syedukkashah/mcp-security-proxy/actions/runs/44752027708),
+whose only Windows failure was the old combined 15-second `subprocess.run`
+timeout while joining its stdout reader. That log has no stage marker and
+cannot establish whether cold `Add-Type`, startup or inherited output handles
+caused the delay, nor whether a raw access check had started. Cold compilation
+is a possibility, not a claimed diagnosis. The new markers distinguish those
+phases on the next CI run rather than treating a longer total deadline as proof
+of working access control.
+
+Local follow-up verification: all 54 applicable IPC/helper/framing cases pass,
+with 15 POSIX cases skipped on this Windows host. The actual PowerShell positive
+control passed in 0.58 seconds; a real wrong-SID control failed before readiness
+or raw access as required. Simulated delayed startup, stalled startup, stalled
+raw probe and startup exit regressions verify independent deadlines, hard
+failure and process cleanup. The coordinator owns cherry-pick, review, push and
+CI validation; second-account acceptance and the UI hold remain unchanged.
+
 ## Evidence and outstanding acceptance
 
 Applicable Windows/framing/helper tests: **49 passed in 3.23s**. After the final
