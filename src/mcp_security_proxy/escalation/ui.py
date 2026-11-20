@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from typing import cast
 
 from mcp_security_proxy.escalation.client import ControlClient, reachable
-from mcp_security_proxy.escalation.console import Console, ScreenChanged
+from mcp_security_proxy.escalation.console import Console, ScreenChanged, ScreenRefresh
 from mcp_security_proxy.escalation.prompt import escape
 
 _SELECTORS = "123456789abcdefghijk"  # 20 entries per page; m, n, q and r remain menu commands
@@ -66,23 +66,26 @@ def _watch(
     status: dict[str, object],
     extra: Callable[[], bool] | None = None,
     *,
-    countdown: bool = False,
+    redraw: Callable[[dict[str, object]], None] | None = None,
 ) -> Callable[[], bool]:
     checked = 0.0
+    remaining = status.get("lease_remaining_s")
 
     def changed() -> bool:
-        nonlocal checked
+        nonlocal checked, remaining
         now = time.monotonic()
         if now - checked < 0.4:
             return False
         checked = now
         current = _status(client)
-        fields: tuple[str, ...] = ("revision", "dispatch_blocked")
-        if countdown:
-            fields += ("lease_remaining_s",)
-        if any(current.get(k) != status.get(k) for k in fields):
+        if any(current.get(k) != status.get(k) for k in ("revision", "dispatch_blocked")):
             return True
-        return extra() if extra is not None else False
+        if extra is not None and extra():
+            return True
+        if current.get("lease_remaining_s") != remaining:
+            remaining = current.get("lease_remaining_s")
+            raise ScreenRefresh((lambda: redraw(current)) if redraw is not None else None)
+        return False
 
     return changed
 
@@ -125,7 +128,12 @@ def choose_mode(
         if not console.interactive:
             raise ValueError("A weaker mode requires interactive stdin and stdout TTYs")
         started = time.monotonic()
-        refresh = _watch(client, status, lambda: time.monotonic() - started >= 29)
+        refresh = _watch(
+            client,
+            status,
+            lambda: time.monotonic() - started >= 29,
+            redraw=lambda current: header(console, client, current),
+        )
         text = (
             f"Exact instance: {client.instance.instance_id}\n"
             f"Before: {escape(prepared['before'])}\nAfter: {escape(prepared['after'])}\n"
@@ -171,7 +179,7 @@ def mode_menu(console: Console, client: ControlClient) -> None:
         try:
             choice = console.key(
                 "1: Secure; 2: Terminal only; 3: In-chat convenience; q: return",
-                _watch(client, status, countdown=True),
+                _watch(client, status),
             )
             if choice == "q":
                 return
@@ -190,6 +198,8 @@ def mode_menu(console: Console, client: ControlClient) -> None:
                     console.write("This target is disabled by the effective startup restrictions.")
         except ScreenChanged:
             console.write("State changed or lease expired. Reopen the screen before confirming.")
+        except ScreenRefresh:
+            continue
 
 
 def approve_entry(
@@ -212,7 +222,9 @@ def approve_entry(
             for k in ("entry_id", "basis", "revision", "state", "display")
         )
 
-    refresh = _watch(client, status, changed_entry)
+    refresh = _watch(
+        client, status, changed_entry, redraw=lambda current: header(console, client, current)
+    )
     header(console, client, status)
     if not console.page(f"Remaining lifetime: {entry['remaining_s']} s\n{display}", refresh):
         return
@@ -245,12 +257,27 @@ def approve_menu(console: Console, client: ControlClient) -> None:
             )
 
         def changed_list(page: int = cursor, snapshot: dict[str, object] = listed) -> bool:
-            return client.request("list", cursor=page) != snapshot
+            current = _ok(client.request("list", cursor=page))
+
+            def structural(value: dict[str, object]) -> dict[str, object]:
+                return {
+                    **value,
+                    "entries": [
+                        {key: item for key, item in row.items() if key != "remaining_s"}
+                        for row in _rows(value["entries"])
+                    ],
+                }
+
+            if structural(current) != structural(snapshot):
+                return True
+            if current != snapshot:
+                raise ScreenRefresh  # countdown-only redraw preserves the list page cursor
+            return False
 
         try:
             choice = console.key(
                 "Select one entry; m: mode; n: next page; r: refresh; q: quit",
-                _watch(client, status, changed_list, countdown=True),
+                _watch(client, status, changed_list),
             )
             if choice == "q":
                 return
@@ -267,6 +294,8 @@ def approve_menu(console: Console, client: ControlClient) -> None:
         except ScreenChanged:
             console.write("Approval screen is stale. Review the refreshed state and select again.")
             cursor = 0
+        except ScreenRefresh:
+            continue
 
 
 def add_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

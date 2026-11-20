@@ -8,7 +8,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from mcp_security_proxy.escalation.console import Console, ScreenChanged, accepts, safe_text
+from mcp_security_proxy.escalation.console import (
+    Console,
+    ScreenChanged,
+    ScreenRefresh,
+    accepts,
+    safe_text,
+)
 
 
 class ScriptConsole(Console):
@@ -79,6 +85,35 @@ def test_even_last_page_needs_explicit_acknowledgement():
     with pytest.raises(EOFError):
         ScriptConsole().page("complete subject")
     assert not ScriptConsole("y").page("complete subject")
+
+
+def test_presentation_refresh_preserves_partially_typed_confirmation():
+    console = ScriptConsole("yes\n")
+    polls = [0]
+
+    def refresh():
+        polls[0] += 1
+        if polls[0] == 2:
+            raise ScreenRefresh(lambda: console.write("Lease: 29 s"))
+        return False
+
+    assert console.confirm("Confirm? [y/N]", refresh)
+    assert console.drains == 1
+    assert "Lease: 29 s" in console.stdout.getvalue()
+
+
+def test_presentation_refresh_repeats_unacknowledged_page():
+    console = ScriptConsole(" ")
+    polls = [0]
+
+    def refresh():
+        polls[0] += 1
+        if polls[0] == 2:
+            raise ScreenRefresh
+        return False
+
+    assert console.page("complete subject", refresh)
+    assert console.stdout.getvalue().count("complete subject") == 2
 
 
 def test_confirm_drains_before_reading_and_menu_key_is_not_consent():

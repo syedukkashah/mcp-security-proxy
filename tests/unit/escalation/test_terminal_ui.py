@@ -9,7 +9,7 @@ from test_terminal_control import ask, setup
 
 from mcp_security_proxy.core import ApprovalMode
 from mcp_security_proxy.escalation import ui
-from mcp_security_proxy.escalation.console import ScreenChanged
+from mcp_security_proxy.escalation.console import ScreenChanged, ScreenRefresh
 from mcp_security_proxy.escalation.discovery import Instance
 
 
@@ -216,13 +216,15 @@ def test_countdown_refreshes_menus_without_invalidating_prepared_consent(tmp_pat
     assert ui.choose_mode(MenuConsole("yes\n"), client, "secure", client.service.status())
     status = client.service.status()
     consent = ui._watch(client, status)
-    menu = ui._watch(client, status, countdown=True)
+    menu = ui._watch(client, status)
     assert not consent()
     assert not menu()
     clock.advance(1)
     now[0] += 1
-    assert not consent()  # countdown is not a subject/mode revision equality key
-    assert menu()  # the foreground header still refreshes its countdown
+    with pytest.raises(ScreenRefresh):
+        consent()  # presentation refresh, not stale consent
+    with pytest.raises(ScreenRefresh):
+        menu()
     console = MenuConsole("yes\n")
 
     def reading_time():
@@ -232,6 +234,94 @@ def test_countdown_refreshes_menus_without_invalidating_prepared_consent(tmp_pat
     console.on_confirm = reading_time
     assert ui.choose_mode(console, client, "in-chat", client.service.status())
     assert client.service.status()["lease_remaining_s"] == 24  # original lease was not renewed
+
+
+def test_list_timer_redraw_preserves_later_page_cursor(tmp_path, monkeypatch):
+    client, clock, _, _, approver = client_fixture(tmp_path, monkeypatch, max_prompts=30)
+    from escalation_fakes import make_subject
+
+    from mcp_security_proxy.core import ImpactClass
+
+    for index in range(25):
+        ask(approver, make_subject({"index": index}, impact=ImpactClass.SEND))
+    now = [100.0]
+    monkeypatch.setattr(ui.time, "monotonic", lambda: now[0])
+
+    class LaterPageConsole(MenuConsole):
+        advanced = False
+
+        def _character(self, refresh):
+            if self.keys[0] == "q" and not self.advanced:
+                clock.advance(2)
+                now[0] += 2
+                self.advanced = True
+            return super()._character(refresh)
+
+    assert ui.command_main(["approve"], LaterPageConsole("nq")) == 0
+    cursors = [values["cursor"] for op, values in client.calls if op == "list"]
+    later = cursors[cursors.index(20) :]
+    assert len(later) >= 2
+    assert set(later) == {20}
+
+
+@pytest.mark.parametrize("elapsed", [2, 30])
+def test_partial_call_confirmation_survives_ticks_but_not_actual_expiry(
+    tmp_path, monkeypatch, elapsed
+):
+    client, clock, table, _, approver = client_fixture(
+        tmp_path, monkeypatch, mode=ApprovalMode.TERMINAL_ONLY, downgrade="confirm", lease_s=30
+    )
+    now = [100.0]
+    monkeypatch.setattr(ui.time, "monotonic", lambda: now[0])
+    assert ui.choose_mode(MenuConsole("yes\n"), client, "secure", client.service.status())
+    ask(approver)
+
+    class TimedConsole(MenuConsole):
+        advanced = False
+
+        def _character(self, refresh):
+            if self.keys[0] == "e" and not self.advanced:
+                clock.advance(elapsed)
+                now[0] += elapsed
+                self.advanced = True
+            return super()._character(refresh)
+
+    console = TimedConsole("1yes\nq")
+    assert ui.command_main(["approve"], console) == 0
+    grants = [op for op, _ in client.calls if op == "grant"]
+    if elapsed < 30:
+        assert grants == ["grant"]
+        assert table.terminal_entries()[0].state.value == "granted"
+        assert console.drains == 1
+    else:
+        assert not grants
+        assert len(table) == 0
+
+
+def test_partial_weakening_confirmation_survives_countdown_without_reprepare(tmp_path, monkeypatch):
+    client, clock, _, _, _ = client_fixture(
+        tmp_path, monkeypatch, mode=ApprovalMode.TERMINAL_ONLY, downgrade="confirm", lease_s=30
+    )
+    now = [100.0]
+    monkeypatch.setattr(ui.time, "monotonic", lambda: now[0])
+    assert ui.choose_mode(MenuConsole("yes\n"), client, "secure", client.service.status())
+
+    class TimedConsole(MenuConsole):
+        advanced = False
+
+        def _character(self, refresh):
+            if self.keys[0] == "e" and not self.advanced:
+                clock.advance(2)
+                now[0] += 2
+                self.advanced = True
+            return super()._character(refresh)
+
+    console = TimedConsole("yes\n")
+    assert ui.choose_mode(console, client, "in-chat", client.service.status())
+    assert client.service.status()["lease_remaining_s"] == 28
+    assert [op for op, _ in client.calls].count("mode_prepare") == 2
+    assert [op for op, _ in client.calls].count("mode_commit") == 2
+    assert console.drains == 1
 
 
 def test_lost_commit_response_is_never_reprepared_or_reconfirmed(tmp_path, monkeypatch):

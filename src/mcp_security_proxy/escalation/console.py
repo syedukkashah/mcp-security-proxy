@@ -17,6 +17,17 @@ class ScreenChanged(Exception):
     """A displayed consent snapshot is stale and must be reopened."""
 
 
+class ScreenRefresh(Exception):
+    """Redraw presentation without replacing the current consent or partially typed answer."""
+
+    def __init__(self, render: Callable[[], None] | None = None) -> None:
+        self.render = render
+
+    def redraw(self) -> None:
+        if self.render is not None:
+            self.render()
+
+
 class _ViewportChanged(Exception):
     """Repeat the current page at the new geometry before advancing."""
 
@@ -114,7 +125,14 @@ class Console:
         self.write(prompt)
         value = ""
         while True:
-            char = self._character(refresh)
+            try:
+                char = self._character(refresh)
+            except ScreenRefresh as update:
+                update.redraw()
+                self.write(prompt)
+                self.stdout.write(safe_text(value))
+                self.stdout.flush()
+                continue
             if char in {"\r", "\n"}:
                 self.write("")
                 return value
@@ -143,8 +161,11 @@ class Console:
         lines = safe_text(text).split("\n")
         index, offset = 0, 0
         while index < len(lines):
-            if refresh is not None and refresh():
-                raise ScreenChanged
+            try:
+                if refresh is not None and refresh():
+                    raise ScreenChanged
+            except ScreenRefresh as update:
+                update.redraw()
             viewport = self._viewport()
             columns, count = viewport
             if columns < 2:
@@ -174,6 +195,10 @@ class Console:
             try:
                 choice = self.key(prompt, watch_page)
                 watch_page()  # catch a resize between the last poll and the keypress
+            except ScreenRefresh as update:
+                update.redraw()
+                index, offset = start
+                continue
             except _ViewportChanged:
                 index, offset = start
                 continue
