@@ -57,8 +57,8 @@ It does **not** authorize implementation. Each phase still needs its own `APPROV
   - shared contracts: `core/` types, `pyproject.toml` dependency lists, the CLI command surface;
   - ADRs;
   - integration and the phase plan/status docs.
-- **Worker A** (infrastructure and runtime code) and **Worker B** (tests, fixtures, docs or a second runtime module, depending on the phase). Each runs Codex or Claude Code in its own Orca worktree. At most two writers at once.
-- **Reviewer:** read-only, and preferably a *different* agent family from the writers (e.g. Codex reviewing Claude's work) so the review is independent.
+- **Worker A** (infrastructure and runtime code) and **Worker B** (tests, fixtures, docs or a second runtime module, depending on the phase). Each runs Claude Code in its own Orca worktree (models: AGENTS.md rule 11). At most two writers at once.
+- **Reviewer:** read-only, and a *fresh* session with no part in writing the code under review, so the review is independent. (Until 2026-11-16 a different agent family, such as Codex, was preferred; from 2026-11-19 every session is Claude Opus 5.5.)
 
 **Branches.** `main` is protected by convention. Integration branches are `phase-N/integration`; task branches are `phase-N/PN-XX-slug`. Commits are small and atomic. No force-push, no branch deletion, and no push until a remote exists and pushing is authorized.
 
@@ -240,19 +240,14 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 
 ## Phase 3: Local guard and adaptive router (capabilities C, D)
 
-> **Status (2026-11-16): in progress** on `phase-3/integration`, under
-> [`phase-3.md`](phase-3.md) revision 4 and its later approval entries. Done: guard, router and
-> pipeline integration (P3-01 to P3-03, P3-03f), corpus/runner/benchmark (P3-04), validation
-> evidence and P3-05e, the calibration/held-out pilot and benchmark, P3-05w and the P3-06 docs.
-> Horizon Small and Wolf Small are `validated` under v1 with the
-> [exact permitted field pins](../guard.md#5-supported-environment); PG2 22M remains a failed-v1
-> `candidate`, observation-only in the pilot. **Wolf Small is the provisional ungated default.**
-> The P3-09 window coverage fix (one `classify` call scored as one document) and the isolated
-> manual smoke run with Claude Code are done on `phase-3/final-candidate`, pending the final
-> review. Pending: P3-07 final review (Claude Fable 5.2), P3-08 PR/CI gates and gate G3; the
-> broader runtime matrix remains unvalidated. The task list below is the original roadmap text;
-> where it differs (for example `NullGuard`, PG2 as default, ProtectAI as fallback), the phase
-> plan supersedes it. Operator guide: [`../guard.md`](../guard.md).
+> **Status (2026-11-16): complete.** Merged to `main` as `7f84629` (PR #49, gate G3) under
+> [`phase-3.md`](phase-3.md) revision 4 and its approval entries. Horizon Small and Wolf Small
+> are `validated` under v1 with the [exact permitted field pins](../guard.md#5-supported-environment);
+> PG2 22M remains a failed-v1 `candidate`, observation-only in the pilot. **Wolf Small is the
+> provisional ungated default.** Guard modes are supported only on the measured Windows stack;
+> the broader runtime matrix remains unvalidated. The task list below is the original roadmap
+> text; where it differs (for example `NullGuard`, PG2 as default, ProtectAI as fallback), the
+> phase plan supersedes it. Operator guide: [`../guard.md`](../guard.md).
 
 **Goal.** Optional local guard inference, invoked only when a deterministic router decides it's needed.
 
@@ -298,7 +293,14 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 
 **Goal.** ESCALATE becomes a real, reliable approval prompt where the client supports it. Otherwise it is denied. Optional local intent capture feeds the router.
 
-**Tasks**
+> **Superseded by [`phase-4.md`](phase-4.md)** (approved 2026-11-19). That plan's task table
+> (P4-00s, P4-00c, P4-01a-c, P4-02, P4-03, P4-04, P4-05, P4-06, optional P4-07), exit criteria
+> and section 12 answers replace the table and questions below. The open questions are settled
+> there: the terminal `approve` channel is in scope (ADR-0012, not ADR-0010); intent hooks are
+> for Claude Code only in Phase 4 (Codex after the owner re-verifies its session link); intent
+> is matched through `CLAUDE_CODE_SESSION_ID`. The text below is kept as the original outline.
+
+**Tasks (original outline)**
 
 | ID | Owner | Scope |
 |---|---|---|

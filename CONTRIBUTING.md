@@ -14,18 +14,22 @@ Work happens in phases (see [`docs/plans/phase-roadmap.md`](docs/plans/phase-roa
 2. A phase starts only after the project owner writes **`APPROVED: PHASE N.`** Finishing one
    phase never authorizes the next.
 3. Each task is done on its own branch, by its assigned owner, touching only its owned files.
-4. Task branches merge into the phase integration branch through reviewed pull requests.
-5. An independent read-only review checks the integrated phase; findings go back to the owning
-   task.
-6. The phase integration branch merges into `main` only after the owner's approval gate.
+4. From Phase 4 on, each task opens one pull request against `main` once the orchestrator has
+   reviewed it, and the owner merges it on GitHub. Agents never merge. New behaviour stays off
+   by default until the phase closes, so `main` stays safe between merges. (Phases 0-3 used a
+   `phase-N/integration` branch merged into `main` at the end.)
+5. Before the phase gate, an independent read-only review checks the whole phase on `main`;
+   findings go back to the owning task as new pull requests.
+6. The phase closes with the owner's gate (for example G4) after that review and the manual
+   checks in the phase plan.
 
 ## Branches
 
 | Branch | Purpose |
 |---|---|
-| `main` | Approved, integrated phases only. Never commit to it directly. |
-| `phase-N/integration` | Integration branch for phase N, e.g. `phase-1/integration`. |
-| `phase-N/PN-XX-short-slug` | One task, e.g. `phase-1/P1-02-policy-rules`. |
+| `main` | Reviewed, owner-merged work. Never commit to it directly. |
+| `phase-N/PN-XX-short-slug` | One task, e.g. `phase-4/P4-01a-escalation`. |
+| `phase-N/integration` | Phases 0-3 only; not used from Phase 4 on. |
 
 If a tool creates the branch for you with a different name (for example an Orca worktree), put
 the task ID(s) in the pull request title and description.
@@ -45,18 +49,16 @@ Never force-push, rebase shared branches, or delete branches without explicit au
 
 ## Pull requests and review
 
-- Every change goes through a pull request: task branch → `phase-N/integration`, and
-  `phase-N/integration` → `main`.
+- Every change goes through a pull request: task branch → `main` (from Phase 4 on).
 - Fill in the [pull request template](.github/pull_request_template.md), including real command
   output.
 - **Keep pull requests reviewable**, about 1,000 changed lines or less, so a reviewer can read
-  them commit by commit. Larger work, including a phase's `phase-N/integration` → `main` merge,
-  is split into a **stack** of pull requests, each based on the branch of the one before it
+  them commit by commit. A task larger than that is split into a **stack** of pull requests, each based on the branch of the one before it
   (`phase-N/pr-01-…` on `main`, `phase-N/pr-02-…` on `pr-01`, and so on). Each pull request in
   the stack passes the checks on its own, and its description says its place in the stack.
   Merge the stack in order.
-- **Review is required.** Nobody merges their own unreviewed pull request, and nothing reaches
-  `main` without the owner's phase approval.
+- **Review is required.** Nobody merges their own unreviewed pull request, and only the owner
+  merges into `main`, within an approved phase.
 
 ## Definition of Done
 
