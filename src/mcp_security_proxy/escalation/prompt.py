@@ -42,7 +42,9 @@ REASON_TEXTS: dict[str, str] = {
     "guard.session_tainted": "Untrusted content was seen earlier in this session.",
     "guard.mid_confidence": "The local guard was unsure about content in this call.",
     "router.strong_indicator": "A strong injection indicator was found.",
-    "intent.destination_unmentioned": "The destination was not mentioned in your prompt.",
+    "intent.destination_unmentioned": (
+        "The complete destination set could not be confirmed against the user's intent record."
+    ),
 }
 _GENERIC_REASON = "Another check requires approval for this call."
 _NO_FINGERPRINT = "unavailable (the tool was never listed)"

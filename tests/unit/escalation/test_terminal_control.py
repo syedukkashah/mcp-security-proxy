@@ -7,6 +7,7 @@ from escalation_fakes import Channel, Clock, Recorder, make_ctx, make_policy, ma
 
 from mcp_security_proxy.core import ApprovalChannelKind, ApprovalMode, ApprovalOutcome, ImpactClass
 from mcp_security_proxy.escalation import ApprovalModeController, ApprovalTable, ElicitationApprover
+from mcp_security_proxy.escalation.prompt import REASON_TEXTS, build_prompt
 from mcp_security_proxy.escalation.protocol import ControlService
 from mcp_security_proxy.escalation.terminal import TerminalApprover
 
@@ -125,6 +126,18 @@ def test_snapshot_is_full_escaped_and_immutable():
     assert "\\u202e" in shown["display"]
     assert "\x1b" not in shown["display"]
     assert "é" not in shown["display"]
+
+
+def test_intent_reason_uses_canonical_complete_set_wording_on_both_channels():
+    _, _, _, approver, service = setup()
+    subject = make_subject(impact=ImpactClass.SEND, codes=("intent.destination_unmentioned",))
+    expected = (
+        "The complete destination set could not be confirmed against the user's intent record."
+    )
+    assert REASON_TEXTS["intent.destination_unmentioned"] == expected
+    assert expected in build_prompt(subject, "ACE347")
+    ask(approver, subject)
+    assert expected in inspected(service)["display"]
 
 
 def test_oversize_unavailable_never_creates_truncated_entry_or_spends_budget():
