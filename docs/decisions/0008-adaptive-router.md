@@ -49,6 +49,11 @@ classification.
   table-driven with positive, negative and near-miss cases.
 - `intent_present` is accepted but unused until Phase 4; it can never cause a skip.
 
+*Amended 2026-11-19 (Phase 4, [ADR-0013](0013-intent.md), accepted 2026-11-20):* a new row before row 5:
+`intent_unmentioned` (the call named a destination the user's prompts did not) → `RUN_GUARD`,
+`router.intent_unmentioned`. Such a result is inspected even under an operator exemption. The
+router receives the flag only, never text, and intent still can never cause a skip.
+
 ## Resolved questions
 
 - **Indicator amendments (owner, 2026-11-15).** Unicode tag characters can smuggle invisible

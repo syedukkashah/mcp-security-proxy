@@ -59,6 +59,12 @@ We will define the shared vocabulary in `src/mcp_security_proxy/core/`, which im
    - `Guard` and `Approver` are `async`, because inference and human approval are slow. Pipeline methods are therefore `async`.
    - `Guard`, `Router`, `Approver` and their result types are **provisional**: Phase 1 exercises them only through test fakes.
 
+   *Amended 2026-11-19 (Phase 4, [ADR-0011](0011-approval.md), accepted 2026-11-20):* `Approver` is final:
+   `request(subject, ctx, channel) -> ApprovalResult`, with a closed `EscalationCode` and a new
+   `pending` outcome that blocks the request being decided. §3 still holds: only an approval
+   whose basis equals the re-checked call's basis turns `escalate` into `allow`. `IntentSource`
+   is added and may only raise a verdict ([ADR-0013](0013-intent.md)).
+
 8. **Tool identity.** `ToolDescriptor.fingerprint()` is the SHA-256 of canonical JSON (sorted keys, compact separators) over every field except `server_id`, which is the pin-store key.
 
 ## Consequences
