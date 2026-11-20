@@ -42,10 +42,11 @@ class ApprovalEndpoint:
         self._task = asyncio.create_task(asyncio.to_thread(self._serve))
         self._task.add_done_callback(lambda _: self._disable())
         try:
-            available = await asyncio.wrap_future(self._ready)
+            available = await asyncio.shield(asyncio.wrap_future(self._ready))
         except BaseException:
             await self.__aexit__()
             raise
+        available = available and self._active and not self._task.done()
         self.service.terminal.available = available
         if available:
             self._timer = asyncio.create_task(self._maintain())
@@ -106,22 +107,7 @@ class ApprovalEndpoint:
                 try:
                     accepted = listener.accept(deadline=time.monotonic() + 0.2)
                     connection = accepted if isinstance(accepted, PosixSocket) else listener
-                    deadline = time.monotonic() + IO_TIMEOUT
-                    packet = receive(connection, deadline=deadline)
-                    if self._loop is None:
-                        raise RuntimeError("IPC loop unavailable")
-                    response = asyncio.run_coroutine_threadsafe(self._dispatch(packet), self._loop)
-                    try:
-                        result = response.result(timeout=IO_TIMEOUT)
-                    except concurrent.futures.TimeoutError:
-                        response.cancel()
-                        raise TimeoutError("IPC state deadline") from None
-                    send(connection, result, deadline=deadline)
-                    if isinstance(connection, WindowsPipe):
-                        # DisconnectNamedPipe discards unread output. Wait for the official
-                        # client to close after receiving, bounded by the same I/O deadline.
-                        with contextlib.suppress(OSError, EOFError):
-                            connection.read(1, deadline=deadline)
+                    self._exchange(connection)
                 except (OSError, ValueError, EOFError):
                     pass  # fixed failure/closed connection; no sensitive exception logging
                 finally:
@@ -151,6 +137,25 @@ class ApprovalEndpoint:
 
     def _disable(self) -> None:
         self.service.terminal.available = False
+
+    def _exchange(self, connection: PosixSocket | WindowsPipe) -> None:
+        """Request/future/response locals end before the accept loop becomes idle (R-T2)."""
+        deadline = time.monotonic() + IO_TIMEOUT
+        packet = receive(connection, deadline=deadline)
+        if self._loop is None:
+            raise RuntimeError("IPC loop unavailable")
+        response = asyncio.run_coroutine_threadsafe(self._dispatch(packet), self._loop)
+        try:
+            result = response.result(timeout=IO_TIMEOUT)
+        except concurrent.futures.TimeoutError:
+            response.cancel()
+            raise TimeoutError("IPC state deadline") from None
+        send(connection, result, deadline=deadline)
+        if isinstance(connection, WindowsPipe):
+            # DisconnectNamedPipe discards unread output. Wait for the official
+            # client to close after receiving, bounded by the same I/O deadline.
+            with contextlib.suppress(OSError, EOFError):
+                connection.read(1, deadline=deadline)
 
 
 def new_instance(root: Path | None = None) -> Instance:

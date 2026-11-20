@@ -1,9 +1,14 @@
 """Native temporary IPC only: publication, auth, exact client targeting and lifecycle."""
 
 import asyncio
+import contextlib
+import gc
 import json
+import tempfile
 import threading
+import weakref
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from escalation_fakes import make_ctx, make_subject
@@ -15,6 +20,13 @@ from mcp_security_proxy.escalation.discovery import Instance, PrivateFiles, cand
 from mcp_security_proxy.escalation.endpoint import ApprovalEndpoint
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def tmp_path():
+    """Short isolated paths fit Unix sockets on Linux as well as named pipes on Windows."""
+    with tempfile.TemporaryDirectory(prefix="p4ipc-") as directory:
+        yield Path(directory)
 
 
 def build(root):
@@ -190,3 +202,69 @@ def test_client_refuses_changed_instance_before_connect(tmp_path, monkeypatch):
     )
     with pytest.raises(OSError, match="Selected proxy instance changed"):
         ControlClient(instance).request("mode_status")
+
+
+def test_inspect_response_and_expired_snapshot_are_released_while_endpoint_idle(tmp_path):
+    class Response(dict):
+        pass
+
+    async def scenario():
+        endpoint, client, approver, table = build(tmp_path / "private")
+        observed = []
+        original = endpoint.service.handle
+
+        def record(packet):
+            response = original(packet)
+            if packet.get("op") == "inspect":
+                response = Response(response)
+                observed.append(weakref.ref(response))
+            return response
+
+        endpoint.service.handle = record
+        async with endpoint:
+            await approver.request(make_subject(impact=ImpactClass.SEND), make_ctx(), None)
+            entry = table.terminal_entries()[0]
+            await asyncio.to_thread(client.request, "inspect", entry_id=entry.approval_id)
+            table._clock.advance(120)
+            table.sweep()
+            assert entry.display is None
+            # No subsequent request overwrites the endpoint's last response references.
+            for _ in range(30):
+                gc.collect()
+                if observed and observed[0]() is None:
+                    break
+                await asyncio.sleep(0.02)
+            assert len(observed) == 1
+            assert observed[0]() is None
+
+    asyncio.run(scenario())
+
+
+def test_startup_cancellation_cleans_published_discovery_and_native_listener(tmp_path, monkeypatch):
+    from mcp_security_proxy.escalation import endpoint as module
+
+    original = module.publish
+    starting, release = threading.Event(), threading.Event()
+
+    def pause(*args):
+        starting.set()
+        assert release.wait(2)
+        return original(*args)
+
+    monkeypatch.setattr(module, "publish", pause)
+
+    async def scenario():
+        endpoint, client, _, _ = build(tmp_path / "private")
+        opening = asyncio.create_task(endpoint.__aenter__())
+        try:
+            assert await asyncio.to_thread(starting.wait, 2)
+            opening.cancel()
+        finally:
+            release.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await opening
+        assert not client.instance.path.exists()
+        assert not client.instance.directory.exists()
+        assert not endpoint.service.terminal.available
+
+    asyncio.run(scenario())

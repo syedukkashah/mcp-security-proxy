@@ -250,4 +250,5 @@ class ApprovalTable:
 
     def _release(self, entry: ApprovalEntry) -> None:
         entry.state = EntryState.CONSUMED
+        entry.display = None
         self._entries.pop(entry.approval_id, None)
