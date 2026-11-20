@@ -36,7 +36,7 @@ guard = [
 ]
 
 [project.scripts]
-mcp-security-proxy = "mcp_security_proxy.cli:main"
+mcp-security-proxy = "mcp_security_proxy.__main__:main"
 
 [dependency-groups]
 dev = [
