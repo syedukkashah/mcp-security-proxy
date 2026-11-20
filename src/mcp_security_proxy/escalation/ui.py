@@ -314,7 +314,8 @@ def command_main(args: Sequence[str], console: Console | None = None) -> int:
     except (OSError, ValueError):
         # Never interpolate exception text: OS errors can carry endpoint paths.
         print(
-            "mcp-security-proxy: terminal control unavailable; check instance, TTYs and terminal size",
+            "mcp-security-proxy: terminal control unavailable; "
+            "check instance, TTYs and terminal size",
             file=sys.stderr,
         )
         return 2
