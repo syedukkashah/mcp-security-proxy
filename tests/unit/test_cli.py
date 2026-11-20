@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import json
 import logging
 from importlib.metadata import version
 from pathlib import Path
@@ -13,7 +14,14 @@ import pytest
 import mcp_security_proxy
 from mcp_security_proxy import cli
 from mcp_security_proxy.cli import EXIT_NOT_IMPLEMENTED, EXIT_USAGE, RunOptions, main
-from mcp_security_proxy.core import DefenseMode, ToolDescriptor, Verdict
+from mcp_security_proxy.core import (
+    DefenseMode,
+    IntentSettings,
+    IntentState,
+    ToolCall,
+    ToolDescriptor,
+    Verdict,
+)
 from mcp_security_proxy.marking import SpotlightMarker
 
 
@@ -310,6 +318,8 @@ def test_run_wires_policy_pins_events_and_the_marker(
     assert len(ctx.session_id) == 32
     # The pipeline enforced the loaded policy, pinned to --pins and recorded to --events.
     assert call["probe"] == [Verdict.ALLOW, Verdict.BLOCK]
+    assert call["pipeline"]._intent_source is None
+    assert call["pipeline"]._intent_settings is None
     assert (tmp_path / "pins.json").exists()
     assert len((tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()) == 2
     assert capsys.readouterr().out == ""
@@ -317,6 +327,86 @@ def test_run_wires_policy_pins_events_and_the_marker(
     # so the pipeline fails closed.
     late = asyncio.run(call["pipeline"].check_tools(PROBE[:1], ctx))
     assert [decision.verdict for _, decision in late] == [Verdict.BLOCK]
+
+
+def test_run_wires_opt_in_intent_to_the_shared_claude_session_store(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    transport_calls: list[dict[str, Any]],
+) -> None:
+    from mcp_security_proxy.intent.hook import run_user_prompt_hook
+    from mcp_security_proxy.intent.source import LocalIntentSource
+
+    shared_state = tmp_path / "state"
+    monkeypatch.setattr(platformdirs, "user_state_path", lambda *args, **kwargs: shared_state)
+    client_session_id = "client-session-123"
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", client_session_id)
+    run_user_prompt_hook(
+        io.BytesIO(
+            json.dumps(
+                {
+                    "session_id": client_session_id,
+                    "hook_event_name": "UserPromptSubmit",
+                    "prompt": "Send this to https://allowed.example/path",
+                }
+            ).encode()
+        )
+    )
+
+    policy = tmp_path / "policy.toml"
+    policy.write_text(
+        VALID_POLICY + '\n[intent]\nttl_s = 600\nscope = "session"\n', encoding="utf-8"
+    )
+    assert main(_run_argv(tmp_path, "--policy", str(policy))) == 0
+    (call,) = transport_calls
+    pipeline = call["pipeline"]
+    source = pipeline._intent_source
+    assert isinstance(source, LocalIntentSource)
+    assert source._session_id == client_session_id
+    assert source._store.directory == shared_state / "intent"
+    assert pipeline._intent_settings == IntentSettings(ttl_s=600, scope="session")
+    assert call["ctx"].session_id != client_session_id
+    assert (
+        source.assess(
+            ToolCall(
+                server_id="fs", tool_name="send", arguments={"url": "https://allowed.example/path"}
+            ),
+            call["ctx"],
+        )
+        is IntentState.PRESENT
+    )
+    assert (
+        source.assess(
+            ToolCall(
+                server_id="fs", tool_name="send", arguments={"url": "https://other.example/path"}
+            ),
+            call["ctx"],
+        )
+        is IntentState.UNMENTIONED
+    )
+
+
+def test_run_captures_claude_session_environment_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    transport_calls: list[dict[str, Any]],
+) -> None:
+    class Environment(dict[str, str]):
+        reads = 0
+
+        def get(self, key: str, default: str | None = None) -> str | None:
+            if key == "CLAUDE_CODE_SESSION_ID":
+                self.reads += 1
+            return super().get(key, default)
+
+    environment = Environment(CLAUDE_CODE_SESSION_ID="captured-once")
+    monkeypatch.setattr(cli.os, "environ", environment)
+    policy = tmp_path / "policy.toml"
+    policy.write_text(VALID_POLICY + "\n[intent]\n", encoding="utf-8")
+    assert main(_run_argv(tmp_path, "--policy", str(policy))) == 0
+    assert environment.reads == 1
+    (call,) = transport_calls
+    assert call["pipeline"]._intent_source._session_id == "captured-once"
 
 
 def test_run_returns_the_transport_exit_code(
