@@ -44,6 +44,7 @@ from mcp_types import INTERNAL_ERROR
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 from mcp_security_proxy.core import (
+    ApprovalOutcome,
     DecisionContext,
     EventType,
     ResultMarker,
@@ -58,9 +59,11 @@ from mcp_security_proxy.core import (
 )
 from mcp_security_proxy.marking import NON_TEXT_NOTICE, prepare_result, select_guard_candidate
 from mcp_security_proxy.pipeline import DefensePipeline, TransportBlock
+from mcp_security_proxy.transport.approval import HandshakeChannel, ModernChannel, request_channel
 from mcp_security_proxy.transport.mapping import (
     BLOCKED_CALL_TEMPLATE,
     INTERNAL_ERROR_MESSAGE,
+    PENDING_APPROVAL_MESSAGE,
     UPSTREAM_FAILURE_MESSAGE,
     WITHHELD_RESULT_TEMPLATE,
     blocked_result,
@@ -314,17 +317,31 @@ class ProxyServer:
 
     async def _on_call_tool(
         self, ctx: ServerRequestContext[Any], params: types.CallToolRequestParams
-    ) -> types.CallToolResult:
+    ) -> types.CallToolResult | types.InputRequiredResult:
         self._remember_session(ctx)
         try:
-            return await self._call_tool(params)
+            # ADR-0011 section 4: a channel only for a request that declares form elicitation,
+            # and only when approval is configured.
+            channel = request_channel(ctx, params) if self._pipeline.approval_enabled else None
+            return await self._call_tool(params, channel)
         except MCPError:
             raise
         except Exception as exc:
             logger.error("tools/call failed inside the proxy: %s", type(exc).__name__)
             raise MCPError(INTERNAL_ERROR, INTERNAL_ERROR_MESSAGE) from None
 
-    async def _call_tool(self, params: types.CallToolRequestParams) -> types.CallToolResult:
+    async def _call_tool(
+        self,
+        params: types.CallToolRequestParams,
+        channel: HandshakeChannel | ModernChannel | None = None,
+    ) -> types.CallToolResult | types.InputRequiredResult:
+        """One ``tools/call``: one ``call_checked`` event, then at most one upstream call.
+
+        With approval configured, upstream readiness is settled before the pipeline's check in
+        every mode, so nothing the proxy awaits sits between the pipeline's final gate and the
+        start of the upstream send (ADR-0011 section 1c, E9). The start of the SDK send is the
+        hand-off; a mode change after it does not retract the call.
+        """
         received_at = time.monotonic()  # proxy-owned; before readiness or any other await
         try:
             name = validate_tool_name(params.name)
@@ -361,17 +378,39 @@ class ProxyServer:
                 return await self._deadline_failed(call, EventType.CALL_CHECKED)
             except UpstreamError:
                 await self._upstream_failed(EventType.CALL_CHECKED, name)
-            decision = await self._pipeline.check_call(call, self._ctx, received_at=received_at)
+            decision = await self._pipeline.check_call(
+                call, self._ctx, received_at=received_at, channel=channel
+            )
         else:
-            decision = await self._pipeline.check_call(call, self._ctx)
+            if self._pipeline.approval_enabled:
+                try:
+                    await self.upstream.prepare_call()
+                except UpstreamError:
+                    await self._upstream_failed(EventType.CALL_CHECKED, name)
+            decision = await self._pipeline.check_call(call, self._ctx, channel=channel)
         if decision.verdict is not Verdict.ALLOW:
+            # ADR-0011 section 2: only a pending approval asked through this request's modern
+            # channel, with its recorded form, becomes a request for input. A terminal pending
+            # approval is a fixed blocked result, like every other block.
+            if (
+                isinstance(channel, ModernChannel)
+                and decision.verdict is Verdict.BLOCK
+                and decision.approval is ApprovalOutcome.PENDING
+                and channel.form is not None
+            ):
+                return channel.input_required()
+            if decision.approval is ApprovalOutcome.PENDING:
+                return types.CallToolResult(
+                    content=[types.TextContent(text=PENDING_APPROVAL_MESSAGE)], is_error=True
+                )
             return blocked_result(decision, BLOCKED_CALL_TEMPLATE)
 
         # Forward exactly the arguments that were checked; client ``_meta`` is not forwarded.
         arguments = dict(call.arguments) if params.arguments is not None else None
+        # No await from the pipeline's final gate to the start of the upstream send.
         try:
             if uses_guard(self._ctx.mode):
-                budget = self._pipeline.request_budget(received_at)
+                budget = self._pipeline.request_budget(received_at, call_id=call.call_id)
                 if budget is None:
                     upstream_result = await self.upstream.call_tool(name, arguments, prepared=True)
                 elif budget <= 0:
@@ -384,7 +423,9 @@ class ProxyServer:
                             name, arguments, prepared=True
                         )
             else:
-                upstream_result = await self.upstream.call_tool(name, arguments)
+                upstream_result = await self.upstream.call_tool(
+                    name, arguments, prepared=self._pipeline.approval_enabled
+                )
         except TimeoutError:
             if not uses_guard(self._ctx.mode):
                 raise

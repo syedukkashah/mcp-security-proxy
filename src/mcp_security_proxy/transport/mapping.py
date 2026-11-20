@@ -43,6 +43,7 @@ from mcp_security_proxy.pipeline import GUARD_FAILURE_CODES
 __all__ = [
     "BLOCKED_CALL_TEMPLATE",
     "INTERNAL_ERROR_MESSAGE",
+    "PENDING_APPROVAL_MESSAGE",
     "UPSTREAM_FAILURE_MESSAGE",
     "WITHHELD_RESULT_TEMPLATE",
     "MarkedResultMismatchError",
@@ -55,6 +56,10 @@ __all__ = [
     "tool_result_from_upstream",
 ]
 
+PENDING_APPROVAL_MESSAGE = (
+    "Approval is pending. Run mcp-security-proxy approve in another terminal, "
+    "then repeat the tool call after approval."
+)
 BLOCKED_CALL_TEMPLATE = "Blocked by mcp-security-proxy policy ({codes}). The tool was not run."
 WITHHELD_RESULT_TEMPLATE = (
     "Blocked by mcp-security-proxy policy ({codes}). The tool result was withheld."
