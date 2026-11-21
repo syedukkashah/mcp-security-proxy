@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -172,6 +172,94 @@ def test_login_rejection_alone_is_not_discovery_proof(
     )
     monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: next(responses))
     assert p4_00s.probe(prepared, sys.executable, False) == 1
+
+
+@pytest.fixture
+def probe_observations(
+    prepared: Path, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[list[dict[str, Any]], bool], int]:
+    def probe(records: list[dict[str, Any]], legacy: bool) -> int:
+        def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            if argv[-2:] == ["auth", "status"]:
+                return subprocess.CompletedProcess(
+                    argv, 1, '{"loggedIn":false,"authMethod":"none"}'
+                )
+            for record in records:
+                p4_00s.append_summary(prepared, record)
+            return subprocess.CompletedProcess(argv, 1, "Not logged in")
+
+        monkeypatch.setattr(subprocess, "run", run)
+        return p4_00s.probe(prepared, sys.executable, legacy)
+
+    return probe
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["modern", "legacy"])
+@pytest.mark.parametrize(
+    ("evidence", "expected"),
+    [
+        pytest.param({"method": "tools/list", "form_capability": True}, 0, id="complete"),
+        pytest.param({"form_capability": True}, 1, id="missing-method"),
+        pytest.param({"method": "tools/call", "form_capability": True}, 1, id="wrong-method"),
+        pytest.param({"method": "tools/list"}, 1, id="missing-capability"),
+        pytest.param({"method": "tools/list", "form_capability": False}, 1, id="false-capability"),
+        pytest.param({"method": "tools/list", "form_capability": 1}, 1, id="numeric-capability"),
+        pytest.param(
+            {"method": "tools/list", "form_capability": "true"}, 1, id="string-capability"
+        ),
+        pytest.param({"method": "tools/list", "form_capability": None}, 1, id="null-capability"),
+    ],
+)
+def test_probe_requires_method_and_boolean_form_capability(
+    probe_observations: Callable[[list[dict[str, Any]], bool], int],
+    legacy: bool,
+    evidence: dict[str, Any],
+    expected: int,
+) -> None:
+    record = {
+        "protocol": "2025-11-25" if legacy else "2026-07-28",
+        "session_matches_initial": True,
+        **evidence,
+    }
+    assert probe_observations([record], legacy) == expected
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["modern", "legacy"])
+@pytest.mark.parametrize(
+    "mismatch",
+    [
+        pytest.param({"protocol": "unexpected"}, id="wrong-protocol"),
+        pytest.param({"session_matches_initial": False}, id="wrong-session"),
+        pytest.param({"session_matches_initial": 1}, id="numeric-session"),
+    ],
+)
+def test_probe_retains_protocol_and_exact_session_checks(
+    probe_observations: Callable[[list[dict[str, Any]], bool], int],
+    legacy: bool,
+    mismatch: dict[str, Any],
+) -> None:
+    record = {
+        "protocol": "2025-11-25" if legacy else "2026-07-28",
+        "session_matches_initial": True,
+        "method": "tools/list",
+        "form_capability": True,
+        **mismatch,
+    }
+    assert probe_observations([record], legacy) == 1
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["modern", "legacy"])
+def test_probe_requires_all_evidence_in_the_same_record(
+    probe_observations: Callable[[list[dict[str, Any]], bool], int], legacy: bool
+) -> None:
+    records = [
+        {
+            "protocol": "2025-11-25" if legacy else "2026-07-28",
+            "session_matches_initial": True,
+        },
+        {"method": "tools/list", "form_capability": True},
+    ]
+    assert probe_observations(records, legacy) == 1
 
 
 def test_owner_command_prepares_but_does_not_execute(

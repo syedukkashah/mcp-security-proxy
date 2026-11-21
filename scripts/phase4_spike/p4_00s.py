@@ -302,6 +302,8 @@ def probe(root: Path, executable: str, legacy: bool) -> int:
     discovered = any(
         record.get("protocol") == expected_protocol
         and record.get("session_matches_initial") is True
+        and record.get("method") == "tools/list"
+        and record.get("form_capability") is True
         for record in records
     )
     return 0 if (discovered and result.returncode == 1 and "Not logged in" in result.stdout) else 1
