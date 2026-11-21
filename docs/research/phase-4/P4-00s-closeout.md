@@ -39,24 +39,47 @@ directory and exited before writing its protocol/session/capability summary. Tha
 fixed for isolated child processes. The initial integrated predicate also incorrectly required
 an allowed listing rather than accepting an escalated, visible descriptor; it is corrected.
 No per-attempt integrated protocol/session equality is claimed from those failed probes.
-The corrected combined probe has offline regression coverage but needs a native rerun.
 
-Automatic approval review rejected a further `claude --print` diagnostic because it might
-consume paid quota. That command did not execute; no alternative launch bypassed the
-rejection. Additional prompt launches require resolution through the coordinator/owner.
+Automatic approval review rejected a further standalone `claude --print` diagnostic because
+it might consume paid quota. That command did not execute and was never repeated. In response
+`msg_18f98219a37c`, the coordinator confirmed the owner's Claude quota is exhausted and
+authorized only the source-reviewed guarded helper as a safer credential-free alternative.
+The helper scrubs auth/provider variables, uses `--bare` to avoid OAuth/keychain reads,
+and refuses startup unless isolated auth reports `loggedIn:false`/`authMethod:none`.
+Approval review permitted that guarded command; no authenticated/model turn was authorized.
+
+**Corrected native rerun: six discovery passes.** At helper commit
+`f12f934d478ab98753201ed5df45fb1a75afe486`, with unchanged production source at the base
+above, all six guarded invocations returned helper exit 0:
+
+| Scenario | Default observer protocol | Legacy observer protocol | Both invocations |
+|---|---|---|---|
+| `form` | `2026-07-28` | `2025-11-25` | Discovery pass, login rejection |
+| `terminal` | `2026-07-28` | `2025-11-25` | Discovery pass, login rejection |
+| `intent` | `2026-07-28` | `2025-11-25` | Discovery pass, login rejection |
+
+Each printed exact booleans `form_capability:true`, `session_env_present:true`,
+`session_matches_initial:true`, `proxy_listing_checked:true`, `proxy_call_attempted:false`,
+plus `method:tools/list`, auth/startup exit 1 and `login_required:true`. Protocol and
+startup-session summaries come from the paired observer in the same native launch;
+the integrated proxy independently emitted fresh listing checks. Its telemetry does not
+directly expose the negotiated protocol or external client session ID. This is not a
+paired proxy/UserPromptSubmit observation. After both attempts and reruns, each scenario
+has four eligible send_email listing checks, zero call checks and zero upstream tool calls.
+No code, model response, form answer or human interaction was collected.
 
 ### Evidence classes and remaining acceptance
 
 | Case | Actual evidence from this work | Native UI / human status |
 |---|---|---|
-| Integrated client discovery | Six native attempts reached proxy listing checks; zero upstream tool calls; combined observer failed as above | Narrow discovery observation only; corrected combined check pending |
+| Integrated client discovery | Six corrected native guarded probes passed; paired observer protocols/session/capability and fresh integrated listings; zero tool calls | Credential-free discovery CLOSED in both eras; no form/human claim |
 | Correct / wrong / cancel / decline | Prepared real-proxy tests use SDK answers in both eras and check upstream counts | All four human form cases OPEN in both eras |
 | Timeout | SDK delayed answer exceeds a temporary 0.25-second proxy deadline in both eras; zero calls | Real 120-second form timeout OPEN in both eras |
 | Modern retry | SDK driver makes two `call_checked` events with distinct event IDs and one approval reference | Claude retry and intermediate model visibility OPEN; telemetry does not expose `call_id` |
 | Single use / replay | Existing integrated adversarial suite checks consumed/changed/forged/concurrent answers and terminal retry/replay | Human repeat/new-consent observation OPEN |
 | Terminal only | Existing real-process suite exercises pending guidance, authenticated synthetic grants, one matching retry, replay block and non-TTY refusal | Real foreground approval/menu/keyboard checks OPEN on Windows and Linux |
 | Named / unnamed destination | Existing integrated hook/intent tests check latest-empty, other-session, expiry and fresh-basis invalidation | Native UserPromptSubmit capture and named/unnamed pair OPEN |
-| Hook equality / drift | Observer startup ID matches in the default standalone probe; offline hook observations retain booleans only | Paired live proxy/hook, `/clear`, explicit resume and implicit continue OPEN |
+| Hook equality / drift | Observer startup ID matches in all six corrected probes; offline hook observations retain booleans only | Paired live proxy/hook, `/clear`, explicit resume and implicit continue OPEN |
 | Missing capability / approval off | Existing offline transport suite checks fail-closed branches | No claim that Claude's advertised capability can exercise the absent branch |
 
 The exact commands/results for the final offline runs and changed files are recorded in
@@ -93,8 +116,9 @@ uv run python scripts/phase4_spike/p4_00s.py owner-command --root "$spike_root" 
 Use `--scenario terminal` or `intent` for their separate configs. `--legacy` now sets the
 override in the printed environment; it is no longer necessary to edit it by hand.
 The corrected credential-free diagnostic is the same helper's `probe --root <root>
---scenario form [--legacy]`; it still refuses startup unless isolated auth status is
-`loggedIn:false`/`authMethod:none`, but contains `--print` and was not rerun after rejection.
+--scenario form [--legacy]`; it refuses startup unless isolated auth status is
+`loggedIn:false`/`authMethod:none`. That guarded path was permitted and ran successfully
+for all three scenarios and both eras. The rejected standalone diagnostic stayed unrun.
 
 1. **No Claude auth/quota needed:** in a real foreground terminal run
    `uv run python scripts/phase4_manual_check.py --terminal --era modern`, then the exact
@@ -111,9 +135,10 @@ The corrected credential-free diagnostic is the same helper's `probe --root <roo
    decline, 120-second timeout, repeat/new consent, terminal-only), then the named/unnamed
    prompts and hook/drift pair. Native hooks must remain enabled; `--bare` is unsuitable
    for these observations. Record fixed booleans/counts and observed limitations only.
-4. **Coordinator decision needed:** authorize or decline the corrected guarded discovery
-   rerun after the automatic-review rejection; resolve auth/quota/consent separately before
-   model-dependent cases. Until then these rows stay open, not passed or owner-deferred.
+4. **Owner gate waiting:** the guarded discovery rerun is complete. Claude quota is exhausted;
+   authenticated/model turns, credentials, account switches and usage credits are not
+   authorized. Keep physical keyboard and native UI rows pending until the owner can act.
+   These are waiting acceptance gates, not failed implementation or passed UI evidence.
 
 ## Historical kickoff snapshot
 

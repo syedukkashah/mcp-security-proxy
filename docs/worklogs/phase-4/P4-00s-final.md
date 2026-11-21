@@ -30,7 +30,8 @@ Measured native Claude Code 2.1.329 with temporary profiles and strict fixture c
   it does not prove the paired protocol/session/capability observation or any form.
 - The observer rejected the prepared root when its subprocess TEMP changed to root/tmp.
   Corrected that helper check and the integrated listing predicate (an escalated
-  descriptor is visible). The corrected combined native probe is still unrun.
+  descriptor is visible). At the first handoff the corrected combined native probe was
+  unrun; its later permitted six-pass rerun is recorded below.
 - Automatic approval review rejected an additional diagnostic `claude --print` launch
   because it could consume paid quota; it never executed and was not bypassed. A later
   help-only invocation succeeded. No authenticated/model turn or measured quota failure.
@@ -68,7 +69,7 @@ Machine-specific executable/fixture paths are deliberately omitted from this rec
 | Integrated root and `approve` help | Exit 0; approve/mode/hook commands present |
 | `hook user-prompt --help` | Silent hook exit path; not used as hook UI evidence |
 | Three prepared `policy validate` invocations | Exit codes `[0, 0, 0]` |
-| Native probes | Exact limited results above; no combined pass claimed |
+| Initial native probes | Exact limited results above; failed attempts retained; corrected passes recorded below |
 | Local isolated `claude --bare --help` | Exit 0; inspected restricted/strict/config/session flags |
 | First expanded helper run | `5 failed, 49 passed in 45.25s`; assertions incorrectly read nonexistent call_id; corrected to event_id, no production change |
 | `.venv/Scripts/python.exe -m ruff format --check .` | `295 files already formatted` |
@@ -107,7 +108,8 @@ startup attempts remain failed evidence rather than being retroactively relabele
 The owner must supply physical terminal input for the existing manual terminal driver;
 this needs no Claude quota. Real Claude forms/hooks/drift additionally require separately
 approved isolated authentication, available quota and consent to model turns. The
-coordinator must resolve the automatic-review rejection before further prompt launches.
+coordinator resolved the guarded credential-free rerun scope as recorded below; the
+rejected standalone diagnostic remains unrun.
 Native Linux/Windows keyboard proof and the reserved one-time whole-phase review remain
 separate gates. Codex live/link and second-account proof retain their prior explicit
 deferrals. No other acceptance case is silently deferred or passed.
@@ -115,3 +117,60 @@ deferrals. No other acceptance case is silently deferred or passed.
 Commits are atomic on this child branch; no pushes or PR operations. The completion
 message supplies the actual final hash and `git log --oneline`; a document cannot include
 its own eventual commit hash.
+
+## Guarded native rerun after coordinator response
+
+Coordinator response `msg_18f98219a37c` confirmed the owner's Claude quota is exhausted:
+no authenticated/model turn, credentials, account switch or usage credits are authorized.
+Physical keyboard/native UI cases remain pending owner gates, not a failed deliverable
+merely because the owner is waiting. The coordinator inspected committed `probe()` and
+authorized only its safer credential-free path, never the rejected standalone diagnostic.
+
+Source/helper at execution: `f12f934d478ab98753201ed5df45fb1a75afe486`; production source
+remained identical to `71be673cf60202ea2af36e2eaba1f3a46ccf27be`. No helper, tests or
+production code changed for this rerun. The same task-only isolated root was reused.
+
+The permitted escalated command was the worktree Python invoking:
+
+```text
+scripts/phase4_spike/p4_00s.py probe --root <task-fixture-root> --claude <installed-Claude-executable> --scenario form
+```
+
+Repeated sequentially with `--legacy`, then with `--scenario terminal` and `intent`
+in default/legacy mode. Each invocation independently checks absent authentication
+before startup, scrubs inherited auth/provider settings, uses `--bare` (no OAuth/keychain),
+and confines profile/state/temp paths. Approval review permitted all six guarded commands.
+The rejected standalone direct `--print` diagnostic was not repeated or bypassed.
+
+All six returned helper exit 0. Each observed:
+
+```json
+{"auth_exit": 1, "loggedIn": false, "startup_exit": 1, "login_required": true}
+{"form_capability": true, "method": "tools/list", "session_env_present": true, "session_matches_initial": true}
+{"proxy_listing_checked": true, "proxy_call_attempted": false}
+```
+
+The three defaults reported observer protocol `2026-07-28`/legacy_override false;
+the three legacy invocations reported `2025-11-25`/legacy_override true. Observer and
+integrated-proxy evidence belong to the same native launches, but protocol/external
+session values were measured by the observer, not exposed by proxy telemetry. No
+UserPromptSubmit hook ran in bare mode; hook/proxy equality and drift remain unobserved.
+
+Independent fixture log summary after the six earlier attempts plus six corrected reruns:
+each of form/terminal/intent has four nonblocked send_email listing checks, zero
+call_checked events and zero upstream tool calls. Credential-free native discovery in
+both eras is now closed; every human UI/keyboard, real Claude retry, hook/intent/drift
+and model-context observation remains pending. No quota failure was measured, and no
+authenticated/model turn occurred. Native Linux and second-account proof remain unrun.
+
+Only the closeout and this worklog changed. No full-suite repetition was needed for
+this evidence-only follow-up; the prior `3575 passed, 39 skipped` applies to unchanged
+source/tests. Final diff/format checks and actual follow-up commit are reported to the
+coordinator. The owner action list in the closeout distinguishes no-quota terminal
+keyboard checks from auth/quota/consent-dependent native client checks. The single final
+whole-phase review has not started; no design sign-off was inferred.
+
+Evidence-only verification: `uv run ruff format --check .` reported
+`296 files already formatted`; `git diff --check` returned no output, exit 0.
+The diff against `f12f934` for `src`, `scripts`, `tests`, `pyproject.toml` and
+`uv.lock` was empty. Only these two evidence documents changed.
