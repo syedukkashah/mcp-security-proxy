@@ -87,7 +87,7 @@ methods are `async`, because guard inference and approval waits are.
 | 1 | Outgoing call → policy | `Policy.evaluate_call(ToolCall, ToolDescriptor \| None, TrustStatus \| None, DecisionContext) -> Decision`, plus `Policy.evaluate_tool(ToolDescriptor, TrustStatus, DecisionContext)` for listings; identity comes from `IdentityStore.check(ToolDescriptor) -> TrustStatus` |
 | 2 | Returned content → routing | `Router.route(RouteRequest) -> RouteDecision`; the request carries the category, the unmarked texts, impact, policy verdict, tool trust, the exemption flag and whether intent is present (never the intent) |
 | 3 | Routing → guard | `async Guard.classify(Sequence[str], ContentCategory) -> GuardResult` (score, max window score, windows, `complete`, profile, model, revision, latency; never text), plus `wait_ready()`, `config_id` and `max_candidate_chars` |
-| 4 | Decision → response or approval | `async Approver.request(Decision, ToolCall, DecisionContext) -> ApprovalOutcome`, implemented for opt-in Phase 4; consulted only for `ESCALATE`; the transport maps the final decision to the MCP response |
+| 4 | Decision → response or approval | `async request(ApprovalSubject, DecisionContext, ApprovalChannel \| None) -> ApprovalResult` (ADR-0011 §2), implemented for opt-in Phase 4 and consulted only for `ESCALATE`; the transport maps the final decision to the MCP response |
 | 5 | Events → instrumentation | `EventSink.emit(SecurityEvent)`; evaluation consumes the same events |
 
 The pipeline (`DefensePipeline.check_tools`, `check_call`, `check_result`) composes these, and

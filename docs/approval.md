@@ -85,7 +85,14 @@ bounded pages; navigation keys are interpreted only while paging. Text is escape
 control characters so displayed arguments cannot issue terminal control sequences. The UI
 drains queued keys before a confirmation; repeated keys cannot confirm an action. Decline,
 `q`, EOF or interrupt does not approve anything. Full subject display is required; oversized
-subjects fail closed.
+subjects fail closed. The full arguments can remain in terminal scrollback or terminal capture;
+that retention is outside the proxy's control. The proxy does not export an approval transcript.
+
+Terminal approval grants one matching retry; it does not dispatch the blocked call. Return to
+the client and have it repeat the exact server, tool and arguments in the same proxy session
+before the grant expires (`timeout_s`, 120 seconds by default). Only that matching retry
+consumes the grant once, after the proxy's fresh policy, intent, pinning, taint and basis checks.
+A changed subject, expired grant or failed recheck does not dispatch the call.
 
 If several eligible proxy instances are reachable, select one explicitly. `--instance` accepts
 the full opaque instance ID. The CLI auto-selects only when exactly one reachable eligible
