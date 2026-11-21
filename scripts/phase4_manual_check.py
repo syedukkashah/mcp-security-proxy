@@ -139,11 +139,10 @@ def instructions(root: Path, h: Phase4Process) -> None:
     print(
         "   Inspect only invocations.jsonl under the printed fixture to verify actual executions."
     )
-    print("5. Restart this throwaway client to restore startup mode; mention a named synthetic")
-    print("   destination in the prompt, then request send_email to unnamed@example.test:")
-    print("   the unmatched recipient should add the intent reason; policy approval still applies.")
-    print("   In a new prompt with no destination, repeat the tool request; the old mention must")
-    print("   not carry over.")
+    print("5. Restart this throwaway client to restore startup mode. First prompt: ask it to use")
+    print("   fixture send_email for alice@example.invalid; expect no added intent reason. Then in")
+    print("   a new prompt ask for the same recipient as before without repeating the address;")
+    print("   expect the added intent reason. Policy approval still applies in both cases.")
     print("6. Record narrow-window paging, literal escaped controls, pending-list refresh and")
     print("   mode headers/default-no behavior. Do not call this a second-account isolation proof.")
     for powershell in (True, False):
