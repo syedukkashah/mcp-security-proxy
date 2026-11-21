@@ -430,6 +430,7 @@ def _record(*snapshots: object) -> bytes:
         _record({"t": 1_000_000, "d": {}}),
         _record({"t": 1_000_000, "d": [], "text": "x"}),
         _record({"t": 1_000_000, "d": []}, {"t": 999_000, "d": []}),
+        _record({"t": 10**400, "d": []}),
         _record(*({"t": 1_000_000, "d": []} for _ in range(MAX_SNAPSHOTS + 1))),
         b"[" * 100_000,
     ],
@@ -482,6 +483,72 @@ def test_purge_removes_only_stale_store_files(tmp_path: Path) -> None:
     assert not stale.exists()
     assert not stale_lock.exists()
     assert not leftover.exists()
+
+
+def test_expired_reader_does_not_remove_concurrent_fresh_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock()
+    store = _store(tmp_path, clock)
+    store.add_snapshot("claude-code", "s", [A])
+    clock.now += 61
+    real_locked = store._locked
+    installed = False
+
+    class ReplaceBeforeLock:
+        def __enter__(self) -> None:
+            nonlocal installed
+            if not installed:
+                installed = True
+                monkeypatch.setattr(store, "_locked", real_locked)
+                store.add_snapshot("claude-code", "s", [B])
+            self.context = real_locked(store.path_for("claude-code", "s"))
+            self.context.__enter__()
+            return None
+
+        def __exit__(self, *args: object) -> object:
+            return self.context.__exit__(*args)
+
+    monkeypatch.setattr(store, "_locked", lambda path: ReplaceBeforeLock())
+    assert store.load("claude-code", "s", 60) is None
+    assert store.path_for("claude-code", "s").exists()
+    monkeypatch.setattr(store, "_locked", real_locked)
+    assert store.load("claude-code", "s", 60) == frozenset({B})
+
+
+def test_purge_rechecks_record_after_writer_replaces_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock(now=10_000_000.0)
+    store = _store(tmp_path, clock)
+    store._ensure_directory()
+    stale = store.path_for("claude-code", "s")
+    stale.write_bytes(b"{}")
+    old = clock.now - MAX_TTL_S - 10
+    os.chmod(stale, 0o600)
+    os.utime(stale, (old, old))
+    real_locked = store._locked
+    installed = False
+
+    class ReplaceBeforeLock:
+        def __enter__(self) -> None:
+            nonlocal installed
+            if not installed:
+                installed = True
+                monkeypatch.setattr(store, "_locked", real_locked)
+                store.add_snapshot("claude-code", "s", [B])
+            self.context = real_locked(stale)
+            self.context.__enter__()
+            return None
+
+        def __exit__(self, *args: object) -> object:
+            return self.context.__exit__(*args)
+
+    monkeypatch.setattr(store, "_locked", lambda path: ReplaceBeforeLock())
+    store.purge()
+    assert stale.exists()
+    monkeypatch.setattr(store, "_locked", real_locked)
+    assert store.load("claude-code", "s", 60) == frozenset({B})
 
 
 def test_private_predicate_on_posix_semantics(monkeypatch: pytest.MonkeyPatch) -> None:
