@@ -1,15 +1,17 @@
 # P4-01c OS IPC/access-control spike
 
 Date: 2026-11-20. Branch: `syedukkashah/P4-01c-terminal`.
-Status: **reviewable implementation proof, acceptance incomplete**. The actual
-second-local-user denial and POSIX execution remain pending. No endpoint is
-activated; the CLI continues to inject `NoTerminal`.
+Status: **reviewable implementation proof, acceptance incomplete**. The owner
+second-local-user denial test passed on 2026-11-21; POSIX execution remains
+pending. No endpoint is activated; the CLI continues to inject `NoTerminal`.
 
 This is implementation evidence for [accepted ADR-0012](../../decisions/0012-terminal-approval.md),
-not an ADR change or an operator guide. The coordinator's latest owner hold permits
-this non-UI proof and prevents starting the unbuilt UI/TerminalApprover/runtime
-endpoint. No new UI was started. Popup/onboarding preferences have not been
-interpreted as architecture or implementation authorization.
+not an ADR change or an operator guide. At the time of this 2026-11-20 snapshot,
+the coordinator's owner hold permitted this non-UI proof and prevented starting
+the unbuilt UI/TerminalApprover/runtime endpoint. That hold has since been lifted;
+the UI and runtime endpoint implementation remain incomplete. No new UI was
+started for this proof. Popup/onboarding preferences have not been interpreted as
+architecture or implementation authorization.
 
 ## Windows API and rights choices
 
@@ -265,8 +267,9 @@ security invariant.
 
 ## Primary sources consulted
 
-Consulted 2026-11-20. These document the API semantics; they do not replace the
-host evidence or the pending second-principal test.
+Consulted 2026-11-20, when the second-principal test was still pending. These
+document the API semantics; they do not replace the host evidence or the owner
+test result recorded later.
 
 - [CreateNamedPipeW](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-createnamedpipew):
   first-instance creation, remote rejection, instance limits and explicit security attributes.
