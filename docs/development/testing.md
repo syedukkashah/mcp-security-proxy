@@ -10,7 +10,7 @@ Tests use pytest with `--strict-markers`, so every marker must be registered in
 |---|---|---|---|
 | Unit | `tests/unit/` | none | yes |
 | Integration | `tests/integration/` | `integration` | yes |
-| Model | (planned, Phase 3) | `model` | no; opt-in only |
+| Model | `tests/integration/transport/test_proxy_real_guard.py` | `model` | no; opt-in only |
 
 - **Unit tests** are fast and run in-process. In Phase 0 they cover the CLI: `--version`
   matches the package metadata, `--help` lists the planned subcommands, the stub subcommands
@@ -18,7 +18,7 @@ Tests use pytest with `--strict-markers`, so every marker must be registered in
 - **Integration tests** exercise the package from outside, for example by running the installed
   `mcp-security-proxy` console script in a subprocess. From Phase 2 they will also run the proxy
   against fixture MCP servers over stdio.
-- **Model tests** (planned, Phase 3) will run a real local guard model. They are opt-in, are
+- **Model tests** run a real local guard model only when explicitly selected. They are opt-in,
   skipped in CI, and never download a model without explicit consent.
 - `tests/fixtures/` holds conventions and, later, fixture data and fixture MCP servers.
 
@@ -49,6 +49,13 @@ on pull requests:
   opened.
 - **No model downloads.** Tests use deterministic stub guards; real-model tests are opt-in.
 - **No network access.** Tests must pass offline once dependencies are installed.
+- **Phase 4 approval and intent tests** use in-process SDK peers, temporary policy/state roots,
+  fake form answers, and disposable proxy/upstream subprocesses. They verify protocol flows,
+  exact-session intent linkage, digest-only storage, replay/stale denial and fail-closed
+  behavior. Synthetic callbacks are not human-authentication evidence; do not count them as
+  native client UI observations or second-account proof. See the
+  [P4-03 worklog](../worklogs/phase-4/P4-03.md) and
+  [P4-00s closeout](../research/phase-4/P4-00s-closeout.md).
 - **Meaningful assertions.** A test must exercise real behavior and fail if that behavior breaks.
   Tests that pass without exercising anything are not accepted.
 - Tests must pass on Windows as well as Linux: use `pathlib`, avoid shell-specific commands, and
