@@ -64,6 +64,7 @@ from mcp_security_proxy.core import (
     DecisionContext,
     DecisionLayer,
     DefenseMode,
+    DestinationProvenance,
     EscalationCode,
     EventSink,
     EventType,
@@ -80,6 +81,9 @@ from mcp_security_proxy.core import (
     IntentSource,
     IntentState,
     Policy,
+    ProvenanceAssessment,
+    ProvenanceSettings,
+    ProvenanceState,
     Reason,
     ResultNote,
     RouteAction,
@@ -192,6 +196,13 @@ _STALE = _ESCALATION_BLOCK_REASONS[EscalationCode.STALE]
 _INTENT_UNMENTIONED = Reason(
     code="intent.destination_unmentioned",
     message="The complete destination set could not be confirmed against the user's intent record.",
+)
+_PROVENANCE_OBSERVED = Reason(
+    code="provenance.destination_observed",
+    message="A destination was first observed locally in tool content.",
+)
+_PROVENANCE_INCOMPLETE = Reason(
+    code="provenance.coverage_incomplete", message="Destination provenance coverage is incomplete."
 )
 # ADR-0011 section 1d: a control-audit failure latches defended tool dispatch closed.
 _DISPATCH_BLOCKED = Reason(
@@ -380,6 +391,7 @@ class _PendingCall:
     verdict: Verdict
     started: float  # receive-time time.monotonic(), before upstream readiness
     intent_state: IntentState | None
+    provenance_state: ProvenanceState | None = None
 
 
 @dataclass
@@ -633,6 +645,8 @@ class DefensePipeline:
         mode_source: ApprovalModeSource | None = None,
         intent_source: IntentSource | None = None,
         intent_settings: IntentSettings | None = None,
+        provenance: DestinationProvenance | None = None,
+        provenance_settings: ProvenanceSettings | None = None,
     ) -> None:
         """Wire one session's layers.
 
@@ -681,6 +695,11 @@ class DefensePipeline:
         self._mode_source = mode_source
         self._intent_source = intent_source
         self._intent_settings = intent_settings
+        if (provenance is None) != (provenance_settings is None):
+            raise ValueError("provenance and settings must be supplied together")
+        self._provenance = provenance
+        self._provenance_settings = provenance_settings
+        self._provenance_failed = False
         self._clock = clock if clock is not None else _utc_now
         # (server_id, tool_name) -> descriptor and trust from the latest successful listing.
         self._tools: dict[tuple[str, str], tuple[ToolDescriptor, TrustStatus]] = {}
@@ -745,6 +764,23 @@ class DefensePipeline:
         tool set. Cached descriptors for the server whose names are absent from the listing are
         then dropped, so a tool the server stopped listing is evaluated as unknown if called.
         """
+        if ctx.mode is not DefenseMode.NONE and self._provenance is not None:
+            try:
+                self._require_provenance()
+                self._provenance.observe_tools(descriptors, ctx)
+            except Exception as exc:
+                self._provenance_failed = True
+                decision = _internal_error(exc, "provenance")
+                for descriptor in descriptors:
+                    self._emit(
+                        EventType.TOOLS_CHECKED,
+                        ctx,
+                        descriptor.server_id,
+                        descriptor.name,
+                        decision,
+                        None,
+                    )
+                return [(descriptor, decision) for descriptor in descriptors]
         if uses_guard(ctx.mode):
             decisions = await self._check_guard_tools(descriptors, ctx)
         else:
@@ -795,14 +831,30 @@ class DefensePipeline:
         trust: TrustStatus | None = None
         result: ApprovalResult | None = None
         intent_state: IntentState | None = None
+        provenance_assessment: ProvenanceAssessment | None = None
         try:
             if ctx.mode is DefenseMode.NONE:
                 decision = _disabled()
             else:
-                decision, trust, fingerprint, intent_state = self._authorize_call(call, ctx)
+                decision, trust, fingerprint, intent_state, provenance_assessment = (
+                    self._authorize_call(call, ctx)
+                )
                 if decision.verdict is Verdict.ESCALATE:
-                    decision, result, trust, intent_state = await self._escalate(
-                        decision, fingerprint, trust, call, ctx, channel, intent_state
+                    (
+                        decision,
+                        result,
+                        trust,
+                        intent_state,
+                        provenance_assessment,
+                    ) = await self._escalate(
+                        decision,
+                        fingerprint,
+                        trust,
+                        call,
+                        ctx,
+                        channel,
+                        intent_state,
+                        provenance_assessment,
                     )
         except Exception as exc:
             decision = _internal_error(exc, "check_call")
@@ -835,11 +887,16 @@ class DefensePipeline:
             guard=_GuardTelemetry(session_tainted=self._tainted) if uses_guard(ctx.mode) else None,
             approval=_approval_fields(result, snapshot),
             intent_state=intent_state,
+            provenance_state=provenance_assessment.state if provenance_assessment else None,
         ):
             return _unrecorded(decision)
         if (
             ctx.mode is not DefenseMode.NONE
-            and (uses_guard(ctx.mode) or self._intent_settings is not None)
+            and (
+                uses_guard(ctx.mode)
+                or self._intent_settings is not None
+                or self._provenance_settings is not None
+            )
             and decision.verdict is Verdict.ALLOW
         ):
             self._pending_calls[call.call_id] = _PendingCall(
@@ -847,6 +904,7 @@ class DefensePipeline:
                 verdict=decision.verdict,
                 started=started,
                 intent_state=intent_state,
+                provenance_state=provenance_assessment.state if provenance_assessment else None,
             )
             while len(self._pending_calls) > _MAX_PENDING_CALLS:
                 self._pending_calls.popitem(last=False)
@@ -854,7 +912,9 @@ class DefensePipeline:
 
     def _authorize_call(
         self, call: ToolCall, ctx: DecisionContext
-    ) -> tuple[Decision, TrustStatus | None, str | None, IntentState | None]:
+    ) -> tuple[
+        Decision, TrustStatus | None, str | None, IntentState | None, ProvenanceAssessment | None
+    ]:
         """Policy, the guard's tool state and session taint for ``call``; synchronous.
 
         Returns the merged decision, cached trust, listed descriptor fingerprint and intent
@@ -873,6 +933,7 @@ class DefensePipeline:
                     decision, _blocked(_TOOL_REASONS[state], DecisionLayer.GUARD)
                 )
         intent_state = self._assess_intent(call, ctx)
+        provenance_assessment = self._assess_provenance(call, ctx)
         if (
             intent_state is IntentState.UNMENTIONED
             and decision.verdict is not Verdict.BLOCK
@@ -885,6 +946,24 @@ class DefensePipeline:
                     verdict=Verdict.ESCALATE,
                     layer=DecisionLayer.INTENT,
                     reasons=(_INTENT_UNMENTIONED,),
+                ),
+            )
+        if (
+            provenance_assessment is not None
+            and provenance_assessment.state is not ProvenanceState.CLEAR
+            and decision.verdict is not Verdict.BLOCK
+            and self._provenance_settings is not None
+            and (decision.impact is None or decision.impact in self._provenance_settings.raise_on)
+        ):
+            reason = (
+                _PROVENANCE_OBSERVED
+                if provenance_assessment.state is ProvenanceState.OBSERVED
+                else _PROVENANCE_INCOMPLETE
+            )
+            decision = merge_decisions(
+                decision,
+                Decision(
+                    verdict=Verdict.ESCALATE, layer=DecisionLayer.PROVENANCE, reasons=(reason,)
                 ),
             )
         if (
@@ -902,7 +981,28 @@ class DefensePipeline:
                 ),
             )
         fingerprint = descriptor.fingerprint() if descriptor is not None else None
-        return decision, trust, fingerprint, intent_state
+        return decision, trust, fingerprint, intent_state, provenance_assessment
+
+    def _require_provenance(self) -> DestinationProvenance:
+        if self._provenance_failed or self._provenance is None:
+            raise MissingDependencyError("provenance unavailable")
+        return self._provenance
+
+    def _assess_provenance(
+        self, call: ToolCall, ctx: DecisionContext
+    ) -> ProvenanceAssessment | None:
+        if self._provenance_settings is None:
+            return None
+        try:
+            result = self._require_provenance().assess(call, ctx)
+            if not isinstance(result, ProvenanceAssessment) or not isinstance(
+                result.state, ProvenanceState
+            ):
+                raise InvalidDependencyResultError("invalid provenance assessment")
+            return ProvenanceAssessment.model_validate(result.model_dump())
+        except Exception:
+            self._provenance_failed = True
+            raise
 
     def _assess_intent(self, call: ToolCall, ctx: DecisionContext) -> IntentState | None:
         """No prompt or digest crosses this boundary; unexpected failures block the call."""
@@ -991,6 +1091,12 @@ class DefensePipeline:
             else None
         )
         try:
+            if ctx.mode is not DefenseMode.NONE and self._provenance_settings is not None:
+                try:
+                    self._require_provenance().observe_result(call, result, ctx)
+                except Exception:
+                    self._provenance_failed = True
+                    raise
             given = tuple(notes)
             if not all(isinstance(note, ResultNote) for note in given):
                 raise InvalidDependencyResultError("expected ResultNote members")
@@ -1077,6 +1183,9 @@ class DefensePipeline:
             structured_content=structured,
             guard=telemetry,
             intent_state=pending_request.intent_state if pending_request is not None else None,
+            provenance_state=pending_request.provenance_state
+            if pending_request is not None
+            else None,
         ):
             return _unrecorded(decision)
         return decision
@@ -1479,7 +1588,14 @@ class DefensePipeline:
         ctx: DecisionContext,
         channel: ApprovalChannel | None,
         intent_state: IntentState | None,
-    ) -> tuple[Decision, ApprovalResult | None, TrustStatus | None, IntentState | None]:
+        provenance_assessment: ProvenanceAssessment | None,
+    ) -> tuple[
+        Decision,
+        ApprovalResult | None,
+        TrustStatus | None,
+        IntentState | None,
+        ProvenanceAssessment | None,
+    ]:
         """Ask once about a merged ``ESCALATE``; anything but a fresh, equal approval blocks.
 
         Returns the decision, approver result, trust and intent state. After ``APPROVED``
@@ -1496,26 +1612,38 @@ class DefensePipeline:
                 None,
                 trust,
                 intent_state,
+                provenance_assessment,
             )
-        subject = ApprovalSubject(call=call, decision=decision, descriptor_fingerprint=fingerprint)
+        subject = ApprovalSubject(
+            call=call,
+            decision=decision,
+            descriptor_fingerprint=fingerprint,
+            provenance_evidence=provenance_assessment.evidence if provenance_assessment else (),
+        )
         result = await self._approver.request(subject, ctx, channel)
         if not isinstance(result, ApprovalResult):
             raise InvalidDependencyResultError("expected an ApprovalResult")
         # Re-validate: an instance built with ``model_construct`` skips the model's checks.
         result = ApprovalResult.model_validate(result.model_dump())
         if result.outcome is ApprovalOutcome.APPROVED:
-            fresh, trust, fresh_fingerprint, intent_state = self._authorize_call(call, ctx)
+            fresh, trust, fresh_fingerprint, intent_state, provenance_assessment = (
+                self._authorize_call(call, ctx)
+            )
             if fresh.verdict is Verdict.BLOCK:
-                return fresh, result, trust, intent_state
+                return fresh, result, trust, intent_state, provenance_assessment
             if fresh.verdict is not Verdict.ESCALATE:
                 return (
                     merge_decisions(decision, _blocked(_STALE, DecisionLayer.ESCALATION)),
                     (result),
                     trust,
                     intent_state,
+                    provenance_assessment,
                 )
             basis = ApprovalSubject(
-                call=call, decision=fresh, descriptor_fingerprint=fresh_fingerprint
+                call=call,
+                decision=fresh,
+                descriptor_fingerprint=fresh_fingerprint,
+                provenance_evidence=provenance_assessment.evidence if provenance_assessment else (),
             ).basis()
             if basis != result.basis:
                 return (
@@ -1523,6 +1651,7 @@ class DefensePipeline:
                     (result),
                     trust,
                     intent_state,
+                    provenance_assessment,
                 )
             # The one sanctioned downgrade (ADR-0004 section 3): ESCALATE -> ALLOW on approval.
             approved = Decision(
@@ -1534,13 +1663,13 @@ class DefensePipeline:
                 approval=ApprovalOutcome.APPROVED,
                 approval_mode_revision=result.mode_revision,
             )
-            return approved, result, trust, intent_state
+            return approved, result, trust, intent_state, provenance_assessment
         reason = _ESCALATION_BLOCK_REASONS[result.code]
         update: dict[str, object] = {"approval": result.outcome}
         if result.outcome is ApprovalOutcome.PENDING:
             update["approval_mode_revision"] = result.mode_revision
         blocked = merge_decisions(decision, _blocked(reason, DecisionLayer.ESCALATION))
-        return blocked.model_copy(update=update), result, trust, intent_state
+        return blocked.model_copy(update=update), result, trust, intent_state, provenance_assessment
 
     # ----------------------------------------------------------------------- guard: results
 
@@ -1560,7 +1689,9 @@ class DefensePipeline:
             raise InvalidDependencyResultError("guard modes need the unmarked candidate")
         if type(synthesized) is not int or not 0 <= synthesized <= len(inspected.items):
             raise InvalidDependencyResultError("invalid synthesized count")
-        if self._intent_settings is not None and pending is None:
+        if (
+            self._intent_settings is not None or self._provenance_settings is not None
+        ) and pending is None:
             # Bounded pending state may have been evicted. Never lose forced inspection by
             # pretending a missing admitted state is an absent intent record.
             raise InvalidDependencyResultError("missing admitted intent state")
@@ -1684,6 +1815,8 @@ class DefensePipeline:
             and pending.intent_state in (IntentState.PRESENT, IntentState.UNMENTIONED),
             intent_unmentioned=pending is not None
             and pending.intent_state is IntentState.UNMENTIONED,
+            provenance_risk=pending is not None
+            and pending.provenance_state in (ProvenanceState.OBSERVED, ProvenanceState.INCOMPLETE),
         )
         decision = router.route(request)
         if not isinstance(decision, RouteDecision) or not isinstance(decision.action, RouteAction):
@@ -1788,6 +1921,7 @@ class DefensePipeline:
         guard: _GuardTelemetry | None = None,
         approval: Mapping[str, Any] | None = None,
         intent_state: IntentState | None = None,
+        provenance_state: ProvenanceState | None = None,
     ) -> bool:
         """Make the single attempt to record one event; return whether it was recorded.
 
@@ -1815,6 +1949,7 @@ class DefensePipeline:
                 content=content,
                 structured_content=structured_content,
                 intent_state=intent_state,
+                provenance_state=provenance_state,
                 **(guard.fields() if guard is not None else {}),
                 **(approval if approval is not None else {}),
             )

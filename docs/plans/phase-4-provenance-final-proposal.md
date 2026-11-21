@@ -13,6 +13,12 @@ is bound into approval; capacity is configurable within 1..16,384, default 4,096
 No further owner approval is needed for routine implementation of this design.
 Baseline: `71be673cf60202ea2af36e2eaba1f3a46ccf27be`.
 
+Sections 1–6 below preserve the earlier proposal as historical context. Their flat-digest-only
+statements, fixed capacity, evidence-free display, and unchanged approval basis are superseded
+by ADR-0014. The result observation interface also receives the originating call so the local
+reference identifies server/tool. The implementation release additionally includes the exact
+escalation and transport paths enumerated in the coordinator's 2026-11-22 release.
+
 ## Authority and evidence
 
 Requirements remain in the [brief](../project-brief.md). The approved

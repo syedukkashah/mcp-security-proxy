@@ -34,6 +34,7 @@
 | `src/mcp_security_proxy/router/` | Phase 3: `AdaptiveRouter`, the pure decision table and deterministic indicator detectors ([ADR-0008](../decisions/0008-adaptive-router.md)) |
 | `src/mcp_security_proxy/escalation/` | Phase 4: opt-in form and terminal approvers, authenticated local control endpoint, `approve` and `mode` commands ([ADR-0011](../decisions/0011-approval.md), [ADR-0012](../decisions/0012-terminal-approval.md)); phase proof/review gates remain open |
 | `src/mcp_security_proxy/intent/` | Phase 4: opt-in Claude Code prompt hook and local digest store/source; destination mismatches only raise protection ([ADR-0013](../decisions/0013-intent.md)); Codex compatibility is unverified |
+| `src/mcp_security_proxy/intent/provenance.py` | Opt-in per-proxy destination observation and first-local-observation evidence ([ADR-0014](../decisions/0014-destination-provenance.md)); cross-proxy and native-tool activity is outside coverage |
 | `src/mcp_security_proxy/policy/inspections.py` | Phase 3: `JsonInspectionStore`, persistent tool-metadata inspection records, separate from pins |
 | `src/mcp_security_proxy/pipeline.py`, `marking.py`, `transport/` | Phase 3 additions: guard path in `check_tools`/`check_call`/`check_result` (thresholds, session taint, result cache, inspection states); bounded candidate selection and notices; fixed guard responses |
 | `src/mcp_security_proxy/cli.py` | Phase 3 additions: `run --mode always|adaptive`, `run --inspections`, `guard download`, `guard doctor`, `guard validate` |

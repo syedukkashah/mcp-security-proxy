@@ -64,3 +64,16 @@ tool = "delete_*"
 impact = "high_impact"
 # This prohibition cannot be relaxed by another allow rule or an approver.
 action = "block"
+
+# Optional destination provenance (disabled unless uncommented). The in-memory history is
+# specific to this proxy process; separate proxies and native tools are not observed.
+# [provenance]
+# capacity = 4096  # integer 1..16384; overflow requires approval, never evicts silently
+# raise_on = ["send", "high_impact"]  # read and write may be added
+#
+# An exact exemption removes only this layer's extra reason; policy remains authoritative.
+# [[provenance.exemptions]]
+# server_id = "mail"
+# tool_name = "send"
+# kind = "email"
+# value = "reports@example.org"

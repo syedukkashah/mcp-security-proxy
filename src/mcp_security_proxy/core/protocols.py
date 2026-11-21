@@ -34,6 +34,8 @@ from mcp_security_proxy.core.models import (
     ImpactClass,
     IntentState,
     NonEmptyStr,
+    ProvenanceAssessment,
+    ProvenanceEvidence,
     Reason,
     RouteAction,
     SecurityEvent,
@@ -248,6 +250,7 @@ class RouteRequest(_Model):
     exempted: bool  # an operator-authorized source exemption covers this server or tool
     intent_present: bool
     intent_unmentioned: bool = False
+    provenance_risk: bool = False
 
 
 class RouteDecision(_Model):
@@ -304,6 +307,7 @@ class ApprovalSubject(_Model):
     call: ToolCall
     decision: Decision
     descriptor_fingerprint: Annotated[str, Field(pattern=_SHA256_HEX)] | None
+    provenance_evidence: tuple[ProvenanceEvidence, ...] = ()
 
     @model_validator(mode="after")
     def _escalated(self) -> ApprovalSubject:
@@ -328,8 +332,16 @@ class ApprovalSubject(_Model):
             "fingerprint": self.descriptor_fingerprint,
             "impact": None if self.decision.impact is None else self.decision.impact.value,
             "reason_codes": codes,
+            "provenance_evidence": [e.model_dump(mode="json") for e in self.provenance_evidence],
         }
         return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
+
+
+class DestinationProvenance(Protocol):
+    def observe_tools(self, tools: Sequence[ToolDescriptor], ctx: DecisionContext) -> None: ...
+    def observe_result(self, call: ToolCall, result: ToolResult, ctx: DecisionContext) -> None: ...
+    def assess(self, call: ToolCall, ctx: DecisionContext) -> ProvenanceAssessment: ...
+    def close(self) -> None: ...
 
 
 class ApprovalForm(_Model):

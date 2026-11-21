@@ -1,5 +1,27 @@
 # Optional intent hook guide
 
+Destination provenance is a separate optional defense, independent of weak intent. A matching
+intent record cannot suppress its approval requirement. It observes supported destinations in
+represented tool metadata and results within one proxy session; it cannot observe other proxies
+or native/unproxied tools, establish authorship, or prove influence. Restart clears its in-memory
+history. See [ADR-0014](decisions/0014-destination-provenance.md).
+
+To enable it, add `[provenance]` to the proxy's policy. `capacity` defaults to 4096 and
+accepts integers from 1 through 16384; it never evicts observations. On incomplete source
+coverage, a protected call with a nonexempt recognized destination requires approval.
+`raise_on` must include `send` and `high_impact`; `read` and `write` may be added. An optional
+`[[provenance.exemptions]]` entry names an exact `server_id`, `tool_name`, `kind` (`host` or
+`email`) and `value`. Exemptions affect only provenance; they do not override policy, intent,
+guard or approval. With no approval channel, a required escalation blocks.
+
+Matching uses exact supported email addresses and HTTP(S) host names, including mailto
+recipients, with the extractor's canonicalization. Bare prose hosts, IP literals, unsupported
+schemes, split or encoded destinations, binary content and unrepresented metadata are coverage
+gaps. The ledger stores guessable destination digests and bounded source references in memory,
+not source prose or prompt text; it does not provide guaranteed erasure from operating-system
+dumps or swap. Source references identify only the first local observation, even if the content
+was subsequently hidden or withheld.
+
 Hook capture and proxy consumption are separate. The installed `UserPromptSubmit` hook invokes
 `mcp-security-proxy hook user-prompt --client claude-code` and records bounded destination
 digests independently of the policy loaded by `run`; removing that hook stops future captures.

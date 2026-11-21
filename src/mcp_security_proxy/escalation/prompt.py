@@ -45,6 +45,8 @@ REASON_TEXTS: dict[str, str] = {
     "intent.destination_unmentioned": (
         "The complete destination set could not be confirmed against the user's intent record."
     ),
+    "provenance.destination_observed": "A destination was first observed locally in tool content.",
+    "provenance.coverage_incomplete": "Destination provenance coverage is incomplete.",
 }
 _GENERIC_REASON = "Another check requires approval for this call."
 _NO_FINGERPRINT = "unavailable (the tool was never listed)"
@@ -80,6 +82,10 @@ def build_prompt(subject: ApprovalSubject, code: str) -> str | None:
     for reason_code in sorted({reason.code for reason in decision.reasons}):
         text = REASON_TEXTS.get(reason_code, _GENERIC_REASON)
         lines.append(f"- {escape(reason_code)}: {text}")
+    if subject.provenance_evidence:
+        lines.append("First local observations (not proof of origin or influence):")
+        for evidence in subject.provenance_evidence:
+            lines.append(f"- {escape(evidence.model_dump(mode='json'))}")
     lines.append(f"Descriptor fingerprint: {fingerprint}")
     lines.append("Arguments (JSON, one per line, every non-ASCII character escaped):")
     if not call.arguments:
