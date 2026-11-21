@@ -1,7 +1,16 @@
 # P4-07: destination provenance final proposal
 
-**Status: proposed, not approved or implemented.** Prepared 2026-11-21 for owner
-sign-off through the coordinator. This document does not amend an accepted ADR.
+**Status: owner-approved design, implementation in progress (2026-11-21).**
+The owner said: "let's go with astra's recommendation for the implementation".
+The coordinator conveyed approval and released section 5 ownership on 2026-11-21.
+The owner reaffirmed the implementation authorization on 2026-11-22: "I explicitly approve
+Astra’s recommendation and authorize P4-07 implementation."
+The approved source-attribution replacement is recorded in
+[ADR-0014](../decisions/0014-destination-provenance.md); that ADR takes precedence
+over the historical flat-digest proposal below wherever they differ. In particular:
+each digest retains one immutable first-observation reference; displayed evidence
+is bound into approval; capacity is configurable within 1..16,384, default 4,096.
+No further owner approval is needed for routine implementation of this design.
 Baseline: `71be673cf60202ea2af36e2eaba1f3a46ccf27be`.
 
 ## Authority and evidence
@@ -310,5 +319,7 @@ exact explicit exemptions offer convenience with a secure empty default. No swit
 weakens failure handling, consent freshness or single use. Restart and deliberate
 startup configuration remain operator controls, with the existing same-user trust limit.
 
-**Pending:** owner decision/date and coordinator ownership release. No implementation,
-accepted ADR edit or shared-contract edit may begin until explicit owner sign-off.
+**Approval record, 2026-11-21:** owner sign-off and coordinator ownership release
+received, including the additional escalation/transport files listed in the dispatch.
+The historical sign-off request above is resolved by the approved source-attribution
+replacement in ADR-0014. Implementation checks and final phase review remain pending.
