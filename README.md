@@ -18,8 +18,8 @@ requirements are in the [project brief](docs/project-brief.md).
 > `candidate` and is refused by guard modes. A small real-model pilot made Wolf Small the
 > provisional default ([results](docs/guard.md#14-pilot-results)). Phase 4 implements opt-in
 > approval and intent features, both off without their policy sections. Phase 4 remains
-> incomplete: owner-led same-machine second-account proof is active and its result is pending
-> recording; fresh whole-phase review, human native-UI observations and the G4 gate remain
+> incomplete: the owner-led same-machine second-account IPC proof passed (three access denials,
+> 3/3, exit 0); POSIX runtime coverage remains open. Fresh whole-phase review, human native-UI observations and the G4 gate remain
 > outstanding. Resources and prompts are not
 > proxied, and an upstream's `instructions` are not
 > forwarded. In the default `deterministic` mode, tool names, descriptions and input schemas

@@ -96,7 +96,7 @@ pending; a JSON object containing `version: 2` in a test is not a working v2 ser
 
 ## Concrete owner handoff: actual second-principal denial
 
-**Ready for coordinator review; not performed and not an owner action request yet.**
+**Owner-executed second-principal proof passed (2026-11-21); acceptance remains incomplete.**
 Use only an existing unprivileged second local account. Do not create an account,
 change security policy, enable a service, broaden the fixture ACL or supply any
 credentials to a script or agent. Administrators are outside this proof. The
@@ -208,7 +208,34 @@ control passed in 0.58 seconds; a real wrong-SID control failed before readiness
 or raw access as required. Simulated delayed startup, stalled startup, stalled
 raw probe and startup exit regressions verify independent deadlines, hard
 failure and process cleanup. The coordinator owns cherry-pick, review, push and
-CI validation; second-account acceptance and the UI hold remain unchanged.
+CI validation; the owner-executed second-principal result is recorded below.
+POSIX runtime coverage, human UI observations and other Phase 4 gates remain open.
+
+### Owner-executed second-principal result (2026-11-21)
+
+The owner ran the probe during the live 300-second fixture window on Windows 11
+Pro, build 26300. The probe identity differed from the fixture owner and was
+verified not to be a local administrator. The fixture remained alive at
+verification, its live pipe matched the probe result, and the probe completed
+inside the fixture lifetime. Probe start: **2026-11-21 10:24:41.9721202 UTC**;
+probe finish: **2026-11-21 10:24:42.2555083 UTC**; receipt verification:
+**2026-11-21 10:25:47.2926238 UTC**.
+
+The raw OS probes returned exactly these three denials, with no stderr, and
+reported 3/3 with exit code 0:
+
+```text
+DENIED pipe: ERROR_ACCESS_DENIED
+DENIED file: ERROR_ACCESS_DENIED
+DENIED directory: ERROR_ACCESS_DENIED
+
+```
+
+The native same-user positive control had previously passed. Earlier expired,
+unsuccessful or otherwise inconclusive attempts remain history only and are not
+counted as proof; a missing resource, expired fixture or occupied pipe is not a
+denial result. This evidence establishes the scoped second-principal OS access
+denials only.
 
 ## Evidence and outstanding acceptance
 
@@ -220,11 +247,11 @@ run produced **3,194 passed, 38 skipped in 414.03s**; its relation to the later
 guard correction and the final checks are recorded in the
 [P4-01c worklog](../../worklogs/phase-4/P4-01c.md).
 
-ACL inspection and same-user positive controls are completed evidence. They are
-**not** an actual second-principal access test. Second-user denial, POSIX runtime
-coverage and any remote-machine exercise remain unperformed. Until the required
-access guarantees are established/reviewed, the production terminal channel
-continues to fail closed through `NoTerminal`.
+ACL inspection, same-user positive controls and the owner-executed second-principal
+denial are completed evidence. POSIX runtime coverage and any remote-machine
+exercise remain unperformed. Until all required access guarantees are
+established/reviewed, the production terminal channel continues to fail closed
+through `NoTerminal`.
 
 All full terminal acceptance remains pending: `TerminalApprover`, shared-budget
 terminal entries/single-call grants, authenticated v2 discovery/operations,
