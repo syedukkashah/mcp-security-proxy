@@ -4,8 +4,10 @@ import asyncio
 import contextlib
 import gc
 import json
+import os
 import tempfile
 import threading
+import time
 import weakref
 from dataclasses import replace
 from pathlib import Path
@@ -18,6 +20,7 @@ from mcp_security_proxy.core import ImpactClass
 from mcp_security_proxy.escalation.client import ControlClient, reachable
 from mcp_security_proxy.escalation.discovery import Instance, PrivateFiles, candidates, publish
 from mcp_security_proxy.escalation.endpoint import ApprovalEndpoint
+from mcp_security_proxy.escalation.ipc_windows import WindowsPipe
 
 pytestmark = pytest.mark.integration
 
@@ -300,5 +303,72 @@ def test_background_timer_expires_lease_without_foreground_requests(tmp_path):
             assert modes._revision == 2  # observe directly, without invoking an expiry gate
             assert modes._fallback is None
             assert len(table) == 0
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows named-pipe accept cancellation")
+@pytest.mark.parametrize("peer", ["request", "closed", "silent"])
+def test_client_arriving_after_cancelled_accept_is_not_disconnected(tmp_path, monkeypatch, peer):
+    from mcp_security_proxy.escalation import client as client_module
+
+    timed_out, written, disconnected = threading.Event(), threading.Event(), threading.Event()
+    original_accept, original_send = WindowsPipe.accept, client_module.send
+    original_disconnect = WindowsPipe.disconnect
+    paused = False
+
+    def accept_after_timeout(pipe, *, deadline):
+        nonlocal paused
+        try:
+            return original_accept(pipe, deadline=deadline)
+        except TimeoutError:
+            if not paused:
+                paused = True
+                # The native accept has cancelled and drained. A new client can
+                # still connect before the endpoint handles this timeout.
+                timed_out.set()
+                assert written.wait(5)
+            raise
+
+    def send_then_release(*args, **kwargs):
+        original_send(*args, **kwargs)
+        written.set()  # complete request queued before timeout cleanup runs
+
+    def disconnect(pipe):
+        original_disconnect(pipe)
+        disconnected.set()
+
+    monkeypatch.setattr(WindowsPipe, "accept", accept_after_timeout)
+    monkeypatch.setattr(client_module, "send", send_then_release)
+    monkeypatch.setattr(WindowsPipe, "disconnect", disconnect)
+
+    async def scenario():
+        endpoint, client, _, _ = build(tmp_path / "private")
+        try:
+            async with endpoint:
+                assert await asyncio.to_thread(timed_out.wait, 5)
+                if peer != "request":
+                    with WindowsPipe.connect(
+                        PrivateFiles().windows,
+                        client.instance.endpoint,
+                        deadline=time.monotonic() + 2,
+                    ):
+                        if peer == "silent":
+                            # A peer sending no frame still loses its accepted
+                            # connection at the existing exchange deadline.
+                            written.set()
+                            assert await asyncio.to_thread(disconnected.wait, 5)
+                    # A peer that closes in the same window still needs a reset
+                    # when the next accept reports ERROR_NO_DATA.
+                    written.set()
+                    assert await asyncio.to_thread(disconnected.wait, 5)
+                else:
+                    status = await asyncio.to_thread(client.request, "mode_status")
+                    assert status["result"] == "ok"
+                    assert status["instance_id"] == client.instance.instance_id
+                # The next exchange must also work without a client retry.
+                assert (await asyncio.to_thread(client.request, "mode_status"))["result"] == "ok"
+        finally:
+            written.set()
 
     asyncio.run(scenario())
