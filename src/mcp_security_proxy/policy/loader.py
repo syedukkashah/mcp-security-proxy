@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from mcp_security_proxy.policy.model import PolicyConfig
+from mcp_security_proxy.policy.model import PolicyConfig, PolicyMessageError
 
 
 class PolicyError(ValueError):
@@ -25,8 +25,18 @@ def parse_policy(text: str) -> PolicyConfig:
     except ValidationError as exc:
         # ValidationError's normal string includes raw input values. Locations alone
         # identify misspelt fields and bad rules without disclosing configuration.
-        locations = sorted({".".join(map(str, error["loc"])) or "policy" for error in exc.errors()})
-        raise PolicyError("Invalid policy schema at: " + ", ".join(locations)) from None
+        errors = exc.errors()
+        locations = sorted({".".join(map(str, error["loc"])) or "policy" for error in errors})
+        # Fixed texts written by us (never the input) explain a migration or a combination.
+        notes = sorted(
+            {
+                str(error["ctx"]["error"])
+                for error in errors
+                if isinstance(error.get("ctx", {}).get("error"), PolicyMessageError)
+            }
+        )
+        message = "Invalid policy schema at: " + ", ".join(locations)
+        raise PolicyError("; ".join([message, *notes])) from None
 
 
 def load_policy(path: Path) -> PolicyConfig:

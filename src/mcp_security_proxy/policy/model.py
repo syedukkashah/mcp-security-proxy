@@ -1,7 +1,15 @@
 """Validated, versioned policy configuration from ADR-0005.
 
 The optional ``[guard]`` section (Phase 3, ADR-0009) is parsed into ``core.GuardSettings``,
-which rejects unknown keys like every other section.
+which rejects unknown keys like every other section. The optional ``[intent]`` section
+(Phase 4, ADR-0013) is parsed into ``core.IntentSettings`` the same way; without it no intent
+record is read.
+
+The optional ``[approval]`` section (Phase 4, ADR-0011 sections 1 and 1a) is parsed into
+``ApprovalSection``: the startup ``mode`` preset, then the fields the operator wrote. Its
+``mode_policy()`` is the ``core.ApprovalModePolicy`` the proxy runs with, which records which of
+the six override fields were written. Numbers and booleans are strict (a string is never a
+number). Without the section no approver is built and every ``ESCALATE`` blocks.
 """
 
 from __future__ import annotations
@@ -11,7 +19,17 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from mcp_security_proxy.core import GuardSettings, ImpactClass, Verdict
+from mcp_security_proxy.core import (
+    ApprovalMode,
+    ApprovalModePolicy,
+    ApprovalOverrideField,
+    ApprovalSettings,
+    GuardSettings,
+    ImpactClass,
+    IntentSettings,
+    Verdict,
+    resolve_approval_mode,
+)
 
 NonEmptyStr = Annotated[str, Field(min_length=1)]
 RestrictiveAction = Literal["escalate", "block"]
@@ -68,12 +86,88 @@ class Rule(_Model):
     constraints: list[Constraint] = Field(default_factory=list)
 
 
+class PolicyMessageError(ValueError):
+    """A validation error whose fixed message may be shown: it never echoes the input."""
+
+
+# The approval fields a mode presets; an explicit value overrides the preset (ADR-0011 §1a).
+APPROVAL_OVERRIDE_FIELDS: tuple[ApprovalOverrideField, ...] = (
+    "in_chat",
+    "terminal",
+    "terminal_only",
+    "oversize",
+    "timeout_s",
+    "max_prompts",
+)
+
+
+class ApprovalSection(_Model):
+    """The policy file's ``[approval]`` section, as written (ADR-0011 sections 1 and 1a).
+
+    Defaults here only document the secure preset; ``mode_policy()`` resolves the selected
+    mode's preset and applies exactly the fields present in the file (``model_fields_set``).
+    """
+
+    mode: ApprovalMode = ApprovalMode.SECURE
+    runtime_downgrade: Literal["deny", "confirm"] = "deny"
+    mode_lease_s: Annotated[int, Field(strict=True, ge=30, le=900)] = 300
+    in_chat: Annotated[bool, Field(strict=True)] = True
+    terminal: Annotated[bool, Field(strict=True)] = True
+    terminal_only: frozenset[ImpactClass] = frozenset({ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
+    oversize: Literal["terminal", "deny"] = "terminal"
+    timeout_s: Annotated[float, Field(strict=True, gt=0.0, le=3600.0, allow_inf_nan=False)] = 120.0
+    max_prompts: Annotated[int, Field(strict=True, ge=1, le=1000)] = 20
+
+    @field_validator("oversize", mode="before")
+    @classmethod
+    def _no_truncate(cls, value: object) -> object:
+        if value == "truncate":
+            raise PolicyMessageError(
+                'oversize = "truncate" was removed: a call must be shown in full to be '
+                'approved; use "terminal" or "deny"'
+            )
+        return value
+
+    @property
+    def explicit_fields(self) -> frozenset[ApprovalOverrideField]:
+        """The override fields written in the file; a filled-in default is not one."""
+        return frozenset(f for f in APPROVAL_OVERRIDE_FIELDS if f in self.model_fields_set)
+
+    def mode_policy(self) -> ApprovalModePolicy:
+        """The startup policy: the mode's preset, then the explicit fields (ADR-0011 §1a)."""
+        controls = ApprovalSettings(
+            runtime_downgrade=self.runtime_downgrade, mode_lease_s=self.mode_lease_s
+        )
+        values = resolve_approval_mode(ApprovalModePolicy(startup=controls), self.mode).model_dump()
+        explicit = self.explicit_fields
+        for field in explicit:
+            values[field] = getattr(self, field)
+        return ApprovalModePolicy(
+            startup=ApprovalSettings.model_validate(values), explicit_fields=explicit
+        )
+
+    @model_validator(mode="after")
+    def _startup_is_valid(self) -> Self:
+        # The selected effective configuration must validate (ADR-0011 §1a); an alternative
+        # mode that does not is merely unavailable at runtime.
+        try:
+            self.mode_policy()
+        except ValueError:
+            raise PolicyMessageError(
+                "the effective approval settings need in_chat or terminal; "
+                "remove [approval] to deny every escalation"
+            ) from None
+        return self
+
+
 class PolicyConfig(_Model):
     version: Literal[1]
     defaults: PolicyDefaults = Field(default_factory=PolicyDefaults)
     servers: list[ServerConfig] = Field(default_factory=list)
     rules: list[Rule] = Field(default_factory=list)
     guard: GuardSettings | None = None  # only the guard modes read it; None: all defaults
+    intent: IntentSettings | None = None  # None: intent capture is off (no record is read)
+    approval: ApprovalSection | None = None  # None: every ESCALATE blocks (no approver)
 
     @field_validator("version", mode="before")
     @classmethod
