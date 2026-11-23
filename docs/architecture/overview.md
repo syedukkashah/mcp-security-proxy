@@ -7,9 +7,10 @@
 > path and `guard` commands are present. Horizon Small and Wolf Small are `validated` under v1 for the pinned Windows
 > environment; PG2 22M remains a `candidate`, refused by ordinary loading (section 9).
 > A bounded real-model pilot made Wolf Small the provisional default
-> ([results](../guard.md#14-pilot-results)). Phase 4 approval and intent packages are present
-> and opt-in, with Phase 4 review and proof gates still open. Client configuration discovery
-> and rewriting are **planned** for Phase 5.
+> ([results](../guard.md#14-pilot-results)). Phase 4 approval, intent and provenance are present
+> and opt-in; corrected hosted CI, revised owner smoke and the final Astra review are complete.
+> Publication through task/stack PRs, owner merge and G4 remain open ([status](../traceability.md)).
+> Client configuration discovery and rewriting are **planned** for Phase 5.
 > Requirements come from [`../project-brief.md`](../project-brief.md); this document
 > describes how the code is meant to be organized to meet them.
 
@@ -32,7 +33,7 @@
 | `tests/fixtures/servers/`, `tests/fixtures/policies/` | Phase 2: fixture MCP servers (benign, poisoned description, injected result, structured output, rug pull, crashy) and policies |
 | `src/mcp_security_proxy/guard/` | Phase 3: local prompt-injection guard ([ADR-0009](../decisions/0009-local-guard.md)): profiles and catalog, registry of deployment combinations, model files and download, `guard doctor` and `guard validate`, `LocalGuard` runtime (one worker thread, bounded queue), `StubGuard` for tests. `torch` and `transformers` are imported lazily, only when a model loads |
 | `src/mcp_security_proxy/router/` | Phase 3: `AdaptiveRouter`, the pure decision table and deterministic indicator detectors ([ADR-0008](../decisions/0008-adaptive-router.md)) |
-| `src/mcp_security_proxy/escalation/` | Phase 4: opt-in form and terminal approvers, authenticated local control endpoint, `approve` and `mode` commands ([ADR-0011](../decisions/0011-approval.md), [ADR-0012](../decisions/0012-terminal-approval.md)); phase proof/review gates remain open |
+| `src/mcp_security_proxy/escalation/` | Phase 4: opt-in form and terminal approvers, authenticated local control endpoint, `approve` and `mode` commands ([ADR-0011](../decisions/0011-approval.md), [ADR-0012](../decisions/0012-terminal-approval.md)); tested Claude deployment requires the interim terminal-only settings below; owner merge/G4 remain open |
 | `src/mcp_security_proxy/intent/` | Phase 4: opt-in Claude Code prompt hook and local digest store/source; destination mismatches only raise protection ([ADR-0013](../decisions/0013-intent.md)); Codex compatibility is unverified |
 | `src/mcp_security_proxy/intent/provenance.py` | Opt-in per-proxy destination observation and first-local-observation evidence ([ADR-0014](../decisions/0014-destination-provenance.md)); cross-proxy and native-tool activity is outside coverage |
 | `src/mcp_security_proxy/policy/inspections.py` | Phase 3: `JsonInspectionStore`, persistent tool-metadata inspection records, separate from pins |
@@ -89,14 +90,20 @@ rendering. The downstream modern 2026-07-28 approval path and independently nego
 Complete bounded escaped terminal subject and provenance-evidence display, fresh single-use
 consent, one merged question/shared budget, policy authority, raise-only layers and fail-closed
 behavior remain required. An unavailable/incomplete/expired terminal path denies, with no
-clipped-form alternative. Native full-subject/evidence visibility is still unobserved in the
-evidence supplied to this documentation task; one terminal-approved execution alone is insufficient.
+clipped-form alternative. The [completed revised owner smoke](../research/phase-4/P4-00s-closeout.md#revised-required-owner-smoke-complete-2026-11-23)
+records screenshot-correlated complete terminal subject/provenance display and native named/unnamed
+hook outcomes. It distinguishes those owner observations from scripted native TTY behavior and
+CI denial/single-use checks; one terminal-approved execution alone is insufficient disclosure proof.
+The [corrected hosted matrix](../worklogs/phase-4/P4-final-matrix.md#2026-11-22-corrected-candidate-hosted-revalidation)
+covers native Linux/Windows runtime behavior, not physical keyboard use or a second-login Linux probe.
 Other deployments require actual complete-rendering verification before form support is claimed.
 No later binary is presumed fixed. The extra terminal/retry is an interim cost; the intended
 UX emphasizes ease, convenience and security together for programmers new to proxies using
 desktop agents/LLMs. Future UI work needs separate approval. No native integration, new
 dependency or configuration framework is introduced; local-first operation, operator control
-and ADR-0012's same-user residual risk remain. Phase proof/review and G4 are still open.
+and ADR-0012's same-user residual risk remain. The final independent Astra review completed with
+APPROVE MERGING and two nonblocking documentation findings; task/stack PR publication, owner
+merge and G4 remain open. This is not a Phase 4 PASS or evidence that Phase 4 is on `main`.
 
 ## 3. The five interfaces (defined in Phase 1)
 
