@@ -6,6 +6,8 @@
 > The later **2026-11-22 hosted CI for the published final candidate** addendum
 > records new platform evidence, including the failed hosted Windows job, after
 > the owner-authorized draft PR publication.
+> Current matrix state is in **2026-11-22 corrected-candidate hosted revalidation**;
+> the earlier failed run remains preserved as failure evidence.
 
 Date: 2026-11-21. Task `task_664c462ba662`, dispatch `ctx_23da47232ee1`,
 coordinator run `run_b8feabf0af82`.
@@ -763,3 +765,205 @@ not started here. Owner G4 and merge authorization remain open. No phase PASS is
 
 The report-only commit hash, actual branch log and clean status are provided by
 the completion message; the report cannot contain its own eventual commit hash.
+
+## 2026-11-22 corrected-candidate hosted revalidation
+
+Task `task_c4b03a401c68`, dispatch `ctx_8f8c29d859f2`.
+The owner-authorized correction was delivered as
+`26332986455c2ca2a1925513c3fed8b5a2254dd7` and copied/published by the coordinator
+as `b7336c78da73c0af96ff5562d160585a29931269` on the same draft PR #83 branch.
+This worker only inspects that new PR-triggered run and edits this report.
+The earlier run `45018276614` remains **FAILED**, exactly as recorded above;
+it has not been retried, relabeled or replaced with a claimed pass.
+
+### Corrected source and checkout proof
+
+The local worktree began clean at the corrected published candidate:
+
+```text
+git rev-parse HEAD
+b7336c78da73c0af96ff5562d160585a29931269
+git rev-parse 'HEAD^{tree}'
+ee3076952ae9ce705928da99de93d0d2178cc36d
+Get-FileHash uv.lock -Algorithm SHA256
+95E27C4430CB8EA2C72BEF20E1CDD721E396BFF436097839B6EE1860E4E8156C
+git diff --quiet 26332986455c2ca2a1925513c3fed8b5a2254dd7 b7336c78da73c0af96ff5562d160585a29931269 -- src tests scripts pyproject.toml uv.lock .github
+exit 0
+```
+
+The last comparison independently confirms the published executable/test/script/
+dependency/workflow inputs equal those delivered by the fix worker. Its local
+3613/39, focused 68-case and 42-process-case results remain that worker's dated
+evidence in [P4-windows-control-fix.md](P4-windows-control-fix.md); this worker
+does not rerun or present them as newly executed hosted tests.
+
+[CI run 45020990456](https://github.com/syedukkashah/mcp-security-proxy/actions/runs/45020990456),
+attempt 1, event `pull_request`, has exact head SHA
+`b7336c78da73c0af96ff5562d160585a29931269`. GitHub's generated PR merge commit
+is `1f82717b025805c2927d4ef25dfbeb82d81bb353`, with parents
+`71be673cf60202ea2af36e2eaba1f3a46ccf27be` and the corrected candidate.
+Independent Git-commit API responses for candidate and merge commit both return
+the full tree `ee3076952ae9ce705928da99de93d0d2178cc36d`, matching the local
+candidate tree. This compares all tracked inputs, not only check-run association.
+
+All six actual job logs show checkout of `refs/pull/83/merge` and the full hash
+`1f82717b025805c2927d4ef25dfbeb82d81bb353` from `git log -1 --format=%H`.
+A local scan of the six separate captured logs found exactly that checkout hash
+in each. The candidate check-runs API independently returns six completed/success
+checks, each associated with head `b7336c78da73c0af96ff5562d160585a29931269`.
+The run executed a generated merge commit with the same full tree; it did not
+literally check out the candidate commit object.
+
+### Corrected hosted matrix and native behavior
+
+**All six required hosted jobs passed on the corrected candidate's tree.**
+The run was created at `2026-11-22T12:11:23Z` and completed/updated at
+`2026-11-22T12:18:33Z`; conclusion `success`. The read-only watch exited 0.
+This closes the earlier hosted-platform evidence gap for this executable snapshot,
+not the remaining human, review or owner phase gates.
+
+| Required job | Actual final result | Job duration / log |
+|---|---|---|
+| Ubuntu Python 3.11 | CPython 3.11.18; **3604 passed, 48 skipped in 318.30s** | 5m30s; [137203629173](https://github.com/syedukkashah/mcp-security-proxy/actions/runs/45020990456/job/137203629173) |
+| Ubuntu Python 3.12 | CPython 3.12.16; **3604 passed, 48 skipped in 287.34s** | 5m1s; [137203629139](https://github.com/syedukkashah/mcp-security-proxy/actions/runs/45020990456/job/137203629139) |
+| Ubuntu Python 3.13 | CPython 3.13.18; **3604 passed, 48 skipped in 216.63s** | 3m49s; [137203628984](https://github.com/syedukkashah/mcp-security-proxy/actions/runs/45020990456/job/137203628984) |
+| Windows Python 3.12 | CPython 3.12.10; **3613 passed, 39 skipped in 401.87s** | 7m6s; [137203629210](https://github.com/syedukkashah/mcp-security-proxy/actions/runs/45020990456/job/137203629210) |
+| Ubuntu lint/type | CPython 3.12.16; **306 files already formatted**; **All checks passed!**; **Success: no issues found in 69 source files** | 16s; [137203629216](https://github.com/syedukkashah/mcp-security-proxy/actions/runs/45020990456/job/137203629216) |
+| Ubuntu build/fresh-wheel smoke | Source distribution and wheel built, fresh pip install successful, version and help successful | 23s; [137203629149](https://github.com/syedukkashah/mcp-security-proxy/actions/runs/45020990456/job/137203629149) |
+
+All setup, locked sync, test, lint/type, build and smoke steps report success.
+Each test job collects **3652** cases, using pytest 9.2.0 and pluggy 1.7.0.
+All jobs use uv 0.13.7, runner 2.338.2 and image provisioner 20261111.635.
+Linux logs report Ubuntu 26.04.1 LTS, x86_64, image `ubuntu-26.04` version
+`20261116.202.1`. Windows reports Windows Server 2025 Datacenter `10.0.26100`,
+x64 CPython, image `windows-2025-vs2026` version `20261116.315.1`.
+
+Actual hosted commands/output, read from this new run:
+
+```text
+uv sync --locked --python <matrix Python>
+uv run --python <same matrix Python> pytest
+3.11 Linux:  3604 passed, 48 skipped in 318.30s (0:05:18)
+3.12 Linux:  3604 passed, 48 skipped in 287.34s (0:04:47)
+3.13 Linux:  3604 passed, 48 skipped in 216.63s (0:03:36)
+3.12 Windows: 3613 passed, 39 skipped in 401.87s (0:06:41)
+
+uv sync --locked
+uv run ruff format --check .
+306 files already formatted
+uv run ruff check .
+All checks passed!
+uv run mypy
+Success: no issues found in 69 source files
+
+uv build
+Successfully built dist/mcp_security_proxy-0.1.0.dev0.tar.gz
+Successfully built dist/mcp_security_proxy-0.1.0.dev0-py3-none-any.whl
+python -m venv /tmp/wheelcheck
+/tmp/wheelcheck/bin/python -m pip install dist/*.whl
+/tmp/wheelcheck/bin/mcp-security-proxy --version
+mcp-security-proxy 0.1.0.dev0
+/tmp/wheelcheck/bin/mcp-security-proxy --help
+usage: mcp-security-proxy [-h] [--version]
+  {run,policy,guard,approve,mode,hook,discover,protect,restore} ...
+```
+
+The observed hosted format count is 306; the fix worker's local 305 count is not
+substituted for it. Build resolves CPython 3.12.16 for `uv build`. As in the prior
+run, the later plain `python -m venv`/pip smoke uses runner-default Python:
+selected `cp314-cp314` extension wheels indicate CPython 3.14; its exact patch is
+not printed. Pip separately resolves dependencies including pydantic 2.14.4 and
+platformdirs 4.14.8. This is packaging smoke, not an additional locked test cell.
+Help still labels `discover`, `protect` and `restore` as not implemented yet.
+
+Windows logs show all **21 terminal-endpoint cases passing** with no skips in
+that file. The exact candidate's parametrized
+`test_client_arriving_after_cancelled_accept_is_not_disconnected` adds the three
+native `request`, `closed` and `silent` peer variants to the existing 18 cases.
+Each exercises the interval after a real idle accept was cancelled and drained;
+each also verifies a subsequent official request succeeds without a client retry.
+The silent peer is disconnected at the existing exchange deadline. All three
+therefore executed and passed in this hosted Windows run. All 24 Windows IPC API
+and seven proof-helper cases also pass.
+
+All **42 Phase 4 adversarial process cases pass on every matrix cell**, including
+the three nodes that failed on old run `45018276614`. All three provenance process
+cases also pass on every cell. This is new corrected-source evidence; no prior
+failure has been reclassified or dismissed as an acceptable intermittent result.
+
+Each native Ubuntu log shows all 15 POSIX ownership/Unix-socket cases, the
+fail-closed peer-identity case, 18 portable terminal-endpoint cases and all
+76 intent-store cases passing, including the ten POSIX permission cases. It
+exercises real sockets, ownership/modes, no-follow/exclusive publication,
+unsafe links/files/FIFO refusal, peer credentials, bounded I/O, authentication,
+grant/retry single use, freshness, isolation and cleanup. Linux is not inferred
+from type analysis or a Windows simulation.
+
+Skip summaries were separately counted in all four logs:
+
+- Ubuntu, each: 24 Windows IPC API cases, seven Windows proof-helper cases,
+  **three new Windows named-pipe accept-cancellation variants**, one real Windows
+  sibling-directory identity case and 13 optional-model cases: **48 skips**.
+- Windows: 15 POSIX ownership/Unix-socket cases, one POSIX peer-identity case,
+  ten POSIX intent-permission cases and 13 optional-model cases: **39 skips**.
+- The 13 optional-model cases are eight real-guard transport, two guard-model and
+  three pilot-model cases. They are unexecuted, not passes.
+
+The Ubuntu skip increase from 45 to 48 comes only from the three new native
+Windows regression variants; no existing test was weakened or newly skipped.
+No Windows IPC, regression or Phase 4 process case skipped. Native OS tests are not
+human keyboard observations or an actual second-login Linux probe.
+
+### Commands, scope and remaining gates
+
+The unchanged workflow was read again. The worker used existing authenticated
+`gh` read-only access, with permitted escalation for the same existing launcher;
+no account/credential change, GitHub plugin retry, CI rerun/dispatch, workflow edit,
+infrastructure change, model download or model-consuming client action occurred.
+Waiting used bounded tool yields around the read-only watch process:
+
+```text
+gh run list --repo syedukkashah/mcp-security-proxy --commit b7336c78da73c0af96ff5562d160585a29931269 --json databaseId,headSha,headBranch,status,conclusion,url,workflowName,event,createdAt,updatedAt
+gh run view 45020990456 --repo syedukkashah/mcp-security-proxy --json headSha,event,createdAt,updatedAt,status,conclusion,jobs,url --jq <job identity/status/time projection>
+gh run watch 45020990456 --repo syedukkashah/mcp-security-proxy --exit-status --interval 30
+gh api repos/syedukkashah/mcp-security-proxy/pulls/83 --jq <head/base/draft/merge projection>
+gh api repos/syedukkashah/mcp-security-proxy/actions/runs/45020990456 --jq <run/attempt/head/PR projection>
+gh api repos/syedukkashah/mcp-security-proxy/git/commits/b7336c78da73c0af96ff5562d160585a29931269 --jq <sha/tree/parents projection>
+gh api repos/syedukkashah/mcp-security-proxy/git/commits/1f82717b025805c2927d4ef25dfbeb82d81bb353 --jq <sha/tree/parents projection>
+gh api repos/syedukkashah/mcp-security-proxy/actions/jobs/<job ID in corrected table>/logs
+gh api repos/syedukkashah/mcp-security-proxy/commits/b7336c78da73c0af96ff5562d160585a29931269/check-runs --jq <name/status/conclusion/head SHA projection>
+```
+
+Raw logs are retained in task-local scratch under distinct corrected-run names,
+preserving old failure logs. Local reads extract checkout hashes, environment,
+pass/skip summaries, native coverage and wheel smoke output. No local test, lint
+or build was rerun and no source/test fix was made. This report is the sole new
+owned edit, and its commit is not pushed. No other worker or worktree was
+contacted, no review was started and no Orca inbox/check polling was used.
+Previously fetched Notion skills/guide and runtime-matched coordination guidance
+remain in this session; no repository-recoverable facts were saved to Notion.
+
+Before committing, `git diff --name-only
+b7336c78da73c0af96ff5562d160585a29931269` listed only this report.
+`git diff --quiet b7336c78da73c0af96ff5562d160585a29931269 -- src tests scripts
+pyproject.toml uv.lock .github` returned exit 0, and `git diff --check` returned
+exit 0 with no findings. The report-only new commit is not the literal checkout
+executed in CI; the corrected executable/test/dependency/workflow inputs remain
+identical. Post-commit comparison and clean status are in the completion message.
+Any later executable, test, helper, dependency or workflow change requires new
+matching final-candidate validation; documentation-only retention must preserve
+the complete candidate/checkout/tree evidence chain above.
+
+Owner-only physical/manual acceptance remains a separate gate. Its worker is on
+HOLD pending the coordinator's response to this corrected hosted result; this
+verification does not itself resume or certify that work. Claude quota remains
+unavailable under the task's current authorization, so authenticated/model-consuming
+forms/hooks, retry/model visibility and session-link/drift checks are still pending.
+The already accepted Windows second-principal OS denial remains the scoped
+2026-11-21 proof and was not rerun; native Linux tests do not prove physical
+keyboard use or an actual second login. The ONE independent final Astra
+whole-phase review, findings before any merge, owner G4 and merge authorization
+remain open. This task declares no Phase 4 PASS, even if all hosted jobs pass.
+
+The report-only commit, actual branch log and post-commit clean status are supplied
+in the completion message; this report cannot contain its own eventual commit hash.
