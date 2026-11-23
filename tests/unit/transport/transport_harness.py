@@ -23,7 +23,7 @@ from typing import Any, Literal
 
 import anyio
 import mcp_types as types
-from mcp.client.session import ClientSession
+from mcp.client.session import ClientSession, ElicitationFnT
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel.server import NotificationOptions, Server
 from mcp.server.session import ServerSession
@@ -36,6 +36,8 @@ from mcp_types import UNSUPPORTED_PROTOCOL_VERSION, ErrorData, JSONRPCError
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 from mcp_security_proxy.core import (
+    ApprovalModeSource,
+    Approver,
     ContentCategory,
     DecisionContext,
     DefenseMode,
@@ -409,6 +411,9 @@ async def proxied(
     initialize: bool = True,
     guard: Guard | None = None,
     guard_settings: GuardSettings | None = None,
+    approver: Approver | None = None,
+    mode_source: ApprovalModeSource | None = None,
+    elicitation_callback: ElicitationFnT | None = None,
 ) -> AsyncIterator[Proxied]:
     deterministic = marks_results(mode)
     sink = MemoryEventSink()
@@ -416,6 +421,8 @@ async def proxied(
         (policy or default_policy(tmp_path)) if deterministic else None,
         JsonPinStore(pins_path or tmp_path / "pins.json") if deterministic else None,
         sink,
+        approver=approver,
+        mode_source=mode_source,
         guard=(guard or StubGuard()) if uses_guard(mode) else None,
         router=AdaptiveRouter() if mode is DefenseMode.ADAPTIVE else None,
         thresholds={category: GuardThresholds(low=0.5, high=0.9) for category in ContentCategory},
@@ -450,7 +457,11 @@ async def proxied(
                 if not isinstance(message, Exception):
                     notifications.append(message.method)
 
-            async with ClientSession(*client_streams, message_handler=on_message) as session:
+            async with ClientSession(
+                *client_streams,
+                message_handler=on_message,
+                elicitation_callback=elicitation_callback,
+            ) as session:
                 handle = Proxied(
                     session=session, proxy=proxy, sink=sink, notifications=notifications
                 )
