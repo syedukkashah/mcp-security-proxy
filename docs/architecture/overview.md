@@ -2,18 +2,18 @@
 
 > **Status:** Phase 1 implemented the transport-independent decision core (`core/`, `policy/`,
 > `telemetry/`, `pipeline.py`). Phase 2 added the MCP stdio transport (`transport/`), content
-> marking (`marking.py`) and the `run` and `policy validate` commands. Phase 3 (in progress on
-> `phase-3/integration`) adds the local guard (`guard/`), the adaptive router (`router/`), the
-> guard path in the pipeline (taint, result cache, tool inspection records) and the `guard`
-> commands. Horizon Small and Wolf Small are `validated` under v1 for the pinned Windows
+> marking (`marking.py`) and the `run` and `policy validate` commands. Phase 3 is implemented
+> and merged as PR #49; its local guard (`guard/`), adaptive router (`router/`), guard pipeline
+> path and `guard` commands are present. Horizon Small and Wolf Small are `validated` under v1 for the pinned Windows
 > environment; PG2 22M remains a `candidate`, refused by ordinary loading (section 9).
 > A bounded real-model pilot made Wolf Small the provisional default
-> ([results](../guard.md#14-pilot-results)); full-phase gates remain pending. Approvers,
-> intent and client configuration are **planned** and don't exist unless section 1 lists them.
+> ([results](../guard.md#14-pilot-results)). Phase 4 approval and intent packages are present
+> and opt-in, with Phase 4 review and proof gates still open. Client configuration discovery
+> and rewriting are **planned** for Phase 5.
 > Requirements come from [`../project-brief.md`](../project-brief.md); this document
 > describes how the code is meant to be organized to meet them.
 
-## 1. What exists (Phases 0–3)
+## 1. What exists (Phases 0–4 implementation; phase gates tracked separately)
 
 | Path | Purpose |
 |---|---|
@@ -32,6 +32,8 @@
 | `tests/fixtures/servers/`, `tests/fixtures/policies/` | Phase 2: fixture MCP servers (benign, poisoned description, injected result, structured output, rug pull, crashy) and policies |
 | `src/mcp_security_proxy/guard/` | Phase 3: local prompt-injection guard ([ADR-0009](../decisions/0009-local-guard.md)): profiles and catalog, registry of deployment combinations, model files and download, `guard doctor` and `guard validate`, `LocalGuard` runtime (one worker thread, bounded queue), `StubGuard` for tests. `torch` and `transformers` are imported lazily, only when a model loads |
 | `src/mcp_security_proxy/router/` | Phase 3: `AdaptiveRouter`, the pure decision table and deterministic indicator detectors ([ADR-0008](../decisions/0008-adaptive-router.md)) |
+| `src/mcp_security_proxy/escalation/` | Phase 4: opt-in form and terminal approvers, authenticated local control endpoint, `approve` and `mode` commands ([ADR-0011](../decisions/0011-approval.md), [ADR-0012](../decisions/0012-terminal-approval.md)); phase proof/review gates remain open |
+| `src/mcp_security_proxy/intent/` | Phase 4: opt-in Claude Code prompt hook and local digest store/source; destination mismatches only raise protection ([ADR-0013](../decisions/0013-intent.md)); Codex compatibility is unverified |
 | `src/mcp_security_proxy/policy/inspections.py` | Phase 3: `JsonInspectionStore`, persistent tool-metadata inspection records, separate from pins |
 | `src/mcp_security_proxy/pipeline.py`, `marking.py`, `transport/` | Phase 3 additions: guard path in `check_tools`/`check_call`/`check_result` (thresholds, session taint, result cache, inspection states); bounded candidate selection and notices; fixed guard responses |
 | `src/mcp_security_proxy/cli.py` | Phase 3 additions: `run --mode always|adaptive`, `run --inspections`, `guard download`, `guard doctor`, `guard validate` |
@@ -39,7 +41,7 @@
 
 The dependency rules in section 5 are enforced by `tests/unit/test_architecture.py`.
 
-## 2. Component diagram (escalation planned; everything else exists)
+## 2. Component diagram (approval remains opt-in)
 
 ```
  MCP client (Claude Code / Codex / Gemini)
@@ -57,7 +59,7 @@ The dependency rules in section 5 are enforced by `tests/unit/test_architecture.
                                                   ▼ (5) telemetry.EventSink (JSONL, redacted)
 ```
 
-Flow (the approver in step 2 is planned for Phase 4; until then `ESCALATE` is `BLOCK`):
+Flow (approval is available only with the explicit `[approval]` policy section; otherwise `ESCALATE` is `BLOCK`):
 
 1. The client lists tools. Descriptors from the upstream server pass through tool-identity
    pinning and policy before the client sees them; in a guard mode each also needs a passing
@@ -65,7 +67,8 @@ Flow (the approver in step 2 is planned for Phase 4; until then `ESCALATE` is `B
 2. The client calls a tool. Policy decides `ALLOW`, `BLOCK` or `ESCALATE` **before** the
    call reaches the upstream server. `BLOCK` becomes an MCP error result; `ESCALATE` goes
    to an approver.
-3. An allowed call is forwarded through the upstream `ClientSession`.
+3. An allowed call is forwarded through the upstream `ClientSession`. Approval is single-use,
+   scoped to the exact call basis, and rechecked before dispatch.
 4. The result goes through the pipeline. In `always` the guard classifies it; in `adaptive` the
    router decides first whether the guard runs. In `none` and `deterministic` there is no
    inspection.
@@ -75,22 +78,22 @@ Flow (the approver in step 2 is planned for Phase 4; until then `ESCALATE` is `B
 
 All five are defined in `core/protocols.py`. [ADR-0004](../decisions/0004-decision-model.md) is
 authoritative; the table summarizes it. Phase 3 amended `Guard` and `Router` (P3-00b,
-ADR-0008, ADR-0009) and added `InspectionStore` and `ResultMarker`; `Approver` stays
-**provisional** until Phase 4. Pipeline methods are `async`, because guard inference and human
-approval are.
+ADR-0008, ADR-0009) and added `InspectionStore` and `ResultMarker`. Phase 4 implements the
+approval protocol in `escalation/`; access remains disabled without `[approval]`. Pipeline
+methods are `async`, because guard inference and approval waits are.
 
 | # | Connects | Signature (`core/protocols.py`) |
 |---|---|---|
 | 1 | Outgoing call → policy | `Policy.evaluate_call(ToolCall, ToolDescriptor \| None, TrustStatus \| None, DecisionContext) -> Decision`, plus `Policy.evaluate_tool(ToolDescriptor, TrustStatus, DecisionContext)` for listings; identity comes from `IdentityStore.check(ToolDescriptor) -> TrustStatus` |
 | 2 | Returned content → routing | `Router.route(RouteRequest) -> RouteDecision`; the request carries the category, the unmarked texts, impact, policy verdict, tool trust, the exemption flag and whether intent is present (never the intent) |
 | 3 | Routing → guard | `async Guard.classify(Sequence[str], ContentCategory) -> GuardResult` (score, max window score, windows, `complete`, profile, model, revision, latency; never text), plus `wait_ready()`, `config_id` and `max_candidate_chars` |
-| 4 | Decision → response or approval | `async Approver.request(Decision, ToolCall, DecisionContext) -> ApprovalOutcome` (provisional), consulted only for `ESCALATE`; the transport maps the final decision to the MCP response |
+| 4 | Decision → response or approval | `async request(ApprovalSubject, DecisionContext, ApprovalChannel \| None) -> ApprovalResult` (ADR-0011 §2), implemented for opt-in Phase 4 and consulted only for `ESCALATE`; the transport maps the final decision to the MCP response |
 | 5 | Events → instrumentation | `EventSink.emit(SecurityEvent)`; evaluation consumes the same events |
 
 The pipeline (`DefensePipeline.check_tools`, `check_call`, `check_result`) composes these, and
 `merge_decisions` is the only way a later layer may change a decision.
 
-## 4. Package map (planned)
+## 4. Package responsibilities and dependencies
 
 Packages are created by the phase that implements them, so the repository never carries
 empty abstractions.
@@ -135,7 +138,8 @@ Nothing imports `transport`, `clients` or `eval` except `cli` (for the first two
 
 ## 6. Invariants
 
-These hold for every implementation and every defense mode. Phase 1 adds tests for them.
+These hold for every implementation and every defense mode; the unit and integration suites
+exercise them.
 
 1. **Deterministic policy is authoritative over guard scores.** A guard can raise risk
    (for example, turn an `ALLOW` into an `ESCALATE` or `BLOCK`) but can never turn a policy

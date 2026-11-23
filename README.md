@@ -8,16 +8,19 @@ run when a lightweight router decides it is needed. It is a university course pr
 requirements are in the [project brief](docs/project-brief.md).
 
 > [!WARNING]
-> **Research prototype. Phase 3 in progress on `phase-3/integration` (not yet reviewed or merged
-> to `main`).** `mcp-security-proxy run` proxies **tools** over stdio: it applies deterministic
+> **Research prototype. Phase 4 is in progress; its pull requests are under review and have not
+> been merged.** `mcp-security-proxy run` proxies **tools** over stdio: it applies deterministic
 > policy and tool pinning to listings and calls, blocks prohibited calls before they reach the
 > server, wraps untrusted result text in content markers, and records redacted events. The
 > optional local guard modes (`always`, `adaptive`) are implemented and tested without models,
 > with Horizon Small and Wolf Small now `validated` for the
 > [pinned Windows environment](docs/guard.md#5-supported-environment). PG2 22M remains a
 > `candidate` and is refused by guard modes. A small real-model pilot made Wolf Small the
-> provisional default ([results](docs/guard.md#14-pilot-results)). There is no
-> approval prompt (Phase 4), so escalated calls are blocked. Resources and prompts are not
+> provisional default ([results](docs/guard.md#14-pilot-results)). Phase 4 implements opt-in
+> approval and intent features, both off without their policy sections. Phase 4 remains
+> incomplete: owner-led same-machine second-account proof is active and its result is pending
+> recording; fresh whole-phase review, human native-UI observations and the G4 gate remain
+> outstanding. Resources and prompts are not
 > proxied, and an upstream's `instructions` are not
 > forwarded. In the default `deterministic` mode, tool names, descriptions and input schemas
 > reach the agent unmarked and uninspected; pinning only detects later changes. Content marking
@@ -32,9 +35,9 @@ requirements are in the [project brief](docs/project-brief.md).
 | B. Deterministic authorization and impact classification | implemented and enforced through the stdio proxy | Phase 1 (engine), Phase 2 (wired into transport) |
 | C. Local prompt-injection guard | implemented (opt-in modes `always`, `adaptive`; `guard download`, `guard doctor`, `guard validate`); Horizon/Wolf validated for the pinned Windows environment, PG2 candidate and pilot observation-only; provisional default Wolf Small, which flagged 27/40 attacks and 1/40 benign examples in the small held-out pilot ([results](docs/guard.md#14-pilot-results)) | Phase 3 |
 | D. Adaptive defense routing | implemented: deterministic router table ([ADR-0008](docs/decisions/0008-adaptive-router.md)) used by `adaptive` mode; fixture comparison observed zero adaptive savings | Phase 3 |
-| E. Approval and escalation (ALLOW / BLOCK / ESCALATE) | decision model implemented (escalation fails closed); no approvers yet | Phase 1 (decision model), Phase 4 (approvals) |
+| E. Approval and escalation (ALLOW / BLOCK / ESCALATE) | implemented in opt-in `[approval]`: client forms, terminal approval and CLI mode control; Phase 4 proof/review/gate remain open | Phase 1 (decision model), Phase 4 (approvals) |
 | F. MCP configuration discovery and consented onboarding | not implemented | Phase 5 |
-| G. Optional user-intent hooks | not implemented | Phase 4 |
+| G. Optional user-intent hooks | implemented for opt-in Claude Code prompt capture and session-linked destination checks; Codex compatibility is unverified; provenance is planned | Phase 4 |
 | H. Local observability and evaluation | redacted events and four modes; pilot/benchmark harness implemented; fixture comparison with `StubGuard` observed equal blocking and zero adaptive savings; bounded real-model pilot and benchmark done ([evidence](docs/research/phase-3/pilot/README.md)); broader evaluation pending | Phase 1–3 (telemetry, modes), Phase 6 (evaluation) |
 
 Details: [traceability matrix](docs/traceability.md) and [phase roadmap](docs/plans/phase-roadmap.md).
@@ -73,6 +76,10 @@ overrides; `--pins` and `--inspections` override the pin and tool-inspection sto
 [ADR-0007](docs/decisions/0007-content-marking.md). Never point it at your real client
 configuration while it is a prototype; use a project-scoped test setup.
 
+Approval and intent are disabled unless their respective `[approval]` and `[intent]` policy
+sections are present. See the [approval operator guide](docs/approval.md) and
+[intent hook guide](docs/intent.md); the example policy does not enable either feature.
+
 ## Guard modes (opt-in)
 
 `--mode` selects `none`, `deterministic` (the default: policy, pinning, content marking),
@@ -108,7 +115,7 @@ the session-taint reset and residual risks are in the [guard guide](docs/guard.m
 src/mcp_security_proxy/   package: decision core, policy, telemetry, transport, marking, guard, router, CLI
 tests/                    unit/ and integration/ tests, fixtures/ (fixture MCP servers, policies)
 docs/project-brief.md     canonical requirements
-docs/architecture/        architecture overview (planned components)
+docs/architecture/        architecture overview (components, dependencies and invariants)
 docs/decisions/           architecture decision records (ADRs)
 docs/development/         setup and testing guides
 docs/plans/               phase roadmap and phase plans
@@ -121,6 +128,7 @@ AGENTS.md, CLAUDE.md      instructions for coding agents
 - [Project brief](docs/project-brief.md): the canonical specification.
 - [Architecture overview](docs/architecture/overview.md)
 - [Local guard guide](docs/guard.md): guard modes, models, `[guard]` settings, residual risk
+- [Approval operator guide](docs/approval.md) and [intent hook guide](docs/intent.md)
 - [Development setup](docs/development/setup.md) and [testing](docs/development/testing.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)

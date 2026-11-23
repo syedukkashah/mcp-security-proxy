@@ -293,6 +293,17 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 
 **Goal.** ESCALATE becomes a real, reliable approval prompt where the client supports it. Otherwise it is denied. Optional local intent capture feeds the router.
 
+> **Status (2026-11-21): implementation present, phase incomplete.** The integrated Phase 4
+> source includes optional form and terminal approval, runtime approval-mode control, Claude Code
+> intent capture/session linking, and the P4-03 real-process adversarial suite/helper. These
+> features remain off unless `[approval]` or `[intent]` is explicitly configured. The
+> owner-led same-machine second-account proof is active and its result is pending recording;
+> human native-UI observations are unrecorded.
+> Fresh whole-phase review and G4 remain open, and published PRs are unmerged. P4-07 provenance
+> design and the proposed modified pre-merge review process are not owner-approved; provenance
+> remains planned. See [`phase-4.md`](phase-4.md), the
+> [Phase 4 worklogs](../worklogs/phase-4/) and [traceability](../traceability.md).
+
 > **Superseded by [`phase-4.md`](phase-4.md)** (approved 2026-11-19). That plan's task table
 > (P4-00s, P4-00c, P4-01a-c, P4-02, P4-03, P4-04, P4-05, P4-06, optional P4-07), exit criteria
 > and section 12 answers replace the table and questions below. The open questions are settled
