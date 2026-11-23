@@ -236,6 +236,13 @@ was not verified, so it is not adopted.
 Streamable HTTP and other transports (the `transport/` package boundary is the A6 extension
 point), resources and prompts, progress forwarding, approvals and elicitation (Phase 4).
 
+*Amended 2026-11-19 (Phase 4, [ADR-0011](0011-approval.md), accepted 2026-11-20):* the proxy's own approval
+questions are in scope. The client-facing method allowlist (§1) is unchanged. In the handshake
+era the proxy may send `elicitation/create` while it handles a `tools/call`. In the 2026-07-28
+era a `tools/call` result may be `InputRequiredResult`, and the retry is checked from the start.
+Relaying an upstream server's own elicitation or `InputRequiredResult` stays out of scope and
+is still an upstream failure (§6).
+
 ## Consequences
 
 - The proxy's surface is small and fails closed by construction, and the allowlist test catches
