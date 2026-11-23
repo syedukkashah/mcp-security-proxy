@@ -25,13 +25,25 @@ import platformdirs
 
 from mcp_security_proxy import __version__
 from mcp_security_proxy.core import (
+    ApprovalMode,
+    ApprovalModePolicy,
+    ApprovalSettings,
     DecisionContext,
     DefenseMode,
     GuardSettings,
+    ImpactClass,
     ResultMarker,
     marks_results,
+    resolve_approval_mode,
     uses_guard,
     validate_server_id,
+)
+from mcp_security_proxy.escalation import (
+    ApprovalModeController,
+    ElicitationApprover,
+    ModeChange,
+    NoTerminal,
+    classify_change,
 )
 from mcp_security_proxy.guard import (
     REGISTRY,
@@ -52,6 +64,7 @@ from mcp_security_proxy.pipeline import DefensePipeline
 from mcp_security_proxy.policy.engine import PolicyEngine
 from mcp_security_proxy.policy.inspections import InspectionStoreError, JsonInspectionStore
 from mcp_security_proxy.policy.loader import PolicyError, load_policy
+from mcp_security_proxy.policy.model import APPROVAL_OVERRIDE_FIELDS, ApprovalSection
 from mcp_security_proxy.policy.pinning import JsonPinStore
 from mcp_security_proxy.router import AdaptiveRouter
 from mcp_security_proxy.telemetry import JsonlEventSink, default_events_path
@@ -134,6 +147,11 @@ def _build_parser() -> argparse.ArgumentParser:
     validate.add_argument("path", type=Path, help="policy file to validate")
 
     _add_guard_parser(commands)
+    commands.add_parser(
+        "hook",
+        help="Client hooks: 'hook user-prompt --client claude-code' (silent, always exits 0)",
+        description="Client hooks (ADR-0013). Prints nothing and always exits 0.",
+    )
 
     for command, description in _STUB_COMMANDS:
         commands.add_parser(
@@ -320,6 +338,7 @@ def _run_command(options: RunOptions) -> int:
     local_guard = None
     inspections = None
     settings = GuardSettings()
+    approval: ApprovalModePolicy | None = None  # no [approval]: every ESCALATE blocks
     if marks_results(options.mode):
         policy_path = options.policy if options.policy is not None else _default_policy_path()
         try:
@@ -328,6 +347,7 @@ def _run_command(options: RunOptions) -> int:
             config = load_policy(policy_path)
             policy = PolicyEngine(config, root=Path.cwd())
             settings = config.guard or GuardSettings()
+            approval = config.approval.mode_policy() if config.approval is not None else None
         except PolicyError as exc:
             print(f"mcp-security-proxy run: {exc}", file=sys.stderr)
             return EXIT_USAGE
@@ -359,10 +379,25 @@ def _run_command(options: RunOptions) -> int:
     )
     sink = JsonlEventSink(events_path)
     try:
+        controller: ApprovalModeController | None = None
+        approver: ElicitationApprover | None = None
+        if approval is not None:
+            # ADR-0011 sections 1a-1d: the control events go through the session's event sink;
+            # the startup event is recorded here. Forms reach the client through per-request
+            # channels built by the transport; the terminal channel is task P4-01c.
+            controller = ApprovalModeController(
+                approval,
+                record=sink.emit,
+                session_id=session_id,
+                server_id=options.server_id,
+            )
+            approver = ElicitationApprover(controller, terminal=NoTerminal())
         pipeline = DefensePipeline(
             policy,
             pins,
             sink,
+            approver=approver,
+            mode_source=controller,
             guard=local_guard,
             router=AdaptiveRouter() if options.mode is DefenseMode.ADAPTIVE else None,
             thresholds=local_guard.profile.default_thresholds if local_guard is not None else None,
@@ -402,12 +437,100 @@ def _policy_validate_command(path: Path) -> int:
             f"oversize={config.guard.oversize}, non_text={config.guard.non_text}; "
             "thresholds provisional"
         )
+    if config.approval is None:
+        print("approval: off (no [approval] section; every escalation is blocked)")
+    else:
+        for line in approval_report(config.approval):
+            print(line)
     return EXIT_OK
+
+
+# ``policy validate`` approval table (ADR-0011 section 1a). Fixed labels and bounded values
+# only: never policy text, paths or credentials.
+_IMPACT_ORDER = tuple(ImpactClass)
+
+
+def _shown(value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, frozenset):
+        names = [impact.value for impact in _IMPACT_ORDER if impact in value]
+        return ", ".join(names) if names else "(none)"
+    if isinstance(value, float):
+        return f"{value:g}"
+    return str(value)
+
+
+def _custom(settings: ApprovalSettings) -> bool:
+    """Whether explicit fields changed the mode's preset, so its name alone would mislead."""
+    preset = resolve_approval_mode(ApprovalModePolicy(startup=ApprovalSettings()), settings.mode)
+    return any(getattr(settings, f) != getattr(preset, f) for f in APPROVAL_OVERRIDE_FIELDS)
+
+
+def mode_availability(policy: ApprovalModePolicy) -> list[tuple[ApprovalMode, str]]:
+    """Each runtime mode's availability against the startup settings (ADR-0011 section 1b).
+
+    A target that is invalid with the explicit fields, or a mixed change (it adds one
+    acceptance path and removes another, for example in-chat with an explicit
+    ``oversize = "deny"``), is unavailable; a weaker one is denied unless
+    ``runtime_downgrade = "confirm"``. Fixed short texts only.
+    """
+    startup = policy.startup
+    rows: list[tuple[ApprovalMode, str]] = []
+    for mode in ApprovalMode:
+        try:
+            target = resolve_approval_mode(policy, mode)
+        except ValueError:
+            rows.append((mode, "unavailable: invalid with the explicit fields"))
+            continue
+        change = classify_change(startup, target)
+        only = ", ".join(i.value for i in _IMPACT_ORDER if i in target.terminal_only)
+        label = f"in_chat={_shown(target.in_chat)}, terminal_only=[{only}]"
+        if mode is startup.mode:
+            status = "current"
+        elif change is ModeChange.EQUAL:
+            status = "available: same effective settings"
+        elif change is ModeChange.STRONGER:
+            status = "available: stronger, applies at once"
+        elif change is ModeChange.INCOMPARABLE:
+            status = "unavailable: mixed change"
+        elif startup.runtime_downgrade == "confirm":
+            status = f"available: weaker, needs confirmation, lease {startup.mode_lease_s} s"
+        else:
+            status = 'denied: weaker (runtime_downgrade = "deny")'
+        if not status.startswith("unavailable"):
+            custom = " (custom)" if _custom(target) else ""
+            status = f"{status}; {label}{custom}"
+        rows.append((mode, status))
+    return rows
+
+
+def approval_report(section: ApprovalSection) -> list[str]:
+    """The effective approval settings with their provenance, and every mode's availability."""
+    policy = section.mode_policy()
+    startup = policy.startup
+    custom = " (custom)" if _custom(startup) else ""
+    lines = [
+        f"approval: mode={startup.mode.value}{custom}, "
+        f"runtime_downgrade={startup.runtime_downgrade}, mode_lease_s={startup.mode_lease_s}",
+        f"  {'field':<14} {'value':<34} source",
+    ]
+    for field in APPROVAL_OVERRIDE_FIELDS:
+        source = "explicit" if field in policy.explicit_fields else "preset"
+        lines.append(f"  {field:<14} {_shown(getattr(startup, field)):<34} {source}")
+    lines.append("approval modes:")
+    lines.extend(f"  {mode.value:<14} {status}" for mode, status in mode_availability(policy))
+    return lines
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse arguments and dispatch to a command."""
     args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ["hook"]:
+        # The same path as the console entry point (__main__.main): no argparse, always 0.
+        from mcp_security_proxy.__main__ import main as entry_main
+
+        return entry_main(args)
     parser = _build_parser()
 
     upstream: list[str] = []

@@ -47,7 +47,7 @@ def test_no_args_prints_help_and_returns_zero(capsys: pytest.CaptureFixture[str]
     assert main([]) == 0
     captured = capsys.readouterr()
     assert captured.out.startswith("usage: mcp-security-proxy")
-    assert "{run,policy,guard,discover,protect,restore}" in captured.out
+    assert "{run,policy,guard,hook,discover,protect,restore}" in captured.out
     assert captured.err == ""
 
 
@@ -358,7 +358,10 @@ def test_policy_validate_accepts_a_valid_policy(
     policy.write_text(VALID_POLICY, encoding="utf-8")
     assert main(["policy", "validate", str(policy)]) == 0
     captured = capsys.readouterr()
-    assert captured.out == "policy is valid: version 1, 1 server(s), 2 rule(s)\n"
+    assert captured.out == (
+        "policy is valid: version 1, 1 server(s), 2 rule(s)\n"
+        "approval: off (no [approval] section; every escalation is blocked)\n"
+    )
     assert captured.err == ""
 
 
@@ -545,7 +548,7 @@ def test_policy_validate_prints_guard_summary(tmp_path, capsys):
     policy = tmp_path / "policy.toml"
     policy.write_text(VALID_POLICY + '\n[guard]\noversize = "withhold"\n', encoding="utf-8")
     assert main(["policy", "validate", str(policy)]) == 0
-    assert capsys.readouterr().out.splitlines()[-1] == (
+    assert capsys.readouterr().out.splitlines()[1] == (
         "guard: profile=registry default, oversize=withhold, non_text=withhold; "
         "thresholds provisional"
     )
