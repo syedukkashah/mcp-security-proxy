@@ -1,5 +1,11 @@
 # Approval operator guide
 
+When destination provenance is enabled, a question can show the complete bounded first local
+observation references for matching destinations. These identify a server, tool, surface and
+proxy-generated event; they do not establish authorship or influence. The references are bound
+to the approval and checked again before dispatch. If evidence changes, consent is stale.
+Oversize questions use the configured terminal or deny behavior; they are never truncated.
+
 Approval is optional. Without an `[approval]` section in the policy loaded by `run`, no
 approver is created and every `ESCALATE` blocks with `escalation.unavailable`. The sample
 policy does not opt in. Review [ADR-0011](decisions/0011-approval.md) and

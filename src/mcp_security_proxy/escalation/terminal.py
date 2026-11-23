@@ -31,6 +31,9 @@ def full_display(subject: ApprovalSubject) -> str:
         lines.append(
             f"- {escape(code)}: {REASON_TEXTS.get(code, 'Another check requires approval.')}"
         )
+    if subject.provenance_evidence:
+        lines.append("First local observations (not proof of origin or influence):")
+        lines.extend(f"- {escape(e.model_dump(mode='json'))}" for e in subject.provenance_evidence)
     lines.extend(
         [
             f"Descriptor fingerprint: {escape(subject.descriptor_fingerprint)}",

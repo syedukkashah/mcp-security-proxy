@@ -26,7 +26,14 @@ def parse_policy(text: str) -> PolicyConfig:
         # ValidationError's normal string includes raw input values. Locations alone
         # identify misspelt fields and bad rules without disclosing configuration.
         errors = exc.errors()
-        locations = sorted({".".join(map(str, error["loc"])) or "policy" for error in errors})
+        locations = sorted(
+            {
+                "provenance"
+                if error["loc"] and error["loc"][0] == "provenance"
+                else ".".join(map(str, error["loc"])) or "policy"
+                for error in errors
+            }
+        )
         # Fixed texts written by us (never the input) explain a migration or a combination.
         notes = sorted(
             {

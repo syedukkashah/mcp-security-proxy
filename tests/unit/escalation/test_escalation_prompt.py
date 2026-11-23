@@ -12,7 +12,7 @@ from escalation_fakes import FINGERPRINT, make_subject
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from mcp_security_proxy.core import ImpactClass
+from mcp_security_proxy.core import ImpactClass, ProvenanceEvidence
 from mcp_security_proxy.escalation.prompt import (
     MAX_MESSAGE_CHARS,
     MAX_VALUE_CHARS,
@@ -81,6 +81,36 @@ def test_reason_messages_are_never_shown() -> None:
     message = _render(make_subject(codes=("policy.some_new_rule",)))
     assert "Fixed reason text." not in message
     assert '- "policy.some_new_rule": Another check requires approval for this call.' in message
+
+
+def test_first_observation_is_complete_and_bound_to_basis() -> None:
+    original = make_subject()
+    evidence = ProvenanceEvidence(
+        server_id="source", tool_name="read", surface="result", event_ref="a" * 32
+    )
+    subject = original.model_copy(update={"provenance_evidence": (evidence,)})
+    assert subject.basis() != original.basis()
+    message = _render(subject)
+    assert '"server_id":"source"' in message
+    assert '"event_ref":"' + "a" * 32 + '"' in message
+    changed = subject.model_copy(
+        update={"provenance_evidence": (evidence.model_copy(update={"event_ref": "b" * 32}),)}
+    )
+    assert changed.basis() != subject.basis()
+
+
+def test_observation_evidence_is_never_truncated_for_a_form() -> None:
+    subject = make_subject().model_copy(
+        update={
+            "provenance_evidence": tuple(
+                ProvenanceEvidence(
+                    server_id="source", tool_name="read", surface="result", event_ref=f"{n:032x}"
+                )
+                for n in range(500)
+            )
+        }
+    )
+    assert build_prompt(subject, CODE) is None
 
 
 def test_missing_fingerprint_and_unknown_impact_have_fixed_labels() -> None:

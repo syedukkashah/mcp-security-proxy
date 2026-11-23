@@ -27,6 +27,7 @@ from mcp_security_proxy.core import (
     GuardSettings,
     ImpactClass,
     IntentSettings,
+    ProvenanceSettings,
     Verdict,
     resolve_approval_mode,
 )
@@ -167,6 +168,7 @@ class PolicyConfig(_Model):
     rules: list[Rule] = Field(default_factory=list)
     guard: GuardSettings | None = None  # only the guard modes read it; None: all defaults
     intent: IntentSettings | None = None  # None: intent capture is off (no record is read)
+    provenance: ProvenanceSettings | None = None
     approval: ApprovalSection | None = None  # None: every ESCALATE blocks (no approver)
 
     @field_validator("version", mode="before")
