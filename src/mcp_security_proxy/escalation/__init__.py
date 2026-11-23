@@ -1,7 +1,7 @@
 """Approval of escalated calls (ADR-0011): form text, typed code, approval table, approvers.
 
 Imports only ``core`` and the standard library. Never logs arguments, codes or answers. The
-terminal channel (ADR-0012) is task P4-01c; ``TerminalFallback`` is where it plugs in.
+terminal channel (ADR-0012) uses ``TerminalApprover`` behind ``TerminalFallback``.
 ``ApprovalModeController`` holds the runtime approval mode (ADR-0011 sections 1a-1d).
 """
 
@@ -22,6 +22,7 @@ from mcp_security_proxy.escalation.modes import (
 )
 from mcp_security_proxy.escalation.prompt import FIELD_NAME, build_prompt
 from mcp_security_proxy.escalation.table import ApprovalTable, EntryState
+from mcp_security_proxy.escalation.terminal import TerminalApprover
 
 __all__ = [
     "ALPHABET",
@@ -36,6 +37,7 @@ __all__ = [
     "ModeOutcome",
     "NoTerminal",
     "PreparedModeChange",
+    "TerminalApprover",
     "TerminalFallback",
     "acceptance_paths",
     "build_prompt",

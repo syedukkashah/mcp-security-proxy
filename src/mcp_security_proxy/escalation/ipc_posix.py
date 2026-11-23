@@ -133,7 +133,7 @@ def verify_peer(connection: socket.socket) -> None:
     elif hasattr(connection, "getpeereid"):
         uid, _ = connection.getpeereid()
     else:
-        return  # ownership/modes still required on platforms without a peer API
+        raise OSError("IPC peer identity unavailable")
     if uid != _uid():
         raise PermissionError("Unexpected endpoint identity")
 

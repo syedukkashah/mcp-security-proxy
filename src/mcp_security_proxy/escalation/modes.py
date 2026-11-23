@@ -281,7 +281,9 @@ class ApprovalModeController:
         self._prepared = prepared
         return ModeOutcome("prepared", self._snapshot(), prepared)
 
-    def commit(self, prepared_id: str, *, confirmed: bool = False) -> ModeOutcome:
+    def commit(
+        self, prepared_id: str, *, confirmed: bool = False, expected_revision: int | None = None
+    ) -> ModeOutcome:
         """Apply a prepared change once. A weakening needs ``confirmed`` and ``"confirm"``."""
         self._expire_if_due()
         prepared = self._prepared
@@ -295,6 +297,7 @@ class ApprovalModeController:
         if (
             self._clock() >= prepared.expires_at
             or prepared.revision != self._revision
+            or (expected_revision is not None and expected_revision != self._revision)
             or prepared.before != self._current
         ):
             return self._refuse("stale", ApprovalModeCode.STALE)

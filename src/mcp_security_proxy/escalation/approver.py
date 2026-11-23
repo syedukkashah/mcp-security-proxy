@@ -40,7 +40,7 @@ import asyncio
 import contextlib
 import time
 from collections.abc import Callable
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from mcp_security_proxy.core import (
     ApprovalAnswer,
@@ -176,6 +176,15 @@ class NoTerminal:
         return _oversize(mode_revision) if oversize else _unavailable(mode_revision)
 
 
+@runtime_checkable
+class _TerminalConsent(Protocol):
+    """Optional existing-consent lookup before selecting a channel for a new question."""
+
+    def reuse(
+        self, ctx: DecisionContext, *, basis: str, mode_revision: int
+    ) -> ApprovalResult | None: ...
+
+
 class _FixedMode:
     """A configuration without runtime modes: revision 0 forever."""
 
@@ -252,6 +261,13 @@ class ElicitationApprover:
             channel = None  # a client channel is never TERMINAL; ignore a broken one
         if channel is not None and channel.carried is not None:
             return self._use_carried(ctx, revision, channel.kind, channel.carried, basis)
+
+        # Existing terminal consent belongs to the subject, not the retry's newly advertised
+        # form capability. Carried form answers retain precedence and their single-use rules.
+        if settings.terminal and isinstance(self._terminal, _TerminalConsent):
+            reusable = self._terminal.reuse(ctx, basis=basis, mode_revision=revision)
+            if reusable is not None:
+                return reusable
 
         impact = subject.decision.impact
         if not form_allowed(settings, impact, capable=channel is not None) or channel is None:

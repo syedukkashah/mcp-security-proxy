@@ -13,6 +13,7 @@ Nothing in this module writes to stdout during ``run``: stdout belongs to the MC
 
 import argparse
 import logging
+import os
 import sys
 import uuid
 from collections.abc import Sequence
@@ -32,6 +33,8 @@ from mcp_security_proxy.core import (
     DefenseMode,
     GuardSettings,
     ImpactClass,
+    IntentSettings,
+    IntentSource,
     ResultMarker,
     marks_results,
     resolve_approval_mode,
@@ -40,11 +43,14 @@ from mcp_security_proxy.core import (
 )
 from mcp_security_proxy.escalation import (
     ApprovalModeController,
+    ApprovalTable,
     ElicitationApprover,
     ModeChange,
-    NoTerminal,
     classify_change,
 )
+from mcp_security_proxy.escalation.endpoint import ApprovalEndpoint, new_instance
+from mcp_security_proxy.escalation.protocol import ControlService
+from mcp_security_proxy.escalation.terminal import TerminalApprover
 from mcp_security_proxy.guard import (
     REGISTRY,
     ArtifactError,
@@ -147,6 +153,9 @@ def _build_parser() -> argparse.ArgumentParser:
     validate.add_argument("path", type=Path, help="policy file to validate")
 
     _add_guard_parser(commands)
+    from mcp_security_proxy.escalation.ui import add_parsers
+
+    add_parsers(commands)
     commands.add_parser(
         "hook",
         help="Client hooks: 'hook user-prompt --client claude-code' (silent, always exits 0)",
@@ -332,6 +341,8 @@ def _run_command(options: RunOptions) -> int:
     invalid policy is one line on stderr and exit 2, and the upstream is never launched. Mode
     ``none`` needs no policy and never constructs the pin store. Exit 1 after degraded serving.
     """
+    # The client link is distinct from the proxy UUID below and is captured once per process.
+    client_session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
     policy: PolicyEngine | None = None
     pins: JsonPinStore | None = None
     marker: ResultMarker | None = None  # mode none: no marking (ADR-0006 §7)
@@ -339,6 +350,8 @@ def _run_command(options: RunOptions) -> int:
     inspections = None
     settings = GuardSettings()
     approval: ApprovalModePolicy | None = None  # no [approval]: every ESCALATE blocks
+    intent_settings: IntentSettings | None = None
+    intent_source: IntentSource | None = None
     if marks_results(options.mode):
         policy_path = options.policy if options.policy is not None else _default_policy_path()
         try:
@@ -348,6 +361,12 @@ def _run_command(options: RunOptions) -> int:
             policy = PolicyEngine(config, root=Path.cwd())
             settings = config.guard or GuardSettings()
             approval = config.approval.mode_policy() if config.approval is not None else None
+            intent_settings = config.intent
+            if intent_settings is not None:
+                # Import and read the shared hook store only when explicitly enabled by policy.
+                from mcp_security_proxy.intent.source import LocalIntentSource
+
+                intent_source = LocalIntentSource(intent_settings, client_session_id)
         except PolicyError as exc:
             print(f"mcp-security-proxy run: {exc}", file=sys.stderr)
             return EXIT_USAGE
@@ -381,17 +400,30 @@ def _run_command(options: RunOptions) -> int:
     try:
         controller: ApprovalModeController | None = None
         approver: ElicitationApprover | None = None
+        endpoint: ApprovalEndpoint | None = None
         if approval is not None:
             # ADR-0011 sections 1a-1d: the control events go through the session's event sink;
             # the startup event is recorded here. Forms reach the client through per-request
-            # channels built by the transport; the terminal channel is task P4-01c.
+            # channels built by the transport; the terminal shares this controller and table.
             controller = ApprovalModeController(
                 approval,
                 record=sink.emit,
                 session_id=session_id,
                 server_id=options.server_id,
             )
-            approver = ElicitationApprover(controller, terminal=NoTerminal())
+            table = ApprovalTable()
+            terminal = TerminalApprover(controller, table)
+            if approval.startup.terminal:
+                instance = new_instance()
+                service = ControlService(
+                    terminal,
+                    controller,
+                    approval,
+                    instance_id=instance.instance_id,
+                    token=instance.token,
+                )
+                endpoint = ApprovalEndpoint(service, instance)
+            approver = ElicitationApprover(controller, terminal=terminal, table=table)
         pipeline = DefensePipeline(
             policy,
             pins,
@@ -403,6 +435,8 @@ def _run_command(options: RunOptions) -> int:
             thresholds=local_guard.profile.default_thresholds if local_guard is not None else None,
             guard_settings=settings,
             inspection_store=inspections,
+            intent_source=intent_source,
+            intent_settings=intent_settings,
         )
         if local_guard is not None:
             local_guard.start()  # background warm-up; never waits for model readiness
@@ -413,6 +447,7 @@ def _run_command(options: RunOptions) -> int:
             ctx=DecisionContext(session_id=session_id, mode=options.mode),
             marker=marker,
             server_version=__version__,
+            approval_endpoint=endpoint,
         )
     finally:
         if local_guard is not None:
@@ -526,6 +561,10 @@ def approval_report(section: ApprovalSection) -> list[str]:
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse arguments and dispatch to a command."""
     args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] in (["approve"], ["mode"]):
+        from mcp_security_proxy.escalation.ui import command_main
+
+        return command_main(args)
     if args[:1] == ["hook"]:
         # The same path as the console entry point (__main__.main): no argparse, always 0.
         from mcp_security_proxy.__main__ import main as entry_main
