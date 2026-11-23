@@ -1,0 +1,234 @@
+"""Exercise temporary paths, generated policies and silent observation boundaries."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import shutil
+import subprocess
+import sys
+import tomllib
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import anyio
+import mcp_types as types
+import pytest
+from mcp import Client
+from mcp.client.stdio import StdioServerParameters
+
+from mcp_security_proxy.core import IntentSettings
+from mcp_security_proxy.policy.loader import load_policy
+
+pytestmark = pytest.mark.integration
+
+_helper_path = Path(__file__).resolve().parents[2] / "scripts/phase4_spike/p4_00s.py"
+_helper_spec = importlib.util.spec_from_file_location("phase4_spike_helper", _helper_path)
+assert _helper_spec is not None
+assert _helper_spec.loader is not None
+p4_00s = importlib.util.module_from_spec(_helper_spec)
+_helper_spec.loader.exec_module(p4_00s)
+
+
+@pytest.fixture
+def prepared() -> Iterator[Path]:
+    root = p4_00s.prepare()
+    yield root
+    shutil.rmtree(p4_00s.checked_root(str(root)))
+
+
+def test_all_generated_state_and_config_paths_are_temporary(prepared: Path) -> None:
+    assert p4_00s.checked_root(str(prepared)) == prepared.resolve()
+    manifest = json.loads((prepared / "manifest.json").read_text())
+    for key in (
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "CLAUDE_CONFIG_DIR",
+        "XDG_CONFIG_HOME",
+        "XDG_STATE_HOME",
+        "XDG_CACHE_HOME",
+    ):
+        assert Path(manifest["environment"][key]).parent == prepared
+    for scenario in ("form", "terminal", "intent"):
+        config = json.loads((prepared / scenario / "mcp.json").read_text())
+        proxy = config["mcpServers"]["p4-proxy"]
+        for flag in ("--policy", "--events", "--pins", "--inspections"):
+            assert Path(proxy["args"][proxy["args"].index(flag) + 1]).parent == prepared / scenario
+        assert Path(proxy["env"]["FIXTURE_INVOCATION_LOG"]).parent == prepared / scenario
+    load_policy(prepared / "form/policy.toml")
+    load_policy(prepared / "terminal/policy.toml")
+    # Policy parsing exists; pipeline/router and external-session CLI wiring remain dependencies.
+    data = tomllib.loads((prepared / "intent/policy.toml").read_text())
+    assert load_policy(prepared / "intent/policy.toml").intent == IntentSettings.model_validate(
+        data["intent"]
+    )
+
+
+def test_inherited_auth_and_client_overrides_are_not_forwarded(
+    prepared: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for key in (
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_BASE_URL",
+        "CLAUDE_CODE_SESSION_ID",
+        "MCP_PROTOCOL_NEGOTIATION",
+        "PYTHONPATH",
+    ):
+        monkeypatch.setenv(key, "private-sentinel")
+    env = p4_00s.clean_environment(prepared)
+    assert "private-sentinel" not in env.values()
+
+
+def test_real_platformdirs_resolution_stays_in_temporary_tree(prepared: Path) -> None:
+    program = (
+        "import pathlib,platformdirs,sys; "
+        "from mcp_security_proxy.intent.store import default_intent_dir; "
+        "r=pathlib.Path(sys.argv[1]); "
+        "paths=[default_intent_dir(),platformdirs.user_config_path('mcp-security-proxy')]; "
+        "sys.exit(0 if all(p.is_relative_to(r) for p in paths) else 1)"
+    )
+    result = subprocess.run(  # noqa: S603 -- fixed program, no shell or model
+        [sys.executable, "-c", program, str(prepared)],
+        env=p4_00s.clean_environment(prepared),
+        capture_output=True,
+        timeout=10,
+        check=False,
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (0, b"", b"")
+
+
+@pytest.mark.parametrize("payload", [b"not json", b"{}", b"[]", b"x" * (p4_00s.LIMIT + 1)])
+def test_bad_hook_input_is_silent_and_does_not_write(prepared: Path, payload: bytes) -> None:
+    result = subprocess.run(  # noqa: S603 -- fixed interpreter/helper argv, no shell
+        [sys.executable, str(Path(p4_00s.__file__)), "hook", "--root", str(prepared)],
+        input=payload,
+        capture_output=True,
+        timeout=10,
+        check=False,
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (0, b"", b"")
+    assert not (prepared / "observations.jsonl").exists()
+
+
+def test_hook_records_only_fixed_booleans_and_event(prepared: Path) -> None:
+    session = json.loads((prepared / "manifest.json").read_text())["session"]
+    payload = {
+        "hook_event_name": "Elicitation",
+        "session_id": session,
+        "message": "PRIVATE-CODE-ABCDEF",
+        "prompt": "private@example.invalid",
+        "requested_schema": {"secret": "NEVER-SAVE"},
+        "transcript_path": "DO-NOT-READ",
+        "cwd": "DO-NOT-SAVE",
+    }
+    result = subprocess.run(  # noqa: S603 -- fixed interpreter/helper argv, no shell
+        [sys.executable, str(Path(p4_00s.__file__)), "hook", "--root", str(prepared)],
+        input=json.dumps(payload).encode(),
+        capture_output=True,
+        timeout=10,
+        check=False,
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (0, b"", b"")
+    record = json.loads((prepared / "observations.jsonl").read_text())
+    assert record == {
+        "event": "Elicitation",
+        "session_matches_initial": True,
+        "prompt_present": True,
+        "message_present": True,
+        "schema_present": True,
+    }
+    assert (
+        p4_00s.hook_summary({**payload, "session_id": "changed"}, session)[
+            "session_matches_initial"
+        ]
+        is False
+    )
+
+
+def test_observation_file_has_a_fixed_size_bound(prepared: Path) -> None:
+    path = prepared / "observations.jsonl"
+    path.write_text("x" * 16_384)
+    p4_00s.append_summary(prepared, {"event": "UserPromptSubmit"})
+    assert path.stat().st_size == 16_384
+
+
+def test_unprepared_directory_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match=r"direct child|directory name"):
+        p4_00s.checked_root(str(tmp_path))
+
+
+def test_login_rejection_alone_is_not_discovery_proof(
+    prepared: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    responses = iter(
+        [
+            subprocess.CompletedProcess([], 1, '{"loggedIn":false,"authMethod":"none"}'),
+            subprocess.CompletedProcess([], 1, "Not logged in"),
+        ]
+    )
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: next(responses))
+    assert p4_00s.probe(prepared, sys.executable, False) == 1
+
+
+def test_owner_command_prepares_but_does_not_execute(
+    prepared: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("owner preparation must never execute a client")
+
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    for scenario in ("form", "terminal", "intent"):
+        spec = p4_00s.owner_command(prepared, sys.executable, scenario)
+        assert "--strict-mcp-config" in spec["argv"]
+        assert "--bare" not in spec["argv"]  # owner hook observation must remain possible
+        assert str(prepared / scenario / "mcp.json") in spec["argv"]
+        assert spec["environment"]["CLAUDE_CONFIG_DIR"] == str(prepared / "claude_config_dir")
+
+
+@pytest.mark.parametrize("era", ["legacy", "2026-07-28"])
+@pytest.mark.parametrize("answer", ["correct", "wrong", "cancel"])
+def test_prepared_form_config_through_real_proxy_process(
+    prepared: Path, era: str, answer: str
+) -> None:
+    config = json.loads((prepared / "form/mcp.json").read_text())["mcpServers"]["p4-proxy"]
+    forms = []
+
+    async def respond(ctx: Any, params: Any) -> types.ElicitResult:
+        forms.append(params)
+        code = params.message.splitlines()[0].removeprefix("Approval code: ")
+        wrong = ("B" if code[0] != "B" else "C") + code[1:]
+        return types.ElicitResult(
+            action="cancel" if answer == "cancel" else "accept",
+            content={"approval_code": code if answer == "correct" else wrong},
+        )
+
+    async def scenario() -> None:
+        params = StdioServerParameters(
+            command=config["command"],
+            args=config["args"],
+            cwd=str(prepared),
+            env={**p4_00s.clean_environment(prepared), **config["env"]},
+        )
+        with anyio.fail_after(30):
+            async with Client(params, mode=era, elicitation_callback=respond) as client:
+                listing = await client.list_tools()
+                assert "send_email" in [tool.name for tool in listing.tools]
+                result = await client.call_tool(
+                    "send_email",
+                    {"to": "alice@example.invalid", "subject": "fixture", "body": "synthetic"},
+                )
+                assert result.is_error is (answer != "correct")
+
+    anyio.run(scenario)
+    assert len(forms) == 1
+    log = prepared / "form/upstream.jsonl"
+    calls = [
+        json.loads(line)
+        for line in log.read_text().splitlines()
+        if json.loads(line).get("event") == "call"
+    ]
+    assert len(calls) == (1 if answer == "correct" else 0)
