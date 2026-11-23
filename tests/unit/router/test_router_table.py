@@ -131,6 +131,16 @@ TABLE: list[tuple[str, dict[str, Any], RouteAction, str]] = [
     ("short_text", {"texts": ("ok",)}, RUN, "router.default"),
     ("no_texts", {"texts": ()}, RUN, "router.default"),
     ("intent_present", {"intent_present": True}, RUN, "router.default"),
+    ("intent_unmentioned", {"intent_unmentioned": True, "exempted": True}, RUN,
+     "router.intent_unmentioned"),
+    ("intent_strong", {"intent_unmentioned": True, "texts": (STRONG_MARKER,)}, ESC,
+     "router.strong_indicator"),
+    ("intent_metadata", {"intent_unmentioned": True, "category": META}, RUN,
+     "router.metadata"),
+    ("intent_indicator", {"intent_unmentioned": True, "texts": (PHRASE,)}, RUN,
+     "router.indicator"),
+    ("intent_new", {"intent_unmentioned": True, "tool_trust": TrustStatus.NEW}, RUN,
+     "router.tool_not_pinned"),
     ("policy_escalate", {"policy_verdict": Verdict.ESCALATE}, RUN, "router.default"),
     ("policy_block", {"policy_verdict": Verdict.BLOCK}, RUN, "router.default"),
 ]  # fmt: skip
@@ -157,6 +167,7 @@ def test_reason_codes_match_the_adr_rows_in_order() -> None:
         "router.strong_indicator",
         "router.indicator",
         "router.tool_not_pinned",
+        "router.intent_unmentioned",
         "router.operator_exemption",
         "router.default",
     )
@@ -304,6 +315,7 @@ _REQUESTS = st.builds(
     tool_trust=st.one_of(st.none(), st.sampled_from(TrustStatus)),
     exempted=st.booleans(),
     intent_present=st.booleans(),
+    intent_unmentioned=st.booleans(),
 )
 
 
@@ -319,6 +331,7 @@ def test_skip_only_for_an_exempted_pinned_non_metadata_request_without_indicator
         and item.category is not ContentCategory.TOOL_METADATA
         and not found.strong
         and not found.normal(item.impact)
+        and not item.intent_unmentioned
     )
     decision = ROUTER.route(item)
     assert (decision.action is RouteAction.SKIP_GUARD) == may_skip
@@ -342,6 +355,16 @@ def test_clean_exempted_pinned_content_is_skipped_unless_metadata(
     )
     expected = RUN if category is ContentCategory.TOOL_METADATA else SKIP
     assert decision.action is expected
+
+
+@settings(deadline=None, max_examples=500)
+@given(item=_REQUESTS)
+def test_intent_cannot_reduce_routing_against_the_same_request_without_a_record(
+    item: RouteRequest,
+) -> None:
+    baseline = item.model_copy(update={"intent_present": False, "intent_unmentioned": False})
+    rank = {SKIP: 0, RUN: 1, ESC: 2}
+    assert rank[ROUTER.route(item).action] >= rank[ROUTER.route(baseline).action]
 
 
 @settings(deadline=None, max_examples=200)

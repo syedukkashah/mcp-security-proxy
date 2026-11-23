@@ -58,7 +58,6 @@ class Harness:
         guard: object | None = None,
         router: object | None = None,
         settings: GuardSettings | None = None,
-        intent: str | None = None,
     ) -> None:
         self.sink = MemoryEventSink()
         self.guard = guard if guard is not None else StubGuard()
@@ -73,7 +72,7 @@ class Harness:
             thresholds=all_thresholds(0.5, 0.9),
             guard_settings=settings,
         )
-        self.ctx = DecisionContext(session_id="s", mode=mode, intent=intent)
+        self.ctx = DecisionContext(session_id="s", mode=mode)
 
     def check(
         self,
@@ -618,16 +617,17 @@ def test_real_router_escalates_a_strong_indicator() -> None:
     assert "router.strong_indicator" in codes(decision)
 
 
-def test_route_request_carries_presence_of_intent_never_intent() -> None:
+def test_route_request_without_admitted_intent_has_no_presence_or_mismatch() -> None:
     router = FakeRouter()
-    h = Harness(DefenseMode.ADAPTIVE, router=router, intent=SENTINEL)
+    h = Harness(DefenseMode.ADAPTIVE, router=router)
     h.check(BENIGN, structured="{}")
     assert [request.category for request in router.requests] == [
         ContentCategory.TOOL_RESULT,
         ContentCategory.STRUCTURED,
     ]
     request = router.requests[0]
-    assert request.intent_present is True
+    assert request.intent_present is False
+    assert request.intent_unmentioned is False
     assert request.texts == (BENIGN,)
     assert SENTINEL not in request.model_dump_json()
 
@@ -668,7 +668,7 @@ def test_invalid_router_output_fails_closed() -> None:
 def test_one_event_per_result_and_no_text_in_telemetry(
     guard: StubGuard, texts: tuple[str, ...], mode: DefenseMode
 ) -> None:
-    h = Harness(mode, guard=guard, intent=SENTINEL)
+    h = Harness(mode, guard=guard)
     h.check(*texts, structured=SENTINEL)
     assert len(h.sink.events) == 1
     assert SENTINEL not in h.event.model_dump_json()

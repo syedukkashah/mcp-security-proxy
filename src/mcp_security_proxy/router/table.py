@@ -7,13 +7,14 @@ First match wins:
 3. An indicator fires (URLs and emails only for send impacts): ``RUN_GUARD``,
    ``router.indicator``.
 4. ``tool_trust`` is ``new``, ``changed`` or unknown: ``RUN_GUARD``, ``router.tool_not_pinned``.
-5. ``exempted`` (an operator-authorized source exemption): ``SKIP_GUARD``,
+5. ``intent_unmentioned``: ``RUN_GUARD``, ``router.intent_unmentioned`` (ADR-0013).
+6. ``exempted`` (an operator-authorized source exemption): ``SKIP_GUARD``,
    ``router.operator_exemption``.
-6. Otherwise: ``RUN_GUARD``, ``router.default``.
+7. Otherwise: ``RUN_GUARD``, ``router.default``.
 
 There is no trusted-server skip and no short-text skip. ``policy_verdict`` and
 ``intent_present`` are accepted but not used: policy runs before the router, and intent can
-never cause a skip. Every decision carries one fixed reason; no message echoes content.
+only require inspection, never cause a skip. Every decision carries one fixed reason.
 """
 
 from __future__ import annotations
@@ -60,6 +61,11 @@ OPERATOR_EXEMPTION = _decision(
     "router.operator_exemption",
     "An operator-authorized source exemption covers this server or tool; not inspected.",
 )
+INTENT_UNMENTIONED = _decision(
+    RouteAction.RUN_GUARD,
+    "router.intent_unmentioned",
+    "The call's destinations could not all be confirmed against intent; the guard runs.",
+)
 DEFAULT = _decision(
     RouteAction.RUN_GUARD,
     "router.default",
@@ -74,6 +80,7 @@ REASON_CODES: tuple[str, ...] = tuple(
         STRONG_INDICATOR,
         INDICATOR,
         TOOL_NOT_PINNED,
+        INTENT_UNMENTIONED,
         OPERATOR_EXEMPTION,
         DEFAULT,
     )
@@ -94,6 +101,8 @@ class AdaptiveRouter:
             return INDICATOR
         if request.tool_trust is not TrustStatus.PINNED:
             return TOOL_NOT_PINNED
+        if request.intent_unmentioned:
+            return INTENT_UNMENTIONED
         if request.exempted:
             return OPERATOR_EXEMPTION
         return DEFAULT

@@ -94,7 +94,7 @@ def _pipeline(
     return DefensePipeline(policy, store, sink, approver=approver), sink
 
 
-CTX = DecisionContext(session_id="session-1", intent=f"user request {SENTINEL}")
+CTX = DecisionContext(session_id="session-1")
 
 
 def _call(server: str, tool: str, **arguments: str) -> ToolCall:
