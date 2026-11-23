@@ -3,6 +3,9 @@
 > Historical snapshot: the 2026-11-21 results below cover `71be673c` only.
 > See the dated **2026-11-22 combined-candidate verification** addendum for the
 > provenance-plus-live-helper candidate and its remaining platform/human gates.
+> The later **2026-11-22 hosted CI for the published final candidate** addendum
+> records new platform evidence, including the failed hosted Windows job, after
+> the owner-authorized draft PR publication.
 
 Date: 2026-11-21. Task `task_664c462ba662`, dispatch `ctx_23da47232ee1`,
 coordinator run `run_b8feabf0af82`.
@@ -492,3 +495,271 @@ them or begins Phase 5.
 
 The evidence commit, post-commit clean status and actual branch log are supplied
 in the completion message; this report cannot contain its own commit hash.
+
+## 2026-11-22 hosted CI for the published final candidate
+
+Task `task_e50f98006938`, dispatch `ctx_c9e219f4d0cf`.
+The owner authorized publication of `3ac7ff3d9761b12d98fd66315af9ff4e2478cce0`
+and [draft PR #83](https://github.com/syedukkashah/mcp-security-proxy/pull/83),
+head `syedukkashah/galeocerdo-p4-combined-checks`, base `phase-4/gates-followup`.
+This follow-up inspects the already-triggered run; it performs no publication.
+The earlier missing-at-time platform results above remain dated history.
+This section supplies new evidence only for the candidate identified below.
+It does not certify human acceptance, the independent Astra review, G4 or merge readiness.
+**The hosted matrix FAILED: five required jobs passed, but Windows Python 3.12
+has three integration failures. The platform gate remains open.**
+
+### Exact candidate and actual checkout provenance
+
+The starting worktree was clean at the published candidate:
+
+```text
+git rev-parse HEAD
+3ac7ff3d9761b12d98fd66315af9ff4e2478cce0
+git rev-parse 'HEAD^{tree}'
+34b85094a80faecca5f863b66628b3383cd67ff2
+Get-FileHash uv.lock -Algorithm SHA256
+95E27C4430CB8EA2C72BEF20E1CDD721E396BFF436097839B6EE1860E4E8156C
+```
+
+[CI run 45018276614](https://github.com/syedukkashah/mcp-security-proxy/actions/runs/45018276614),
+attempt 1, event `pull_request`, associates its head with that exact candidate.
+PR base is `71be673cf60202ea2af36e2eaba1f3a46ccf27be`.
+The actual checkout is GitHub's generated PR merge commit
+`e48e09c5745adaf6cb095f240402d24dc92b72f0`, whose parents are that base and
+the candidate. Independent GitHub Git-commit API responses for BOTH checkout
+and candidate return tree `34b85094a80faecca5f863b66628b3383cd67ff2`, matching
+local `git rev-parse 'HEAD^{tree}'`. Thus tree equivalence is checked independently
+of PR/check-run association, and includes source, tests, dependencies and workflow.
+The run does not literally check out the candidate commit object.
+
+All six actual checkout logs were inspected, including Windows. Each shows the
+fetch/checkout of `refs/pull/83/merge` and the full
+`e48e09c5745adaf6cb095f240402d24dc92b72f0` from `git log -1 --format=%H`.
+A read-only local scan of all six captured logs independently found exactly
+that one checkout hash per job. Candidate check-runs API returns six completed
+checks, all associated with head SHA `3ac7ff3d9761b12d98fd66315af9ff4e2478cce0`,
+with five success conclusions and one failure.
+
+### Six required hosted jobs
+
+Run created `2026-11-22T11:37:59Z`, completed/updated
+`2026-11-22T11:45:50Z`, conclusion **failure**. The bounded `gh run watch
+--exit-status` process exited 1 on that result; it did not request a rerun.
+
+| Required cell | Actual result | Job duration / evidence |
+|---|---|---|
+| Ubuntu Python 3.11 | CPython 3.11.18; 3604 passed, 45 skipped in 194.68s | 3m26s; [job 137195254412](https://github.com/syedukkashah/mcp-security-proxy/actions/runs/45018276614/job/137195254412) |
+| Ubuntu Python 3.12 | CPython 3.12.16; 3604 passed, 45 skipped in 291.16s | 5m4s; [job 137195254274](https://github.com/syedukkashah/mcp-security-proxy/actions/runs/45018276614/job/137195254274) |
+| Ubuntu Python 3.13 | CPython 3.13.18; 3604 passed, 45 skipped in 177.86s | 3m10s; [job 137195254478](https://github.com/syedukkashah/mcp-security-proxy/actions/runs/45018276614/job/137195254478) |
+| Hosted Windows Python 3.12 | **FAILED**: CPython 3.12.10; 3 failed, 3607 passed, 39 skipped in 440.26s | 7m44s; [job 137195254395](https://github.com/syedukkashah/mcp-security-proxy/actions/runs/45018276614/job/137195254395) |
+| Ubuntu lint/type | CPython 3.12.16; 305 files already formatted; All checks passed!; Success: no issues found in 69 source files | 16s; [job 137195254301](https://github.com/syedukkashah/mcp-security-proxy/actions/runs/45018276614/job/137195254301) |
+| Ubuntu build and fresh-wheel smoke | Source distribution and wheel built; fresh environment installed the wheel; version and help completed successfully | 17s; [job 137195254106](https://github.com/syedukkashah/mcp-security-proxy/actions/runs/45018276614/job/137195254106) |
+
+Ubuntu job images report Ubuntu 26.04.1 LTS, image `ubuntu-26.04`, version
+`20261116.202.1`, x86_64 toolchains. Windows reports Windows Server 2025
+Datacenter `10.0.26100`, image `windows-2025-vs2026`, version `20261116.315.1`,
+x64 CPython 3.12.10.
+All jobs use runner `2.338.2`, image provisioner `20261111.635` and uv `0.13.7`.
+Every test cell collects 3649 cases, with pytest 9.2.0 and pluggy 1.7.0;
+base/development dependencies come from the unchanged lockfile, including MCP 2.3.0.
+
+The build's `uv build` downloads/resolves CPython 3.12.16 under `UV_PYTHON=3.12`.
+Its later plain `python -m venv` step uses the runner's default Python separately:
+pip selects `cp314-cp314` extension wheels, indicating CPython 3.14, but the
+exact patch is not printed. It is not described as a Python 3.12 locked test.
+The fresh pip environment independently resolves wheel dependencies, including
+pydantic 2.14.4 and platformdirs 4.14.8 rather than the locked test versions.
+This is the existing workflow's successful packaging smoke scope, not another
+locked matrix cell or a worker change to the workflow.
+
+### Native behavior and explicit skips
+
+Each of the three native Ubuntu logs shows all 15 cases in
+`tests/unit/escalation/test_ipc_posix.py`, the peer-identity fail-closed case in
+`test_terminal_posix_identity.py`, all 18 `test_terminal_endpoint.py` cases,
+and all 76 `tests/unit/intent/test_intent_store.py` cases passing. The latter
+includes the ten POSIX permission cases skipped on Windows. All 42 adversarial
+cases in `tests/integration/transport/test_proxy_phase4.py` and all three
+`test_proxy_provenance.py` process cases also pass on each Ubuntu cell.
+
+This exercises actual Unix sockets, private directory/file ownership and modes,
+exclusive/no-follow publication, unsafe file/link/FIFO refusal, peer credentials,
+framing/deadlines, collision/cleanup and fail-closed missing-identity behavior.
+The native endpoint/process tests exercise protected discovery, authentication,
+full subject transfer, grant/retry single use, replay/flood/isolation, expiry,
+mode/intent freshness, cleanup and both protocol eras using synthetic fixture servers.
+
+Native Linux execution is OS behavior evidence, not a physical keyboard test
+or actual second-login denial demonstration. The wrong-peer-UID test checks real
+Linux peer credentials against a changed expected UID inside the test process;
+it does not log in as another principal. The separately accepted owner-executed
+Windows second-principal denial remains the scoped 2026-11-21 evidence and was
+not rerun. No real client, model inference or human input was exercised here.
+
+The skip summaries were checked separately in each of the four test logs:
+
+- Every Ubuntu cell: 24 Windows IPC API cases, seven Windows proof-helper cases,
+  one real Windows sibling-directory identity case, and 13 optional-model cases
+  (eight real-guard transport, two guard model, three pilot model): **45 skips**.
+- Hosted Windows: 15 POSIX ownership/Unix-socket cases, one POSIX peer-identity
+  case, ten POSIX intent-store permission cases and the same 13 optional-model
+  cases: **39 skips**.
+
+Skips are not passes. No native POSIX case skipped on Ubuntu. Hosted Windows
+passed all 24 IPC API, seven proof-helper and 18 terminal-endpoint unit cases,
+and all three provenance process cases, but only 39 of the 42 adversarial process
+cases passed. Those three failures cannot be hidden by the passing unit cases
+or the earlier local Windows run. No skip, retry or relaxed assertion was introduced.
+
+### Hosted Windows blocker and owning-worker handoff
+
+All three failures are in `tests/integration/transport/test_proxy_phase4.py`:
+
+| Exact failing node suffix | Observed failing operation / repository location |
+|---|---|
+| `test_mode_change_during_form_revokes_consent_and_never_resets_budget[modern]` | `strengthen(h.control())`, line 248; `phase4_support.py:142` requests `mode_status` |
+| `test_terminal_grants_do_not_cross_instances_or_survive_restart[modern]` | `grant(fresh, old)` expecting stale, line 302; `phase4_support.py:218` requests `grant` |
+| `test_oversized_subject_is_complete_or_unapprovable[terminal-handshake]` | `h.control()`, line 348; `phase4_support.py:142` requests `mode_status` |
+
+Each traceback, nested through SDK/AnyIO context-manager exception groups,
+ends at the same response-frame read path:
+
+```text
+src/mcp_security_proxy/escalation/client.py:42
+    return receive(connection, deadline=deadline)
+src/mcp_security_proxy/escalation/ipc_frames.py:64
+    size = struct.unpack("!I", exact(4))[0]
+src/mcp_security_proxy/escalation/ipc_frames.py:58
+    part = channel.read(size - len(data), deadline=deadline)
+src/mcp_security_proxy/escalation/ipc_windows.py:475
+    count = self._io("read", data, deadline)
+src/mcp_security_proxy/escalation/ipc_windows.py:455
+    raise _winerror(error)
+OSError: [WinError 233] No process is on the other end of the pipe.
+
+3 failed, 3607 passed, 39 skipped in 440.26s (0:07:20)
+Process completed with exit code 1.
+```
+
+The logs establish a failed response read in the native Windows control path;
+they do not establish the root cause. This worker does not label it harmless,
+intermittent or a test-only problem. The coordinator was sent escalation
+`msg_c935598d5931` with the exact job, nodes, stack locations and matching-tree
+proof, requesting assignment to the Windows endpoint/control owner for diagnosis
+and authorized fixes. No owning-worker source/test file was edited, no local
+reproduction was started outside this evidence-only scope, and no CI retry was
+requested. A correction needs new matching final-candidate checks; the earlier
+local Windows pass does not close this observed hosted failure.
+
+The coordinator acknowledged the blocker and assigned focused fix task
+`task_384bc716495c`, dispatch `ctx_aa1afb921b85`, in a separate child from
+frozen `3ac7ff3`. That is an assignment record, not a completed or validated fix.
+The coordinator directed preservation of this failed exact-tree evidence and
+revalidation after a real correction rather than rerunning away the failure.
+
+### Commands, output and evidence collection
+
+Read the unchanged `.github/workflows/ci.yml` before interpreting the jobs. Its
+four matrix test cells run exactly:
+
+```text
+uv sync --locked --python <3.11|3.12|3.13>
+uv run --python <same version> pytest
+```
+
+Windows selects 3.12. All locked setup steps succeeded. The three Ubuntu pytest
+steps succeeded; the Windows pytest step failed as recorded above.
+The lint job runs locked sync, format/check and mypy; observed final output:
+
+```text
+uv run ruff format --check .
+305 files already formatted
+uv run ruff check .
+All checks passed!
+uv run mypy
+Success: no issues found in 69 source files
+```
+
+Build job output and its unchanged smoke commands:
+
+```text
+uv build
+Successfully built dist/mcp_security_proxy-0.1.0.dev0.tar.gz
+Successfully built dist/mcp_security_proxy-0.1.0.dev0-py3-none-any.whl
+python -m venv /tmp/wheelcheck
+/tmp/wheelcheck/bin/python -m pip install dist/*.whl
+/tmp/wheelcheck/bin/mcp-security-proxy --version
+mcp-security-proxy 0.1.0.dev0
+/tmp/wheelcheck/bin/mcp-security-proxy --help
+usage: mcp-security-proxy [-h] [--version]
+  {run,policy,guard,approve,mode,hook,discover,protect,restore} ...
+```
+
+The fresh install step is successful; help labels `discover`, `protect` and
+`restore` as not implemented yet. Version/help smoke does not establish
+live-client or interactive terminal acceptance.
+
+Read-only worker commands (existing authenticated `gh`, no account changes):
+
+```text
+gh run list --repo syedukkashah/mcp-security-proxy --commit 3ac7ff3d9761b12d98fd66315af9ff4e2478cce0 --json databaseId,headSha,headBranch,status,conclusion,url,workflowName,event,createdAt,updatedAt
+gh run view 45018276614 --repo syedukkashah/mcp-security-proxy --json headSha,headBranch,event,createdAt,updatedAt,status,conclusion,jobs,url
+gh run watch 45018276614 --repo syedukkashah/mcp-security-proxy --exit-status --interval 30
+gh api repos/syedukkashah/mcp-security-proxy/pulls/83 --jq <head/base/draft/merge projection>
+gh api repos/syedukkashah/mcp-security-proxy/actions/runs/45018276614 --jq <run/attempt/head/PR projection>
+gh api repos/syedukkashah/mcp-security-proxy/git/commits/3ac7ff3d9761b12d98fd66315af9ff4e2478cce0 --jq <sha/tree/parents projection>
+gh api repos/syedukkashah/mcp-security-proxy/git/commits/e48e09c5745adaf6cb095f240402d24dc92b72f0 --jq <sha/tree/parents projection>
+gh api repos/syedukkashah/mcp-security-proxy/actions/jobs/<job ID in table>/logs
+gh api repos/syedukkashah/mcp-security-proxy/commits/3ac7ff3d9761b12d98fd66315af9ff4e2478cce0/check-runs --jq <name/status/conclusion/head SHA projection>
+```
+
+`gh run list` initially returned the matching in-progress run. Waiting used a
+read-only `gh run watch` process with bounded tool yields and 30-second refreshes,
+not an Orca inbox/check loop. Initial `gh run view --job <lint/build ID> --log`
+attempts each exited 1 because that command withholds logs until the entire run
+completes, even for finished jobs. The read-only job-log API successfully supplied
+completed-job logs; no project check failure is hidden by this retrieval detail.
+Raw logs are retained only in task-local scratch; `rg`/`Get-Content` inspect
+checkout, environment, results, skip summaries and native coverage lines.
+No GitHub plugin retry, remote mutation or new workflow run was requested.
+
+### Scope and remaining gates
+
+Only `docs/worklogs/phase-4/P4-final-matrix.md` is modified by this task.
+No executable, test, fixture, helper, dependency, accepted architecture or workflow
+change was made. Diagnosis and any correction belong to the assigned fix task.
+Local checks were deliberately not rerun because those inputs
+are unchanged and this task specifically requests hosted evidence. No push,
+merge, force-push, workflow dispatch, infrastructure/account change, real MCP
+configuration access, credentials inspection, model download or subagent occurred.
+The earlier session's Notion enabled-skills/guide read and runtime-matched Orca
+coordination guidance remain in context; no repository facts were copied to Notion.
+
+Before committing, `git diff --name-only
+3ac7ff3d9761b12d98fd66315af9ff4e2478cce0` listed only this owned report.
+`git diff --quiet 3ac7ff3d9761b12d98fd66315af9ff4e2478cce0 -- src tests scripts
+pyproject.toml uv.lock .github` returned exit 0; `git diff --check` returned
+exit 0 with no findings. No local lint/test/build run was substituted for the
+hosted results. The post-commit comparison and clean status are supplied in
+the completion message, and this report commit is deliberately not pushed.
+
+Native Ubuntu, lint/type and packaging evidence now covers the published
+candidate's identical tree; the required hosted Windows cell is failed, so the
+whole platform gate remains open. Any later executable, test, fixture, helper,
+dependency or workflow fix
+requires new matching verification. A report-only new commit is not the literal
+checkout executed by this run. Preserve its candidate and checkout SHA/tree chain
+when retaining evidence after documentation-only changes.
+
+Owner/manual gates remain separate: physical keyboard/paging/queued-key/mode
+checks are assigned to the separate human-acceptance worker and are not certified
+by these logs. Authenticated or model-consuming Claude forms/hooks, retry/model
+visibility and session-link/drift checks remain prohibited and pending while quota
+is unavailable. This worker neither contacted that worker nor inspected its worktree.
+The ONE independent Astra whole-phase review starts only after every required
+platform/human gate is complete, with findings reported before any merge; it was
+not started here. Owner G4 and merge authorization remain open. No phase PASS is claimed.
+
+The report-only commit hash, actual branch log and clean status are provided by
+the completion message; the report cannot contain its own eventual commit hash.
