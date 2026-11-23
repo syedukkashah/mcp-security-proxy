@@ -157,6 +157,7 @@ class DecisionLayer(StrEnum):
     GUARD = "guard"
     ESCALATION = "escalation"
     INTENT = "intent"  # ADR-0013: may only raise a verdict
+    PROVENANCE = "provenance"
 
 
 class ApprovalOutcome(StrEnum):
@@ -711,6 +712,50 @@ class IntentSettings(_Model):
         return value
 
 
+class ProvenanceState(StrEnum):
+    CLEAR = "clear"
+    OBSERVED = "observed"
+    INCOMPLETE = "incomplete"
+
+
+class ProvenanceExemption(_Model):
+    server_id: str
+    tool_name: str
+    kind: Literal["host", "email"]
+    value: Annotated[str, Field(min_length=1, max_length=320)]
+
+
+class ProvenanceSettings(_Model):
+    capacity: Annotated[int, Field(strict=True, ge=1, le=16384)] = 4096
+    raise_on: frozenset[ImpactClass] = frozenset({ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
+    exemptions: tuple[ProvenanceExemption, ...] = Field(default=(), max_length=256)
+
+    @field_validator("raise_on")
+    @classmethod
+    def _covers_egress(cls, value: frozenset[ImpactClass]) -> frozenset[ImpactClass]:
+        if not {ImpactClass.SEND, ImpactClass.HIGH_IMPACT} <= value:
+            raise ValueError("raise_on must include send and high_impact")
+        return value
+
+
+class ProvenanceEvidence(_Model):
+    server_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")]
+    tool_name: Annotated[str, Field(pattern=r"^[A-Za-z0-9._-]{1,128}$")]
+    surface: Literal["metadata", "result"]
+    event_ref: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+
+
+class ProvenanceAssessment(_Model):
+    state: ProvenanceState
+    evidence: tuple[ProvenanceEvidence, ...] = ()
+
+    @model_validator(mode="after")
+    def _consistent(self) -> ProvenanceAssessment:
+        if (self.state is ProvenanceState.OBSERVED) != bool(self.evidence):
+            raise ValueError("inconsistent provenance evidence")
+        return self
+
+
 class ToolInspectionRecord(_Model):
     """A completed inspection of one exact descriptor under one detector configuration.
 
@@ -891,6 +936,7 @@ class SecurityEvent(_Model):
     approval_wait_ms: float | None = Field(default=None, ge=0.0)
     approval_ref: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
     intent_state: IntentState | None = None
+    provenance_state: ProvenanceState | None = None
     approval_mode: ApprovalModeTelemetry | None = None
     approval_mode_previous: ApprovalModeTelemetry | None = None
     approval_mode_action: _ApprovalModeAction | None = None
