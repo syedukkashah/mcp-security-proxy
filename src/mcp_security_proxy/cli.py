@@ -352,6 +352,7 @@ def _run_command(options: RunOptions) -> int:
     approval: ApprovalModePolicy | None = None  # no [approval]: every ESCALATE blocks
     intent_settings: IntentSettings | None = None
     intent_source: IntentSource | None = None
+    provenance_settings = None
     if marks_results(options.mode):
         policy_path = options.policy if options.policy is not None else _default_policy_path()
         try:
@@ -362,6 +363,14 @@ def _run_command(options: RunOptions) -> int:
             settings = config.guard or GuardSettings()
             approval = config.approval.mode_policy() if config.approval is not None else None
             intent_settings = config.intent
+            provenance_settings = config.provenance
+            if provenance_settings is not None:
+                from mcp_security_proxy.intent.provenance import compile_exemptions
+
+                try:
+                    compile_exemptions(provenance_settings)
+                except ValueError:
+                    raise PolicyError("Invalid provenance configuration") from None
             if intent_settings is not None:
                 # Import and read the shared hook store only when explicitly enabled by policy.
                 from mcp_security_proxy.intent.source import LocalIntentSource
@@ -391,6 +400,11 @@ def _run_command(options: RunOptions) -> int:
 
     configure_logging(sys.stderr)
     session_id = uuid.uuid4().hex  # once per process, never from the client
+    provenance = None
+    if provenance_settings is not None:
+        from mcp_security_proxy.intent.provenance import LocalProvenance
+
+        provenance = LocalProvenance(provenance_settings, session_id)
     events_path = (
         options.events
         if options.events is not None
@@ -437,6 +451,8 @@ def _run_command(options: RunOptions) -> int:
             inspection_store=inspections,
             intent_source=intent_source,
             intent_settings=intent_settings,
+            provenance=provenance,
+            provenance_settings=provenance_settings,
         )
         if local_guard is not None:
             local_guard.start()  # background warm-up; never waits for model readiness
@@ -450,6 +466,8 @@ def _run_command(options: RunOptions) -> int:
             approval_endpoint=endpoint,
         )
     finally:
+        if provenance is not None:
+            provenance.close()
         if local_guard is not None:
             local_guard.close(timeout=0)  # do not hold client shutdown for in-flight inference
         sink.close()
@@ -459,6 +477,13 @@ def _policy_validate_command(path: Path) -> int:
     """Validate a policy file. Owned by P2-03."""
     try:
         config = load_policy(path)
+        if config.provenance is not None:
+            from mcp_security_proxy.intent.provenance import compile_exemptions
+
+            try:
+                compile_exemptions(config.provenance)
+            except ValueError:
+                raise PolicyError("Invalid provenance configuration") from None
     except PolicyError as exc:
         print(f"mcp-security-proxy policy validate: {exc}", file=sys.stderr)
         return EXIT_USAGE

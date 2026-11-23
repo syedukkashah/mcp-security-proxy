@@ -5,7 +5,13 @@ import asyncio
 import pytest
 from escalation_fakes import Channel, Clock, Recorder, make_ctx, make_policy, make_subject
 
-from mcp_security_proxy.core import ApprovalChannelKind, ApprovalMode, ApprovalOutcome, ImpactClass
+from mcp_security_proxy.core import (
+    ApprovalChannelKind,
+    ApprovalMode,
+    ApprovalOutcome,
+    ImpactClass,
+    ProvenanceEvidence,
+)
 from mcp_security_proxy.escalation import ApprovalModeController, ApprovalTable, ElicitationApprover
 from mcp_security_proxy.escalation.prompt import REASON_TEXTS, build_prompt
 from mcp_security_proxy.escalation.protocol import ControlService
@@ -109,6 +115,27 @@ def test_changed_subject_never_consumes_old_grant(changes):
     assert ask(approver, subject).outcome is ApprovalOutcome.PENDING
     assert table.terminal_entry(entry["entry_id"]).state.value == "granted"
     assert ask(approver).outcome is ApprovalOutcome.APPROVED
+
+
+def test_changed_observation_evidence_does_not_use_terminal_grant():
+    _, table, _, approver, service = setup()
+    evidence = ProvenanceEvidence(
+        server_id="source", tool_name="read", surface="result", event_ref="a" * 32
+    )
+    subject = make_subject(impact=ImpactClass.SEND).model_copy(
+        update={"provenance_evidence": (evidence,)}
+    )
+    assert ask(approver, subject).outcome is ApprovalOutcome.PENDING
+    entry = inspected(service)
+    assert '"event_ref":"' + "a" * 32 + '"' in entry["display"]
+    assert grant(service, entry) == {"result": "granted"}
+    changed = subject.model_copy(
+        update={"provenance_evidence": (evidence.model_copy(update={"event_ref": "b" * 32}),)}
+    )
+    assert ask(approver, changed).outcome is ApprovalOutcome.PENDING
+    assert table.terminal_entry(entry["entry_id"]).state.value == "granted"
+    assert ask(approver, subject).outcome is ApprovalOutcome.APPROVED
+    assert ask(approver, subject).outcome is ApprovalOutcome.PENDING
 
 
 def test_snapshot_is_full_escaped_and_immutable():

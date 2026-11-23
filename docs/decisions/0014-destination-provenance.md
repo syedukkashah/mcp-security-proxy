@@ -13,6 +13,11 @@ recommendation: "let's go with astra's recommendation for the implementation". O
 2026-11-22 the owner reaffirmed: "I explicitly approve Astra’s recommendation and authorize
 P4-07 implementation." The [research report](https://app.notion.com/p/41f2f761209681148b06ee0deb477009)
 contains the primary research citations and tradeoffs; it is not a final phase review.
+The research considered the [CaMeL paper](https://arxiv.org/html/2503.18813v2) and its
+[official repository](https://github.com/google-research/camel-prompt-injection),
+[Microsoft FIDES documentation](https://learn.microsoft.com/en-us/agent-framework/agents/security),
+and the [AuthGraph paper](https://arxiv.org/html/2605.26497v1). Their mechanisms require
+execution or trajectory visibility this proxy does not have; observation is not causal proof.
 
 ## Decision
 
@@ -32,6 +37,16 @@ fully exempt calls remain clear even if source coverage is incomplete. Exact ser
 kind and destination exemptions default to empty; they remove only the provenance reason.
 Send and high-impact calls are protected by default, with read and write additive. Unknown
 impact is protected. Intent and benign classifications cannot remove this protection.
+
+The policy shape is an optional `[provenance]` table with `capacity`, `raise_on`, and up to
+256 `[[provenance.exemptions]]` entries, each requiring `server_id`, `tool_name`, `kind`
+(`host` or `email`) and a bounded canonicalizable `value`. Values are exact; there are no
+wildcards. Server and tool identifiers use existing transport validation. The observation
+surface is `metadata` or `result`; the reference is 16 random bytes encoded as 32 hexadecimal
+characters, generated locally and retained only in memory. A metadata reference identifies a
+descriptor observation; a result reference identifies a result observation. A bounded set of
+distinct references is shown in stable server/tool/surface/reference order, without destination
+digests or source prose. Output too large for a channel cannot be silently truncated.
 
 Observe represented tool metadata batches and original results synchronously before guard or
 routing awaits, including hidden and withheld content. Exact recognized destinations only

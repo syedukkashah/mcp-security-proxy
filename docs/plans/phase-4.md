@@ -390,6 +390,10 @@ re-verified link, and for Gemini CLI; any model-based judgement of intent.
 
 ## 10. Follow-ups from Phase 3, PX-01 and PX-02
 
+P4-07's source-attribution design was accepted in [ADR-0014](../decisions/0014-destination-provenance.md)
+on 2026-11-21 and reaffirmed on 2026-11-22. Its implementation remains opt-in. Human
+acceptance, combined verification and the independent whole-phase review remain separate gates.
+
 | Item | Recommendation |
 |---|---|
 | PX-01 §4: both delivery paths, binding, per-request capability, typed code, prompt cap, `approve` in core, next free ADR number, extra tests, kickoff spike | **In** (4.1-4.6, 4.9, P4-00s) |

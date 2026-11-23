@@ -133,6 +133,10 @@ TABLE: list[tuple[str, dict[str, Any], RouteAction, str]] = [
     ("intent_present", {"intent_present": True}, RUN, "router.default"),
     ("intent_unmentioned", {"intent_unmentioned": True, "exempted": True}, RUN,
      "router.intent_unmentioned"),
+    ("provenance_exempted", {"provenance_risk": True, "exempted": True}, RUN,
+     "router.destination_provenance"),
+    ("intent_before_provenance", {"intent_unmentioned": True, "provenance_risk": True}, RUN,
+     "router.intent_unmentioned"),
     ("intent_strong", {"intent_unmentioned": True, "texts": (STRONG_MARKER,)}, ESC,
      "router.strong_indicator"),
     ("intent_metadata", {"intent_unmentioned": True, "category": META}, RUN,
@@ -168,6 +172,7 @@ def test_reason_codes_match_the_adr_rows_in_order() -> None:
         "router.indicator",
         "router.tool_not_pinned",
         "router.intent_unmentioned",
+        "router.destination_provenance",
         "router.operator_exemption",
         "router.default",
     )

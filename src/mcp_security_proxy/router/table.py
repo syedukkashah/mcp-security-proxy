@@ -66,6 +66,11 @@ INTENT_UNMENTIONED = _decision(
     "router.intent_unmentioned",
     "The call's destinations could not all be confirmed against intent; the guard runs.",
 )
+PROVENANCE_RISK = _decision(
+    RouteAction.RUN_GUARD,
+    "router.destination_provenance",
+    "Destination provenance requires inspection; the guard runs.",
+)
 DEFAULT = _decision(
     RouteAction.RUN_GUARD,
     "router.default",
@@ -81,6 +86,7 @@ REASON_CODES: tuple[str, ...] = tuple(
         INDICATOR,
         TOOL_NOT_PINNED,
         INTENT_UNMENTIONED,
+        PROVENANCE_RISK,
         OPERATOR_EXEMPTION,
         DEFAULT,
     )
@@ -103,6 +109,8 @@ class AdaptiveRouter:
             return TOOL_NOT_PINNED
         if request.intent_unmentioned:
             return INTENT_UNMENTIONED
+        if request.provenance_risk:
+            return PROVENANCE_RISK
         if request.exempted:
             return OPERATOR_EXEMPTION
         return DEFAULT
