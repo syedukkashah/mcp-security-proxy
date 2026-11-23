@@ -52,6 +52,8 @@ def test_all_generated_state_and_config_paths_are_temporary(prepared: Path) -> N
         "XDG_CACHE_HOME",
     ):
         assert Path(manifest["environment"][key]).parent == prepared
+    for key in ("TEMP", "TMP", "TMPDIR"):
+        assert Path(manifest["environment"][key]) == prepared / "tmp"
     for scenario in ("form", "terminal", "intent"):
         config = json.loads((prepared / scenario / "mcp.json").read_text())
         proxy = config["mcpServers"]["p4-proxy"]
@@ -60,7 +62,7 @@ def test_all_generated_state_and_config_paths_are_temporary(prepared: Path) -> N
         assert Path(proxy["env"]["FIXTURE_INVOCATION_LOG"]).parent == prepared / scenario
     load_policy(prepared / "form/policy.toml")
     load_policy(prepared / "terminal/policy.toml")
-    # Policy parsing exists; pipeline/router and external-session CLI wiring remain dependencies.
+    # Validate the same policy consumed by the integrated executable.
     data = tomllib.loads((prepared / "intent/policy.toml").read_text())
     assert load_policy(prepared / "intent/policy.toml").intent == IntentSettings.model_validate(
         data["intent"]
@@ -85,10 +87,12 @@ def test_inherited_auth_and_client_overrides_are_not_forwarded(
 
 def test_real_platformdirs_resolution_stays_in_temporary_tree(prepared: Path) -> None:
     program = (
-        "import pathlib,platformdirs,sys; "
+        "import pathlib,platformdirs,sys,tempfile; "
+        "from mcp_security_proxy.escalation.discovery import default_root; "
         "from mcp_security_proxy.intent.store import default_intent_dir; "
         "r=pathlib.Path(sys.argv[1]); "
-        "paths=[default_intent_dir(),platformdirs.user_config_path('mcp-security-proxy')]; "
+        "paths=[default_intent_dir(),platformdirs.user_config_path('mcp-security-proxy'),"
+        "default_root(),pathlib.Path(tempfile.gettempdir())]; "
         "sys.exit(0 if all(p.is_relative_to(r) for p in paths) else 1)"
     )
     result = subprocess.run(  # noqa: S603 -- fixed program, no shell or model
@@ -128,6 +132,7 @@ def test_hook_records_only_fixed_booleans_and_event(prepared: Path) -> None:
     result = subprocess.run(  # noqa: S603 -- fixed interpreter/helper argv, no shell
         [sys.executable, str(Path(p4_00s.__file__)), "hook", "--root", str(prepared)],
         input=json.dumps(payload).encode(),
+        env=p4_00s.clean_environment(prepared),
         capture_output=True,
         timeout=10,
         check=False,
@@ -275,22 +280,70 @@ def test_owner_command_prepares_but_does_not_execute(
         assert "--bare" not in spec["argv"]  # owner hook observation must remain possible
         assert str(prepared / scenario / "mcp.json") in spec["argv"]
         assert spec["environment"]["CLAUDE_CONFIG_DIR"] == str(prepared / "claude_config_dir")
+        assert "MCP_PROTOCOL_NEGOTIATION" not in spec["environment"]
+        legacy = p4_00s.owner_command(prepared, sys.executable, scenario, True)
+        assert legacy["environment"]["MCP_PROTOCOL_NEGOTIATION"] == "legacy"
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["modern", "legacy"])
+@pytest.mark.parametrize(
+    "listing", ["fresh", "escalate", "blocked", "old", "missing", "call-attempted"]
+)
+def test_integrated_probe_requires_fresh_proxy_listing_without_calls(
+    prepared: Path, monkeypatch: pytest.MonkeyPatch, legacy: bool, listing: str
+) -> None:
+    path = prepared / "form/events.jsonl"
+    event = {"event_type": "tools_checked", "tool_name": "send_email", "verdict": "allow"}
+    if listing in ("escalate", "blocked"):
+        event["verdict"] = "escalate" if listing == "escalate" else "block"
+    if listing == "old":
+        path.write_text(json.dumps(event) + "\n")
+
+    def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        assert str(prepared / "form/mcp.json") in argv
+        if argv[-2:] == ["auth", "status"]:
+            return subprocess.CompletedProcess(argv, 1, '{"loggedIn":false,"authMethod":"none"}')
+        p4_00s.append_summary(
+            prepared,
+            {
+                "protocol": "2025-11-25" if legacy else "2026-07-28",
+                "session_matches_initial": True,
+                "method": "tools/list",
+                "form_capability": True,
+            },
+        )
+        if listing in ("fresh", "escalate", "blocked", "call-attempted"):
+            with path.open("a") as handle:
+                handle.write(json.dumps(event) + "\n")
+                if listing == "call-attempted":
+                    handle.write(json.dumps({"event_type": "call_checked"}) + "\n")
+        return subprocess.CompletedProcess(argv, 1, "Not logged in")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert p4_00s.probe(prepared, sys.executable, legacy, "form") == (
+        0 if listing in ("fresh", "escalate") else 1
+    )
 
 
 @pytest.mark.parametrize("era", ["legacy", "2026-07-28"])
-@pytest.mark.parametrize("answer", ["correct", "wrong", "cancel"])
+@pytest.mark.parametrize("answer", ["correct", "wrong", "cancel", "decline", "timeout"])
 def test_prepared_form_config_through_real_proxy_process(
     prepared: Path, era: str, answer: str
 ) -> None:
     config = json.loads((prepared / "form/mcp.json").read_text())["mcpServers"]["p4-proxy"]
     forms = []
+    if answer == "timeout":
+        policy = prepared / "form/policy.toml"
+        policy.write_text(policy.read_text().replace("timeout_s = 120", "timeout_s = 0.25"))
 
     async def respond(ctx: Any, params: Any) -> types.ElicitResult:
         forms.append(params)
+        if answer == "timeout":
+            await anyio.sleep(0.5)
         code = params.message.splitlines()[0].removeprefix("Approval code: ")
         wrong = ("B" if code[0] != "B" else "C") + code[1:]
         return types.ElicitResult(
-            action="cancel" if answer == "cancel" else "accept",
+            action=answer if answer in ("cancel", "decline") else "accept",
             content={"approval_code": code if answer == "correct" else wrong},
         )
 
@@ -320,3 +373,13 @@ def test_prepared_form_config_through_real_proxy_process(
         if json.loads(line).get("event") == "call"
     ]
     assert len(calls) == (1 if answer == "correct" else 0)
+    events = [
+        json.loads(line) for line in (prepared / "form/events.jsonl").read_text().splitlines()
+    ]
+    checked = [event for event in events if event["event_type"] == "call_checked"]
+    assert len(checked) == (1 if era == "legacy" else 2)
+    if era != "legacy":
+        assert checked[0]["event_id"] != checked[1]["event_id"]
+        assert checked[0]["approval_ref"] == checked[1]["approval_ref"]
+    if answer == "timeout":
+        assert "escalation.timeout" in checked[-1]["reason_codes"]
