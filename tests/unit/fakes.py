@@ -9,20 +9,32 @@ from __future__ import annotations
 
 import asyncio
 import math
+import uuid
 import zlib
 from collections.abc import Sequence
 
 from mcp_security_proxy.core import (
+    ApprovalAnswer,
+    ApprovalChannel,
+    ApprovalChannelKind,
+    ApprovalForm,
+    ApprovalModeSnapshot,
     ApprovalOutcome,
+    ApprovalResult,
+    ApprovalSettings,
+    ApprovalSubject,
+    CarriedAnswer,
     ContentCategory,
     ContentItem,
     Decision,
     DecisionContext,
     DecisionLayer,
+    EscalationCode,
     GuardBusyError,
     GuardResult,
     GuardThresholds,
     ImpactClass,
+    IntentState,
     Reason,
     RouteAction,
     RouteDecision,
@@ -191,8 +203,46 @@ class FakeInspectionStore:
         )
 
 
+_DEFAULT_CODES: dict[ApprovalOutcome, EscalationCode] = {
+    ApprovalOutcome.APPROVED: EscalationCode.APPROVED,
+    ApprovalOutcome.DENIED: EscalationCode.DENIED,
+    ApprovalOutcome.TIMEOUT: EscalationCode.TIMEOUT,
+    ApprovalOutcome.UNAVAILABLE: EscalationCode.UNAVAILABLE,
+    ApprovalOutcome.PENDING: EscalationCode.PENDING,
+}
+
+
+def approval_result(
+    outcome: ApprovalOutcome,
+    subject: ApprovalSubject,
+    *,
+    code: EscalationCode | None = None,
+    channel: ApprovalChannelKind = ApprovalChannelKind.ELICITATION,
+) -> ApprovalResult:
+    """A valid ``ApprovalResult`` for ``outcome``; an approval is bound to ``subject``.
+
+    Approved and pending results belong to mode revision 0, as from a static approver.
+    """
+    return ApprovalResult(
+        outcome=outcome,
+        code=code if code is not None else _DEFAULT_CODES[outcome],
+        channel=channel,
+        basis=subject.basis() if outcome is ApprovalOutcome.APPROVED else None,
+        approval_ref=uuid.uuid4().hex
+        if outcome in (ApprovalOutcome.PENDING, ApprovalOutcome.APPROVED)
+        else None,
+        mode_revision=0,
+    )
+
+
 class FakeApprover:
-    """Returns a configured outcome (or raises) and records every request."""
+    """Returns a configured outcome (or raises) and records every request.
+
+    ``outcome`` may be an ``ApprovalOutcome`` (turned into a valid ``ApprovalResult`` bound to
+    the subject asked about), a ready ``ApprovalResult``, or any other object, which is returned
+    unchanged so tests can drive the pipeline's validation. ``requests`` keeps the Phase 1
+    ``(decision, call, ctx)`` shape; ``subjects`` and ``channels`` record the rest.
+    """
 
     def __init__(
         self, outcome: object = ApprovalOutcome.APPROVED, *, error: Exception | None = None
@@ -200,14 +250,101 @@ class FakeApprover:
         self.outcome = outcome
         self.error = error
         self.requests: list[tuple[Decision, ToolCall, DecisionContext]] = []
+        self.subjects: list[ApprovalSubject] = []
+        self.channels: list[ApprovalChannel | None] = []
 
     async def request(
-        self, decision: Decision, call: ToolCall, ctx: DecisionContext
-    ) -> ApprovalOutcome:
-        self.requests.append((decision, call, ctx))
+        self, subject: ApprovalSubject, ctx: DecisionContext, channel: ApprovalChannel | None
+    ) -> ApprovalResult:
+        self.requests.append((subject.decision, subject.call, ctx))
+        self.subjects.append(subject)
+        self.channels.append(channel)
         if self.error is not None:
             raise self.error
+        if isinstance(self.outcome, ApprovalOutcome):
+            return approval_result(self.outcome, subject)
         return self.outcome  # type: ignore[return-value]
+
+
+class FakeModeSource:
+    """An approval-mode source whose revision and audit latch tests set directly."""
+
+    def __init__(
+        self,
+        revision: int = 0,
+        *,
+        dispatch_blocked: bool = False,
+        settings: ApprovalSettings | None = None,
+    ) -> None:
+        self.revision = revision
+        self.dispatch_blocked = dispatch_blocked
+        self.settings = settings if settings is not None else ApprovalSettings()
+        self.calls = 0
+
+    def snapshot(self) -> ApprovalModeSnapshot:
+        self.calls += 1
+        return ApprovalModeSnapshot(
+            settings=self.settings,
+            revision=self.revision,
+            custom=False,
+            dispatch_blocked=self.dispatch_blocked,
+        )
+
+
+class FakeApprovalChannel:
+    """A client channel that returns a configured answer (or raises) and records each form."""
+
+    def __init__(
+        self,
+        kind: ApprovalChannelKind = ApprovalChannelKind.ELICITATION,
+        *,
+        answer: ApprovalAnswer | None = None,
+        carried: CarriedAnswer | None = None,
+        error: Exception | None = None,
+    ) -> None:
+        self._kind = kind
+        self._carried = carried
+        self.answer = answer
+        self.error = error
+        self.forms: list[ApprovalForm] = []
+
+    @property
+    def kind(self) -> ApprovalChannelKind:
+        return self._kind
+
+    @property
+    def carried(self) -> CarriedAnswer | None:
+        return self._carried
+
+    async def ask(self, form: ApprovalForm) -> ApprovalAnswer | None:
+        self.forms.append(form)
+        if self.error is not None:
+            raise self.error
+        if self._kind is ApprovalChannelKind.INPUT_REQUIRED:
+            return None
+        return self.answer
+
+
+class FakeIntentSource:
+    """Returns a configured state per tool name (or a default), or raises; records each call."""
+
+    def __init__(
+        self,
+        state: object = IntentState.ABSENT,
+        *,
+        by_name: dict[str, object] | None = None,
+        error: Exception | None = None,
+    ) -> None:
+        self.state = state
+        self.by_name = by_name or {}
+        self.error = error
+        self.calls: list[tuple[ToolCall, DecisionContext]] = []
+
+    def assess(self, call: ToolCall, ctx: DecisionContext) -> IntentState:
+        self.calls.append((call, ctx))
+        if self.error is not None:
+            raise self.error
+        return self.by_name.get(call.tool_name, self.state)  # type: ignore[return-value]
 
 
 class FailingSink:

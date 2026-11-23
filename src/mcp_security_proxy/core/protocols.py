@@ -9,23 +9,30 @@ local and deterministic, so they are synchronous. Guard inference (Phase 3) and 
 (Phase 4) can take a long time, so they are ``async``; the pipeline's public methods are
 therefore ``async`` as well.
 
-``Guard`` and ``Router`` were finalized for Phase 3 (ADR-0008, ADR-0009). ``Approver`` stays
-**provisional** until Phase 4.
+``Guard`` and ``Router`` were finalized for Phase 3 (ADR-0008, ADR-0009). ``Approver``,
+``ApprovalChannel``, ``ApprovalModeSource`` and ``IntentSource`` were finalized for Phase 4
+(ADR-0011, ADR-0013).
 """
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Sequence
-from enum import StrEnum
-from typing import Protocol
+from typing import Annotated, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from mcp_security_proxy.core.models import (
+    ALLOWED_CODES,
+    ApprovalChannelKind,
+    ApprovalModeSnapshot,
+    ApprovalOutcome,
     ContentCategory,
     Decision,
     DecisionContext,
+    EscalationCode,
     ImpactClass,
+    IntentState,
     NonEmptyStr,
     Reason,
     RouteAction,
@@ -37,10 +44,18 @@ from mcp_security_proxy.core.models import (
     TrustStatus,
     Verdict,
 )
+from mcp_security_proxy.core.structured import canonical_json
 
 __all__ = [
+    "ApprovalAnswer",
+    "ApprovalChannel",
+    "ApprovalForm",
+    "ApprovalModeSource",
     "ApprovalOutcome",
+    "ApprovalResult",
+    "ApprovalSubject",
     "Approver",
+    "CarriedAnswer",
     "EventSink",
     "Guard",
     "GuardBusyError",
@@ -49,6 +64,7 @@ __all__ = [
     "GuardUnavailableError",
     "IdentityStore",
     "InspectionStore",
+    "IntentSource",
     "Policy",
     "ResultMarker",
     "RouteAction",
@@ -128,7 +144,7 @@ class ResultMarker(Protocol):
         ...
 
 
-# --------------------------------------------------------------------------- provisional
+# --------------------------------------------------------------------------- guard and router
 
 
 class _Model(BaseModel):
@@ -218,6 +234,8 @@ class RouteRequest(_Model):
 
     ``texts`` are the unmarked, agent-visible strings the guard would classify. ``intent`` is
     never passed, only whether it is present; its absence is never evidence of authorization.
+    ``intent_unmentioned`` (ADR-0013) is true when the call that produced this result named a
+    destination the user's prompts did not; it may only make inspection more likely.
     """
 
     server_id: NonEmptyStr
@@ -229,6 +247,7 @@ class RouteRequest(_Model):
     tool_trust: TrustStatus | None
     exempted: bool  # an operator-authorized source exemption covers this server or tool
     intent_present: bool
+    intent_unmentioned: bool = False
 
 
 class RouteDecision(_Model):
@@ -268,23 +287,183 @@ class InspectionStore(Protocol):
         ...
 
 
-class ApprovalOutcome(StrEnum):
-    """Provisional (Phase 4): result of asking the user to approve an escalated call.
+# --------------------------------------------------------------------------- approval and intent
 
-    Only ``APPROVED`` permits the call; every other outcome must be treated as a block.
+_SHA256_HEX = r"^[0-9a-f]{64}$"
+_BASIS_VERSION = "approval-basis/1"
+
+
+class ApprovalSubject(_Model):
+    """What one approval is about (ADR-0011): the call, and why it needs approval.
+
+    ``decision`` is the pipeline's merged ``ESCALATE`` decision, carrying every reason, so one
+    question covers all of them. ``descriptor_fingerprint`` is the fingerprint of the listed
+    descriptor the call was checked against, or ``None`` for a tool never listed.
     """
 
-    APPROVED = "approved"
-    DENIED = "denied"
-    TIMEOUT = "timeout"
-    UNAVAILABLE = "unavailable"
+    call: ToolCall
+    decision: Decision
+    descriptor_fingerprint: Annotated[str, Field(pattern=_SHA256_HEX)] | None
+
+    @model_validator(mode="after")
+    def _escalated(self) -> ApprovalSubject:
+        if self.decision.verdict is not Verdict.ESCALATE:
+            raise ValueError("only an ESCALATE decision can be the subject of an approval")
+        return self
+
+    def basis(self) -> str:
+        """SHA-256 hex digest of everything an approval is bound to.
+
+        Covers the server, tool, arguments, descriptor fingerprint, impact and the set of reason
+        codes; not the ``call_id``, which differs on a retry. Two subjects with equal bases show
+        the user the same thing, so an answer given for one may be used for the other, once.
+        Raises ``ValueError`` for arguments that are not strict JSON (the pipeline then blocks).
+        """
+        codes: list[JsonValue] = [*sorted({reason.code for reason in self.decision.reasons})]
+        payload: dict[str, JsonValue] = {
+            "version": _BASIS_VERSION,
+            "server_id": self.call.server_id,
+            "tool_name": self.call.tool_name,
+            "arguments": self.call.arguments,
+            "fingerprint": self.descriptor_fingerprint,
+            "impact": None if self.decision.impact is None else self.decision.impact.value,
+            "reason_codes": codes,
+        }
+        return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
+
+
+class ApprovalForm(_Model):
+    """A form the approver asks a client channel to show (ADR-0011).
+
+    ``approval_id`` is opaque and random; the modern-era channel sends it as ``requestState``
+    and it is the only thing read back from that state. ``message`` is the fixed template built
+    by the approver; ``field`` is the one required string field, ``length`` its exact length.
+    """
+
+    approval_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{22,64}$")]
+    message: Annotated[str, Field(min_length=1, max_length=16384)]
+    field: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
+    length: int = Field(ge=4, le=32)
+
+
+class ApprovalAnswer(_Model):
+    """A client's answer to a form, as received. Untrusted; never logged or recorded."""
+
+    action: Literal["accept", "decline", "cancel"]
+    content: dict[str, JsonValue] | None = None
+
+
+class CarriedAnswer(_Model):
+    """An answer that arrived with a modern-era retry, and the ``requestState`` it echoed.
+
+    ``approval_id`` is whatever the client sent; it is only ever looked up, never trusted.
+    """
+
+    approval_id: Annotated[str, Field(min_length=1, max_length=256)]
+    answer: ApprovalAnswer
+
+
+class ApprovalResult(_Model):
+    """What an approver reports (ADR-0011). A closed code, never text.
+
+    ``basis`` is the subject basis that was approved; the pipeline re-checks the call and
+    blocks as stale unless the re-checked basis is equal. ``approval_ref`` is a random value
+    shared by the events of one approval's requests; it is never the approval ID.
+    ``mode_revision`` is the approval-mode revision the question or grant belongs to (ADR-0011
+    section 1c); required on ``APPROVED`` and ``PENDING``, including static approvers at
+    revision 0. The pipeline re-checks it against the current mode.
+    """
+
+    outcome: ApprovalOutcome
+    code: EscalationCode
+    channel: ApprovalChannelKind | None = None
+    basis: Annotated[str, Field(pattern=_SHA256_HEX)] | None = None
+    approval_ref: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
+    wait_ms: float = Field(default=0.0, ge=0.0)
+    mode_revision: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> ApprovalResult:
+        if self.code not in ALLOWED_CODES[self.outcome]:
+            raise ValueError("reason code does not match the approval outcome")
+        if self.outcome is ApprovalOutcome.APPROVED and (
+            self.basis is None or self.channel is None or self.approval_ref is None
+        ):
+            raise ValueError("an approval names its channel, reference and the basis it approved")
+        if self.outcome is ApprovalOutcome.PENDING and (
+            self.channel is None or self.approval_ref is None
+        ):
+            raise ValueError("a pending approval names its channel and reference")
+        if (
+            self.outcome in (ApprovalOutcome.APPROVED, ApprovalOutcome.PENDING)
+            and self.mode_revision is None
+        ):
+            raise ValueError("an approved or pending result names its mode revision")
+        return self
+
+
+class ApprovalChannel(Protocol):
+    """One request's way to put a form in front of the client (ADR-0011).
+
+    Implemented by ``transport``, once per ``tools/call`` request, and only when that request
+    declares form elicitation; otherwise the approver receives no channel. ``kind`` is
+    ``ELICITATION`` or ``INPUT_REQUIRED``, never ``TERMINAL``.
+    """
+
+    @property
+    def kind(self) -> ApprovalChannelKind:
+        """Which protocol era's mechanism this request uses."""
+        ...
+
+    @property
+    def carried(self) -> CarriedAnswer | None:
+        """The answer this request carried (``INPUT_REQUIRED`` retries only), else ``None``."""
+        ...
+
+    async def ask(self, form: ApprovalForm) -> ApprovalAnswer | None:
+        """Show ``form``; at most once per request.
+
+        ``ELICITATION``: send it and return the client's answer. Raises on any transport
+        failure; the caller bounds the wait, and cancelling the call withdraws the form.
+        ``INPUT_REQUIRED``: record it for the transport to return as the request's result and
+        return ``None`` at once; the answer arrives on the client's retry as ``carried``.
+        """
+        ...
 
 
 class Approver(Protocol):
-    """Provisional (Phase 4): asks the user to approve an escalated call."""
+    """Asks for approval of an escalated call (ADR-0011, ADR-0012).
+
+    Consulted only for an ``ESCALATE`` decision, at most once per ``tools/call`` request.
+    Must not raise for a client's answer, however malformed; any exception is a block.
+    """
 
     async def request(
-        self, decision: Decision, call: ToolCall, ctx: DecisionContext
-    ) -> ApprovalOutcome:
-        """Ask for approval. Must only ever be consulted for an ``ESCALATE`` verdict."""
+        self, subject: ApprovalSubject, ctx: DecisionContext, channel: ApprovalChannel | None
+    ) -> ApprovalResult:
+        """Decide, ask, or report a pending question for ``subject``."""
+        ...
+
+
+class ApprovalModeSource(Protocol):
+    """Observes the running proxy's approval mode (ADR-0011 sections 1b and 1c).
+
+    Read-only: changing the mode stays internal to ``escalation``; core exposes only this
+    observation and the pure resolver.
+    """
+
+    def snapshot(self) -> ApprovalModeSnapshot:
+        """The mode in force now. Synchronous and local; applies any due expiry first."""
+        ...
+
+
+class IntentSource(Protocol):
+    """Reads the optional local intent record for this session (ADR-0013).
+
+    Synchronous, local and bounded. Never raises for a missing, expired, unreadable or foreign
+    record: that is ``ABSENT``. The result may only ever raise a verdict.
+    """
+
+    def assess(self, call: ToolCall, ctx: DecisionContext) -> IntentState:
+        """Whether ``call`` names a destination the user's recorded prompts did not."""
         ...
