@@ -270,6 +270,7 @@ async def open_session(
     era: str,
     errlog: Path,
     message_handler: MessageHandler | None = None,
+    elicitation_callback: Callable[[Any, Any], Awaitable[types.ElicitResult]] | None = None,
 ) -> AsyncIterator[ClientSession]:
     """Spawn ``command`` and connect an SDK client over stdio in the given era.
 
@@ -287,6 +288,7 @@ async def open_session(
                 write_stream,
                 read_timeout_seconds=REQUEST_TIMEOUT,
                 message_handler=message_handler,
+                elicitation_callback=elicitation_callback,
             ) as session,
         ):
             if era == HANDSHAKE:
