@@ -10,6 +10,9 @@ policy does not opt in. Review [ADR-0011](decisions/0011-approval.md) and
 Start from a copy of `examples/policy.example.toml` in an isolated project directory. Add an
 `[approval]` section and point `run --policy` at that copy:
 
+This fully explicit example overrides the secure preset fields below. If you want a mode preset
+to supply its defaults, omit the individual fields you want the preset to control.
+
 ```toml
 [approval]
 mode = "secure"

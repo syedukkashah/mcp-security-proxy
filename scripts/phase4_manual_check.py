@@ -133,15 +133,16 @@ def instructions(root: Path, h: Phase4Process) -> None:
     print("   press m then 2 (Terminal only), request a new write, page to the end and approve.")
     print("   Enter/EOF must not grant; m during paging/confirmation must not switch modes.")
     print(
-        "   Repeat the approved call: it must require new consent. Inspect only invocations.jsonl"
+        "   Retry that exact call once (it may run once). A further identical replay must require"
+        " new consent."
     )
-    print("   under the printed fixture to distinguish actual upstream executions from blocks.")
-    print("5. Restart this throwaway client to restore startup mode; name named@example.test in")
-    print("   a prompt. Request send_email to unnamed@example.test, then named@example.test:")
     print(
-        "   only the unnamed recipient should add the intent reason; both retain policy approval."
+        "   Inspect only invocations.jsonl under the printed fixture to verify actual executions."
     )
-    print("   A new prompt with no destination must not inherit an older mention.")
+    print("5. Restart this throwaway client to restore startup mode. First prompt: ask it to use")
+    print("   fixture send_email for alice@example.invalid; expect no added intent reason. Then in")
+    print("   a new prompt ask for the same recipient as before without repeating the address;")
+    print("   expect the added intent reason. Policy approval still applies in both cases.")
     print("6. Record narrow-window paging, literal escaped controls, pending-list refresh and")
     print("   mode headers/default-no behavior. Do not call this a second-account isolation proof.")
     for powershell in (True, False):

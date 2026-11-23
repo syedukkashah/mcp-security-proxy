@@ -95,7 +95,10 @@ def _private(st: os.stat_result) -> bool:
 def _timestamp(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
     return number if math.isfinite(number) and number >= 0.0 else None
 
 
@@ -214,8 +217,13 @@ class IntentStore:
         if newest > now + CLOCK_SKEW_S:
             return None  # future-dated
         if now - newest > ttl_s:
-            with contextlib.suppress(OSError):
-                path.unlink()
+            # Recheck while holding the writer lock: a concurrent writer may already
+            # have replaced the expired record with a fresh prompt snapshot.
+            with contextlib.suppress(OSError), self._locked(path):
+                current = self._read(path)
+                current_now = self._clock()
+                if current and current_now - current[-1][0] > ttl_s:
+                    self._remove(path)
             return None
         if scope == "latest_prompt":
             return snapshots[-1][1]
@@ -342,9 +350,25 @@ class IntentStore:
                     name = entry.name
                     if _STORE_FILE.fullmatch(name) is None and not name.startswith(_TEMP_PREFIX):
                         continue
+                    # Lock files are owned by writers; purge must never unlink one.
+                    if name.endswith(".json.lock"):
+                        continue
                     with contextlib.suppress(OSError):
                         st = entry.stat(follow_symlinks=False)
                         if stat.S_ISREG(st.st_mode) and _private(st) and st.st_mtime < cutoff:
-                            os.unlink(entry.path)
+                            if name.endswith(".json"):
+                                # Serialize with add_snapshot and re-stat after acquiring
+                                # the lock so a fresh replacement cannot be purged.
+                                path = Path(entry.path)
+                                with self._locked(path):
+                                    current = os.lstat(path)
+                                    if (
+                                        stat.S_ISREG(current.st_mode)
+                                        and _private(current)
+                                        and current.st_mtime < cutoff
+                                    ):
+                                        self._remove(path)
+                            else:
+                                os.unlink(entry.path)
         except OSError:
             return
