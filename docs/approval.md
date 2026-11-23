@@ -45,7 +45,8 @@ verified or separately approved UI work; no desktop integration is implemented o
 Other deployments may use source form support only after actual complete rendering is verified.
 A newer binary or advertised form capability alone is insufficient, and no `clientInfo`
 version guard is provided. See the [compatibility worklog](worklogs/phase-4/P4-display-compatibility.md)
-for reported observations and remaining acceptance evidence.
+for the original display failure and the [completed revised owner smoke](research/phase-4/P4-00s-closeout.md#revised-required-owner-smoke-complete-2026-11-23)
+for the subsequent terminal disclosure and acceptance evidence, with its native, scripted and CI limits.
 
 ## Opt in with policy
 
@@ -143,8 +144,11 @@ A changed subject, expired grant or failed recheck does not dispatch the call.
 
 If several eligible proxy instances are reachable, select one explicitly. `--instance` accepts
 the full opaque instance ID. The CLI auto-selects only when exactly one reachable eligible
-instance exists. A noninteractive mode change requires that exact ID; it never guesses or
-redirects to a different process if the selected instance disappears.
+instance exists, including for a noninteractive strengthening command. With multiple reachable
+candidates, a noninteractive mode change requires the full exact `--instance` ID. An explicit
+missing ID or a disappearing selected instance is an error; the CLI never retargets another
+process. Use explicit IDs in scripts for stable targeting. Weakening still requires the
+configured opt-in and TTY confirmation described below.
 
 ```powershell
 uv run mcp-security-proxy mode --list

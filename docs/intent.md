@@ -134,5 +134,5 @@ supported for intent capture.
 If a destination is not mentioned, or the complete set cannot be confirmed, configured impacts
 may gain a fixed escalation reason. The proxy reassesses at approval dispatch, and a changed
 basis makes an older approval stale. If an admitted call had an intent mismatch, that fact
-travels with the call to its result inspection. Intent never disables planned destination
-provenance checks. Provenance is planned and requires a separately approved design.
+travels with the call to its result inspection. Intent never disables the independently opt-in
+destination provenance checks implemented under [ADR-0014](decisions/0014-destination-provenance.md).
