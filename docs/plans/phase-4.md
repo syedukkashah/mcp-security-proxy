@@ -356,12 +356,34 @@ In CI, with no real client and no model:
    import rules.
 
 Manual, by the owner, like the Phase 3 smoke run: one Claude Code session in an isolated
-folder with its own `CLAUDE_CONFIG_DIR` and `--strict-mcp-config`, fixture servers only. Check:
-the form appears and shows what was asked; the right code runs the call once; a wrong code and
-a closed form block it; `approve` in a second terminal works with `in_chat = false`; with the
-hook added to that throwaway configuration by hand, a send to an unnamed destination asks and
-a named one does not add that reason. Record what was seen and its limits. No real client
-configuration is read or modified.
+folder with its own `CLAUDE_CONFIG_DIR` and `--strict-mcp-config`, fixture servers only.
+The original expectation was complete form display, one execution with the right code,
+wrong-code/closed-form denial, terminal approval with `in_chat = false`, and named/unnamed
+hook-reason behavior. **Complete in-chat display FAILED on the observed Claude Code 2.1.330
+deployment**: clipped server-owned disclosure was not exposed by Ctrl+O. Correct-code execution
+and wrong-code/close/Esc denial were reported separately and remain evidence of those outcomes
+only. They do not establish informed disclosure.
+
+On 2026-11-23 the owner approved [ADR-0015](../decisions/0015-form-display-compatibility.md):
+temporary terminal-only support using existing explicit `mode = "terminal-only"`,
+`in_chat = false`, `terminal = true`, `runtime_downgrade = "deny"`. For this deployment,
+the manual display criterion is complete terminal disclosure of server, tool, impact, all fixed
+reasons, fingerprint, every argument and applicable first-observation evidence through the end
+of the bounded escaped pages before confirmation. Verify unavailable/incomplete/expired
+terminal approval denies, with no clipped-form alternative; verify one exact-call single-use
+execution through terminal approval. One terminal-approved execution was reported, but complete
+subject/provenance-evidence visibility and unavailable-terminal denial still require the native
+acceptance record. Preserve the observed form negatives and failed display history. With the
+hook added to the throwaway configuration by hand, verify an unnamed destination adds its
+reason and a named destination does not add that reason; other protections may still escalate.
+Record actual remaining observations and limitations rather than infer passes.
+
+This accommodation leaves all CI criteria above mandatory, including both protocol eras and
+all security invariants. It adds no physical Linux, resize or model-context gate. Other
+deployments' form support requires actual complete rendering; no future-version fix or
+clientInfo-based security guard is assumed. No real client configuration is read or modified.
+Native smoke, final Astra whole-phase review, owner merge and G4 remain open pending their
+own evidence. The failed complete-form display is not relabeled as passed.
 
 ## 8. Risks and residual risk
 
