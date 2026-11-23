@@ -1,5 +1,122 @@
 # P4-00s: isolated Claude Code kickoff evidence and owner handoff
 
+## Integrated-executable acceptance update (2026-11-21)
+
+Task `task_d71c63fca3cc`, dispatch `ctx_da87b2b84283`, coordinator run
+`run_b8feabf0af82`. Exact clean base/source:
+`71be673cf60202ea2af36e2eaba1f3a46ccf27be` on `syedukkashah/galeocerdo-p4-live`.
+Production source is unchanged by this task. This section supersedes the earlier
+integration prerequisites below; the older observations remain dated historical evidence.
+
+**Acceptance remains open. No authenticated Claude turn or human UI observation has
+been obtained by this worker.** SDK callbacks and IPC test clients are simulated consent,
+even when the real integrated proxy and upstream subprocesses execute. An owner quota
+report is not a measured quota result: these isolated launches returned login rejection.
+Codex live behavior and intent remain deferred; the final whole-phase review was not started.
+
+### Actual native client evidence
+
+Local Claude Code reports `2.1.329 (Claude Code)`. Python is 3.12.6; locked MCP and
+mcp-types are 2.3.0. Integrated root/approve help was inspected and all three generated
+policies passed `policy validate` (exit 0). The integrated CLI now has `approve`, `mode`
+and intent wiring; the old `NoTerminal`/missing-consumer caveat below describes its old base.
+
+Before helper edits, the credential-free observer-only default probe passed: native
+`tools/list`, protocol `2026-07-28`, form capability boolean true, and exact synthetic
+startup-session equality, followed by `Not logged in` (auth/startup exit 1, helper exit 0).
+It established no prompt-hook equality or model/form behavior.
+
+Six subsequent native attempts used observer plus integrated proxy configs: `form`,
+`terminal`, `intent`, each with default negotiation and with the legacy override. Every
+attempt returned unauthenticated/login-required; each scenario's synthetic telemetry
+contains two `send_email` listing checks and zero call checks, and the independent upstream
+log has zero tool invocations. Form/terminal listing verdicts were `escalate`; intent was
+`allow`. These are actual native-client requests reaching the integrated executable.
+
+**The combined probes returned exit 1, not acceptance passes.** Redirecting TEMP/TMP/TMPDIR
+exposed a helper assumption: the observer checked the fixture against its relocated temp
+directory and exited before writing its protocol/session/capability summary. That check is
+fixed for isolated child processes. The initial integrated predicate also incorrectly required
+an allowed listing rather than accepting an escalated, visible descriptor; it is corrected.
+No per-attempt integrated protocol/session equality is claimed from those failed probes.
+The corrected combined probe has offline regression coverage but needs a native rerun.
+
+Automatic approval review rejected a further `claude --print` diagnostic because it might
+consume paid quota. That command did not execute; no alternative launch bypassed the
+rejection. Additional prompt launches require resolution through the coordinator/owner.
+
+### Evidence classes and remaining acceptance
+
+| Case | Actual evidence from this work | Native UI / human status |
+|---|---|---|
+| Integrated client discovery | Six native attempts reached proxy listing checks; zero upstream tool calls; combined observer failed as above | Narrow discovery observation only; corrected combined check pending |
+| Correct / wrong / cancel / decline | Prepared real-proxy tests use SDK answers in both eras and check upstream counts | All four human form cases OPEN in both eras |
+| Timeout | SDK delayed answer exceeds a temporary 0.25-second proxy deadline in both eras; zero calls | Real 120-second form timeout OPEN in both eras |
+| Modern retry | SDK driver makes two `call_checked` events with distinct event IDs and one approval reference | Claude retry and intermediate model visibility OPEN; telemetry does not expose `call_id` |
+| Single use / replay | Existing integrated adversarial suite checks consumed/changed/forged/concurrent answers and terminal retry/replay | Human repeat/new-consent observation OPEN |
+| Terminal only | Existing real-process suite exercises pending guidance, authenticated synthetic grants, one matching retry, replay block and non-TTY refusal | Real foreground approval/menu/keyboard checks OPEN on Windows and Linux |
+| Named / unnamed destination | Existing integrated hook/intent tests check latest-empty, other-session, expiry and fresh-basis invalidation | Native UserPromptSubmit capture and named/unnamed pair OPEN |
+| Hook equality / drift | Observer startup ID matches in the default standalone probe; offline hook observations retain booleans only | Paired live proxy/hook, `/clear`, explicit resume and implicit continue OPEN |
+| Missing capability / approval off | Existing offline transport suite checks fail-closed branches | No claim that Claude's advertised capability can exercise the absent branch |
+
+The exact commands/results for the final offline runs and changed files are recorded in
+[the current worklog](../../worklogs/phase-4/P4-00s-final.md). They are fixture evidence,
+not native-human closure. A named destination removes only the extra intent reason; it
+never bypasses an independent escalation. A fresh old record can remain usable by an old
+proxy after drift until expiry; `/clear` alone does not prove immediate absent intent.
+
+### Prepared commands and precise owner actions
+
+The helper now confines **approval discovery as well as profile/intent state**: child
+TEMP/TMP/TMPDIR point to `root/tmp`; platformdirs overrides still point inside the fixture.
+A real subprocess regression checks both resolution mechanisms. No default shared approval
+directory or another running worktree/session is inspected. The original exact-boolean,
+same-record protocol/session/method/capability probe predicate remains required.
+
+From this checkout, prepare a fresh fixture and print a reviewable owner command. These
+commands do not launch an authenticated client. PowerShell:
+
+```powershell
+$spikeRoot = uv run python scripts/phase4_spike/p4_00s.py prepare
+uv run python scripts/phase4_spike/p4_00s.py owner-command --root $spikeRoot --scenario form
+uv run python scripts/phase4_spike/p4_00s.py owner-command --root $spikeRoot --scenario form --legacy
+```
+
+POSIX:
+
+```sh
+spike_root=$(uv run python scripts/phase4_spike/p4_00s.py prepare)
+uv run python scripts/phase4_spike/p4_00s.py owner-command --root "$spike_root" --scenario form
+uv run python scripts/phase4_spike/p4_00s.py owner-command --root "$spike_root" --scenario form --legacy
+```
+
+Use `--scenario terminal` or `intent` for their separate configs. `--legacy` now sets the
+override in the printed environment; it is no longer necessary to edit it by hand.
+The corrected credential-free diagnostic is the same helper's `probe --root <root>
+--scenario form [--legacy]`; it still refuses startup unless isolated auth status is
+`loggedIn:false`/`authMethod:none`, but contains `--print` and was not rerun after rejection.
+
+1. **No Claude auth/quota needed:** in a real foreground terminal run
+   `uv run python scripts/phase4_manual_check.py --terminal --era modern`, then the exact
+   second-terminal control command it prints. Repeat with `--era handshake`, and on Linux.
+   Physically inspect/page/confirm, exercise the keyboard checklist below, and record the
+   observation separately from the driver's automated one-call/replay count. The fixture
+   expires; start a fresh driver for independent cases. Do not automate its confirmation.
+2. **Claude auth, available quota and explicit model-use consent needed:** review the
+   generated argv/cwd/environment, including normal interactive Claude's authentication
+   boundary, before personally launching the form/terminal/intent specs. Authentication
+   must be supplied by the owner in the isolated profile, never copied or exposed to a
+   worker. Stop on login/quota failure. No login command or paid model turn ran here.
+3. **Human input needed in both eras:** complete the matrix below (correct, wrong, cancel,
+   decline, 120-second timeout, repeat/new consent, terminal-only), then the named/unnamed
+   prompts and hook/drift pair. Native hooks must remain enabled; `--bare` is unsuitable
+   for these observations. Record fixed booleans/counts and observed limitations only.
+4. **Coordinator decision needed:** authorize or decline the corrected guarded discovery
+   rerun after the automatic-review rejection; resolve auth/quota/consent separately before
+   model-dependent cases. Until then these rows stay open, not passed or owner-deferred.
+
+## Historical kickoff snapshot
+
 Date: 2026-11-21. Scope: `task_b069f68801d3`, dispatch `ctx_d0dea64d818e`.
 Base: `8af0da55037bf37922e6003a5c24e0fae8bf3d39` (`phase-4/pr-22-ipc-proof`).
 Initial HEAD matched exactly and status was clean. `git diff --stat` for

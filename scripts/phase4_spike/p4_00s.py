@@ -24,7 +24,9 @@ LIMIT = 1024 * 1024
 
 def checked_root(value: str) -> Path:
     root = Path(value)
-    if root.is_symlink() or root.resolve().parent != Path(tempfile.gettempdir()).resolve():
+    temporary = Path(tempfile.gettempdir()).resolve()
+    # Child processes deliberately use root/tmp as their temporary directory.
+    if root.is_symlink() or temporary not in (root.resolve().parent, root.resolve() / "tmp"):
         raise ValueError("expected a direct child of the temporary directory")
     if not root.name.startswith("p4-00s-"):
         raise ValueError("unexpected fixture directory name")
@@ -54,6 +56,12 @@ def clean_environment(root: Path) -> dict[str, str]:
     # Its explicit overrides are needed for future terminal discovery and intent state.
     env["WIN_PD_OVERRIDE_LOCAL_APPDATA"] = env["LOCALAPPDATA"]
     env["WIN_PD_OVERRIDE_APPDATA"] = env["APPDATA"]
+    # Approval discovery uses tempfile, independently of platformdirs. Never discover
+    # another running proxy while testing the integrated terminal endpoint.
+    temporary = root / "tmp"
+    temporary.mkdir(mode=0o700, exist_ok=True)
+    for key in ("TEMP", "TMP", "TMPDIR"):
+        env[key] = str(temporary)
     env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
     return env
 
@@ -232,7 +240,7 @@ def serve(root: Path) -> None:
     anyio.run(main)
 
 
-def probe(root: Path, executable: str, legacy: bool) -> int:
+def probe(root: Path, executable: str, legacy: bool, scenario: str | None = None) -> int:
     env = clean_environment(root)
     if legacy:
         env["MCP_PROTOCOL_NEGOTIATION"] = "legacy"
@@ -241,11 +249,14 @@ def probe(root: Path, executable: str, legacy: bool) -> int:
         raise ValueError("Claude executable unavailable; no install attempted")
     session = json.loads((root / "manifest.json").read_text())["session"]
     # Strict terminates --mcp-config's variadic values before any subcommand.
+    configs = [str(root / "observer.json")]
+    if scenario is not None:
+        configs.append(str(root / scenario / "mcp.json"))
     base = [
         cli,
         "--bare",
         "--mcp-config",
-        str(root / "observer.json"),
+        *configs,
         "--strict-mcp-config",
         "--setting-sources",
         "",
@@ -269,6 +280,8 @@ def probe(root: Path, executable: str, legacy: bool) -> int:
         raise ValueError("expected no authentication; refusing client startup")
     observations = root / "observations.jsonl"
     offset = observations.stat().st_size if observations.exists() else 0
+    events = root / scenario / "events.jsonl" if scenario is not None else None
+    event_offset = events.stat().st_size if events is not None and events.exists() else 0
     result = run(
         [
             "--session-id",
@@ -306,16 +319,37 @@ def probe(root: Path, executable: str, legacy: bool) -> int:
         and record.get("form_capability") is True
         for record in records
     )
+    if events is not None:
+        checked = False
+        called = False
+        if events.exists():
+            with events.open("rb") as handle:
+                handle.seek(event_offset)
+                for line in handle:
+                    event = json.loads(line)
+                    checked |= (
+                        event.get("event_type") == "tools_checked"
+                        and event.get("tool_name") == "send_email"
+                        and event.get("verdict") in ("allow", "escalate")
+                    )
+                    called |= event.get("event_type") == "call_checked"
+        print(json.dumps({"proxy_listing_checked": checked, "proxy_call_attempted": called}))
+        discovered &= checked and not called
     return 0 if (discovered and result.returncode == 1 and "Not logged in" in result.stdout) else 1
 
 
-def owner_command(root: Path, executable: str, scenario: str) -> dict[str, Any]:
+def owner_command(
+    root: Path, executable: str, scenario: str, legacy: bool = False
+) -> dict[str, Any]:
     """Print a reviewable future command; never launch an authenticated client here."""
     cli = shutil.which(executable)
     if cli is None:
         raise ValueError("Claude executable unavailable")
     session = json.loads((root / "manifest.json").read_text())["session"]
     settings = "intent-settings.json" if scenario == "intent" else "observe-settings.json"
+    env = clean_environment(root)
+    if legacy:
+        env["MCP_PROTOCOL_NEGOTIATION"] = "legacy"
     return {
         "argv": [
             cli,
@@ -331,8 +365,8 @@ def owner_command(root: Path, executable: str, scenario: str) -> dict[str, Any]:
             session,
         ],
         "cwd": str(root),
-        "environment": clean_environment(root),
-        "status": "owner-only; authentication and final feature integration required",
+        "environment": env,
+        "status": "owner-only; authentication, quota, consent and foreground terminal required",
     }
 
 
@@ -342,7 +376,7 @@ def main() -> int:
     parser.add_argument("--root")
     parser.add_argument("--claude", default="claude")
     parser.add_argument("--legacy", action="store_true")
-    parser.add_argument("--scenario", choices=("form", "terminal", "intent"), default="form")
+    parser.add_argument("--scenario", choices=("form", "terminal", "intent"))
     args = parser.parse_args()
     if args.action == "prepare":
         print(prepare())
@@ -353,10 +387,14 @@ def main() -> int:
         return 0
     root = checked_root(args.root or "")
     if args.action == "owner-command":
-        print(json.dumps(owner_command(root, args.claude, args.scenario), indent=2))
+        print(
+            json.dumps(
+                owner_command(root, args.claude, args.scenario or "form", args.legacy), indent=2
+            )
+        )
         return 0
     if args.action == "probe":
-        return probe(root, args.claude, args.legacy)
+        return probe(root, args.claude, args.legacy, args.scenario)
     if args.action == "serve":
         serve(root)
     else:
