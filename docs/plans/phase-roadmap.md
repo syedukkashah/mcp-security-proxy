@@ -297,7 +297,8 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 > source includes optional form and terminal approval, runtime approval-mode control, Claude Code
 > intent capture/session linking, and the P4-03 real-process adversarial suite/helper. These
 > features remain off unless `[approval]` or `[intent]` is explicitly configured. The
-> owner-led same-machine second-account proof is active and its result is pending recording;
+> owner-executed same-machine second-account IPC proof passed on Windows 11 Pro build 26300
+> (three `ERROR_ACCESS_DENIED` results, 3/3, exit 0); POSIX runtime coverage remains open;
 > human native-UI observations are unrecorded.
 > Fresh whole-phase review and G4 remain open, and published PRs are unmerged. P4-07 provenance
 > design and the proposed modified pre-merge review process are not owner-approved; provenance
