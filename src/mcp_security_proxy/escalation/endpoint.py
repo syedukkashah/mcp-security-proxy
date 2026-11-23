@@ -107,16 +107,23 @@ class ApprovalEndpoint:
             self._ready.set_result(True)
             while not self._stop.is_set():
                 connection: PosixSocket | WindowsPipe | None = None
+                accept_timed_out = False
                 try:
                     accepted = listener.accept(deadline=time.monotonic() + 0.2)
                     connection = accepted if isinstance(accepted, PosixSocket) else listener
                     self._exchange(connection)
+                except TimeoutError:
+                    accept_timed_out = connection is None
                 except (OSError, ValueError, EOFError):
                     pass  # fixed failure/closed connection; no sensitive exception logging
                 finally:
                     if isinstance(connection, PosixSocket):
                         connection.close()
-                    elif isinstance(listener, WindowsPipe):
+                    elif isinstance(listener, WindowsPipe) and not accept_timed_out:
+                        # An idle accept timeout owns no exchange to disconnect:
+                        # a client may connect after native cancellation drains.
+                        # The next accept handles ERROR_PIPE_CONNECTED. Other
+                        # accept errors still reset an already closed peer.
                         with contextlib.suppress(OSError):
                             listener.disconnect()
         except (OSError, ValueError):
