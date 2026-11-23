@@ -65,18 +65,30 @@ Do not invent other project commands. If one is needed, escalate.
    avoid shell-specific constructs in code and tests, and give PowerShell equivalents in docs.
 10. **MCP SDK.** `mcp` is 2.x; check the installed SDK source and docs, not v1-era examples
     ([ADR-0003](docs/decisions/0003-mcp-foundation.md)).
-11. **Design calls go to Fable (temporary, until 2026-11-16 inclusive).** The rule applies only
-    up to and including 2026-11-16. Until then, every design or architecture call is reasoned
-    by Claude Fable 5.2 (`claude-fable-5-2`). These calls include ADRs, shared contracts, core
-    interfaces, plan revisions and scope changes. A call takes effect only after the owner's
-    explicit sign-off. Workers of any agent escalate such calls instead of making them.
-    Models in that period:
-    - **orchestrator:** Fable 5.2 at effort `high`;
-    - **Claude workers:** Opus 5.5 (`claude-opus-5-5`) at `high`;
-    - **new Codex workers:** GPT-6 Astra at `high`. A worker already running on another model
-      keeps that model until it finishes; never switch a model inside a running context.
+11. **Models and design calls (from 2026-11-20, owner's decision).** Only Claude sessions
+    are started; no Fable sessions, and no Codex sessions except the one the owner named: a
+    Codex design session on GPT-6 Astra (`gpt-6-astra`, effort `high`) for the Phase 4 design
+    calls still awaiting sign-off (ADR-0011 to ADR-0013). Every worker or subagent has its
+    model set explicitly:
+    - **Opus 5.5** (`claude-opus-5-5`, effort `high`): the default, and always for the
+      orchestrator, planning, architecture, code review, debugging, security, concurrency or
+      protocol logic, changes spanning more than three files, or any fix not already known.
+    - **Haiku:** only read-only search that returns conclusions with `file:line` paths, and
+      running tests or linters to report results. Never edits code.
+    - **Sonnet:** only mechanical work with a known answer: docs and comments, formatting or
+      lint fixes, renames, fixtures or boilerplate copying an existing pattern, and review
+      fixes whose exact change is already specified.
+    - A non-Opus agent that is uncertain, fails unexpectedly or returns a result that does not
+      check out is redone on Opus, not retried on the cheaper model.
 
-    From 2026-11-17 the Fable part lapses unless the owner renews it.
+    Design and architecture calls (ADRs, shared contracts, core interfaces, plan revisions and
+    scope changes) are made by the orchestrator, or by the design session above for its scope,
+    and take effect only after the owner's explicit sign-off. Design principle (owner): security
+    first, convenience close behind; where the two trade off, offer a configuration switch with
+    a secure default instead of hard-coding one side, but never make a security invariant
+    (fail closed, single-use approval, raise-only layers, no stored prompt text) configurable. Workers escalate such calls instead of making them. Never switch a model
+    inside a running context. Earlier rules (design calls by Fable 5.2 until 2026-11-16; all
+    sessions on Opus 5.5 on 2026-11-19) are superseded.
 
 ## Completion report
 

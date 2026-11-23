@@ -849,10 +849,21 @@ rewritten as Proposed for revision 3.
   that `guard validate` or the pilot could read as benign). Full checks on `5b5f5be`, without the
   guard extra: format, Ruff and mypy pass; pytest 2,265 passed, 13 skipped on Python 3.12.6 and on
   3.11.18. **Phase 3 is ready for the P3-08 pull requests**, which need the owner's go-ahead.
+- 2026-11-16: P3-08 pull requests. With the owner's go-ahead, 24 stacked PRs (#25-#48) were
+  opened; every tip passed local checks and the final tree matched `phase-3/integration`. CI
+  found one Linux-only test failure (an inspection store under a regular file fails on the read
+  on Linux and on the write on Windows; both fail closed); the test was fixed (`465c0e1`), no
+  product code changed. An end-to-end run of the real proxy against the fixture servers passed
+  in all four modes (`adaptive` and `always` quarantined the injected result; no content in the
+  event logs). The owner chose a **single PR**: #25-#48 were closed as superseded and **#49**
+  (`phase-3/integration` to `main`) passed CI on Ubuntu 3.11/3.12/3.13 and Windows 3.12.
+- 2026-11-16: **gate G3 passed.** The owner merged #49 into `main` with a merge commit
+  (`7f84629`). **Phase 3 is complete.** Phase 4 starts only after `APPROVED: PHASE 4.`
 
 ### Current status
 
-Last updated: 2026-11-16 (Claude orchestrating). Since revision 4: the pilot and the P3-05t
+Last updated: 2026-11-16 (Claude orchestrating). **Phase 3 is complete: merged to `main` as
+`7f84629` (PR #49, gate G3).** Since revision 4: the pilot and the P3-05t
 default, the P3-09 window coverage fix and the smoke run, recorded in the approval record. The
 signed-off option B and parked v2 branches remain unchanged.
 
@@ -871,7 +882,7 @@ signed-off option B and parked v2 branches remain unchanged.
 | P3-06 docs | Worker E, then Astra, Worker G | initial docs merged (`1731e9f`); follow-up merged (`d4aa176`); pilot results and listing-note removal merged in P3-05w (`2aea926`); P3-09 and smoke-run status added on `phase-3/final-candidate` |
 | P3-09 window coverage | Fable 5.2 (design), Opus worker (P3-09i) | design signed off (`76f85b0`); implementation `582e008` merged into `phase-3/final-candidate` for the final review; real-model checks and dry run passed |
 | P3-07 final review | Claude Fable 5.2 | done: GREENLIGHT WITH FIXES (`docs/research/phase-3/P3-07-final-review.md`); integration fast-forwarded (`11fa57b`) |
-| P3-08 fixes, stacked PRs, G3 | Orchestrator | P3-08a review fixes merged (`5b5f5be`); stacked PRs await the owner's go-ahead |
+| P3-08 fixes, PRs, G3 | Orchestrator | done: P3-08a fixes (`5b5f5be`), Linux test fix (`465c0e1`), single PR #49 merged by the owner (`7f84629`); G3 passed |
 
 - **Registry:** Horizon Small and Wolf Small are `validated` on `phase-3/integration` with
   the approved v1 measured-stack pins; PG2 remains `candidate`, observation-only in the pilot.
@@ -914,13 +925,13 @@ Intermediate workers use focused checks; full suites are batched at integration 
    thresholds (§4.2).
 - [x] **Manual smoke run** (done 2026-11-16, see the approval record). One isolated Claude Code run through the proxy, without reading or
    modifying any real MCP client configuration; record what was observed and its limits.
-- [ ] **P3-06 docs:** Astra follow-up merged (`d4aa176`); remove the listing-limitation note;
+- [x] **P3-06 docs:** Astra follow-up merged (`d4aa176`); remove the listing-limitation note;
    after the pilot, finalize the operator guide, README modes, roadmap
    and traceability (§5) with observed results and limitations.
 - [x] **P3-07 final review** by Claude Fable 5.2 (owner, 2026-11-16; replaces the planned Codex
    review), fresh and read-only, of the integrated phase and the unmerged P3-09i branch against
    the brief and §7. Findings go back to their owning tasks; P3-09i is merged after greenlight.
-- [ ] **P3-08.** Fix the findings, run the final checks, and prepare stacked PRs of about 1,000
+- [x] **P3-08.** Fix the findings, run the final checks, and prepare stacked PRs of about 1,000
    changed lines each. CI runs only on pull requests and on pushes to `main`, so CI evidence
    waits for the owner's go-ahead to open PRs. Reviewed local worker merges into this phase
    retain the owner's standing approval; pushes, PRs and anything touching `main` require
