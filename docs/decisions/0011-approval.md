@@ -2,6 +2,8 @@
 
 - **Status:** Accepted (2026-11-20), by the owner: every P4-00d and P4-00e owner question answered on 2026-11-20 (recommendations accepted, with the adjustments recorded below). Proposed 2026-11-19.
   Composition and evidence binding are narrowly amended by [ADR-0014](0014-destination-provenance.md).
+  Form-support applicability for the tested Claude deployment is narrowly superseded by
+  [ADR-0015](0015-form-display-compatibility.md), accepted 2026-11-23; the body and complete-display invariants are preserved.
 - **P4-00e owner decisions (2026-11-20):** runtime weakening denied by default with opt-in `runtime_downgrade = "confirm"` (same-user limit accepted only by that opt-in); 5-minute lease (30-900 s) back to the preceding stronger state; three modes with startup `mode` and explicit-field overrides; `mode` command and `m` key; revision-based invalidation; fixed control events with audit failure latching dispatch closed.
 - **Revised:** Revised 2026-11-20 by the P4-00d design session.
   These revisions remain proposed; changes to approved plan choices need owner sign-off.

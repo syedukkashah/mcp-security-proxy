@@ -11,6 +11,42 @@ approver is created and every `ESCALATE` blocks with `escalation.unavailable`. T
 policy does not opt in. Review [ADR-0011](decisions/0011-approval.md) and
 [ADR-0012](decisions/0012-terminal-approval.md) before enabling approval.
 
+## Tested Claude deployment: temporary terminal-only support
+
+The observed Claude Code 2.1.330 deployment clips the form's server-owned disclosure.
+Complete in-chat form display **failed**; Ctrl+O shows tool arguments, which do not replace
+the proxy's reasons, impact, fingerprint or provenance evidence. On 2026-11-23 the owner
+approved [temporary terminal-only compatibility](decisions/0015-form-display-compatibility.md).
+Use these existing settings in your isolated policy copy:
+
+```toml
+[approval]
+mode = "terminal-only"
+in_chat = false
+terminal = true
+runtime_downgrade = "deny"
+```
+
+Keep `in_chat = false` explicit: explicit fields are reapplied to preset choices. Validate the
+copy with `uv run mcp-security-proxy policy validate PATH_TO_POLICY`. When the client reports
+a pending approval, run `uv run mcp-security-proxy approve` in another terminal, select the
+entry, read every page through the end, and confirm one call. Then repeat the exact call in
+the same client/proxy session before expiry. Read server, tool, impact, all fixed reasons,
+fingerprint, complete arguments and any first-observation evidence, not just the entry summary.
+If the terminal or complete display is unavailable, or approval expires, the action is denied;
+there is no clipped-form alternative. Leave approval off if a secure terminal path is unavailable.
+These commands and settings work in both PowerShell and POSIX shells; they install no client
+configuration and do not opt the repository's example policy into approval.
+
+The extra terminal and retry are a current convenience cost, not the intended final UX.
+Ease of use, convenience and security together should guide smooth desktop-agent/LLM
+integration for programmers new to proxies. Revisit after complete rendering is safely
+verified or separately approved UI work; no desktop integration is implemented or promised here.
+Other deployments may use source form support only after actual complete rendering is verified.
+A newer binary or advertised form capability alone is insufficient, and no `clientInfo`
+version guard is provided. See the [compatibility worklog](worklogs/phase-4/P4-display-compatibility.md)
+for reported observations and remaining acceptance evidence.
+
 ## Opt in with policy
 
 Start from a copy of `examples/policy.example.toml` in an isolated project directory. Add an
@@ -48,12 +84,14 @@ Replace `fixture_server` with the upstream command for a disposable test server.
 real client configuration to install it. The MCP client must already launch the proxy command
 for the connection being tested.
 
-The default `secure` mode allows a typed in-chat form when the request advertises elicitation,
+The default `secure` mode selects a typed in-chat form when the request advertises elicitation,
 while `send`, `high_impact` and unknown-impact calls require the terminal. The form contains a
 look-alike-resistant code bound to the displayed call. Client automation, including a hook or
 form reviewer, can type that code; the code proves the exact form was answered, not that a
-human authenticated. A form is unavailable if it cannot show the full subject within its
-limits. `oversize = "terminal"` routes eligible calls to the terminal; `"deny"` blocks them.
+human authenticated or read the disclosure. The message-size limits bound serialized text;
+they do not attest to complete UI rendering. The support restriction above applies even to
+messages within those limits. `oversize = "terminal"` routes eligible oversized messages to
+the terminal; `"deny"` blocks them. This setting does not detect client UI clipping.
 
 The policy also supports `mode = "terminal-only"` and `mode = "in-chat"`. Existing explicit
 approval fields override their mode preset. Inspect effective settings with:

@@ -75,6 +75,29 @@ Flow (approval is available only with the explicit `[approval]` policy section; 
    inspection.
 5. Every decision is emitted as a redacted telemetry event. Evaluation reads the same events.
 
+### Interim Claude compatibility (owner-approved 2026-11-23)
+
+[ADR-0015](../decisions/0015-form-display-compatibility.md) restricts the observed Claude Code
+2.1.330 deployment to existing explicit terminal-only settings: `mode = "terminal-only"`,
+`in_chat = false`, `terminal = true`, `runtime_downgrade = "deny"`. Its complete form display
+failed: Ctrl+O exposed tool arguments, not hidden server-owned disclosure. This is an operator
+support/configuration restriction, not automatic client detection or a source/interface change.
+Per-request form capabilities and optional self-reported `clientInfo` do not prove complete
+rendering. The downstream modern 2026-07-28 approval path and independently negotiated upstream
+2025-11-25 fixture path are separate observations; the wire client identity/version is unknown.
+
+Complete bounded escaped terminal subject and provenance-evidence display, fresh single-use
+consent, one merged question/shared budget, policy authority, raise-only layers and fail-closed
+behavior remain required. An unavailable/incomplete/expired terminal path denies, with no
+clipped-form alternative. Native full-subject/evidence visibility is still unobserved in the
+evidence supplied to this documentation task; one terminal-approved execution alone is insufficient.
+Other deployments require actual complete-rendering verification before form support is claimed.
+No later binary is presumed fixed. The extra terminal/retry is an interim cost; the intended
+UX emphasizes ease, convenience and security together for programmers new to proxies using
+desktop agents/LLMs. Future UI work needs separate approval. No native integration, new
+dependency or configuration framework is introduced; local-first operation, operator control
+and ADR-0012's same-user residual risk remain. Phase proof/review and G4 are still open.
+
 ## 3. The five interfaces (defined in Phase 1)
 
 All five are defined in `core/protocols.py`. [ADR-0004](../decisions/0004-decision-model.md) is
