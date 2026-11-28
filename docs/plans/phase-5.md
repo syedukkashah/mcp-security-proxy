@@ -1,0 +1,369 @@
+# Phase 5 plan: MCP configuration discovery and consented onboarding (capability F)
+
+> **Status: draft, awaiting approval.** Revision 1, 2026-11-28. Drafted before
+> `APPROVED: PHASE 5.`, as P4-00 was for Phase 4. Phase 4's fresh whole-phase review and gate
+> G4 are still open. Models follow AGENTS.md rule 11 (Opus 5.5 by default). Nothing in this
+> plan starts until the owner approves it and answers section 12.
+
+Base: `fb2a26e` (`main`, Phase 4 pull requests merged through #94). Sources: brief §3 F1-F7,
+§2, §7; roadmap Phase 5; [S3](../research/S3-client-capabilities.md) C1-C2, X1-X2, G1-G2, G6;
+[PX-01](../research/PX-01-product-ux-proposal.md) (signed off 2026-11-15);
+[PX-02](../research/PX-02-detection-quality-proposal.md) R3; [Phase 4 plan](phase-4.md) §9,
+§10 and §12 Q4; ADR-0005, -0011, -0012, -0015.
+
+Contents: 1 Objective · 2 Facts · 3 Architecture · 4 Decisions explained · 5 Work and owners ·
+6 Execution order · 7 Exit criteria · 8 Risks and residual risk · 9 Out of scope ·
+10 Follow-ups · 11 Brief amendments · 12 Owner questions.
+
+## 1. Objective
+
+- **F (onboarding).** Four commands:
+  - `discover` is read-only. It lists every MCP server it can see in the supported client
+    configurations, with secrets masked.
+  - `protect` is the guided flow. It lists servers per client, asks about each one, shows the
+    exact change and the starter policy, makes backups, writes, then prints what is protected
+    and the command that undoes it.
+  - `restore` undoes `protect`.
+  - `status` is read-only. It shows what is protected, what has drifted, and what was blocked.
+- A configuration file is never written without a per-server "yes" typed in an interactive
+  terminal (F7).
+
+Until a person runs `protect`, nothing changes: the proxy behaves exactly as at the end of
+Phase 4, and no client configuration is written.
+
+## 2. Verified facts that shape the design
+
+From the repository (checked on `fb2a26e`):
+
+1. `discover`, `protect` and `restore` are stubs that exit 3 (`cli.py`, `_STUB_COMMANDS`;
+   `tests/unit/test_cli.py`). `approve` and `mode` show how to keep `cli.py` small: `main()`
+   hands them to `escalation/ui.py`, whose `add_parsers` registers them.
+2. `run` takes `--server-id`, which must fully match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`
+   (`core/identifiers.py`). `--policy` defaults to
+   `platformdirs.user_config_path("mcp-security-proxy") / "policy.toml"`. `--mode` defaults to
+   `deterministic`. Everything after `--` is the upstream command.
+3. Upstreams are stdio only (`transport/upstream.py`, `stdio_connector`). The proxy passes its
+   own environment and working directory to the upstream. So an entry that uses `url`,
+   `httpUrl` or an HTTP/SSE transport cannot be wrapped, and the client's `env`, `env_vars`
+   and `cwd` for the proxy reach the upstream unchanged.
+4. Without a policy file, `run` exits 2. With a policy and no matching rule, `unknown_tool`
+   defaults to `escalate` (`policy/model.py`). Without `[approval]`, every `ESCALATE` is
+   blocked. ADR-0005: "a fresh install blocks everything".
+5. `[approval] mode` takes `secure`, `terminal-only` or `in-chat` (`core/models.py`).
+   ADR-0015 makes `terminal-only` the supported setup for the tested Claude Code deployment,
+   because complete in-chat form display failed there.
+6. The architecture test already reserves a `clients` package that may import only `core`
+   (`tests/unit/test_architecture.py`). The overview says only `cli` imports `clients`, and
+   `clients` does not import `transport`.
+7. The atomic-write pattern (temporary file in the same directory, flush, `os.replace`) is
+   copied three times: `policy/pinning.py`, `policy/inspections.py`, `intent/store.py`.
+   `intent/store.py` also sets user-only permissions on POSIX and uses an `O_EXCL` lock file.
+   There is no shared helper.
+8. `escalation/console.py` has the terminal check, the `y`/`yes` answer check and output
+   escaping. `clients` may not import it (fact 6), so the small pieces it needs are copied.
+9. `tomlkit` is only a build constraint in `pyproject.toml`. The runtime dependencies are
+   `mcp`, `platformdirs` and `pydantic`. Policies are read with the standard `tomllib`.
+10. Security events carry the server ID, tool name, verdict, reason codes and a timestamp,
+    never content, under the user state directory (`telemetry/paths.py`). No code reads them
+    back yet.
+11. CI runs on Ubuntu and Windows, not macOS (`.github/workflows/ci.yml`). Tests have no shared
+    home-directory isolation; the only example is `tests/integration/test_phase4_spike.py`.
+12. `escalation/discovery.py` already exists and means approval endpoint records. Phase 5
+    modules must not reuse the word "discovery".
+
+From S3 and PX-01 (client behaviour; **not re-verified, no client was run**):
+
+13. **Claude Code** has three scopes in two files: local (`~/.claude.json`,
+    `projects["<absolute project path>"].mcpServers`, the default for `claude mcp add`),
+    project (`.mcp.json` at the project root) and user (top-level `mcpServers` in
+    `~/.claude.json`). Precedence is local, project, user, then plugins. Fields are not merged
+    across scopes. `${VAR}` is expanded in `command`, `args`, `env`, `url` and `headers`.
+    Project servers need a per-server approval in the client. Managed files were not read.
+14. **Codex CLI** reads `~/.codex/config.toml` (moved by `CODEX_HOME`) and, for trusted
+    projects only, `.codex/config.toml`, under `[mcp_servers.<name>]`. A server gets a
+    whitelisted environment plus `env_vars` and `env`. Merge rules across layers are not
+    documented.
+15. **Gemini CLI** reads user `~/.gemini/settings.json`, project `.gemini/settings.json` and
+    system files (`/etc/gemini-cli/...`, `C:\ProgramData\gemini-cli\...`) that environment
+    variables can move. `mcpServers` is shallow-merged. Stdio servers are refused in untrusted
+    folders. An underscore in a server name breaks Gemini's policies (G6).
+16. Servers bundled by Claude plugins, Codex plugins and Gemini extensions are defined outside
+    these files (PX-01).
+17. `~/.claude.json` is large and Claude Code rewrites it often. How often is not known.
+
+## 3. Architecture
+
+### 3.1 Components and ownership
+
+| Package | New in Phase 5 | Imports |
+|---|---|---|
+| `clients/` (new) | `model.py` (the contract); `locations.py` (paths from an injected environment mapping, never `Path.home()` directly); `claude_code.py`, `codex.py`, `gemini.py` (read and edit); `edit.py` (wrap, unwrap, path rule, server IDs); `fileio.py` (atomic write, re-read check, lock, link rules); `backup.py`; `state.py`; `display.py` (masking, escaping, diff); `flow.py` and `ui.py` (the guided flows with an injected prompter, `add_parsers`) | `core`; `tomlkit`, `platformdirs` |
+| `policy/` | `starter.py`: renders the starter policy text, which `load_policy` then validates | `core` |
+| `telemetry/` | `reader.py`: a bounded, read-only summary of event files for `status` | `core` |
+| `cli.py` | dispatch of `discover`, `protect`, `restore`, `status` to `clients.ui`; passes in the policy and telemetry callbacks; removes the stubs | all |
+| `tests/conftest.py` | a session-wide guard that fails the run if a real client configuration is opened, and environment isolation | - |
+
+`clients/` never imports `policy`, `telemetry`, `escalation` or `transport`. `cli.py` passes
+it plain callables (validate a policy file, render the starter policy, summarise events), so
+the import rule of fact 6 holds.
+
+### 3.2 The protect flow
+
+```text
+locate (from the injected environment) -> read each file (bytes, sha256) -> entries (masked)
+  -> per server: show it, ask y/N (default N)
+  -> plan: new bytes per file; masked diff; starter policy if none exists
+  -> final confirmation
+  -> lock -> backup and manifest
+  -> per file: re-read; sha256 unchanged? -> atomic replace -> re-read and verify
+  -> state record -> print what is protected and the restore command
+```
+
+`discover` stops after the first line. `restore` runs the same lock, re-read and verify steps
+in reverse (4.9).
+
+### 3.3 Contract changes (task P5-00c; shapes are a sketch until ADR-0016 is accepted)
+
+- `ClientId`: `claude-code`, `codex`, `gemini`.
+- `Scope`: `project`, `local`, `user`, `system`, `managed`, `plugin`.
+- `ConfigLocation(client, scope, path, project_root, writable)`. `writable` is false for
+  `system`, `managed` and `plugin`.
+- `ServerEntry(client, scope, path, locator, name, transport, command, args, env_names,
+  settings, effective, state, reason, fingerprint)`:
+  - `transport` is `stdio`, `remote` or `unknown`.
+  - `env_names` holds variable names only. **No environment value is ever in a
+    `ServerEntry`.** `settings` holds only non-secret values: `cwd`, `trust`, timeouts, tool
+    filters.
+  - `state` is `unprotected`, `protected`, `wrapped-unmanaged` or `not-supported`.
+  - `reason` is a fixed code: `remote`, `read_only_scope`, `plugin`, `shadowed`,
+    `unparseable`, `not_round_trippable`.
+  - `fingerprint` is the SHA-256 of the canonical `[command, *args]`.
+- The raw document stays in a `ConfigDocument` that is never printed or logged.
+- `ClientAdapter` protocol: `locations(env, project) -> list[ConfigLocation]`,
+  `read(location) -> ConfigDocument`, `wrap(document, entry, spec) -> bytes`,
+  `unwrap(document, record) -> bytes`.
+- `WrapSpec(proxy_command, server_id, policy)`. A wrapped entry has
+  `command = <proxy>` and
+  `args = ["run", "--server-id", <id>, ("--policy", <absolute path>)?, "--", <original command>, *<original args>]`.
+  Every other key stays as it was.
+- Backups: `platformdirs.user_data_path("mcp-security-proxy") / "clients" / "backups" /
+  "<UTC timestamp>-<random>"`, with a manifest:
+
+  ```json
+  {"version": 1, "backup_id": "...", "created_at": "...", "tool_version": "...",
+   "files": [{"client": "codex", "scope": "user", "path": "<absolute>", "stored_as": "0.bin",
+              "size": 0, "sha256_before": "...", "sha256_after": "...", "posix_mode": "0o600",
+              "servers": ["github"]}]}
+  ```
+
+- State: `.../clients/protected.json`. One record per protected entry: `server_id`,
+  `client`, `scope`, `path`, `locator`, `name`, the exact original entry, the digest of the
+  wrapped entry, `backup_id`, `created_at`.
+- Backups and state contain environment values, which may be secrets. Directories are created
+  `0700` and files `0600` on POSIX. On Windows they rely on the profile directory, as in
+  Phase 4. The operator guide says so.
+
+## 4. Decisions explained
+
+### 4.1 Clients and scopes
+
+**Choice.** Read and write: Claude Code project, local and user scopes; Codex user and
+trusted-project files; Gemini user and project files. List but never write: Gemini system
+files, Claude managed files, Codex profiles, and plugin or extension servers (one fixed notice
+per client; listing them one by one is best effort). Project files are listed first (PX-01).
+For a server name defined in more than one scope, `discover` marks which entry is effective
+and which are shadowed. Protecting a shadowed entry is allowed after a warning that the client
+will not use it.
+
+**Why.** This answers the roadmap's open question: user-level files are **in scope**. Most
+Claude Code servers sit in local scope inside `~/.claude.json` (fact 13), so leaving that file
+out would protect little. The safeguards in 4.8 exist because of that file.
+
+**Tests.** Fixtures for every client and scope, including a name in all three Claude scopes, a
+Codex project that is not trusted, and a Gemini system file that must stay untouched.
+
+### 4.2 Remote entries are listed, never wrapped
+
+**Choice.** An entry with `url`, `httpUrl` or an HTTP/SSE type is shown as
+`not-supported (remote)`.
+
+**Why.** Upstreams are stdio only (fact 3). Wrapping a remote entry would break it.
+
+**Tests.** Remote entries in each client's fixture; `protect` never offers them.
+
+### 4.3 How the wrapped entry names the proxy
+
+**Choice.** In user and local files, `command` is the absolute path from
+`shutil.which("mcp-security-proxy")`; if that fails, `protect` refuses, and if the path is
+inside a project virtual environment it warns. In project files, `command` is the bare name,
+so no machine path reaches version control. Everything after `--` is copied verbatim,
+including wrappers such as `cmd /c npx ...`.
+
+**Why.** PX-01's rule. Clients started from a desktop or IDE often have a different `PATH`
+from the terminal, so an absolute path is the only reliable choice in per-user files.
+
+**Tests.** Windows and POSIX paths with spaces; a project file never contains an absolute
+path; arguments with quotes and `--` inside them round-trip exactly.
+
+### 4.4 How the wrapped entry finds the policy
+
+**Choice.** User and local entries pass `--policy <absolute path>`. Project entries pass no
+`--policy`. No entry passes `--mode`, so the default `deterministic` applies.
+
+**Why.** Codex does not forward every environment variable (fact 14), so the default policy
+path inside a Codex-launched proxy can differ from the one `protect` computed. Project files
+must stay free of machine paths, so they rely on the default path; `status` warns when
+`XDG_CONFIG_HOME` is set, because that moves the default on Linux.
+
+**Tests.** Generated arguments per scope; `status` warning with `XDG_CONFIG_HOME` set.
+
+### 4.5 Server IDs
+
+**Choice.** Use the client's server name when it is a valid server ID (fact 2). Otherwise
+replace invalid characters with `-`, strip leading non-alphanumerics and cut to 64
+characters. If the same ID with the same fingerprint already exists in another file, reuse it:
+it is the same server, with the same pins and rules. If the fingerprint differs, add
+`-claude`, `-codex` or `-gemini`, then `-2`, `-3`. The prompt shows the ID. The client-side
+name is never changed, so no `_` is introduced for Gemini (fact 15).
+
+**Tests.** Property test that every derived ID is valid and unique per fingerprint; collision
+cases across clients.
+
+### 4.6 Consent and what is shown
+
+**Choice.** Writing needs an interactive terminal on stdin and stdout. Without one, `protect`
+and `restore` exit 2 and create or change nothing: no backup, no state, no policy. Each server
+gets its own question with "no" as the default. The masked diff and the starter policy follow,
+then one final confirmation. `--dry-run` prints the plan and works without a terminal.
+`discover` and `status` work anywhere. Everything printed is escaped, because a hostile
+repository's `.mcp.json` can carry terminal escape sequences. Every environment value is
+masked in full, including in diff context lines, and so is user information in URLs inside
+arguments.
+
+**Why.** F3, F5 and F7. Masking and escaping are needed because `discover` is the first thing
+a user runs on a configuration they may not have written.
+
+**Tests.** Refusal without a terminal (subprocess); a fixture with escape sequences and
+secrets in `env`, `args` and URLs; a diff never contains a secret.
+
+### 4.7 No `--yes` flag
+
+**Choice.** Ship no flag that skips the questions. Tests inject a prompter in-process.
+Subprocess tests cover `--dry-run`, refusal without a terminal, and `discover`.
+
+**Why.** The roadmap allowed `--yes` "only for tests". Any flag that exists can be used by an
+agent with a shell (brief §2). Per-server consent is a security invariant here, so by
+AGENTS.md rule 11 it is not made configurable. This changes the roadmap's exit text (§11).
+
+**Tests.** The parser rejects `--yes`; no code path writes without a prompter answer.
+
+### 4.8 How files are written
+
+**Choice.**
+- One lock per run (`O_EXCL` file in the state directory).
+- Per file: read the bytes and their SHA-256, plan, back up, then re-read just before
+  `os.replace`. If the bytes changed, start the plan again (at most three times); never merge.
+  Re-read after the write to verify.
+- Keep BOM, newline style, trailing newline, indentation and POSIX mode bits. Write through a
+  symbolic link to its target. Refuse a hard-linked or read-only file.
+- JSON: parse strictly and reject duplicate keys. If the unchanged document does not
+  re-serialise byte-identically, refuse to write that file and say why; `discover` still lists
+  it as `not_round_trippable`.
+- TOML: edit with `tomlkit`, check the result with `tomllib`, and require `tomlkit`'s
+  round-trip of the unchanged file to be byte-identical.
+- Before writing `~/.claude.json`, ask the user to close Claude Code. A running client may
+  write its own copy over the change; `status` reports that as drift.
+
+**Why.** Fact 17 and F4. A configuration that loses keys or comments is a broken
+configuration, and an edit that races a client is a silent loss.
+
+**Tests.** A change injected between read and write is never overwritten; formatting variants
+round-trip; TOML comments survive; a symbolic link is followed and a hard link refused.
+
+### 4.9 Restore
+
+**Choice.**
+1. If the file's SHA-256 equals the manifest's `sha256_after`, write the backup bytes back.
+   The result is byte-identical.
+2. If the file changed but the entry is still exactly what `protect` wrote, put the stored
+   original back into that entry only, leave the rest of the file alone, show the diff and
+   ask.
+3. If the user changed the wrapped entry itself, refuse unless `--force`, and even then ask.
+4. Putting an old file back over a changed one needs `restore --backup <id> --whole-file`
+   and a confirmation that shows what will be lost.
+
+If the state record is missing, the original is rebuilt from the arguments after `--`.
+`restore` never deletes the policy file; it says where it is. Running it twice changes nothing
+the second time.
+
+**Why.** It reconciles the roadmap ("refuse if the file changed unless forced") with PX-01
+("byte-identical when unchanged, otherwise an exact restore of the entry"). The common case,
+where the client rewrote other parts of the file, is handled without losing the user's other
+changes.
+
+**Tests.** Each branch above; protect then restore is byte-identical; restore after an
+unrelated edit restores only the entry.
+
+### 4.10 Already-wrapped entries
+
+**Choice.** An entry whose command is the proxy (bare name, absolute path, `.exe`,
+`uvx mcp-security-proxy` or `python -m mcp_security_proxy`) and whose first argument is `run`
+is treated as protected. It is never wrapped twice. Without a state record it shows as
+`wrapped-unmanaged`.
+
+**Tests.** Each command form; `protect` run twice changes nothing the second time.
+
+### 4.11 The starter policy
+
+**Choice.** Offered only when no policy exists. `protect` never edits an existing policy; it
+validates it and lists server IDs that have no rules. The starter policy has `version = 1`,
+the default `[defaults]`, one `[[servers]]` entry per protected ID with
+`trust = "untrusted"`, **no allow rules**, and `[approval] mode = "terminal-only"`. `protect`
+refuses to wrap anything if no valid policy would exist afterwards.
+
+**Why.** Without `[approval]`, every tool of a protected server is blocked (fact 4), which
+breaks the server the user just protected. `terminal-only` works for all three clients
+(ADR-0015; Gemini has no forms). Allow rules based on tool names are the heuristic ADR-0005
+rejects. This answers Phase 4 §12 Q4. In line with rule 11's design principle, the approval
+mode is a policy setting the user can change afterwards; the starter only picks the secure
+default.
+
+**Tests.** The rendered starter validates; an existing policy is never modified; under the
+starter, a fixture tool asks for approval and is not run.
+
+### 4.12 `status`
+
+**Choice.** Read-only. Per known file: protected entries and their state (`ok`,
+`drift: unwrapped`, `drift: changed`, `file missing`), `wrapped-unmanaged` entries,
+unprotected stdio entries, and remote and plugin entries as not covered. Then the policy path,
+whether it is valid, and the approval mode. Then blocks per server over the last 7 days, with
+the most common reason codes, read from the event files with size and line caps; malformed
+lines are skipped. This includes hidden tools and withheld results (PX-02's Phase 5 line).
+
+**Why.** PX-01 decision 3 and Phase 4 §9. It is the only way to notice that a client has
+silently undone a protection (4.8).
+
+**Tests.** Each drift state; event summaries with truncated and malformed files; no content
+from events is printed beyond IDs and reason codes.
+
+### 4.13 Releasing a quarantined result (PX-02 R3) stays out
+
+**Choice.** Not in Phase 5.
+
+**Why.** It amends ADR-0009, shows attacker-controlled text to the user, and has nothing to do
+with F. It needs its own ADR. The approval endpoint protocol is already versioned, so it can be
+added later.
+
+### 4.14 Dependency and records
+
+**Choice.** `tomlkit` becomes a runtime dependency (pure Python, MIT), and `uv.lock` is
+updated. A new ADR-0016 records onboarding: scopes, the path rule, the write rules, backups,
+restore, consent and the starter policy. ADR-0002 gets a dated note for `tomlkit`; ADR-0005
+gets a dated note that the starter policy switches on terminal-only approval.
+
+**Why.** Only `tomlkit` edits TOML while keeping comments and layout (fact 9).
+
+### 4.15 Rejected: writing through the clients' own commands
+
+Calling `claude mcp add` or `codex mcp add` would run client code, depend on client versions,
+cannot be tested in CI, and does not exist for every scope or for Gemini.
