@@ -367,3 +367,165 @@ gets a dated note that the starter policy switches on terminal-only approval.
 
 Calling `claude mcp add` or `codex mcp add` would run client code, depend on client versions,
 cannot be tested in CI, and does not exist for every scope or for Gemini.
+
+## 5. Work decomposition and owners
+
+Each task is one pull request of about 1,000 changed lines or less, against `main`, with its
+own tests, docs and worklog (`docs/worklogs/phase-5/<task-id>.md`). Every task runs on Opus 5.5
+(AGENTS.md rule 11). Workers escalate design questions; they do not answer them.
+
+| ID | Owner | Scope and exclusive files | Depends on |
+|---|---|---|---|
+| P5-00 | Orchestrator (this draft) | this plan | - |
+| P5-00s | Orchestrator, owner | kickoff spike in throwaway directories only, never the owner's real configuration: does `CLAUDE_CONFIG_DIR` move `.claude.json`; Claude Code's JSON formatting and whether it round-trips; does editing a project server's command trigger approval again; does a running Claude Code overwrite an outside edit; Codex `CODEX_HOME` and trusted-project loading; a Windows `npx`/`.cmd` upstream through `run`; does `approve` find a proxy started by each client; Gemini comments in `settings.json` (from source). Result in `docs/research/phase-5/` | approval |
+| P5-00c | Orchestrator | ADR-0016 and the dated notes on ADR-0002 and ADR-0005; `clients/__init__.py` and `clients/model.py` (3.3); `tomlkit` in `pyproject.toml` and `uv.lock`; architecture-test rules banning `subprocess`, `socket`, `http` and `urllib.request` in `clients`; fakes in `tests/unit/clients/fakes.py` | approval |
+| P5-04a | Worker B | first: the session-wide guard in `tests/conftest.py`. It points `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `XDG_*`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the Gemini system-path variables at a temporary root, and an audit hook on `open` **fails the session** if a real client configuration path is opened. Shared fixture builders in `tests/unit/clients/support.py`; a self-test that runs pytest in a subprocess and checks that it fails | P5-00c |
+| P5-01 | Worker A | `clients/locations.py`, the three adapters' readers, `clients/display.py` (masking, escaping); `tests/unit/clients/test_read_*.py` | P5-00c, P5-04a |
+| P5-02 | Worker A | `clients/edit.py` (wrap, unwrap, path rule, server IDs, already-wrapped detection), the adapters' editors, `clients/fileio.py`; tests including Windows paths | P5-01; P5-00s for formats |
+| P5-03 | Worker B | `clients/backup.py` (store, manifest, checksums, the restore planner of 4.9), `clients/state.py`, masked diff; tests | P5-00c; the entry-level part after P5-02 |
+| P5-05 | Worker C | `policy/starter.py`; `clients/flow.py` and `clients/ui.py` (`discover`, `protect`, `restore`); `cli.py` dispatch (sole writer), stub removal, `tests/unit/test_cli.py` updates | P5-02, P5-03 (`starter.py` may start after P5-00c) |
+| P5-06 | Worker C | `telemetry/reader.py` and `status`; its `cli.py` lines after P5-05 | P5-05 |
+| P5-04b | Worker B | end-to-end tests: protect, then a fixture server through the wrapped entry and the real proxy process, then restore, byte-identical, for each client on Windows and Linux; subprocess tests for refusal without a terminal and for `--dry-run`; property tests for wrap and unwrap | P5-05 |
+| P5-07 | Worker A | `docs/onboarding.md` with PowerShell equivalents; overview, traceability, README and roadmap text | P5-04b, P5-06 |
+| P5-08 | Fresh read-only review session, orchestrator, owner | whole-phase review, fixes, manual check, gate G5 | all |
+
+`cli.py` has one writer at a time: P5-05, then P5-06.
+
+## 6. Execution order
+
+P5-00c and P5-00s first, in parallel. Then P5-04a, so no later test can touch a real file.
+Then two lanes: editing (P5-01, P5-02) and backups (P5-03), with `starter.py` alongside. P5-05
+joins them. P5-06 and P5-04b run in parallel. P5-07 and P5-08 close the phase. At most three
+writers. A spike result that contradicts facts 13-17 returns to a design call before P5-02.
+
+## 7. Exit criteria
+
+In CI, with no real client and no model:
+
+1. `discover` lists the stdio entries of every client and scope in the fixtures, with
+   environment values masked and control characters escaped. Remote, plugin, system and
+   managed entries are shown as not protected. Every fixture file is byte-identical
+   afterwards.
+2. Nothing is written without a per-server "yes" and the final confirmation. Without a
+   terminal, `protect` and `restore` exit 2 and create or change nothing. `--dry-run` writes
+   nothing. No `--yes` exists.
+3. Wrapping changes only `command` and `args`. Unknown keys, key order, `env`, `env_vars`,
+   `cwd`, `trust`, timeouts and TOML comments are kept. The rest of the file is
+   byte-identical.
+4. A wrapped entry starts a fixture server through the real proxy. Under the starter policy,
+   an unruled tool waits for approval and is not run.
+5. Restore of an unchanged file is byte-identical (SHA-256). Restore of a changed file restores
+   the entry exactly. A wrapped entry the user changed is refused without `--force` and a
+   confirmation.
+6. A change injected between read and write is never overwritten. No entry is wrapped twice.
+   Running `protect` or `restore` twice changes nothing the second time.
+7. The guard's self-test fails the session when a real client configuration path is opened.
+8. No configuration content appears in any event or log line. Backups and state are
+   user-only on POSIX.
+9. Format, Ruff, mypy and the full test matrix pass; the architecture test covers the
+   `clients` rules.
+
+Manual, by the owner, like the Phase 3 smoke run and the Phase 4 check: in a throwaway root
+with every environment override from P5-04a, a throwaway project and fixture servers only. Run
+`discover`; run `protect`, answering yes to one server and no to another; start Claude Code in
+that project and check that the wrapped server connects, the starter policy asks, and
+`approve` works; check that `status` shows the server protected and the block; run `restore`
+and check the file is byte-identical. Codex too when the owner can run it. Gemini CLI is
+covered by CI only, because it is not installed. No real client configuration is read or
+modified.
+
+## 8. Risks and residual risk
+
+| Risk | Handling | What remains |
+|---|---|---|
+| A running Claude Code overwrites the edit | ask the user to close it; re-read check; verify after write; `status` drift | a short window, and an unprotected server until `status` is run |
+| JSON formatting churn | byte round-trip check, otherwise refuse that file | some files cannot be protected automatically |
+| Backups and state hold secrets | user-only permissions; stored outside any repository; documented | Windows ACLs are not set, as in Phase 4 |
+| A shared, tracked `.mcp.json` breaks teammates who do not have the proxy | warning that the file may be shared; bare command name only | the owner decides (Q6) |
+| Prompt fatigue under a policy with no allow rules | terminal-only approval, the prompt cap, docs on writing rules | a rule-suggestion command is a follow-up |
+| Codex environment and `XDG_*` differences | absolute `--policy`; environment carried over unchanged; `status` warning | events and pins may land in the default state directory |
+| A hostile configuration prints escape sequences | all output escaped | - |
+| An agent with a shell runs `protect` or `restore` | interactive terminal required; no `--yes` | brief §2: a same-user process is not stopped |
+| Client behaviour differs from S3 | kickoff spike before P5-02 | Gemini CLI is never run live |
+| macOS is not in CI | paths through `platformdirs` and the environment | checked by hand only |
+
+## 9. Out of scope for Phase 5
+
+Remote upstreams; writing system, managed, plugin, extension or profile configurations;
+editing an existing policy file; generating allow rules; releasing a quarantined result
+(PX-02 R3); installing hooks or plugins (a Phase 7 stretch, PX-01 decision 10); running client
+CLIs; pruning old backups; macOS CI; intent for Codex.
+
+## 10. Follow-ups from Phase 4, PX-01 and PX-02
+
+| Item | Recommendation |
+|---|---|
+| PX-01 §3.4 and §4 Phase 5 items: guided `protect`, starter policy, `status`, the plugin and extension gap, the path rule, the restore rule | **In** (4.1-4.12) |
+| Phase 4 §12 Q4: the starter policy switches on `[approval]` | **In**, as `terminal-only` (4.11) |
+| PX-02: `status` lists hidden tools and withheld results | **In** (4.12) |
+| PX-02 R3, releasing a quarantined result through `approve` | **Leave** for a later phase with its own ADR (4.13) |
+| A `policy suggest` command built from the pin store | **Leave** for Phase 7 |
+| One shared atomic-write helper for the three copies (fact 7) | **Leave** for the Phase 7 backlog; `clients/fileio.py` does not replace them |
+| Backup pruning | **Leave** |
+
+## 11. Proposed brief amendments
+
+None is required. Three points are interpretations to confirm: F2's "relevant settings" means
+scope, effective or shadowed, environment variable names (not values), `cwd`, `trust`,
+timeouts and tool filters; F5's consent means a per-server answer plus a final confirmation in
+an interactive terminal; F6 is met by the restore rule in 4.9.
+
+Roadmap text to change on approval: drop `--yes` (4.7); replace the restore rule with 4.9;
+split P5-04 into P5-04a and P5-04b, with the guard first; add `status`.
+
+## 12. Owner questions
+
+Each needs a decision; my recommendation is in bold.
+
+**Design**
+
+1. Include user-level and local files (`~/.claude.json`, `~/.codex/config.toml`,
+   `~/.gemini/settings.json`), with the safeguards of 4.8 (4.1)? **Yes.**
+2. List remote, plugin, system and managed entries as not protected, and never write them
+   (4.1, 4.2)? **Yes.**
+3. Absolute proxy path in user and local files on every OS, bare name in project files
+   (4.3)? **Yes.**
+4. Absolute `--policy` in user and local entries, none in project files, never `--mode`
+   (4.4)? **Yes.**
+5. Server IDs from client names, reused for identical commands, otherwise suffixed (4.5)?
+   **Yes.**
+6. A shared, tracked `.mcp.json`: edit it in place after a "this file may be shared" warning,
+   rather than shadowing the entry in local scope? **Edit in place with the warning;**
+   shadowing becomes a follow-up.
+7. No `--yes` flag at all, with tests injecting the prompter, which changes the roadmap's exit
+   text (4.7)? **Yes.**
+8. Refuse to write a file that does not round-trip byte-identically (4.8)? **Yes.**
+9. The restore rule of 4.9: byte-identical, then entry only, then refuse unless `--force` and
+   a confirmation? **Yes.**
+10. Starter policy with no allow rules and `[approval] mode = "terminal-only"`, and `protect`
+    refuses to wrap without a valid policy (4.11)? **Yes.**
+11. `status` as in 4.12, including block counts read from the event files? **Yes.**
+12. Leave PX-02 R3 out of Phase 5 (4.13)? **Yes.**
+13. `tomlkit` as a runtime dependency, recorded in ADR-0016 with a dated note on ADR-0002
+    (4.14)? **Yes.**
+14. Run the kickoff spike (P5-00s) with Claude Code now and Codex when possible, before
+    P5-02? **Yes.** It needs the owner at the keyboard.
+
+**Process**
+
+15. Approve the plan now, but start the code tasks only after Phase 4's G4 closes, so the two
+    phases do not both change `cli.py`; P5-00c and P5-00s may start on approval. **Yes.**
+16. One pull request per task against `main`, the owner merges, no integration branch,
+    worklogs per task, and a fresh read-only Opus 5.5 review before G5, as in Phase 4.
+    **Yes.**
+17. New code comments and docstrings point at ADRs and docs, not task IDs or plan sections,
+    as in Phase 4. **Yes.**
+
+## Approval record and status
+
+- 2026-11-28: revision 1 drafted (P5-00) by the orchestrator, from `fb2a26e`.
+- Not verified, to be settled by P5-00s or the owner: every Gemini CLI fact (not installed);
+  whether `CLAUDE_CONFIG_DIR` moves `.claude.json`; how often and how Claude Code rewrites it;
+  whether a rewritten project server needs approval again; Codex trust storage and profile
+  paths; how a Windows `.cmd` upstream starts through `run`; plugin and extension directory
+  layouts.

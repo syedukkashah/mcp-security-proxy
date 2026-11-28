@@ -332,6 +332,9 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 
 ## Phase 5: MCP configuration discovery and consented onboarding (capability F)
 
+> **Planned in [`phase-5.md`](phase-5.md)** (revision 1, draft, awaiting approval). Until the
+> owner approves it, the outline below stands unchanged.
+
 **Goal.** `<cli> discover` (read-only), `<cli> protect` (interactive, with consent and backups) and `<cli> restore`.
 
 **Tasks**
