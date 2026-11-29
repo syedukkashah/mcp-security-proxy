@@ -108,9 +108,14 @@ def claude_code_managed_files(env: Mapping[str, str], os_family: OsFamily) -> li
         if program_data is not None:
             found.append(program_data / "ClaudeCode" / "managed-mcp.json")
         return found
-    if os_family is OsFamily.MACOS:
-        return [Path("/Library/Application Support/ClaudeCode/managed-mcp.json")]
-    return [Path("/etc/claude-code/managed-mcp.json")]
+    default = (
+        "/Library/Application Support/ClaudeCode/managed-mcp.json"
+        if os_family is OsFamily.MACOS
+        else "/etc/claude-code/managed-mcp.json"
+    )
+    # Not absolute when this runs on Windows: such a location cannot exist here.
+    path = _absolute(default)
+    return [] if path is None else [path]
 
 
 # --- Claude Desktop (ADR-0016, note on Phase 5 revision 2) -------------------------------------
