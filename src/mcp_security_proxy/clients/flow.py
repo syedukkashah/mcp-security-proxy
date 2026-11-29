@@ -54,6 +54,7 @@ from mcp_security_proxy.clients.edit import (
     current_entry_digest,
     derive_server_id,
     entry_body,
+    is_already_wrapped,
     sanitise_server_id,
     separator_tail,
 )
@@ -71,6 +72,7 @@ from mcp_security_proxy.clients.model import (
     ClientId,
     ConfigDocument,
     ConfigLocation,
+    EntryReason,
     EntryState,
     Prompter,
     ProtectedRecord,
@@ -259,6 +261,35 @@ def _report_unreadable(out: Prompter, scan: _Scan) -> None:
         _say(out, f"Cannot read {_where(location)}: {escape_line(error)}")
 
 
+# Why a file is never written (ADR-0016 decision 7), as (fixed code, explanation). Neither part
+# carries text from the file.
+_NOT_ROUND_TRIPPABLE = (
+    "writing it would change bytes the client wrote, e.g. comments or formatting; "
+    "it is never written"
+)
+_UNPARSEABLE = "the file does not parse, so no server in it can be read; it is never written"
+
+
+def _never_written(document: ConfigDocument) -> tuple[str, str] | None:
+    location = document.location
+    if not location.writable:
+        scope = location.scope.value
+        return "read_only_scope", f"the {scope} scope is read-only; it is never written"
+    if document.problem is EntryReason.UNPARSEABLE:
+        return EntryReason.UNPARSEABLE.value, _UNPARSEABLE
+    if document.problem is EntryReason.NOT_ROUND_TRIPPABLE:
+        return EntryReason.NOT_ROUND_TRIPPABLE.value, _NOT_ROUND_TRIPPABLE
+    return None
+
+
+def _say_never_written(out: Prompter, verdict: str, document: ConfigDocument) -> None:
+    """One line naming the file and why it is never written; no entry or value is listed."""
+    why = _never_written(document)
+    if why is not None:
+        code, text = why
+        _say(out, f"{verdict}: {_where(document.location)} ({code}): {text}")
+
+
 def _load_state(ctx: FlowContext, out: Prompter) -> ProtectedState | None:
     try:
         return load_state(ctx.data_root)
@@ -322,6 +353,22 @@ def _offerable(document: ConfigDocument, entry: ServerEntry) -> bool:
         and entry.transport is Transport.STDIO
         and entry.state is EntryState.UNPROTECTED
     )
+
+
+def _report_not_offered(out: Prompter, scan: _Scan) -> None:
+    """Say why a file with stdio entries (or one that does not parse) is not offered (4.8)."""
+    for document in scan.documents:
+        if document.writable:
+            continue
+        held_back = any(
+            entry.transport is Transport.STDIO
+            and entry.state is EntryState.NOT_SUPPORTED
+            and not is_already_wrapped(entry)
+            for entry in document.entries
+        )
+        broken = document.location.writable and document.problem is EntryReason.UNPARSEABLE
+        if held_back or broken:
+            _say_never_written(out, "Not offered", document)
 
 
 def _record_fingerprint(record: ProtectedRecord) -> str | None:
@@ -485,6 +532,7 @@ def protect(ctx: FlowContext, out: Prompter, *, dry_run: bool) -> int:
                 _say(out, f"Already protected: {where}")
             elif entry.state is EntryState.WRAPPED_UNMANAGED:
                 _say(out, f"Already starts the proxy (no record of protect): {where}")
+    _report_not_offered(out, scan)
     if not candidates:
         _say(out, "No unprotected local (stdio) server was found; nothing to change.")
         return EXIT_OK
@@ -966,6 +1014,10 @@ def _flag_server_id(args: Sequence[str]) -> str | None:
     return None
 
 
+def _unmanaged_id(entry: ServerEntry) -> str:
+    return _flag_server_id(entry.args) or sanitise_server_id(entry.name)
+
+
 def _unmanaged_records(
     ctx: FlowContext, out: Prompter, scan: _Scan, wanted: set[str]
 ) -> list[ProtectedRecord]:
@@ -976,11 +1028,19 @@ def _unmanaged_records(
     records: list[ProtectedRecord] = []
     for document in scan.documents:
         if not document.writable:
+            # A hand-wrapped entry here is never rebuilt: say why, per file (ADR-0016 decision 7).
+            if any(
+                entry.transport is Transport.STDIO
+                and is_already_wrapped(entry)
+                and (not wanted or _unmanaged_id(entry) in wanted)
+                for entry in document.entries
+            ):
+                _say_never_written(out, "Not restored", document)
             continue
         for entry in document.entries:
             if entry.state is not EntryState.WRAPPED_UNMANAGED:
                 continue
-            server_id = _flag_server_id(entry.args) or sanitise_server_id(entry.name)
+            server_id = _unmanaged_id(entry)
             if wanted and server_id not in wanted:
                 continue
             tail = separator_tail(entry.args)

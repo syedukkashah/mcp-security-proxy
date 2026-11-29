@@ -31,6 +31,7 @@ from test_flow_support import (
 
 from mcp_security_proxy.clients import flow
 from mcp_security_proxy.clients.backup import list_backups, load_backup
+from mcp_security_proxy.clients.display import escape
 from mcp_security_proxy.clients.fileio import LOCK_NAME, MAX_ATTEMPTS, ConfigChangedError
 from mcp_security_proxy.clients.flow import EXIT_FAILED, EXIT_OK, discover, protect
 from mcp_security_proxy.clients.locations import OsFamily, claude_desktop_files
@@ -179,6 +180,83 @@ def test_gemini_system_file_is_never_offered_or_touched(tmp_path: Path) -> None:
     assert not any("corp" in q for q in prompter.questions)
     assert entry(fx.project_file, "mcpServers", "lint", "command") == "mcp-security-proxy"
     assert entry(fx.user_file, "mcpServers", "search", "command") == proxy_command(tmp_path)
+
+
+def _not_offered(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.startswith("Not offered:")]
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_file_with_comments_is_refused_with_the_reason(tmp_path: Path, dry_run: bool) -> None:
+    secret = stdio_server("npx", ["--token", ARG_SECRET], {"API_KEY": ENV_SECRET})
+    fx = gemini_fixture(tmp_path, user_servers={HOSTILE_NAME: secret}, comments=True)
+    ctx = make_context(tmp_path, fx.env, fx.project)
+    before = snapshot(tmp_path)
+    prompter = FakePrompter.scripted([])
+
+    assert protect(ctx, prompter, dry_run=dry_run) == EXIT_OK
+
+    assert snapshot(tmp_path) == before
+    assert prompter.questions == []
+    path = escape(str(fx.user_file))
+    assert _not_offered(prompter.text) == [
+        f"Not offered: gemini user {path} (not_round_trippable): writing it would change bytes"
+        " the client wrote, e.g. comments or formatting; it is never written"
+    ]
+    # One line per file: no entry name, command or value from the file is listed.
+    for value in (ENV_SECRET, ARG_SECRET, "npx", "API_KEY"):
+        assert value not in prompter.text
+    assert all(ch == "\n" or 0x20 <= ord(ch) < 0x7F for ch in prompter.text)
+
+
+def test_unparseable_file_is_named_with_the_reason(tmp_path: Path) -> None:
+    fx = gemini_fixture(tmp_path, user_servers={"search": stdio_server("npx", ["search-mcp"])})
+    fx.project_file.parent.mkdir(parents=True)
+    fx.project_file.write_text('{"mcpServers": {', "utf-8")
+    ctx = make_context(tmp_path, fx.env, fx.project)
+    prompter = FakePrompter.scripted([])
+
+    assert protect(ctx, prompter, dry_run=True) == EXIT_OK
+
+    path = escape(str(fx.project_file))
+    assert _not_offered(prompter.text) == [
+        f"Not offered: gemini project {path} (unparseable): the file does not parse, so no"
+        " server in it can be read; it is never written"
+    ]
+    # The parseable user file is still offered.
+    assert 'Protect "search"' in prompter.text
+
+
+def test_read_only_scope_is_named_with_the_reason(tmp_path: Path) -> None:
+    fx = gemini_fixture(tmp_path, system_servers={"corp": stdio_server("corp-mcp")})
+    ctx = make_context(tmp_path, fx.env, fx.project)
+    prompter = FakePrompter.scripted([])
+
+    assert protect(ctx, prompter, dry_run=True) == EXIT_OK
+
+    path = escape(str(fx.system_file))
+    assert _not_offered(prompter.text) == [
+        f"Not offered: gemini system {path} (read_only_scope): the system scope is read-only;"
+        " it is never written"
+    ]
+    assert "nothing to change" in prompter.text
+
+
+def test_no_reason_line_without_stdio_entries_held_back(tmp_path: Path) -> None:
+    # A file with comments that holds only a remote server and one already wrapped by hand.
+    wrapped = stdio_server("mcp-security-proxy", ["run", "--server-id", "w", "--", "npx"])
+    fx = gemini_fixture(
+        tmp_path,
+        user_servers={"remote": http_server("https://example.test/mcp"), "w": wrapped},
+        comments=True,
+    )
+    ctx = make_context(tmp_path, fx.env, fx.project)
+    prompter = FakePrompter.scripted([])
+
+    assert protect(ctx, prompter, dry_run=True) == EXIT_OK
+
+    assert _not_offered(prompter.text) == []
+    assert "Already starts the proxy" in prompter.text
 
 
 def _desktop_file(root: Path, env: dict[str, str]) -> Path:

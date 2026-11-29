@@ -26,6 +26,7 @@ from test_flow_support import (
 )
 
 from mcp_security_proxy.clients.backup import list_backups
+from mcp_security_proxy.clients.display import escape
 from mcp_security_proxy.clients.fileio import LOCK_NAME
 from mcp_security_proxy.clients.flow import (
     EXIT_FAILED,
@@ -242,6 +243,37 @@ def test_wrapped_unmanaged_entry_is_rebuilt_from_the_args(tmp_path: Path) -> Non
     assert restored["command"] == "npx"
     assert restored["args"] == ["-y", "gh-mcp"]
     assert "rebuilt from the arguments" in prompter.text
+
+
+def test_wrapped_entry_in_a_file_with_comments_is_not_restored_and_says_why(
+    tmp_path: Path,
+) -> None:
+    wrapped = stdio_server(
+        "mcp-security-proxy",
+        ["run", "--server-id", "gh", "--", "npx", "--token", ARG_SECRET],
+        {"API_KEY": ENV_SECRET},
+    )
+    fx = gemini_fixture(tmp_path, user_servers={"gh": wrapped}, comments=True)
+    ctx = make_context(tmp_path, fx.env, fx.project)
+    before = snapshot(tmp_path)
+    prompter = FakePrompter.scripted([])
+
+    assert restore(ctx, prompter) == EXIT_OK
+
+    assert snapshot(tmp_path) == before
+    assert prompter.questions == []
+    lines = [line for line in prompter.text.splitlines() if line.startswith("Not restored:")]
+    path = escape(str(fx.user_file))
+    assert lines == [
+        f"Not restored: gemini user {path} (not_round_trippable): writing it would change bytes"
+        " the client wrote, e.g. comments or formatting; it is never written"
+    ]
+    for value in (ENV_SECRET, ARG_SECRET, "API_KEY"):
+        assert value not in prompter.text
+    # Asking for another server ID says nothing about this file.
+    other = FakePrompter.scripted([])
+    assert restore(ctx, other, server_ids=["other"]) == EXIT_FAILED
+    assert "Not restored:" not in other.text
 
 
 def test_whole_file_restore_shows_what_is_lost(tmp_path: Path) -> None:
