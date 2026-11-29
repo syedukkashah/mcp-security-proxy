@@ -1,4 +1,4 @@
-"""The session-wide isolation of ``tests/conftest.py`` is in effect (P5-04a)."""
+"""The session-wide isolation of ``tests/conftest.py`` is in effect (ADR-0016)."""
 
 from __future__ import annotations
 
@@ -78,3 +78,45 @@ def test_the_isolated_home_may_hold_files_with_client_names(name: str) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("{}", encoding="utf-8")
     assert target.read_text(encoding="utf-8") == "{}"
+
+
+def test_protected_paths_cover_system_and_managed_locations(
+    tmp_path: Path, protected_paths_for: Callable[[Mapping[str, str]], tuple[str, ...]]
+) -> None:
+    program_data = tmp_path / "programdata"
+    paths = protected_paths_for({"PROGRAMDATA": str(program_data)})
+    expected = [
+        Path("C:\\ProgramData\\ClaudeCode"),
+        Path("/etc/claude-code"),
+        Path("/Library/Application Support/ClaudeCode"),
+        Path("/etc/codex"),
+        program_data / "ClaudeCode",
+        program_data / "gemini-cli",
+    ]
+    for path in expected:
+        assert os.path.normcase(os.path.abspath(path)) in paths, path
+
+
+def test_store_packages_of_claude_desktop_are_protected(
+    tmp_path: Path, protected_paths_for: Callable[[Mapping[str, str]], tuple[str, ...]]
+) -> None:
+    packages = tmp_path / "local" / "Packages"
+    for name in ("Claude_pzs8sxrjxfjjc", "claudeCLI_x", "Microsoft.Other_abc"):
+        (packages / name).mkdir(parents=True)
+    (packages / "Claude_pzs8sxrjxfjjc" / "marker").write_text("inside", encoding="utf-8")
+
+    paths = protected_paths_for({"LOCALAPPDATA": str(tmp_path / "local")})
+
+    def has(path: Path) -> bool:
+        return os.path.normcase(os.path.abspath(path)) in paths
+
+    assert has(packages / "Claude_pzs8sxrjxfjjc")
+    assert has(packages / "claudeCLI_x")
+    assert not has(packages / "Microsoft.Other_abc")
+    assert not has(packages)
+
+
+def test_missing_packages_directory_is_not_an_error(
+    tmp_path: Path, protected_paths_for: Callable[[Mapping[str, str]], tuple[str, ...]]
+) -> None:
+    assert protected_paths_for({"LOCALAPPDATA": str(tmp_path / "absent")})

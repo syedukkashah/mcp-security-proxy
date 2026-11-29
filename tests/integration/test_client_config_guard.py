@@ -1,4 +1,4 @@
-"""Self-test of the real-client-config guard in ``tests/conftest.py`` (P5-04a).
+"""Self-test of the real-client-config guard in ``tests/conftest.py`` (ADR-0016).
 
 A generated test opens a planted config in a pytest subprocess whose home variables point at a
 throwaway "real" home, never this machine's. The subprocess run must fail and name the guard.

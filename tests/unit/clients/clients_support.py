@@ -1,4 +1,4 @@
-"""Builders for fixture client configurations under a test root (P5-04a).
+"""Builders for fixture client configurations under a test root (ADR-0016).
 
 Each builder writes the files a client would have (Claude Code, Codex, Gemini CLI) under a root
 the test owns and returns the paths plus an environment mapping that points the client's own

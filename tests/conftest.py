@@ -1,4 +1,4 @@
-"""Shared test configuration: the real-client-config guard (P5-04a).
+"""Shared test configuration: the real-client-config guard (ADR-0016).
 
 The onboarding code reads and edits MCP client configuration files, so no test may touch the
 developer's real ones. This module does two things, once, when pytest loads it:
@@ -84,6 +84,15 @@ def _home_candidates(env: Mapping[str, str]) -> list[str]:
     return homes
 
 
+def _store_claude_packages(packages: str) -> list[str]:
+    """Microsoft Store packages of Claude Desktop: directory names only, nothing opened inside."""
+    try:
+        names = os.listdir(packages)
+    except OSError:
+        return []
+    return [os.path.join(packages, n) for n in names if n.casefold().startswith("claude")]
+
+
 def compute_protected_paths(env: Mapping[str, str]) -> tuple[str, ...]:
     """Every real client-config location, derived from ``env`` (the original environment)."""
     raw: list[str] = []
@@ -107,9 +116,20 @@ def compute_protected_paths(env: Mapping[str, str]) -> tuple[str, ...]:
             raw.append(env[name])
     if env.get("APPDATA"):
         raw.append(os.path.join(env["APPDATA"], "Claude"))
-    raw += ["/etc/gemini-cli", "C:\\ProgramData\\gemini-cli"]
+    # Fixed system and managed locations that later adapters may compute as constants.
+    raw += [
+        "/etc/gemini-cli",
+        "C:\\ProgramData\\gemini-cli",
+        "C:\\ProgramData\\ClaudeCode",
+        "/etc/claude-code",
+        "/Library/Application Support/ClaudeCode",
+        "/etc/codex",
+    ]
     if env.get("PROGRAMDATA"):
         raw.append(os.path.join(env["PROGRAMDATA"], "gemini-cli"))
+        raw.append(os.path.join(env["PROGRAMDATA"], "ClaudeCode"))
+    if env.get("LOCALAPPDATA"):
+        raw += _store_claude_packages(os.path.join(env["LOCALAPPDATA"], "Packages"))
     found: list[str] = []
     for path in raw:
         for form in _normalize(path):
