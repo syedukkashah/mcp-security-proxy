@@ -125,3 +125,12 @@ macOS-specific paths beyond what `platformdirs` provides (CI has no macOS).
 - **Revisit when:** the kickoff spike contradicts a client fact above; a client changes its
   configuration format; remote upstreams are supported; or a client offers a stable,
   testable configuration API.
+
+## Note 2026-11-29 (Phase 5 revision 2, Claude Desktop)
+
+The owner added Claude Desktop as a fourth client, limited to discovering and rewriting the
+local stdio servers in `claude_desktop_config.json` with the same rules as Claude Code's user
+file (absolute proxy path, absolute `--policy`, strict JSON round trip). It is a single
+user-scope file; remote entries and desktop extensions are listed as not covered. Adapters for
+it start only after the P5-00s2 spike confirms the location and format; if the spike
+contradicts this, it returns to a design call. The contract gains `ClientId.CLAUDE_DESKTOP`.
