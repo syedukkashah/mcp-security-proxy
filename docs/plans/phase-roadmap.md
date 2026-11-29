@@ -293,16 +293,13 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 
 **Goal.** ESCALATE becomes a real, reliable approval prompt where the client supports it. Otherwise it is denied. Optional local intent capture feeds the router.
 
-> **Status (2026-11-21): implementation present, phase incomplete.** The integrated Phase 4
-> source includes optional form and terminal approval, runtime approval-mode control, Claude Code
-> intent capture/session linking, and the P4-03 real-process adversarial suite/helper. These
-> features remain off unless `[approval]` or `[intent]` is explicitly configured. The
-> owner-executed same-machine second-account IPC proof passed on Windows 11 Pro build 26300
-> (three `ERROR_ACCESS_DENIED` results, 3/3, exit 0); POSIX runtime coverage remains open;
-> human native-UI observations are unrecorded.
-> Fresh whole-phase review and G4 remain open, and published PRs are unmerged. P4-07 provenance
-> design and the proposed modified pre-merge review process are not owner-approved; provenance
-> remains planned. See [`phase-4.md`](phase-4.md), the
+> **Status (2026-11-29): complete.** Merged to `main` through PR #94 (`fb2a26e`), gate G4
+> passed. Phase 4 adds optional form and terminal approval, runtime approval-mode control,
+> Claude Code intent capture and session linking, destination provenance (ADR-0014) and the
+> real-process adversarial suite. All of it stays off unless `[approval]`, `[intent]` or
+> `[provenance]` is configured. Complete in-chat form display failed on the tested Claude Code
+> deployment, so terminal-only approval is the supported setup there (ADR-0015). The final
+> Astra review (2026-11-23) returned APPROVE MERGING. See [`phase-4.md`](phase-4.md), the
 > [Phase 4 worklogs](../worklogs/phase-4/) and [traceability](../traceability.md).
 
 > **Superseded by [`phase-4.md`](phase-4.md)** (approved 2026-11-19). That plan's task table

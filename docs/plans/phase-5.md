@@ -2,8 +2,8 @@
 
 > **Status: approved, not started.** Revision 1, 2026-11-28. `APPROVED: PHASE 5.` was given on
 > 2026-11-29 with every section 12 recommendation accepted, and the worker models set per task
-> (section 5). P5-00c and P5-00s may start now. Worker code tasks wait until Phase 4's
-> whole-phase review and gate G4 close (Q15).
+> (section 5). Phase 4 closed at gate G4 the same day, so the Q15 condition is met and every
+> task may start in the order of section 6.
 
 Base: `fb2a26e` (`main`, Phase 4 pull requests merged through #94). Sources: brief §3 F1-F7,
 §2, §7; roadmap Phase 5; [S3](../research/S3-client-capabilities.md) C1-C2, X1-X2, G1-G2, G6;
@@ -532,6 +532,7 @@ Each needs a decision; my recommendation is in bold.
 - 2026-11-29: **`APPROVED: PHASE 5.`** by the owner. Section 12: Q1-Q17, the recommendation,
   as written. Code tasks wait for Phase 4's G4 (Q15); P5-00c and P5-00s may start. Worker
   models: Sonnet 5.5 high for P5-04a and P5-07, Opus 5.5 high for the rest (section 5).
+- 2026-11-29: Phase 4 closed at gate G4 (owner). Q15's condition is met; code tasks may start.
 - Not verified, to be settled by P5-00s or the owner: every Gemini CLI fact (not installed);
   whether `CLAUDE_CONFIG_DIR` moves `.claude.json`; how often and how Claude Code rewrites it;
   whether a rewritten project server needs approval again; Codex trust storage and profile
