@@ -61,11 +61,14 @@ IDs, verdicts and reason codes, never content; no cloud or external inference AP
   Workspace MCP tooling and `taylorwilsdon/google_workspace_mcp`); cross-server and
   policy-triggered taint (ADR-0018).
 
-## Open question for the owner
+## From deny-by-default to low friction (direction for Phase 8+)
 
-"Reads flow silently" and "no allow rules by default" pull against each other. With the
-starter policy, every tool of a newly protected server asks for terminal approval until the
-user adopts an example policy. A server's own read-only hints cannot be trusted to allow calls,
-because a hostile server could mislabel a send tool as read-only. Ways to narrow the gap, each a
-design call for a later phase: `protect` suggesting a matching example policy for known servers,
-or a per-tool allow list that the user confirms explicitly during onboarding.
+"Reads flow silently" and "no allow rules by default" pull against each other: with the starter
+policy, every tool of a newly protected server asks for terminal approval until the user adopts
+a policy. A server's own read-only hints cannot be trusted to allow calls, because a hostile
+server could mislabel a send tool as read-only. Owner's direction (2026-11-29), to be recorded
+in the Phase 8+ non-technical-user ADR: `protect` offers the matching example policy (with a
+diff to review) for servers it recognises, and an explicit per-tool allow checklist for the
+rest, where `readOnlyHint` is only an informational label and unchecked tools stay denied. A
+proposed audit (dry-run) mode would let a cautious user see what would have been blocked or
+escalated, from content-free events, before enforcing.

@@ -407,6 +407,9 @@ servers only, never real accounts. P6-05 fixes the exact set and sizes.
 - Approval UX and accessibility (owner, 2026-11-29): a terminal bell when an approval request
   arrives, readable multi-line argument formatting instead of single-line JSON, and a visible
   countdown to the approval timeout. Display only: no change to what is approved or for how long.
+  The readable view must keep today's escaping (`escalation/prompt.py` `escape`: every control
+  and non-ASCII character escaped), with tests that ESC/CSI/OSC sequences and bidirectional
+  overrides from a hostile server or argument cannot hide or spoof text in the approve window.
 - Opt-in example policies per server type under `examples/` (email, file storage, issue
   tracker, team chat, filesystem), written around destination and argument boundaries (trusted
   recipient domains, approved channels, sharing scopes, blocked secret paths), chosen and
@@ -438,7 +441,19 @@ Recorded 2026-11-29 (owner). Each needs its ADR accepted and its own plan and ap
   - guided setup of vetted local email and file-storage MCP servers with opt-in destination
     policies; candidate servers are to be evaluated, none is endorsed yet;
   - never a localhost HTTP approval page ([ADR-0012](../decisions/0012-terminal-approval.md)
-    note of 2026-11-29).
+    note of 2026-11-29);
+  - **onboarding allow lists without heuristics** (owner, 2026-11-29): `protect` offers the
+    matching `examples/` policy, with a diff to review, when it recognises a known server; for
+    other servers it shows an explicit per-tool allow checklist in which a server's
+    `readOnlyHint` is only an informational label and unchecked tools stay deny-by-default. Never
+    an automatic allow from hints or tool names (ADR-0005). Open point: where the tool list comes
+    from, because `clients` starts no processes (for example tools already recorded by the pin
+    store, or a preceding audit-mode run);
+  - **audit (dry-run) mode** (proposed, owner input 2026-11-29): a new mode that evaluates policy
+    and pins, records the verdict it *would* have reached in the existing content-free events,
+    and forwards every call. `none` stays the unchanged evaluation baseline. `status` would
+    summarise would-block and would-escalate counts per server and tool. Never a default, never
+    switchable by the runtime `mode` command, and shown by `status` as unenforced.
 - Out of reach for a local proxy, recorded so they are not re-proposed: vendor-hosted connectors
   (for example connectors inside claude.ai or ChatGPT) and the agents' built-in shell and file
   tools.
