@@ -18,7 +18,6 @@ from mcp_security_proxy.clients.model import (
     EntryState,
     Scope,
     Transport,
-    WrapSpec,
     fingerprint,
 )
 
@@ -171,13 +170,3 @@ def test_broken_files_are_unparseable(tmp_path: Path, raw: bytes) -> None:
     assert document.problem is EntryReason.UNPARSEABLE
     assert document.entries == ()
     assert fx.user_file.read_bytes() == raw
-
-
-def test_wrap_and_unwrap_are_not_implemented(tmp_path: Path) -> None:
-    fx = codex_fixture(tmp_path, user_servers={"gh": _codex(stdio_server("npx"))})
-    adapter = CodexAdapter()
-    document = adapter.read(_user_location(fx.user_file))
-    with pytest.raises(NotImplementedError):
-        adapter.wrap(document, document.entries[0], WrapSpec(proxy_command="p", server_id="gh"))
-    with pytest.raises(NotImplementedError):
-        adapter.unwrap(document, None)  # type: ignore[arg-type]

@@ -14,14 +14,25 @@ from __future__ import annotations
 
 import dataclasses
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, MutableMapping, Sequence
 from pathlib import Path
 
 import tomlkit
 from tomlkit.exceptions import TOMLKitError
+from tomlkit.items import Array
+from tomlkit.toml_document import TOMLDocument
 
 from mcp_security_proxy.clients import locations as loc
 from mcp_security_proxy.clients._jsonconfig import BOM, document_from
+from mcp_security_proxy.clients.edit import (
+    WrapRefused,
+    check_entry,
+    check_record,
+    check_spec,
+    find_body,
+    separator_tail,
+    set_command_args,
+)
 from mcp_security_proxy.clients.model import (
     ClientId,
     ConfigDocument,
@@ -32,6 +43,7 @@ from mcp_security_proxy.clients.model import (
     Scope,
     ServerEntry,
     WrapSpec,
+    wrapped_invocation,
 )
 
 __all__ = ["CodexAdapter"]
@@ -143,7 +155,130 @@ class CodexAdapter:
         ]
 
     def wrap(self, document: ConfigDocument, entry: ServerEntry, spec: WrapSpec) -> bytes:
-        raise NotImplementedError("wrapping Codex entries is planned, not implemented yet")
+        """Wrap ``entry`` in the ``tomlkit`` tree; comments, layout and string styles are kept.
+
+        The original command item moves into ``args`` after ``--`` with its own quoting, and
+        the new items are inserted in front of the existing array, so ``unwrap`` can take them
+        out again and give back the original bytes.
+        """
+        self._check(document)
+        check_entry(document, entry)
+        check_spec(document.location.scope, spec, self._os)
+        if entry.command is None:  # check_entry refuses this already
+            raise WrapRefused("only stdio entries are wrapped")
+        tree = _tree(document)
+        body = _body(tree, entry.locator)
+        command, args = wrapped_invocation(spec, entry.command, entry.args)
+        head = list(args[: len(args) - len(entry.args) - 1])
+        if "args" in body:
+            array = body["args"]
+            if not isinstance(array, Array):
+                raise WrapRefused("the entry's args are not an array")
+            single_line = "\n" not in array.as_string()
+            count = len(array)
+            for index, value in enumerate([*head, body["command"]]):
+                array.insert(index, value)
+            if single_line and count:
+                # Re-insert the first original item so it gets the separator space the items
+                # around it have; taking the head out again strips it (see unwrap).
+                first = array[len(head) + 1]
+                del array[len(head) + 1]
+                array.insert(len(head) + 1, first)
+        else:
+            body["args"] = [*head, entry.command]
+        body["command"] = command
+        return _finish(document, tree, entry.locator, command, list(args))
 
     def unwrap(self, document: ConfigDocument, record: ProtectedRecord) -> bytes:
-        raise NotImplementedError("unwrapping Codex entries is planned, not implemented yet")
+        """Restore ``command`` and ``args`` from ``record.original_entry``, including absence.
+
+        When the wrapped array still ends in the original command and arguments, the items in
+        front are removed in place, which gives back the original bytes; otherwise the
+        original values are assigned.
+        """
+        self._check(document)
+        check_record(document, record)
+        tree = _tree(document)
+        body = _body(tree, record.locator)
+        original = record.original_entry
+        command, args = original.get("command"), original.get("args")
+        array = body.get("args")
+        tail = separator_tail(list(array)) if isinstance(array, Array) else None
+        if (
+            isinstance(array, Array)
+            and isinstance(command, str)
+            and tail is not None
+            and tail == [command, *(args if isinstance(args, list) else [])]
+        ):
+            cut = len(array) - len(tail)
+            command_item = array[cut]
+            for _ in range(cut + 1):
+                del array[0]
+            body["command"] = command_item
+            if "args" not in original:
+                del body["args"]
+        else:
+            for key, value in (("command", command), ("args", args)):
+                if key in original:
+                    body[key] = value
+                else:
+                    body.pop(key, None)
+        return _finish(
+            document,
+            tree,
+            record.locator,
+            command,
+            args,
+            has_command="command" in original,
+            has_args="args" in original,
+        )
+
+    def _check(self, document: ConfigDocument) -> None:
+        if document.location.client is not self.client:
+            raise WrapRefused("the file belongs to another client")
+
+
+def _tree(document: ConfigDocument) -> TOMLDocument:
+    text = _decode(document.raw)
+    if text is None:  # read() marks such a file unparseable, which check_entry refuses
+        raise WrapRefused("the file is not UTF-8")
+    return tomlkit.parse(text)
+
+
+def _body(tree: TOMLDocument, locator: Sequence[str]) -> MutableMapping[str, object]:
+    body = find_body(tree, locator)
+    if body is None:
+        raise WrapRefused("the entry is no longer in this file")
+    return body
+
+
+def _finish(
+    document: ConfigDocument,
+    tree: TOMLDocument,
+    locator: Sequence[str],
+    command: object,
+    args: object,
+    *,
+    has_command: bool = True,
+    has_args: bool = True,
+) -> bytes:
+    """Serialise ``tree`` (BOM put back) and check it with ``tomllib``.
+
+    The new file must parse to the old data with only the entry's ``command`` and ``args``
+    changed, and must round-trip through ``tomlkit`` (so it can be unwrapped later).
+    """
+    text = tomlkit.dumps(tree)
+    old_text = _decode(document.raw)
+    if old_text is None:  # _tree refuses this already
+        raise WrapRefused("the file is not UTF-8")
+    expected = tomllib.loads(old_text)
+    target = find_body(expected, locator)
+    if target is None:
+        raise WrapRefused("the entry is no longer in this file")
+    set_command_args(target, command, args, has_command=has_command, has_args=has_args)
+    try:
+        if tomllib.loads(text) != expected or tomlkit.dumps(tomlkit.parse(text)) != text:
+            raise WrapRefused("the edited file would not hold exactly the intended change")
+    except (ValueError, TOMLKitError):
+        raise WrapRefused("the edited file would not parse") from None
+    return (BOM if document.raw.startswith(BOM) else b"") + text.encode("utf-8")
