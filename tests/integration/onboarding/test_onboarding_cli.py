@@ -37,6 +37,7 @@ from test_flow_support import (
     snapshot,
 )
 
+from mcp_security_proxy.clients.display import escape
 from mcp_security_proxy.clients.flow import EXIT_OK, protect
 from mcp_security_proxy.clients.state import load_state
 
@@ -212,13 +213,6 @@ def test_discover_leaves_every_fixture_byte_identical(tmp_path: Path) -> None:
     assert leaked(result.stdout + result.stderr, SECRETS) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "protect skips a not_round_trippable file (here Gemini settings with comments) without "
-        "saying why; Phase 5 plan 4.8 says it refuses that file and says why"
-    ),
-)
 def test_protect_says_why_a_file_with_comments_is_not_offered(tmp_path: Path) -> None:
     root = tmp_path / "root"
     gemini = gemini_fixture(root, user_servers={"gemini-user": _server()}, comments=True)
@@ -229,6 +223,10 @@ def test_protect_says_why_a_file_with_comments_is_not_offered(tmp_path: Path) ->
 
     assert result.returncode == 0, result.stderr
     assert snapshot(fx.sandbox.root) == before
-    # The skipped file or entry is named, with the reason.
-    assert "gemini-user" in result.stdout or str(gemini.user_file) in result.stdout
-    assert "not_round_trippable" in result.stdout or "comment" in result.stdout
+    # The skipped file is named (escaped, as every path is), with the reason (plan 4.8).
+    lines = [line for line in result.stdout.splitlines() if line.startswith("Not offered:")]
+    assert len(lines) == 1, result.stdout
+    assert escape(str(gemini.user_file)) in lines[0]
+    assert "(not_round_trippable)" in lines[0]
+    assert "comments or formatting; it is never written" in lines[0]
+    assert leaked(result.stdout + result.stderr, SECRETS) == []
