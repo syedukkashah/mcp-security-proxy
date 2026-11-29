@@ -185,6 +185,53 @@ def test_edited_wrapped_entry_with_force_still_asks(tmp_path: Path) -> None:
     assert load_state(ctx.data_root).records == ()
 
 
+@pytest.mark.parametrize("force", [False, True])
+def test_record_in_a_file_that_does_not_parse_is_kept(tmp_path: Path, force: bool) -> None:
+    ctx, path = _claude_user(tmp_path)
+    _protect_all(ctx)
+    records = load_state(ctx.data_root).records
+    broken = path.read_bytes()[:-5]  # cut off the closing braces
+    path.write_bytes(broken)
+    before = snapshot(tmp_path)
+    prompter = FakePrompter.scripted([])
+
+    assert restore(ctx, prompter, force=force) == EXIT_FAILED
+
+    assert snapshot(tmp_path) == before
+    assert path.read_bytes() == broken
+    assert load_state(ctx.data_root).records == records
+    assert prompter.questions == []
+    lines = [line for line in prompter.text.splitlines() if line.startswith("Not restored:")]
+    assert lines == [
+        f"Not restored: claude-code user {escape(str(path))} (unparseable): the file does not"
+        " parse, so no server in it can be read; it is never written"
+    ]
+    assert "edited or removed" not in prompter.text
+    assert "no longer in" not in prompter.text
+
+
+def test_entry_removed_from_a_file_that_parses_is_gone_with_force(tmp_path: Path) -> None:
+    ctx, path = _claude_user(tmp_path)
+    _protect_all(ctx)
+    data = json.loads(path.read_text("utf-8"))
+    del data["mcpServers"]["files"]
+    path.write_text(json_text(data), "utf-8")
+    after_edit = path.read_bytes()
+
+    refused = FakePrompter.scripted([])
+    assert restore(ctx, refused) == EXIT_FAILED
+    assert "--force" in refused.text
+    assert len(load_state(ctx.data_root).records) == 1
+
+    prompter = FakePrompter.scripted([True])
+    assert restore(ctx, prompter, force=True) == EXIT_OK
+
+    assert path.read_bytes() == after_edit
+    assert "is no longer in" in prompter.text
+    assert "Not restored:" not in prompter.text
+    assert load_state(ctx.data_root).records == ()
+
+
 def test_two_protects_then_restore_undoes_the_chain(tmp_path: Path) -> None:
     fx = claude_code_fixture(
         tmp_path,

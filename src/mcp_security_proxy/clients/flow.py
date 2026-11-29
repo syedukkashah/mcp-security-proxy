@@ -898,6 +898,15 @@ class _Files:
             return None
         return current_entry_digest(document, record.locator)
 
+    def parses(self, record: ProtectedRecord, raw: bytes) -> bool:
+        """Whether ``raw`` parses as ``record``'s file. Only then can an entry be called gone."""
+        document = self.document(record, raw)
+        return (
+            document is not None
+            and document.data is not None
+            and document.problem is not EntryReason.UNPARSEABLE
+        )
+
 
 @dataclass
 class _Chain:
@@ -907,6 +916,8 @@ class _Chain:
     restored: list[ProtectedRecord] = field(default_factory=list)
     refused: list[ProtectedRecord] = field(default_factory=list)
     gone: list[ProtectedRecord] = field(default_factory=list)
+    # In a file that does not parse: never unwrapped, never removed.
+    unparseable: list[ProtectedRecord] = field(default_factory=list)
     already: list[ProtectedRecord] = field(default_factory=list)
     failed: list[tuple[ProtectedRecord, str]] = field(default_factory=list)
 
@@ -984,6 +995,8 @@ def _chain(
         for record in edited:
             if not force:
                 result.refused.append(record)
+            elif not files.parses(record, snapshot):
+                result.unparseable.append(record)
             elif files.digest(record, snapshot) is None:
                 result.gone.append(record)
             else:
@@ -1012,6 +1025,11 @@ def _flag_server_id(args: Sequence[str]) -> str | None:
             except ValueError:
                 return None
     return None
+
+
+def _say_unparseable(out: Prompter, record: ProtectedRecord) -> None:
+    code = EntryReason.UNPARSEABLE.value
+    _say(out, f"Not restored: {_where(record)} ({code}): {_UNPARSEABLE}")
 
 
 def _unmanaged_id(entry: ServerEntry) -> str:
@@ -1129,6 +1147,13 @@ def restore(
             _say(out, f"Cannot read {_path(path)}: {_message(exc)}")
             failed = True
             continue
+        if not all(known.parses(r, currents[path]) for r in records):
+            # Nothing in it can be checked: no entry is unwrapped and no record removed, with or
+            # without --force.
+            _say_unparseable(out, records[0])
+            del currents[path]
+            failed = True
+            continue
         real = [r for r in records if r not in stand_ins]
         chain = _chain(ctx, known, backups, path, currents[path], real, state.records, force=False)
         stale += chain.already
@@ -1193,6 +1218,9 @@ def restore(
             done.append(record)
         for record, why in chain.failed:
             _say(out, f"Cannot restore {escape(record.name)}: {escape_line(why)}")
+            failed = True
+        for record in chain.unparseable:
+            _say_unparseable(out, record)
             failed = True
         for record in chain.gone:
             _say(
@@ -1286,13 +1314,15 @@ def _stale_after(
 ) -> tuple[ProtectedRecord, ...]:
     """Records of ``path`` that no longer describe the file once ``restored`` is in place.
 
-    A record whose file the client no longer lists cannot be checked and is kept.
+    A record whose file the client no longer lists, or whose restored bytes do not parse, cannot
+    be checked and is kept.
     """
     return tuple(
         record
         for record in state.records
         if record.path == path
         and known.location(record) is not None
+        and known.parses(record, restored)
         and known.digest(record, restored) != record.wrapped_digest
     )
 
