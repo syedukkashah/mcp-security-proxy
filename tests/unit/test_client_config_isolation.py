@@ -116,6 +116,24 @@ def test_protected_paths_cover_system_and_managed_locations(
         assert _norm(other) not in paths, other
 
 
+@pytest.mark.skipif(os.name != "nt", reason="the MSIX build of Claude Desktop is Windows only")
+def test_claude_data_under_local_app_data_is_protected_as_a_whole(
+    tmp_path: Path, protected_paths_for: Callable[[Mapping[str, str]], tuple[str, ...]]
+) -> None:
+    local = tmp_path / "local"  # absent on disk: the guard must not need to list it
+    paths = protected_paths_for({"LOCALAPPDATA": str(local)})
+    assert _norm(local / "Claude-Data") in paths
+    assert not any(path.startswith(_norm(local / "Claude-Data") + os.sep) for path in paths)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows protects Claude-Data")
+def test_claude_data_is_not_protected_on_posix(
+    tmp_path: Path, protected_paths_for: Callable[[Mapping[str, str]], tuple[str, ...]]
+) -> None:
+    paths = protected_paths_for({"LOCALAPPDATA": str(tmp_path / "local")})
+    assert _norm(tmp_path / "local" / "Claude-Data") not in paths
+
+
 def test_environment_values_that_are_not_absolute_here_are_skipped(
     protected_paths_for: Callable[[Mapping[str, str]], tuple[str, ...]],
 ) -> None:

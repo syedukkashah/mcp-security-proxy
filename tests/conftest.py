@@ -143,6 +143,9 @@ def compute_protected_paths(env: Mapping[str, str]) -> tuple[str, ...]:
     local_app_data = _absolute(env, "LOCALAPPDATA")
     if local_app_data:
         raw += _store_claude_packages(os.path.join(local_app_data, "Packages"))
+        if os.name == "nt":
+            # Claude Desktop (MSIX build) keeps its configuration in a per-package folder here.
+            raw.append(os.path.join(local_app_data, "Claude-Data"))
     found: list[str] = []
     for path in raw:
         for form in _normalize(path):
