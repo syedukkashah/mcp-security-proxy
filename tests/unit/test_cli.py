@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import logging
+from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
@@ -44,7 +45,7 @@ def test_help_lists_commands_and_marks_no_stubs(capsys: pytest.CaptureFixture[st
     def line_for(command: str) -> str:
         return next(line for line in lines if line.strip().startswith(command + " "))
 
-    for command in ("run", "policy", "discover", "protect", "restore"):
+    for command in ("run", "policy", "discover", "protect", "restore", "status"):
         assert "(not implemented yet)" not in line_for(command)
     assert captured.err == ""
 
@@ -53,7 +54,7 @@ def test_no_args_prints_help_and_returns_zero(capsys: pytest.CaptureFixture[str]
     assert main([]) == 0
     captured = capsys.readouterr()
     assert captured.out.startswith("usage: mcp-security-proxy")
-    assert "{run,policy,guard,approve,mode,hook,discover,protect,restore}" in captured.out
+    assert "{run,policy,guard,approve,mode,hook,discover,protect,restore,status}" in captured.out
     assert captured.err == ""
 
 
@@ -71,6 +72,8 @@ def test_no_args_prints_help_and_returns_zero(capsys: pytest.CaptureFixture[str]
             ["restore", "--backup", "20261129T101500Z-3f9c2a1b", "--whole-file"],
             {"server_ids": [], "backup": "20261129T101500Z-3f9c2a1b", "whole_file": True},
         ),
+        (["status"], {"project": None}),
+        (["status", "--project", "p"], {"project": Path("p")}),
     ],
 )
 def test_onboarding_commands_dispatch_to_clients_ui(
@@ -92,6 +95,46 @@ def test_onboarding_commands_dispatch_to_clients_ui(
         assert getattr(parsed, name) == value
     assert hooks.policy_path == cli._default_policy_path()
     assert hooks.tool_version == mcp_security_proxy.__version__
+    assert hooks.status is not None
+
+
+def test_status_hooks_report_the_approval_mode_and_reject_an_invalid_policy(
+    tmp_path: Path,
+) -> None:
+    hooks = cli._client_hooks().status
+    assert hooks is not None
+    with_mode = tmp_path / "mode.toml"
+    with_mode.write_text('version = 1\n[approval]\nmode = "terminal-only"\n', encoding="utf-8")
+    without = tmp_path / "plain.toml"
+    without.write_text("version = 1\n", encoding="utf-8")
+    broken = tmp_path / "broken.toml"
+    broken.write_text("version = [\n", encoding="utf-8")
+
+    assert hooks.check_policy(with_mode).approval_mode == "terminal-only"
+    assert hooks.check_policy(without).approval_mode is None
+    with pytest.raises(ValueError, match="Invalid policy"):
+        hooks.check_policy(broken)
+
+
+def test_status_hooks_summarise_seven_days_of_events(tmp_path: Path) -> None:
+    hooks = cli._client_hooks().status
+    assert hooks is not None
+    now = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
+    day = tmp_path / "2026-11-29"
+    day.mkdir()
+    event = {
+        "timestamp": "2026-11-29T11:00:00+00:00",
+        "event_type": "call_checked",
+        "server_id": "gh",
+        "verdict": "block",
+        "reason_codes": ["policy.no_rule"],
+    }
+    old = {**event, "timestamp": "2026-11-22T11:00:00+00:00"}
+    (day / "s.jsonl").write_text(f"{json.dumps(event)}\n{json.dumps(old)}\n", "utf-8")
+
+    summary = hooks.summarise_events(tmp_path, now)
+
+    assert [(s.server_id, s.blocks) for s in summary.servers] == [("gh", 1)]
 
 
 @pytest.mark.parametrize("command", ["protect", "restore"])
