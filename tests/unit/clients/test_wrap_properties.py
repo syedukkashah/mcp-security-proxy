@@ -11,45 +11,22 @@ Files are built with ``clients_support`` under ``tmp_path`` only.
 from __future__ import annotations
 
 import itertools
-import json
-import tomllib
-from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from clients_support import (
-    ServerSpec,
-    claude_code_fixture,
-    codex_fixture,
-    gemini_fixture,
-    json_text,
-    stdio_server,
-)
+from clients_cases import CASE_IDS, CASES, Case, adapter_for, parsed_entry, read_document
+from clients_support import ServerSpec
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from test_flow_support import desktop_family
 
-from mcp_security_proxy.clients.claude_code import ClaudeCodeAdapter
-from mcp_security_proxy.clients.claude_desktop import ClaudeDesktopAdapter
-from mcp_security_proxy.clients.codex import CodexAdapter
 from mcp_security_proxy.clients.edit import (
     PROXY_NAME,
     current_entry_digest,
     derive_server_id,
     entry_body,
 )
-from mcp_security_proxy.clients.gemini import GeminiAdapter
-from mcp_security_proxy.clients.locations import OsFamily, claude_desktop_files, current_os_family
-from mcp_security_proxy.clients.model import (
-    ClientAdapter,
-    ClientId,
-    ConfigDocument,
-    ProtectedRecord,
-    Scope,
-    WrapSpec,
-    fingerprint,
-)
+from mcp_security_proxy.clients.model import ClientId, ProtectedRecord, Scope, WrapSpec, fingerprint
 from mcp_security_proxy.core.identifiers import SERVER_ID_PATTERN
 
 # Printable text: no control characters (TOML forbids most of them raw) and no lone surrogates
@@ -87,110 +64,12 @@ def _fresh(tmp_path: Path) -> Path:
     return root
 
 
-# A case writes a fixture holding ``servers`` under ``root`` and returns the file it wrote and
-# the environment that points the client at it.
-Writer = Callable[[Path, dict[str, ServerSpec]], tuple[Path, dict[str, str], Path]]
-
-
-def _claude(scope: Scope) -> Writer:
-    def write(root: Path, servers: dict[str, ServerSpec]) -> tuple[Path, dict[str, str], Path]:
-        specs = {name: stdio_server(**spec) for name, spec in servers.items()}  # type: ignore[arg-type]
-        key = {Scope.USER: "user_servers", Scope.LOCAL: "local_servers"}.get(
-            scope, "project_servers"
-        )
-        fx = claude_code_fixture(root, extra_user_data={"numStartups": 3}, **{key: specs})  # type: ignore[arg-type]
-        path = fx.project_file if scope is Scope.PROJECT else fx.user_file
-        return path, fx.env, fx.project
-
-    return write
-
-
-def _desktop(root: Path, servers: dict[str, ServerSpec]) -> tuple[Path, dict[str, str], Path]:
-    fx = claude_code_fixture(root)
-    if desktop_family() is OsFamily.WINDOWS:
-        path = root / "appdata" / "Claude" / "claude_desktop_config.json"
-    else:
-        path = root / "home" / "Library" / "Application Support" / "Claude"
-        path = path / "claude_desktop_config.json"
-    assert path in claude_desktop_files(fx.env, desktop_family())
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(json_text({"mcpServers": servers, "globalShortcut": "Ctrl+Space"}).encode())
-    return path, fx.env, fx.project
-
-
-def _codex(scope: Scope) -> Writer:
-    def write(root: Path, servers: dict[str, ServerSpec]) -> tuple[Path, dict[str, str], Path]:
-        if scope is Scope.PROJECT:
-            fx = codex_fixture(root, project_servers=servers)
-            return fx.project_file, fx.env, fx.project
-        fx = codex_fixture(root, user_servers=servers, extra_user_toml='# kept\nmodel = "o3"')
-        return fx.user_file, fx.env, fx.project
-
-    return write
-
-
-def _gemini(scope: Scope) -> Writer:
-    def write(root: Path, servers: dict[str, ServerSpec]) -> tuple[Path, dict[str, str], Path]:
-        specs = {name: stdio_server(**spec) for name, spec in servers.items()}  # type: ignore[arg-type]
-        if scope is Scope.PROJECT:
-            fx = gemini_fixture(root, project_servers=specs)
-            return fx.project_file, fx.env, fx.project
-        fx = gemini_fixture(root, user_servers=specs)
-        return fx.user_file, fx.env, fx.project
-
-    return write
-
-
-def _adapters() -> dict[ClientId, ClientAdapter]:
-    family = current_os_family()
-    return {
-        ClientId.CLAUDE_CODE: ClaudeCodeAdapter(family),
-        ClientId.CLAUDE_DESKTOP: ClaudeDesktopAdapter(desktop_family()),
-        ClientId.CODEX: CodexAdapter(family),
-        ClientId.GEMINI: GeminiAdapter(family),
-    }
-
-
-CASES: list[tuple[str, ClientId, Scope, Writer]] = [
-    ("claude-code-user", ClientId.CLAUDE_CODE, Scope.USER, _claude(Scope.USER)),
-    ("claude-code-local", ClientId.CLAUDE_CODE, Scope.LOCAL, _claude(Scope.LOCAL)),
-    ("claude-code-project", ClientId.CLAUDE_CODE, Scope.PROJECT, _claude(Scope.PROJECT)),
-    ("claude-desktop-user", ClientId.CLAUDE_DESKTOP, Scope.USER, _desktop),
-    ("codex-user", ClientId.CODEX, Scope.USER, _codex(Scope.USER)),
-    ("codex-project", ClientId.CODEX, Scope.PROJECT, _codex(Scope.PROJECT)),
-    ("gemini-user", ClientId.GEMINI, Scope.USER, _gemini(Scope.USER)),
-    ("gemini-project", ClientId.GEMINI, Scope.PROJECT, _gemini(Scope.PROJECT)),
-]
-
-
-def _document(
-    adapter: ClientAdapter, path: Path, env: dict[str, str], project: Path, scope: Scope
-) -> ConfigDocument:
-    for location in adapter.locations(env, project):
-        if location.path == path and location.scope is scope:
-            return adapter.read(location)
-    raise AssertionError(f"{adapter.client.value} lists no {scope.value} location at the fixture")
-
-
-def _parsed_entry(raw: bytes, path: Path, locator: tuple[str, ...]) -> dict[str, object]:
-    node: object = tomllib.loads(raw.decode("utf-8")) if path.suffix == ".toml" else json.loads(raw)
-    for key in locator:
-        assert isinstance(node, dict)
-        node = node[key]
-    assert isinstance(node, dict)
-    return node
-
-
-@pytest.mark.parametrize(
-    ("client", "scope", "writer"), [c[1:] for c in CASES], ids=[c[0] for c in CASES]
-)
+@pytest.mark.parametrize("case", CASES, ids=CASE_IDS)
 @PROPERTY_SETTINGS
 @given(command=_COMMANDS, args=_ARGS, proxy_dir=_TEXT.filter(lambda s: s.strip(" ") == s))
 def test_wrap_then_unwrap_gives_back_entry_and_bytes(
     tmp_path: Path,
-    client: ClientId,
-    scope: Scope,
-    writer: Writer,
+    case: Case,
     command: str,
     args: list[str],
     proxy_dir: str,
@@ -200,9 +79,10 @@ def test_wrap_then_unwrap_gives_back_entry_and_bytes(
         "target": {"command": command, "args": args, "env": {"API_KEY": "fake-value"}},
         "neighbour": {"command": "npx", "args": ["-y", "other"]},
     }
-    path, env, project = writer(root, servers)
-    adapter = _adapters()[client]
-    document = _document(adapter, path, env, project, scope)
+    written = case.write(root, servers)
+    path, scope = written.path, case.scope
+    adapter = adapter_for(case.client)
+    document = read_document(case, written)
     original = document.raw
     target = next(e for e in document.entries if e.name == "target")
     assert (target.command, list(target.args)) == (command, args)
@@ -223,7 +103,7 @@ def test_wrap_then_unwrap_gives_back_entry_and_bytes(
     after = adapter.read(document.location)
 
     # Only command and args changed; the original follows "--" verbatim (plan 4.3).
-    body = _parsed_entry(wrapped, path, target.locator)
+    body = parsed_entry(path, target.locator, wrapped)
     head = ["run", "--server-id", "target"]
     if spec.policy is not None:
         head += ["--policy", str(spec.policy)]
@@ -231,15 +111,15 @@ def test_wrap_then_unwrap_gives_back_entry_and_bytes(
     assert body["args"] == [*head, "--", command, *args]
     assert body["env"] == {"API_KEY": "fake-value"}
     neighbour = next(e for e in document.entries if e.name == "neighbour")
-    assert _parsed_entry(wrapped, path, neighbour.locator) == _parsed_entry(
-        original, path, neighbour.locator
+    assert parsed_entry(path, neighbour.locator, wrapped) == parsed_entry(
+        path, neighbour.locator, original
     )
 
     digest = current_entry_digest(after, target.locator)
     assert digest is not None
     record = ProtectedRecord(
         server_id="target",
-        client=client,
+        client=case.client,
         scope=scope,
         path=path,
         locator=target.locator,
