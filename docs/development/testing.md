@@ -46,6 +46,34 @@ on pull requests:
 - **build** (Ubuntu): `uv build`, then installs the built wheel in a fresh virtual environment and
   runs `mcp-security-proxy --version` and `--help`.
 
+### Running the CI matrix locally
+
+GitHub Actions cannot start jobs for this private repository at the moment (account billing;
+owner, 2026-11-30). Until it can, the same matrix runs on a developer machine with
+`scripts/ci_local.py`, and its summary is the evidence a pull request or gate needs:
+
+```sh
+python scripts/ci_local.py                        # every job, at HEAD
+python scripts/ci_local.py --ref main --jobs lint,test-3.12
+```
+
+PowerShell is the same (`python scripts\ci_local.py ...`). Each job starts from a clean export of
+one commit, never from the working tree:
+
+- `lint`, `build`, `test-3.11`, `test-3.12` and `test-3.13` run on Linux in Docker, from the uv
+  image pinned by digest in the script (the uv version `ci.yml` pins), as an unprivileged user
+  so the POSIX permission tests behave as on a runner. Docker Desktop (or another Docker
+  engine) must be running; the first run downloads the image and each job downloads its Python
+  and dependencies.
+- `test-windows` runs natively on Windows in a temporary `git worktree` with its own
+  `uv sync --locked` environment, removed afterwards.
+
+Jobs run one after another, because the suite needs a lot of memory. Logs go to one file per
+job and `summary.txt` (commit, start time, image, result per job) in a new temporary directory,
+or in `--out`. The differences from GitHub Actions: Debian instead of the `ubuntu-latest` image,
+and Docker's network and CPU instead of a hosted runner's. The Python versions, uv version,
+lockfile and commands are the same.
+
 ## Rules for tests
 
 - **Never touch real MCP client configurations.** Tests that deal with configs use temporary

@@ -433,7 +433,9 @@ In CI, with no real client and no model:
 8. No configuration content appears in any event or log line. Backups and state are
    user-only on POSIX.
 9. Format, Ruff, mypy and the full test matrix pass; the architecture test covers the
-   `clients` rules.
+   `clients` rules. While GitHub Actions cannot run (owner, 2026-11-30), the matrix runs with
+   `scripts/ci_local.py` (`docs/development/testing.md`), and its summary for the commit
+   under review is recorded in the gate worklog.
 
 Manual, by the owner, like the Phase 3 smoke run and the Phase 4 check: in a throwaway root
 with every environment override from P5-04a, a throwaway project and fixture servers only. Run
