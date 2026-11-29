@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
-from clients_support import json_text
+import pytest
+from clients_fakes import FakePrompter
+from clients_support import claude_code_fixture, codex_fixture, json_text, stdio_server
+from test_flow_support import make_context, merged
 
 from mcp_security_proxy.clients.diff import masked_diff
 from mcp_security_proxy.clients.display import MASK, escape_line, masked_view
+from mcp_security_proxy.clients.flow import EXIT_OK, discover, protect
 
 SECRETS = ("env-value-1", "opt-value-2", "url-pass-3", "query-4", "header-5", "top-6", "note-7")
 
@@ -103,3 +108,117 @@ def test_escape_line_leaves_only_printable_ascii() -> None:
     escaped = escape_line(hostile)
     assert escaped == "a\\u001b[2J\\u0007\\u007f\\u009b\\u202e\\u00e9\\ud83d\\ude00\\"
     assert all(0x20 <= ord(ch) < 0x7F for ch in escaped)
+
+
+# Argument forms that once leaked through every view (decision 6); "--port 8080" stays readable.
+FORM_ARGS = [
+    "-e",
+    "GITHUB_PERSONAL_ACCESS_TOKEN=leak-01",
+    "-e",
+    "OTHER=leak-02",
+    "API_KEY=leak-03",
+    "-H",
+    "X-Api-Key: leak-04",
+    "--key",
+    "leak-05",
+    "--private-key=leak-06",
+    "--password:leak-07",
+    "--session",
+    "leak-08",
+    "--port",
+    "8080",
+]
+SHELL_ARGS = ["/c", "set TOKEN=leak-09&& npx srv"]
+FORM_SECRETS = tuple(f"leak-0{n}" for n in range(1, 10))
+
+
+def _form_config(command: str) -> bytes:
+    servers = {
+        "docker": {"command": command, "args": FORM_ARGS},
+        "shell": {"command": "cmd", "args": SHELL_ARGS},
+    }
+    return (json_text({"mcpServers": servers}) + "\n").encode("utf-8")
+
+
+def test_credential_forms_never_reach_a_diff() -> None:
+    old = masked_view(_form_config("docker"), toml=False)
+    new = masked_view(_form_config("/opt/proxy/mcp-security-proxy"), toml=False)
+    assert old is not None
+    assert new is not None
+    diff = masked_diff(old, new, escape_line, context=50)
+    for secret in FORM_SECRETS:
+        assert secret not in diff
+    assert '"GITHUB_PERSONAL_ACCESS_TOKEN=***"' in diff
+    assert '"--port",' in diff
+    assert '"8080"' in diff
+    assert '"set TOKEN=***&& npx srv"' in diff
+
+
+def test_credential_forms_never_reach_dry_run_or_discover(tmp_path: Path) -> None:
+    claude = claude_code_fixture(
+        tmp_path,
+        user_servers={
+            "docker": stdio_server("docker", FORM_ARGS),
+            "shell": stdio_server("cmd", SHELL_ARGS),
+        },
+    )
+    codex = codex_fixture(
+        tmp_path, user_servers={"docker": {"command": "docker", "args": FORM_ARGS}}
+    )
+    ctx = make_context(tmp_path, merged(claude.env, codex.env), claude.project)
+    dry, listing = FakePrompter.scripted([]), FakePrompter()
+
+    assert protect(ctx, dry, dry_run=True) == EXIT_OK
+    assert discover(ctx, listing) == EXIT_OK
+
+    for text in (dry.text, listing.text):
+        for secret in FORM_SECRETS:
+            assert secret not in text
+        assert "8080" in text
+        assert "npx srv" in text
+    assert '"--private-key=***"' in dry.text  # the JSON diff
+    assert '"--password:***"' in dry.text  # the TOML diff keeps the same masking
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"x": {"type": "leak-10"}},
+        {"x": {"type": {"token": "leak-10"}}},
+        {"mcpServers": {"s": {"type": {"token": "leak-10"}}}},
+        {"mcpServers": {"s": {"timeout": [{"a": "leak-10"}]}}},
+    ],
+)
+def test_setting_keys_show_only_plain_values_inside_an_entry(data: dict[str, object]) -> None:
+    view = masked_view((json_text(data) + "\n").encode("utf-8"), toml=False)
+    assert view is not None
+    assert b"leak-10" not in view
+
+
+def test_plain_settings_inside_an_entry_stay_readable() -> None:
+    data = {"mcpServers": {"s": {"type": "stdio", "cwd": "/w", "enabled_tools": ["t1", "t2"]}}}
+    view = masked_view((json_text(data) + "\n").encode("utf-8"), toml=False)
+    assert view is not None
+    assert json.loads(view)["mcpServers"]["s"] == data["mcpServers"]["s"]
+
+
+def test_toml_setting_keys_show_only_plain_values_inside_an_entry() -> None:
+    raw = (
+        b'type = "leak-10"\n'
+        b"[other]\n"
+        b'cwd = "leak-11"\n'
+        b"[mcp_servers.s]\n"
+        b'command = "npx"\n'
+        b'enabled_tools = ["t1"]\n'
+        b"startup_timeout_sec = 20\n"
+        b"[mcp_servers.s.trust]\n"
+        b'token = "leak-12"\n'
+    )
+    view = masked_view(raw, toml=True)
+    assert view is not None
+    text = view.decode("utf-8")
+    for secret in ("leak-10", "leak-11", "leak-12"):
+        assert secret not in text
+    assert 'enabled_tools = ["t1"]' in text
+    assert "startup_timeout_sec = 20" in text
+    assert 'command = "npx"' in text
