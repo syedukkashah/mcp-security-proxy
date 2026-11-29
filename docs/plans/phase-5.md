@@ -1,9 +1,9 @@
 # Phase 5 plan: MCP configuration discovery and consented onboarding (capability F)
 
-> **Status: draft, awaiting approval.** Revision 1, 2026-11-28. Drafted before
-> `APPROVED: PHASE 5.`, as P4-00 was for Phase 4. Phase 4's fresh whole-phase review and gate
-> G4 are still open. Models follow AGENTS.md rule 11 (Opus 5.5 by default). Nothing in this
-> plan starts until the owner approves it and answers section 12.
+> **Status: approved, not started.** Revision 1, 2026-11-28. `APPROVED: PHASE 5.` was given on
+> 2026-11-29 with every section 12 recommendation accepted, and the worker models set per task
+> (section 5). P5-00c and P5-00s may start now. Worker code tasks wait until Phase 4's
+> whole-phase review and gate G4 close (Q15).
 
 Base: `fb2a26e` (`main`, Phase 4 pull requests merged through #94). Sources: brief §3 F1-F7,
 §2, §7; roadmap Phase 5; [S3](../research/S3-client-capabilities.md) C1-C2, X1-X2, G1-G2, G6;
@@ -371,8 +371,13 @@ cannot be tested in CI, and does not exist for every scope or for Gemini.
 ## 5. Work decomposition and owners
 
 Each task is one pull request of about 1,000 changed lines or less, against `main`, with its
-own tests, docs and worklog (`docs/worklogs/phase-5/<task-id>.md`). Every task runs on Opus 5.5
-(AGENTS.md rule 11). Workers escalate design questions; they do not answer them.
+own tests, docs and worklog (`docs/worklogs/phase-5/<task-id>.md`). Workers escalate design
+questions; they do not answer them.
+
+Models (owner, 2026-11-29, within AGENTS.md rule 11), all at effort `high`: **Sonnet 5.5** for
+P5-04a (test fixtures) and P5-07 (docs); **Opus 5.5** for every other task. A Sonnet task that
+is uncertain, fails unexpectedly or returns a result that does not check out is redone on
+Opus.
 
 | ID | Owner | Scope and exclusive files | Depends on |
 |---|---|---|---|
@@ -524,6 +529,9 @@ Each needs a decision; my recommendation is in bold.
 ## Approval record and status
 
 - 2026-11-28: revision 1 drafted (P5-00) by the orchestrator, from `fb2a26e`.
+- 2026-11-29: **`APPROVED: PHASE 5.`** by the owner. Section 12: Q1-Q17, the recommendation,
+  as written. Code tasks wait for Phase 4's G4 (Q15); P5-00c and P5-00s may start. Worker
+  models: Sonnet 5.5 high for P5-04a and P5-07, Opus 5.5 high for the rest (section 5).
 - Not verified, to be settled by P5-00s or the owner: every Gemini CLI fact (not installed);
   whether `CLAUDE_CONFIG_DIR` moves `.claude.json`; how often and how Claude Code rewrites it;
   whether a rewritten project server needs approval again; Codex trust storage and profile

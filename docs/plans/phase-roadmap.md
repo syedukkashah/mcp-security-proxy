@@ -332,8 +332,11 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 
 ## Phase 5: MCP configuration discovery and consented onboarding (capability F)
 
-> **Planned in [`phase-5.md`](phase-5.md)** (revision 1, draft, awaiting approval). Until the
-> owner approves it, the outline below stands unchanged.
+> **Superseded by [`phase-5.md`](phase-5.md)** (approved 2026-11-29). That plan's task table
+> (P5-00s, P5-00c, P5-01, P5-02, P5-03, P5-04a, P5-04b, P5-05, P5-06, P5-07, P5-08), exit
+> criteria and section 12 answers replace the table and questions below. The open questions are
+> settled there: user-level files are in scope (4.1) and the Windows path rule is 4.3. There is
+> no `--yes` flag (4.7), the restore rule is 4.9, and `status` is added (4.12).
 
 **Goal.** `<cli> discover` (read-only), `<cli> protect` (interactive, with consent and backups) and `<cli> restore`.
 
