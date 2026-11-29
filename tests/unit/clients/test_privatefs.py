@@ -35,7 +35,7 @@ def test_ensure_private_dir_creates_parents(tmp_path: Path) -> None:
 def test_ensure_private_dir_refuses_a_file(tmp_path: Path) -> None:
     target = tmp_path / "file"
     target.write_bytes(b"")
-    with pytest.raises(OSError):
+    with pytest.raises(FileExistsError):
         ensure_private_dir(target)
 
 
