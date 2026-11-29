@@ -15,7 +15,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from mcp_security_proxy.clients import locations as loc
-from mcp_security_proxy.clients._jsonconfig import mark_shadowed, read_json, top_level_servers
+from mcp_security_proxy.clients._jsonconfig import (
+    mark_shadowed,
+    parse_json_document,
+    top_level_servers,
+)
 from mcp_security_proxy.clients.edit import WrapRefused, unwrap_json, wrap_json
 from mcp_security_proxy.clients.model import (
     ClientId,
@@ -79,7 +83,14 @@ class GeminiAdapter:
     def read(self, location: ConfigLocation) -> ConfigDocument:
         if location.client is not self.client:
             raise ValueError("location belongs to another client")
-        return read_json(self.client, location, top_level_servers, allow_comments=True)
+        return self.parse(location, location.path.read_bytes())
+
+    def parse(self, location: ConfigLocation, raw: bytes) -> ConfigDocument:
+        if location.client is not self.client:
+            raise ValueError("location belongs to another client")
+        return parse_json_document(
+            self.client, location, raw, top_level_servers, allow_comments=True
+        )
 
     def _rank(self, document: ConfigDocument) -> int:
         location = document.location

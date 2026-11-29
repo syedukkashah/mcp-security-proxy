@@ -115,7 +115,11 @@ class CodexAdapter:
     def read(self, location: ConfigLocation) -> ConfigDocument:
         if location.client is not self.client:
             raise ValueError("location belongs to another client")
-        raw = location.path.read_bytes()
+        return self.parse(location, location.path.read_bytes())
+
+    def parse(self, location: ConfigLocation, raw: bytes) -> ConfigDocument:
+        if location.client is not self.client:
+            raise ValueError("location belongs to another client")
         text = _decode(raw)
         try:
             if text is None:

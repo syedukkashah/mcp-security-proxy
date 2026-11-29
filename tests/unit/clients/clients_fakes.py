@@ -61,7 +61,9 @@ class FakeAdapter:
         self.reads.append(location.path)
         if location.path not in self.files:
             raise FileNotFoundError(location.path)
-        raw = self.files[location.path]
+        return self.parse(location, self.files[location.path])
+
+    def parse(self, location: ConfigLocation, raw: bytes) -> ConfigDocument:
         try:
             data = json.loads(raw.decode("utf-8"))
             servers = data["mcpServers"]

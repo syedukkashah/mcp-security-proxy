@@ -13,7 +13,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from mcp_security_proxy.clients import locations as loc
-from mcp_security_proxy.clients._jsonconfig import mark_shadowed, read_json, top_level_servers
+from mcp_security_proxy.clients._jsonconfig import (
+    mark_shadowed,
+    parse_json_document,
+    top_level_servers,
+)
 from mcp_security_proxy.clients.edit import WrapRefused, unwrap_json, wrap_json
 from mcp_security_proxy.clients.model import (
     ClientId,
@@ -85,8 +89,13 @@ class ClaudeCodeAdapter:
     def read(self, location: ConfigLocation) -> ConfigDocument:
         if location.client is not self.client:
             raise ValueError("location belongs to another client")
+        return self.parse(location, location.path.read_bytes())
+
+    def parse(self, location: ConfigLocation, raw: bytes) -> ConfigDocument:
+        if location.client is not self.client:
+            raise ValueError("location belongs to another client")
         if location.scope is not Scope.LOCAL:
-            return read_json(self.client, location, top_level_servers)
+            return parse_json_document(self.client, location, raw, top_level_servers)
         if location.project_root is None:  # ConfigLocation already rejects this
             raise ValueError("a local location needs a project_root")
         key = project_key(location.project_root)
@@ -107,7 +116,7 @@ class ClaudeCodeAdapter:
                 return None
             return ("projects", found, "mcpServers"), body["mcpServers"]
 
-        return read_json(self.client, location, local_servers)
+        return parse_json_document(self.client, location, raw, local_servers)
 
     def resolve(self, documents: Sequence[ConfigDocument]) -> list[ConfigDocument]:
         return mark_shadowed(documents, lambda document: _RANK.get(document.location.scope))
