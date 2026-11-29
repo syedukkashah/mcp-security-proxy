@@ -31,7 +31,7 @@ socket name over `SUN_LEN`); `--no-daemon` avoids it. Not relevant to the proxy.
 - **D1 (owner, 2026-11-29): list, never wrap.** Row 6: wrapping one layer of a Codex server
   defined in several layers can combine a project `command` with the user layer's wrapped
   `args`. Such entries are `not-supported` with the new reason `merged_layers`.
-- **D2 (proposed, awaiting owner sign-off).** Row 9. `approve` is not affected: approval
+- **D2 (owner, 2026-11-29): approved as proposed.** Row 9. `approve` is not affected: approval
   endpoint records live under `tempfile.gettempdir()` (`escalation/discovery.py`), and Codex
   forwards `TMPDIR`, `TEMP` and `TMP`. What differs on POSIX with `XDG_STATE_HOME` set is the
   proxy's state directory (events, pins, inspections, intent store): a Codex-started proxy uses
