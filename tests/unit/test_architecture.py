@@ -43,6 +43,37 @@ GUARD_ONLY_MODULES = {"torch", "transformers", "huggingface_hub", "safetensors",
 FORBIDDEN_STDLIB: dict[str, set[str]] = {
     "intent": {"asyncio", "http", "socket", "ssl", "subprocess", "urllib.request"},
     "escalation": {"marshal", "pickle", "shelve"},
+    # Onboarding reads and writes files only: it never runs a client or reaches the network
+    # (ADR-0016).
+    "clients": {"http", "socket", "subprocess", "urllib.request"},
+}
+# Process-starting ``os`` functions, banned per component alongside FORBIDDEN_STDLIB.
+FORBIDDEN_OS_CALLS: dict[str, set[str]] = {
+    "clients": {
+        "execl",
+        "execle",
+        "execlp",
+        "execlpe",
+        "execv",
+        "execve",
+        "execvp",
+        "execvpe",
+        "fork",
+        "forkpty",
+        "popen",
+        "posix_spawn",
+        "posix_spawnp",
+        "spawnl",
+        "spawnle",
+        "spawnlp",
+        "spawnlpe",
+        "spawnv",
+        "spawnve",
+        "spawnvp",
+        "spawnvpe",
+        "startfile",
+        "system",
+    },
 }
 
 
@@ -101,6 +132,27 @@ def _dynamic_imports(path: Path) -> list[str]:
     return found
 
 
+def _os_calls(path: Path, names: set[str]) -> list[str]:
+    """Return every use of a banned ``os`` function, as ``os.name`` or imported by name."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Attribute)
+            and node.attr in names
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "os"
+        ):
+            found.append(f"os.{node.attr} at line {node.lineno}")
+        elif isinstance(node, ast.ImportFrom) and node.module == "os":
+            found.extend(
+                f"from os import {alias.name} at line {node.lineno}"
+                for alias in node.names
+                if alias.name in names or alias.name == "*"
+            )
+    return found
+
+
 MODULES = sorted(SRC.rglob("*.py"))
 
 
@@ -140,6 +192,27 @@ def test_model_libraries_and_banned_modules_stay_out(path: Path) -> None:
             assert component == "guard", f"{component} must not import a model library ({name})"
         banned = FORBIDDEN_STDLIB.get(component, set())
         assert not _matches(name, banned), f"{component} must not import {name}"
+
+
+@pytest.mark.parametrize("path", MODULES, ids=lambda p: p.relative_to(SRC).as_posix())
+def test_banned_os_process_calls_stay_out(path: Path) -> None:
+    banned = FORBIDDEN_OS_CALLS.get(_component(path), set())
+    assert _os_calls(path, banned) == [], f"{_component(path)} must not start processes"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import os; os.system('x')",
+        "from os import popen",
+        "from os import *",
+        "import os; os.startfile",
+    ],
+)
+def test_os_call_detector_catches_known_forms(tmp_path: Path, source: str) -> None:
+    probe = tmp_path / "probe.py"
+    probe.write_text(source, encoding="utf-8")
+    assert _os_calls(probe, FORBIDDEN_OS_CALLS["clients"]), f"not detected: {source!r}"
 
 
 @pytest.mark.parametrize(

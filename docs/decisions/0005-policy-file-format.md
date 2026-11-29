@@ -74,3 +74,12 @@ Reason messages are fixed templates. They name the rule ID but never include arg
 - `changed_tool = "block"` can strand a user after a legitimate server update until the tool is re-pinned (`IdentityStore.repin`). A user-facing re-pin command is planned for Phase 2 or 5.
 - Policy authors are trusted. Regex patterns aren't sandboxed beyond the input-length bound.
 - **Revisit when:** transport (Phase 2) needs per-server settings beyond `trust`, or evaluation (Phase 6) needs additional constraint kinds.
+
+## Note 2026-11-29 (Phase 5, starter policy)
+
+Onboarding offers a starter policy when none exists ([ADR-0016](0016-onboarding.md)): one
+`[[servers]]` entry per protected server with `trust = "untrusted"`, no allow rules, and
+`[approval] mode = "terminal-only"`. A fresh install therefore no longer blocks every tool of
+a protected server: unknown tools escalate to terminal approval instead. Deny-by-default and
+the rejection of name-based allow rules are unchanged; the approval mode stays a policy setting
+the user can change.

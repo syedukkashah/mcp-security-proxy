@@ -55,3 +55,10 @@ SDK. A reviewer who sees an unused dependency should refer to this ADR.
   before any feature uses it.
 - Stub subcommands exit with code 3, which is distinct from the code 2 that argparse uses for
   usage errors, so tests can tell "not implemented yet" apart from a bad invocation.
+
+## Note 2026-11-29 (Phase 5, `tomlkit`)
+
+`tomlkit` becomes a runtime dependency (pure Python, MIT) so that onboarding can edit Codex's
+TOML configuration while keeping its comments and layout; the standard `tomllib` still reads
+policies. Recorded in [ADR-0016](0016-onboarding.md). The runtime dependencies are now `mcp`,
+`platformdirs`, `pydantic` and `tomlkit`.
