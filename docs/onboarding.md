@@ -110,11 +110,13 @@ Client-specific points:
   comments is listed as `not-supported (not_round_trippable)` and **never written**; `protect`
   does not offer its entries. Everything about Gemini comes from reading its source: the CLI
   was never run (**unverified**), so Gemini is covered by tests only.
-- **Hand-formatted files.** The same round-trip rule applies to every JSON client file: the
-  clients write 2-space JSON with no trailing newline, and a file that does not re-serialise to
-  the same bytes (a trailing newline added by an editor, for example) is listed as
-  `not_round_trippable` and not written. Wrap those by hand
-  (see [`run`](../README.md#running-the-proxy)) or fix the formatting first.
+- **Hand-formatted files.** The same round-trip rule applies to every JSON client file. The
+  proxy re-serialises with 2-space indentation and non-ASCII characters unescaped, and keeps
+  the file's BOM, line endings and trailing newline. A file laid out differently (another
+  indent width, tabs, compact JSON, `\u`-escaped characters, or mixed line endings) is listed
+  as `not_round_trippable` and not written; a file with a duplicate key is listed as
+  unparseable and not written. Wrap those by hand (see
+  [`run`](../README.md#running-the-proxy)) or let the client rewrite the file first.
 
 ## 4. Consent
 
