@@ -13,7 +13,7 @@ import pytest
 
 import mcp_security_proxy
 from mcp_security_proxy import cli
-from mcp_security_proxy.cli import EXIT_NOT_IMPLEMENTED, EXIT_USAGE, RunOptions, main
+from mcp_security_proxy.cli import EXIT_USAGE, RunOptions, main
 from mcp_security_proxy.core import (
     DefenseMode,
     IntentSettings,
@@ -34,7 +34,7 @@ def test_version(capsys: pytest.CaptureFixture[str]) -> None:
     assert captured.err == ""
 
 
-def test_help_lists_commands_and_marks_stubs(capsys: pytest.CaptureFixture[str]) -> None:
+def test_help_lists_commands_and_marks_no_stubs(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc_info:
         main(["--help"])
     assert exc_info.value.code == 0
@@ -44,9 +44,7 @@ def test_help_lists_commands_and_marks_stubs(capsys: pytest.CaptureFixture[str])
     def line_for(command: str) -> str:
         return next(line for line in lines if line.strip().startswith(command + " "))
 
-    for command in ("discover", "protect", "restore"):
-        assert "(not implemented yet)" in line_for(command)
-    for command in ("run", "policy"):
+    for command in ("run", "policy", "discover", "protect", "restore"):
         assert "(not implemented yet)" not in line_for(command)
     assert captured.err == ""
 
@@ -59,14 +57,71 @@ def test_no_args_prints_help_and_returns_zero(capsys: pytest.CaptureFixture[str]
     assert captured.err == ""
 
 
-@pytest.mark.parametrize("command", ["discover", "protect", "restore"])
-def test_stub_commands_fail_honestly(command: str, capsys: pytest.CaptureFixture[str]) -> None:
-    assert main([command]) == EXIT_NOT_IMPLEMENTED == 3
-    captured = capsys.readouterr()
-    assert captured.err == (
-        f"mcp-security-proxy {command}: not implemented yet (planned for a later phase)\n"
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["discover"], {"project": None}),
+        (["discover", "--project", "p"], {"project": Path("p")}),
+        (["protect", "--dry-run"], {"project": None, "dry_run": True}),
+        (
+            ["restore", "a", "b", "--force", "--dry-run"],
+            {"server_ids": ["a", "b"], "force": True, "dry_run": True, "whole_file": False},
+        ),
+        (
+            ["restore", "--backup", "20261129T101500Z-3f9c2a1b", "--whole-file"],
+            {"server_ids": [], "backup": "20261129T101500Z-3f9c2a1b", "whole_file": True},
+        ),
+    ],
+)
+def test_onboarding_commands_dispatch_to_clients_ui(
+    argv: list[str], expected: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcp_security_proxy.clients import ui
+
+    seen: list[tuple[Any, Any]] = []
+
+    def fake_run(parsed: Any, hooks: Any) -> int:
+        seen.append((parsed, hooks))
+        return 7
+
+    monkeypatch.setattr(ui, "run_command", fake_run)
+    assert main(argv) == 7
+    parsed, hooks = seen[0]
+    assert parsed.command == argv[0]
+    for name, value in expected.items():
+        assert getattr(parsed, name) == value
+    assert hooks.policy_path == cli._default_policy_path()
+    assert hooks.tool_version == mcp_security_proxy.__version__
+
+
+@pytest.mark.parametrize("command", ["protect", "restore"])
+def test_onboarding_has_no_yes_flag(command: str, capsys: pytest.CaptureFixture[str]) -> None:
+    # Consent cannot be skipped by a flag (ADR-0016 decision 5, Phase 5 plan 4.7).
+    for flag in ("--yes", "-y"):
+        with pytest.raises(SystemExit) as exc_info:
+            main([command, flag])
+        assert exc_info.value.code == EXIT_USAGE
+    assert "unrecognized arguments" in capsys.readouterr().err
+
+
+def test_client_policy_hooks_check_the_starter_and_files(tmp_path: Path) -> None:
+    hooks = cli._client_hooks().policy
+    check = hooks.check_text(hooks.render_starter(["gh", "docs"]))
+    assert check.approval is True
+    assert check.ruled_ids == frozenset()
+    ruled = tmp_path / "ruled.toml"
+    ruled.write_text(
+        'version = 1\n[[rules]]\nid = "r"\nserver = "gh"\ntool = "t"\n'
+        'impact = "read"\naction = "allow"\n',
+        "utf-8",
     )
-    assert captured.out == ""
+    file_check = hooks.check_file(ruled)
+    assert file_check.ruled_ids == frozenset({"gh"})
+    assert file_check.approval is False
+    bad = tmp_path / "bad.toml"
+    bad.write_text("version = 2\n", "utf-8")
+    with pytest.raises(ValueError, match="version"):
+        hooks.check_file(bad)
 
 
 def test_unknown_command_is_usage_error(capsys: pytest.CaptureFixture[str]) -> None:

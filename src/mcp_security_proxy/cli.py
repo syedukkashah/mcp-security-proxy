@@ -3,8 +3,9 @@
 The orchestrator owns the argument surface in this module. The bodies of ``_run_command`` and
 ``_policy_validate_command`` are owned by the Phase 2 transport task (P2-03): ``run`` starts the
 stdio proxy (ADR-0006) with content marking in ``deterministic`` mode (ADR-0007), and
-``policy validate`` checks a policy file. ``discover``, ``protect`` and ``restore`` are planned
-and still report "not implemented yet".
+``policy validate`` checks a policy file. ``discover``, ``protect`` and ``restore`` are the guided
+onboarding flows of ``clients.ui`` (ADR-0016); this module passes them the policy callbacks, so
+``clients`` never imports ``policy``.
 
 ``run`` takes the upstream command after a literal ``--``. The split is done here rather than by
 argparse, whose handling of ``--`` with ``nargs=REMAINDER`` differs between Python versions.
@@ -20,7 +21,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TextIO
+from typing import TYPE_CHECKING, TextIO
 
 import platformdirs
 
@@ -69,23 +70,23 @@ from mcp_security_proxy.marking import new_marker
 from mcp_security_proxy.pipeline import DefensePipeline
 from mcp_security_proxy.policy.engine import PolicyEngine
 from mcp_security_proxy.policy.inspections import InspectionStoreError, JsonInspectionStore
-from mcp_security_proxy.policy.loader import PolicyError, load_policy
-from mcp_security_proxy.policy.model import APPROVAL_OVERRIDE_FIELDS, ApprovalSection
+from mcp_security_proxy.policy.loader import PolicyError, load_policy, parse_policy
+from mcp_security_proxy.policy.model import (
+    APPROVAL_OVERRIDE_FIELDS,
+    ApprovalSection,
+    PolicyConfig,
+)
 from mcp_security_proxy.policy.pinning import JsonPinStore
 from mcp_security_proxy.router import AdaptiveRouter
 from mcp_security_proxy.telemetry import JsonlEventSink, default_events_path
 from mcp_security_proxy.transport import run_stdio
 
+if TYPE_CHECKING:
+    from mcp_security_proxy.clients.ui import CliHooks
+
 EXIT_OK = 0
 EXIT_USAGE = 2
-EXIT_NOT_IMPLEMENTED = 3
 _EXIT_FAILED = 1  # guard doctor: not ready; guard download/validate: failed
-
-_STUB_COMMANDS = (
-    ("discover", "Discover MCP configurations"),
-    ("protect", "Protect MCP connections"),
-    ("restore", "Restore MCP configurations"),
-)
 
 
 @dataclass(frozen=True)
@@ -161,13 +162,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Client hooks: 'hook user-prompt --client claude-code' (silent, always exits 0)",
         description="Client hooks (ADR-0013). Prints nothing and always exits 0.",
     )
+    from mcp_security_proxy.clients.ui import add_parsers as add_client_parsers
 
-    for command, description in _STUB_COMMANDS:
-        commands.add_parser(
-            command,
-            help=f"{description} (not implemented yet)",
-            description=f"{description} (not implemented yet)",
-        )
+    add_client_parsers(commands)
     return parser
 
 
@@ -290,14 +287,6 @@ def _guard_command(parsed: argparse.Namespace) -> int:
     if parsed.guard_command == "doctor":
         return _guard_doctor_command(parsed.profile, parsed.self_test)
     return _guard_validate_command(parsed.profile, parsed.output)
-
-
-def _not_implemented(command: str) -> int:
-    print(
-        f"mcp-security-proxy {command}: not implemented yet (planned for a later phase)",
-        file=sys.stderr,
-    )
-    return EXIT_NOT_IMPLEMENTED
 
 
 def _default_policy_path() -> Path:
@@ -473,6 +462,36 @@ def _run_command(options: RunOptions) -> int:
         sink.close()
 
 
+def _client_hooks() -> "CliHooks":
+    """Policy callbacks for the onboarding flows (``clients`` never imports ``policy``)."""
+    from mcp_security_proxy.clients.flow import PolicyCheck, PolicyHooks
+    from mcp_security_proxy.clients.ui import CliHooks
+    from mcp_security_proxy.policy.starter import render_starter_policy
+
+    def summary(config: PolicyConfig) -> PolicyCheck:
+        if config.provenance is not None:
+            from mcp_security_proxy.intent.provenance import compile_exemptions
+
+            try:
+                compile_exemptions(config.provenance)
+            except ValueError:
+                raise PolicyError("Invalid provenance configuration") from None
+        return PolicyCheck(
+            ruled_ids=frozenset(rule.server for rule in config.rules),
+            approval=config.approval is not None,
+        )
+
+    return CliHooks(
+        policy=PolicyHooks(
+            check_file=lambda path: summary(load_policy(path)),
+            check_text=lambda text: summary(parse_policy(text)),
+            render_starter=render_starter_policy,
+        ),
+        policy_path=_default_policy_path(),
+        tool_version=__version__,
+    )
+
+
 def _policy_validate_command(path: Path) -> int:
     """Validate a policy file. Owned by P2-03."""
     try:
@@ -634,4 +653,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _policy_validate_command(parsed.path)
     if parsed.command == "guard":
         return _guard_command(parsed)
-    return _not_implemented(parsed.command)
+    if parsed.command in {"discover", "protect", "restore"}:
+        from mcp_security_proxy.clients.ui import run_command
+
+        return run_command(parsed, _client_hooks())
+    parser.print_help(sys.stderr)
+    return EXIT_USAGE
