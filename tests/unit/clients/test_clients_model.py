@@ -313,3 +313,7 @@ def test_fake_prompter_fails_on_unscripted_questions() -> None:
     assert prompter.confirm("protect github?") is True
     with pytest.raises(AssertionError, match="unexpected question"):
         prompter.confirm("again?")
+
+
+def test_client_ids_are_stable() -> None:
+    assert [c.value for c in ClientId] == ["claude-code", "claude-desktop", "codex", "gemini"]

@@ -71,6 +71,8 @@ class ClientId(StrEnum):
     """Supported MCP clients."""
 
     CLAUDE_CODE = "claude-code"
+    # Local stdio servers in claude_desktop_config.json only (Phase 5 plan, revision 2).
+    CLAUDE_DESKTOP = "claude-desktop"
     CODEX = "codex"
     GEMINI = "gemini"
 
