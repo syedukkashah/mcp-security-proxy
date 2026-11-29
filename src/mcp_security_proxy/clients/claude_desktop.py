@@ -1,0 +1,57 @@
+"""Claude Desktop: local stdio servers in ``claude_desktop_config.json`` (ADR-0016, note).
+
+One user-scope file per installation, with the same entry shape as Claude Code (top-level
+``mcpServers``). Remote connectors and desktop extensions are configured elsewhere and are not
+listed here. Separate installations do not shadow each other.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+from mcp_security_proxy.clients import locations as loc
+from mcp_security_proxy.clients._jsonconfig import read_json, top_level_servers
+from mcp_security_proxy.clients.model import (
+    ClientId,
+    ConfigDocument,
+    ConfigLocation,
+    ProtectedRecord,
+    Scope,
+    ServerEntry,
+    WrapSpec,
+)
+
+__all__ = ["ClaudeDesktopAdapter"]
+
+
+class ClaudeDesktopAdapter:
+    def __init__(self, os_family: loc.OsFamily | None = None) -> None:
+        self._os = os_family or loc.current_os_family()
+
+    @property
+    def client(self) -> ClientId:
+        return ClientId.CLAUDE_DESKTOP
+
+    def locations(self, env: Mapping[str, str], project: Path | None) -> list[ConfigLocation]:
+        loc.project_root(project)  # checked for consistency; Claude Desktop has no project scope
+        return [
+            ConfigLocation(client=self.client, scope=Scope.USER, path=path, writable=True)
+            for path in loc.claude_desktop_files(env, self._os)
+        ]
+
+    def read(self, location: ConfigLocation) -> ConfigDocument:
+        if location.client is not self.client:
+            raise ValueError("location belongs to another client")
+        return read_json(self.client, location, top_level_servers)
+
+    def resolve(self, documents: Sequence[ConfigDocument]) -> list[ConfigDocument]:
+        return list(documents)
+
+    def wrap(self, document: ConfigDocument, entry: ServerEntry, spec: WrapSpec) -> bytes:
+        raise NotImplementedError("wrapping Claude Desktop entries is planned, not implemented yet")
+
+    def unwrap(self, document: ConfigDocument, record: ProtectedRecord) -> bytes:
+        raise NotImplementedError(
+            "unwrapping Claude Desktop entries is planned, not implemented yet"
+        )
