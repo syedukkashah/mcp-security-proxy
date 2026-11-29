@@ -1,17 +1,19 @@
-"""Terminal side of ``discover``, ``protect`` and ``restore`` (ADR-0016).
+"""Terminal side of ``discover``, ``protect``, ``restore`` and ``status`` (ADR-0016).
 
 The parsers, the real terminal ``Prompter``, the terminal check and the wiring. This is the one
 module of ``clients`` that reads ``os.environ``, calls ``shutil.which`` and asks
 ``platformdirs``; ``clients.flow`` receives what they return, so tests inject their own.
 
 There is no ``--yes``: writing needs answers typed at an interactive terminal on stdin and
-stdout (ADR-0016 decision 5, Phase 5 plan 4.7). ``--dry-run`` and ``discover`` work anywhere.
+stdout (ADR-0016 decision 5, Phase 5 plan 4.7). ``--dry-run``, ``discover`` and ``status`` work
+anywhere.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import posixpath
 import shutil
 import sys
 from collections.abc import Mapping
@@ -36,7 +38,8 @@ from mcp_security_proxy.clients.flow import (
     restore_whole_file,
 )
 from mcp_security_proxy.clients.gemini import GeminiAdapter
-from mcp_security_proxy.clients.locations import current_os_family
+from mcp_security_proxy.clients.locations import OsFamily, current_os_family
+from mcp_security_proxy.clients.status import EventDirectory, StatusHooks, status
 
 __all__ = [
     "COMMANDS",
@@ -45,22 +48,25 @@ __all__ = [
     "add_parsers",
     "build_context",
     "data_root",
+    "event_directories",
     "is_interactive",
     "run_command",
 ]
 
 APP_NAME = "mcp-security-proxy"
-COMMANDS = frozenset({"discover", "protect", "restore"})
+COMMANDS = frozenset({"discover", "protect", "restore", "status"})
 _EXIT_INTERRUPTED = 130
 
 
 @dataclass(frozen=True)
 class CliHooks:
-    """What ``cli`` passes in: policy callbacks, the default policy path, the version."""
+    """What ``cli`` passes in: policy callbacks, the default policy path, the version, and the
+    policy and event callbacks of ``status`` (``None`` where a caller does not run it)."""
 
     policy: PolicyHooks
     policy_path: Path
     tool_version: str
+    status: StatusHooks | None = None
 
 
 def _project_option(parser: argparse.ArgumentParser) -> None:
@@ -73,7 +79,7 @@ def _project_option(parser: argparse.ArgumentParser) -> None:
 
 
 def add_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Add ``discover``, ``protect`` and ``restore`` to the CLI's subcommands."""
+    """Add ``discover``, ``protect``, ``restore`` and ``status`` to the CLI's subcommands."""
     discover_parser = commands.add_parser(
         "discover",
         help="List MCP client configurations and their servers (read-only)",
@@ -128,6 +134,17 @@ def add_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -
         help="put the files of --backup ID back whole, discarding later changes (asks)",
     )
 
+    status_parser = commands.add_parser(
+        "status",
+        help="Show what is protected, drift, the policy and recent blocks (read-only)",
+        description=(
+            "Show each protected server and whether its entry is still as protect wrote it, "
+            "unprotected and not covered servers, the policy and its approval mode, and blocks "
+            "per server over the last 7 days. Writes nothing."
+        ),
+    )
+    _project_option(status_parser)
+
 
 class TerminalPrompter:
     """The real terminal: prints already-escaped text; only ``y`` or ``yes`` is a yes."""
@@ -161,6 +178,36 @@ def is_interactive(stdin: TextIO, stdout: TextIO) -> bool:
 def data_root() -> Path:
     """``<user data>/clients``: backups, the protected-state file and the run lock."""
     return platformdirs.user_data_path(APP_NAME, appauthor=False) / "clients"
+
+
+def event_directories(env: Mapping[str, str], os_family: OsFamily) -> tuple[EventDirectory, ...]:
+    """The events directories ``status`` reads, from ``env`` (``telemetry.paths`` layout).
+
+    On Windows, the one ``platformdirs`` names. On POSIX, ``platformdirs`` takes
+    ``$XDG_STATE_HOME`` when it is an absolute path, else the default under ``HOME``. Codex does
+    not forward ``XDG_*`` variables, so a proxy it starts writes under ``HOME`` while the user's
+    shell names ``XDG_STATE_HOME``: when the two differ, both are read and named (owner decision
+    D2 in ADR-0016).
+    """
+    if os_family is OsFamily.WINDOWS:
+        return (EventDirectory(platformdirs.user_state_path(APP_NAME, appauthor=False) / "events"),)
+    # ``posixpath`` so the POSIX rule also holds when tests inject a POSIX family on Windows.
+    xdg_value, home_value = env.get("XDG_STATE_HOME", ""), env.get("HOME", "")
+    xdg = Path(xdg_value) / APP_NAME / "events" if posixpath.isabs(xdg_value) else None
+    home = Path(home_value) if posixpath.isabs(home_value) else None
+    base = (
+        ("Library", "Application Support") if os_family is OsFamily.MACOS else (".local", "state")
+    )
+    default = home.joinpath(*base, APP_NAME, "events") if home is not None else None
+    if xdg is not None and default is not None and xdg != default:
+        return (
+            EventDirectory(xdg, "XDG_STATE_HOME"),
+            EventDirectory(
+                default, "default under HOME, used where XDG_STATE_HOME is not forwarded"
+            ),
+        )
+    found = xdg or default
+    return (EventDirectory(found),) if found is not None else ()
 
 
 def build_context(
@@ -207,7 +254,7 @@ def run_command(
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
 ) -> int:
-    """Run ``discover``, ``protect`` or ``restore`` from parsed arguments."""
+    """Run ``discover``, ``protect``, ``restore`` or ``status`` from parsed arguments."""
     stdin = sys.stdin if stdin is None else stdin
     stdout = sys.stdout if stdout is None else stdout
     stderr = sys.stderr if stderr is None else stderr
@@ -216,7 +263,7 @@ def run_command(
         problem = _check_restore_options(parsed)
         if problem is not None:
             return _usage(stderr, command, problem)
-    writes = command != "discover" and not parsed.dry_run
+    writes = command in {"protect", "restore"} and not parsed.dry_run
     if writes and not is_interactive(stdin, stdout):
         # Nothing is created before this check: no lock, backup, state or policy.
         return _usage(
@@ -233,6 +280,11 @@ def run_command(
     try:
         if command == "discover":
             return discover(context, prompter)
+        if command == "status":
+            if hooks.status is None:
+                raise ValueError("status needs the policy and event callbacks")
+            directories = event_directories(context.env, context.os_family)
+            return status(context, hooks.status, directories, prompter)
         if command == "protect":
             return protect(context, prompter, dry_run=parsed.dry_run)
         if parsed.whole_file:
