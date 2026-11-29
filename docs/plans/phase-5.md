@@ -568,6 +568,15 @@ Each needs a decision; my recommendation is in bold.
 - 2026-11-29: **revision 2** approved by the owner in conversation, recorded by this revision's
   pull request: Claude Desktop as a fourth client (gated on P5-00s2); remote upstreams and
   cross-server taint to Phase 8+; approval UX and example policies to Phase 7.
+- 2026-11-29: **standing merge permission for Phase 5** (owner, in conversation), a scoped
+  exception to AGENTS.md rule 4: the orchestrator may merge Phase 5 pull requests it has
+  reviewed and whose CI is green, with merge commits and without deleting branches. Excluded,
+  still merged by the owner: pull requests that change the brief, an ADR's decision or this
+  plan, and gate G5. Ends when Phase 5 closes.
+- 2026-11-29: Claude Desktop on the owner's machine is an MSIX package (a folder
+  `Claude_<id>` under `%LOCALAPPDATA%\Packages`, no `%APPDATA%\Claude`; folder names only,
+  nothing opened). P5-00s2 must establish where the packaged app reads its configuration and
+  whether outside edits are visible to it.
 - Not verified, to be settled by P5-00s or the owner: every Gemini CLI fact (not installed);
   whether `CLAUDE_CONFIG_DIR` moves `.claude.json`; how often and how Claude Code rewrites it;
   whether a rewritten project server needs approval again; Codex trust storage and profile
