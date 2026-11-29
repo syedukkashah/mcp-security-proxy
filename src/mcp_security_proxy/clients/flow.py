@@ -20,7 +20,9 @@ Rules carried out here (ADR-0016):
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import functools
 import os
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -28,9 +30,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from mcp_security_proxy.clients.backup import (
+    Backup,
     BackupError,
     BackupSource,
+    RestoreAction,
     create_backup,
+    load_backup,
+    new_backup_id,
+    plan_restore,
+    plan_whole_file_restore,
 )
 from mcp_security_proxy.clients.diff import masked_diff
 from mcp_security_proxy.clients.display import (
@@ -46,11 +54,14 @@ from mcp_security_proxy.clients.edit import (
     current_entry_digest,
     derive_server_id,
     entry_body,
+    sanitise_server_id,
+    separator_tail,
 )
 from mcp_security_proxy.clients.fileio import (
     MAX_ATTEMPTS,
     ConfigChangedError,
     LockHeldError,
+    read_config,
     run_lock,
     write_config,
 )
@@ -80,6 +91,7 @@ from mcp_security_proxy.clients.state import (
     remove_record,
     save_state,
 )
+from mcp_security_proxy.core.identifiers import validate_server_id
 
 __all__ = [
     "EXIT_FAILED",
@@ -90,6 +102,8 @@ __all__ = [
     "PolicyHooks",
     "discover",
     "protect",
+    "restore",
+    "restore_whole_file",
 ]
 
 EXIT_OK = 0
@@ -757,3 +771,535 @@ def _protect_locked(
         _say(out, "(one server: mcp-security-proxy restore ID).")
         _after_write_notices(out, {record.client for record in protected})
     return EXIT_FAILED if failed else EXIT_OK
+
+
+# --- restore ---------------------------------------------------------------------------------
+
+
+def _policy_note(ctx: FlowContext, out: Prompter) -> None:
+    if ctx.policy_path.exists():
+        _say(out, f"The policy is kept: {_path(ctx.policy_path)} (restore never deletes it).")
+
+
+class _Backups:
+    """Backups loaded once per run; a backup that fails verification is ``None``."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+        self._loaded: dict[str, Backup | None] = {}
+        self.problems: dict[str, str] = {}
+
+    def get(self, backup_id: str) -> Backup | None:
+        if backup_id not in self._loaded:
+            try:
+                self._loaded[backup_id] = load_backup(self._root, backup_id)
+            except BackupError as exc:
+                self._loaded[backup_id] = None
+                self.problems[backup_id] = str(exc)
+        return self._loaded[backup_id]
+
+
+class _Files:
+    """Where each state record's file is, as its adapter names it (cached per run).
+
+    A record keeps client, scope, path and locator; the location (with its project root) is
+    found again through the adapter: a local entry's project is the key in its locator, a
+    project file sits inside its project. A file the client no longer lists (for example a
+    Codex project that is no longer trusted) has no location and is not restored.
+    """
+
+    def __init__(self, ctx: FlowContext) -> None:
+        self._ctx = ctx
+        self._found: dict[tuple[ClientId, Scope, Path, str], ConfigLocation | None] = {}
+
+    def location(self, record: ProtectedRecord) -> ConfigLocation | None:
+        project_key = record.locator[1] if record.scope is Scope.LOCAL else ""
+        key = (record.client, record.scope, record.path, project_key)
+        if key not in self._found:
+            self._found[key] = self._lookup(record)
+        return self._found[key]
+
+    def _lookup(self, record: ProtectedRecord) -> ConfigLocation | None:
+        candidates: list[Path | None]
+        if record.scope is Scope.LOCAL:
+            candidates = [Path(record.locator[1])] if len(record.locator) > 1 else []
+        elif record.scope is Scope.PROJECT:
+            candidates = list(record.path.parents)
+        else:
+            candidates = [None]
+        adapter = self._ctx.adapter(record.client)
+        for project in candidates:
+            try:
+                found = adapter.locations(self._ctx.env, project)
+            except ValueError:  # not an absolute path on this system
+                continue
+            for location in found:
+                if (location.scope, location.path) == (record.scope, record.path):
+                    return location if location.writable else None
+        return None
+
+    def document(self, record: ProtectedRecord, raw: bytes) -> ConfigDocument | None:
+        location = self.location(record)
+        if location is None:
+            return None
+        return self._ctx.adapter(record.client).parse(location, raw)
+
+    def digest(self, record: ProtectedRecord, raw: bytes) -> str | None:
+        document = self.document(record, raw)
+        if document is None or document.data is None:
+            return None
+        return current_entry_digest(document, record.locator)
+
+
+@dataclass
+class _Chain:
+    """The outcome of undoing a file's backups in memory, newest first."""
+
+    final: bytes = field(repr=False)
+    restored: list[ProtectedRecord] = field(default_factory=list)
+    refused: list[ProtectedRecord] = field(default_factory=list)
+    gone: list[ProtectedRecord] = field(default_factory=list)
+    already: list[ProtectedRecord] = field(default_factory=list)
+    failed: list[tuple[ProtectedRecord, str]] = field(default_factory=list)
+
+
+def _digest_of(files: _Files, raw: bytes, record: ProtectedRecord) -> str | None:
+    return files.digest(record, raw)
+
+
+def _classify(
+    files: _Files, raw: bytes, records: Sequence[ProtectedRecord]
+) -> tuple[RestoreAction, list[ProtectedRecord], list[ProtectedRecord]]:
+    unchanged = [r for r in records if files.digest(r, raw) == r.wrapped_digest]
+    edited = [r for r in records if r not in unchanged]
+    action = RestoreAction.REFUSE_UNLESS_FORCE if edited else RestoreAction.ENTRIES
+    return action, unchanged, edited
+
+
+def _chain(
+    ctx: FlowContext,
+    files: _Files,
+    backups: _Backups,
+    path: Path,
+    current: bytes,
+    selected: Sequence[ProtectedRecord],
+    every_record: Sequence[ProtectedRecord],
+    *,
+    force: bool,
+) -> _Chain:
+    """Undo, in memory, the backups holding ``selected`` records of ``path``, newest first.
+
+    Each step gives ``plan_restore`` only that backup's records (ADR-0016 decision 9). A step
+    writes the backup's original bytes back only when every record of that backup for this file
+    is being restored; otherwise its entries are restored one by one.
+    """
+    result = _Chain(final=current)
+    groups: dict[str, list[ProtectedRecord]] = {}
+    for record in selected:
+        groups.setdefault(record.backup_id, []).append(record)
+
+    def newest(backup_id: str) -> tuple[datetime, str]:
+        backup = backups.get(backup_id)
+        if backup is not None:
+            return backup.manifest.created_at, backup_id
+        return max(r.created_at for r in groups[backup_id]), backup_id
+
+    for backup_id in sorted(groups, key=newest, reverse=True):
+        records = groups[backup_id]
+        snapshot = result.final
+        backup = backups.get(backup_id)
+        backup_file = None
+        if backup is not None:
+            try:
+                backup_file = backup.file(path)
+            except KeyError:
+                backup_file = None
+        partial = any(
+            r.backup_id == backup_id and r.path == path and r not in records for r in every_record
+        )
+        if backup is None or backup_file is None:
+            action, unchanged, edited = _classify(files, snapshot, records)
+        else:
+            digest_of = functools.partial(_digest_of, files, snapshot)
+            plan = plan_restore(snapshot, backup_file, records, digest_of)
+            action, unchanged, edited = plan.action, list(plan.unchanged), list(plan.edited)
+            if action is RestoreAction.WHOLE_FILE and partial:
+                action, unchanged, edited = _classify(files, snapshot, records)
+        if action is RestoreAction.ALREADY_RESTORED:
+            result.already += records
+            continue
+        if action is RestoreAction.WHOLE_FILE and backup is not None:
+            result.final = backup.originals[path]
+            result.restored += records
+            continue
+        targets = list(unchanged)
+        for record in edited:
+            if not force:
+                result.refused.append(record)
+            elif files.digest(record, snapshot) is None:
+                result.gone.append(record)
+            else:
+                targets.append(record)
+        for record in targets:
+            document = files.document(record, result.final)
+            if document is None:
+                result.failed.append((record, "the client no longer lists this file"))
+                continue
+            try:
+                result.final = ctx.adapter(record.client).unwrap(document, record)
+            except ValueError as exc:  # WrapRefused
+                result.failed.append((record, str(exc)))
+                continue
+            result.restored.append(record)
+    return result
+
+
+def _flag_server_id(args: Sequence[str]) -> str | None:
+    for index, item in enumerate(args):
+        if item == "--":
+            return None
+        if item == "--server-id" and index + 1 < len(args):
+            try:
+                return validate_server_id(args[index + 1])
+            except ValueError:
+                return None
+    return None
+
+
+def _unmanaged_records(
+    ctx: FlowContext, out: Prompter, scan: _Scan, wanted: set[str]
+) -> list[ProtectedRecord]:
+    """Stand-in records for wrapped entries no state record describes (ADR-0016 decision 9).
+
+    The original is rebuilt from the arguments after ``--``. The records are never saved.
+    """
+    records: list[ProtectedRecord] = []
+    for document in scan.documents:
+        if not document.writable:
+            continue
+        for entry in document.entries:
+            if entry.state is not EntryState.WRAPPED_UNMANAGED:
+                continue
+            server_id = _flag_server_id(entry.args) or sanitise_server_id(entry.name)
+            if wanted and server_id not in wanted:
+                continue
+            tail = separator_tail(entry.args)
+            digest = current_entry_digest(document, entry.locator)
+            if not tail or not isinstance(tail[0], str) or not tail[0] or digest is None:
+                name = escape(entry.name)
+                _say(out, f"{name} in {_where(document.location)} starts the proxy without an")
+                _say(out, "upstream command after '--'; it cannot be rebuilt.")
+                continue
+            records.append(
+                ProtectedRecord(
+                    server_id=server_id,
+                    client=entry.client,
+                    scope=entry.scope,
+                    path=entry.path,
+                    locator=entry.locator,
+                    name=entry.name,
+                    original_entry={"command": tail[0], "args": [str(a) for a in tail[1:]]},
+                    wrapped_digest=digest,
+                    backup_id=new_backup_id(ctx.now()),
+                    created_at=ctx.now(),
+                )
+            )
+    return records
+
+
+@dataclass(frozen=True)
+class _RestoreFile:
+    path: Path
+    current: bytes = field(repr=False)
+    final: bytes = field(repr=False)
+    # State records to remove once the file is verified (restored, gone or already restored).
+    remove: tuple[ProtectedRecord, ...]
+    # Every record carried out here, stand-ins included, for the summary.
+    done: tuple[ProtectedRecord, ...]
+
+    @property
+    def changes(self) -> bool:
+        return self.final != self.current
+
+
+def restore(
+    ctx: FlowContext,
+    out: Prompter,
+    *,
+    server_ids: Sequence[str] = (),
+    dry_run: bool = False,
+    force: bool = False,
+) -> int:
+    """Undo ``protect`` for the chosen servers (all by default). The caller checked the TTY."""
+    state = _load_state(ctx, out)
+    if state is None:
+        return EXIT_FAILED
+    scan = _scan(ctx, state)
+    _report_unreadable(out, scan)
+    wanted = set(server_ids)
+    selected = [r for r in state.records if not wanted or r.server_id in wanted]
+    stand_ins = _unmanaged_records(ctx, out, scan, wanted)
+    failed = False
+    for server_id in sorted(wanted - {r.server_id for r in [*selected, *stand_ins]}):
+        _say(out, f"No protected server has the ID {escape(server_id)}.")
+        failed = True
+
+    known = _Files(ctx)
+    by_path: dict[Path, list[ProtectedRecord]] = {}
+    for record in [*selected, *stand_ins]:
+        if known.location(record) is None:
+            _say(out, f"{escape(record.name)} in {_where(record)}: the client no longer lists")
+            _say(out, "this file (for example, a project that is no longer trusted); not restored.")
+            failed = True
+            continue
+        by_path.setdefault(record.path, []).append(record)
+    backups = _Backups(ctx.data_root)
+    currents: dict[Path, bytes] = {}
+    offers: list[ProtectedRecord] = []
+    stale: list[ProtectedRecord] = []
+    for path, records in by_path.items():
+        try:
+            currents[path], _sha = read_config(path)
+        except FileNotFoundError:
+            _say(
+                out, f"{_path(path)} no longer exists; its protected entries are left as recorded."
+            )
+            continue
+        except OSError as exc:
+            _say(out, f"Cannot read {_path(path)}: {_message(exc)}")
+            failed = True
+            continue
+        real = [r for r in records if r not in stand_ins]
+        chain = _chain(ctx, known, backups, path, currents[path], real, state.records, force=False)
+        stale += chain.already
+        for record in chain.refused:
+            name = escape(record.name)
+            _say(out, f"{name} (server ID {record.server_id}) in {_where(record)}: the wrapped")
+            _say(out, "entry was edited or removed after protect.")
+            if force:
+                offers.append(record)
+            else:
+                _say(out, "  Not restored; run restore with --force to restore it anyway.")
+                failed = True
+        for record, why in chain.failed:
+            _say(out, f"Cannot restore {escape(record.name)}: {escape_line(why)}")
+            failed = True
+        offers += chain.restored
+        offers += [r for r in records if r in stand_ins]
+    for backup_id, problem in backups.problems.items():
+        _say(out, f"Backup {escape(backup_id)} cannot be used ({escape_line(problem)});")
+        _say(out, "its entries are restored one by one where they are unchanged.")
+    for record in stale:
+        _say(out, f"{escape(record.name)} in {_where(record)} is already restored.")
+    if not offers and not stale:
+        _say(out, "Nothing to restore.")
+        _policy_note(ctx, out)
+        return EXIT_FAILED if failed else EXIT_OK
+
+    accepted: list[ProtectedRecord] = []
+    for record in offers:
+        _say(out)
+        _say(out, _where(record))
+        line = f"  {escape(record.name)}  server ID {record.server_id}"
+        if record in stand_ins:
+            line += "  (no state record: rebuilt from the arguments after '--')"
+        _say(out, line)
+        question = f"Restore {escape(record.name)} (server ID {record.server_id})?"
+        if dry_run:
+            _say(out, f"{question} (dry run: shown as if answered yes)")
+            accepted.append(record)
+        elif out.confirm(question):
+            accepted.append(record)
+
+    files: list[_RestoreFile] = []
+    for path, current in currents.items():
+        chosen = [r for r in accepted if r.path == path]
+        file_stale = [r for r in stale if r.path == path]
+        if not chosen and not file_stale:
+            continue
+        real = [r for r in chosen if r not in stand_ins]
+        chain = _chain(ctx, known, backups, path, current, real, state.records, force=force)
+        done = list(chain.restored)
+        for record in (r for r in chosen if r in stand_ins):
+            document = known.document(record, chain.final)
+            try:
+                if document is None:
+                    raise ValueError("the client no longer lists this file")
+                chain.final = ctx.adapter(record.client).unwrap(document, record)
+            except ValueError as exc:
+                _say(out, f"Cannot rebuild {escape(record.name)}: {_message(exc)}")
+                failed = True
+                continue
+            done.append(record)
+        for record, why in chain.failed:
+            _say(out, f"Cannot restore {escape(record.name)}: {escape_line(why)}")
+            failed = True
+        for record in chain.gone:
+            _say(
+                out, f"{escape(record.name)} is no longer in {_path(path)}; its record is removed."
+            )
+        remove = (*chain.restored, *chain.gone, *chain.already, *file_stale)
+        plan = _RestoreFile(path, current, chain.final, remove, tuple(done))
+        files.append(plan)
+        if plan.changes:
+            _say(out)
+            _say(out, f"Changes to {_path(path)} (environment values and credentials masked):")
+            _show_diff(out, done[0].client if done else remove[0].client, current, chain.final)
+    _say(out)
+    if dry_run:
+        _say(out, "Dry run: nothing was written.")
+        _policy_note(ctx, out)
+        return EXIT_OK
+    if not files:
+        _say(out, "No server selected; nothing was changed.")
+        _policy_note(ctx, out)
+        return EXIT_FAILED if failed else EXIT_OK
+    writing = [f for f in files if f.changes]
+    if writing:
+        _before_write_notices(out, [(r.client, r.scope) for f in writing for r in f.done])
+        if not out.confirm("Write these changes?"):
+            _say(out, "Nothing was written.")
+            return EXIT_OK
+    status = _apply_restore(ctx, out, files)
+    _policy_note(ctx, out)
+    return EXIT_FAILED if failed else status
+
+
+def _apply_restore(ctx: FlowContext, out: Prompter, files: Sequence[_RestoreFile]) -> int:
+    try:
+        ensure_private_dir(ctx.data_root)
+        with run_lock(ctx.data_root):
+            return _restore_locked(ctx, out, files)
+    except LockHeldError as exc:
+        _say(out, f"{_message(exc)}; nothing was changed.")
+        return EXIT_FAILED
+    except PrivateFileError as exc:
+        _say(out, f"Cannot use the data directory {_path(ctx.data_root)}: {_message(exc)}")
+        return EXIT_FAILED
+
+
+def _restore_locked(ctx: FlowContext, out: Prompter, files: Sequence[_RestoreFile]) -> int:
+    state = _load_state(ctx, out)
+    if state is None:
+        return EXIT_FAILED
+    failed = False
+    restored: list[ProtectedRecord] = []
+    for plan in files:
+        if plan.changes:
+            try:
+                # One write of the final bytes, against the bytes read at the start.
+                write_config(plan.path, sha256_hex(plan.current), plan.final)
+            except ConfigChangedError:
+                _say(out, f"{_path(plan.path)} changed since it was read; it was not written.")
+                _say(out, "Run restore again.")
+                failed = True
+                continue
+            except OSError as exc:
+                _say(out, f"Cannot write {_path(plan.path)}: {_message(exc)}")
+                failed = True
+                continue
+        # Only after a verified write (write_config reads the bytes back).
+        for record in plan.remove:
+            with contextlib.suppress(KeyError):
+                state = remove_record(state, record.path, record.locator)
+        try:
+            save_state(ctx.data_root, state)
+        except (OSError, StateError) as exc:
+            _say(
+                out, f"{_path(plan.path)} was restored but the state was not saved: {_message(exc)}"
+            )
+            failed = True
+        restored += plan.done
+    if restored:
+        _say(out, "Restored:")
+        for record in restored:
+            _say(out, f"  {escape(record.name)} (server ID {record.server_id}) in {_where(record)}")
+        _after_write_notices(out, {record.client for record in restored})
+    return EXIT_FAILED if failed else EXIT_OK
+
+
+# --- restore --backup ID --whole-file --------------------------------------------------------
+
+
+def _stale_after(
+    known: _Files, state: ProtectedState, path: Path, restored: bytes
+) -> tuple[ProtectedRecord, ...]:
+    """Records of ``path`` that no longer describe the file once ``restored`` is in place.
+
+    A record whose file the client no longer lists cannot be checked and is kept.
+    """
+    return tuple(
+        record
+        for record in state.records
+        if record.path == path
+        and known.location(record) is not None
+        and known.digest(record, restored) != record.wrapped_digest
+    )
+
+
+def restore_whole_file(ctx: FlowContext, out: Prompter, *, backup_id: str, dry_run: bool) -> int:
+    """Put a backup's files back over the current ones, showing what is lost (decision 9)."""
+    state = _load_state(ctx, out)
+    if state is None:
+        return EXIT_FAILED
+    try:
+        backup = load_backup(ctx.data_root, backup_id)
+    except BackupError as exc:
+        _say(out, f"Cannot use backup {escape(backup_id)}: {_message(exc)}")
+        return EXIT_FAILED
+    known = _Files(ctx)
+    files: list[_RestoreFile] = []
+    targets: list[tuple[ClientId, Scope]] = []
+    clients: set[ClientId] = set()
+    failed = False
+    for item in backup.manifest.files:
+        try:
+            current, _sha = read_config(item.path)
+        except FileNotFoundError:
+            _say(out, f"{_path(item.path)} no longer exists; it is not recreated.")
+            failed = True
+            continue
+        except OSError as exc:
+            _say(out, f"Cannot read {_path(item.path)}: {_message(exc)}")
+            failed = True
+            continue
+        plan = plan_whole_file_restore(current, item, backup.originals[item.path])
+        stale = _stale_after(known, state, item.path, plan.restored)
+        if plan.already_restored:
+            _say(out, f"{_path(item.path)} already holds the backed-up bytes.")
+            files.append(_RestoreFile(item.path, current, current, stale, ()))
+            continue
+        _say(out)
+        _say(out, f"{item.client.value} {item.scope.value} {_path(item.path)}")
+        _say(out, "Putting the backed-up copy back discards every difference shown here")
+        _say(out, "(current file first; environment values and credentials masked):")
+        _show_diff(out, item.client, current, plan.restored)
+        question = f"Put the backed-up copy of {_path(item.path)} back?"
+        if dry_run:
+            _say(out, f"{question} (dry run: shown as if answered yes)")
+        elif not out.confirm(question):
+            continue
+        files.append(_RestoreFile(item.path, current, plan.restored, stale, ()))
+        clients.add(item.client)
+        targets.append((item.client, item.scope))
+    _say(out)
+    if dry_run:
+        _say(out, "Dry run: nothing was written.")
+        _policy_note(ctx, out)
+        return EXIT_OK
+    if any(f.changes for f in files):
+        _before_write_notices(out, targets)
+        if not out.confirm("Write these changes, discarding what is shown above?"):
+            _say(out, "Nothing was written.")
+            return EXIT_OK
+    elif not files:
+        _say(out, "Nothing was written.")
+        return EXIT_FAILED if failed else EXIT_OK
+    status = _apply_restore(ctx, out, files)
+    if status == EXIT_OK:
+        for done in files:
+            if done.changes:
+                _say(out, f"Put back {_path(done.path)} from backup {backup.manifest.backup_id}.")
+        _after_write_notices(out, clients)
+    _policy_note(ctx, out)
+    return EXIT_FAILED if failed else status
