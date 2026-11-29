@@ -115,6 +115,9 @@ class EntryReason(StrEnum):
     SHADOWED = "shadowed"
     UNPARSEABLE = "unparseable"
     NOT_ROUND_TRIPPABLE = "not_round_trippable"
+    # A Codex server name defined in more than one layer: Codex merges the layers field by
+    # field, so wrapping one layer could pair another layer's command with wrapped args.
+    MERGED_LAYERS = "merged_layers"
 
 
 # Entry keys an adapter may copy into ``ServerEntry.settings``: none of them holds a secret.

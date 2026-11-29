@@ -7,7 +7,8 @@
 - **Related:** [brief F1-F7](../project-brief.md), [Phase 5 plan](../plans/phase-5.md),
   [S3](../research/S3-client-capabilities.md), [PX-01](../research/PX-01-product-ux-proposal.md),
   [ADR-0002](0002-python-tooling-stack.md), [ADR-0005](0005-policy-file-format.md),
-  [ADR-0006](0006-mcp-transport-surface.md), [ADR-0015](0015-form-display-compatibility.md)
+  [ADR-0006](0006-mcp-transport-surface.md), [ADR-0015](0015-form-display-compatibility.md),
+  [kickoff spike](../research/phase-5/P5-00s-client-spike.md)
 
 ## Context
 
@@ -41,7 +42,10 @@ because it depends on client versions, cannot be tested in CI and does not cover
 1. **Scopes.** Read and write Claude Code project, local and user scopes; Codex user and
    trusted-project files; Gemini user and project files. List but never write system, managed
    and plugin scopes (`READ_ONLY_SCOPES`). Remote entries are listed as
-   `not-supported (remote)`. A shadowed entry may be protected after a warning.
+   `not-supported (remote)`. A shadowed entry may be protected after a warning. Codex merges
+   a server's fields across its user and project files (kickoff spike, 2026-11-29), so a Codex
+   server name defined in more than one layer is listed as `not-supported (merged_layers)` and
+   never wrapped (owner decision D1).
 2. **Paths come from an injected environment.** Adapters compute locations from an
    environment mapping passed in, never from `Path.home()` or `os.environ`, so tests can never
    reach a real configuration. A session-wide test guard enforces this.

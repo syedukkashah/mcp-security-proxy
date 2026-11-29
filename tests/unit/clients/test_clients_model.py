@@ -111,6 +111,10 @@ def test_reason_and_state_agree(tmp_path: Path) -> None:
         _stdio_entry(tmp_path / "c", state=EntryState.NOT_SUPPORTED)
     with pytest.raises(ValidationError, match="implies"):
         _stdio_entry(tmp_path / "c", reason=EntryReason.PLUGIN)
+    merged = _stdio_entry(
+        tmp_path / "c", state=EntryState.NOT_SUPPORTED, reason=EntryReason.MERGED_LAYERS
+    )
+    assert merged.reason is EntryReason.MERGED_LAYERS
     shadowed = _stdio_entry(tmp_path / "c", effective=False, reason=EntryReason.SHADOWED)
     assert shadowed.state is EntryState.UNPROTECTED
 
