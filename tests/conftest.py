@@ -128,7 +128,11 @@ def compute_protected_paths(env: Mapping[str, str]) -> tuple[str, ...]:
     # Fixed system and managed locations that later adapters may compute as constants. A path of
     # the other OS family would only turn into a relative path here, so each set is per OS.
     if os.name == "nt":
-        raw += ["C:\\ProgramData\\gemini-cli", "C:\\ProgramData\\ClaudeCode"]
+        raw += [
+            "C:\\ProgramData\\gemini-cli",
+            "C:\\ProgramData\\ClaudeCode",
+            "C:\\Program Files\\ClaudeCode",
+        ]
     else:
         raw += [
             "/etc/gemini-cli",
@@ -140,6 +144,10 @@ def compute_protected_paths(env: Mapping[str, str]) -> tuple[str, ...]:
     if program_data:
         raw.append(os.path.join(program_data, "gemini-cli"))
         raw.append(os.path.join(program_data, "ClaudeCode"))
+    program_files = _absolute(env, "ProgramFiles") if os.name == "nt" else ""
+    if program_files:
+        # Newer Claude Code docs place managed-mcp.json here on Windows.
+        raw.append(os.path.join(program_files, "ClaudeCode"))
     local_app_data = _absolute(env, "LOCALAPPDATA")
     if local_app_data:
         raw += _store_claude_packages(os.path.join(local_app_data, "Packages"))
