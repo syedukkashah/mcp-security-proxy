@@ -454,6 +454,16 @@ class ClientAdapter(Protocol):
         """New file bytes with the entry's ``command`` and ``args`` restored from ``record``."""
         ...
 
+    def resolve(self, documents: Sequence[ConfigDocument]) -> list[ConfigDocument]:
+        """Mark entries across this client's documents by the client's precedence.
+
+        Pure: never reads files or mutates its input. Returns new documents
+        (``dataclasses.replace``) in which entries shadowed by a higher-precedence scope have
+        ``effective=False`` (and reason ``SHADOWED`` where their state allows one), and Codex
+        names defined in more than one layer are ``not-supported`` with ``MERGED_LAYERS``.
+        """
+        ...
+
 
 class Prompter(Protocol):
     """The terminal, as the guided flows see it. Tests inject a scripted one."""

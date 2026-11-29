@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import copy
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -138,6 +138,9 @@ class FakeAdapter:
             else:
                 body.pop(key, None)
         return _dump(data)
+
+    def resolve(self, documents: Sequence[ConfigDocument]) -> list[ConfigDocument]:
+        return list(documents)
 
 
 def _dump(data: object) -> bytes:
