@@ -1,6 +1,7 @@
 # Phase 5 plan: MCP configuration discovery and consented onboarding (capability F)
 
-> **Status: approved, not started.** Revision 1, 2026-11-28. `APPROVED: PHASE 5.` was given on
+> **Status: approved, in progress.** Revision 2, 2026-11-29 (adds Claude Desktop; see
+> [revision 2](#revision-2-2026-11-29)). Revision 1, 2026-11-28. `APPROVED: PHASE 5.` was given on
 > 2026-11-29 with every section 12 recommendation accepted, and the worker models set per task
 > (section 5). Phase 4 closed at gate G4 the same day, so the Q15 condition is met and every
 > task may start in the order of section 6.
@@ -124,7 +125,7 @@ in reverse (4.9).
 
 ### 3.3 Contract changes (task P5-00c; shapes are a sketch until ADR-0016 is accepted)
 
-- `ClientId`: `claude-code`, `codex`, `gemini`.
+- `ClientId`: `claude-code`, `codex`, `gemini`; revision 2 adds `claude-desktop`.
 - `Scope`: `project`, `local`, `user`, `system`, `managed`, `plugin`.
 - `ConfigLocation(client, scope, path, project_root, writable)`. `writable` is false for
   `system`, `managed` and `plugin`.
@@ -167,7 +168,8 @@ in reverse (4.9).
 
 ### 4.1 Clients and scopes
 
-**Choice.** Read and write: Claude Code project, local and user scopes; Codex user and
+**Choice.** Read and write: Claude Code project, local and user scopes; Claude Desktop's local
+servers (user scope, revision 2); Codex user and
 trusted-project files; Gemini user and project files. List but never write: Gemini system
 files, Claude managed files, Codex profiles, and plugin or extension servers (one fixed notice
 per client; listing them one by one is best effort). Project files are listed first (PX-01).
@@ -384,9 +386,10 @@ Opus.
 | P5-00 | Orchestrator (this draft) | this plan | - |
 | P5-00s | Orchestrator, owner | kickoff spike in throwaway directories only, never the owner's real configuration: does `CLAUDE_CONFIG_DIR` move `.claude.json`; Claude Code's JSON formatting and whether it round-trips; does editing a project server's command trigger approval again; does a running Claude Code overwrite an outside edit; Codex `CODEX_HOME` and trusted-project loading; a Windows `npx`/`.cmd` upstream through `run`; does `approve` find a proxy started by each client; Gemini comments in `settings.json` (from source). Result in `docs/research/phase-5/` | approval |
 | P5-00c | Orchestrator | ADR-0016 and the dated notes on ADR-0002 and ADR-0005; `clients/__init__.py` and `clients/model.py` (3.3); `tomlkit` in `pyproject.toml` and `uv.lock`; architecture-test rules banning `subprocess`, `socket`, `http` and `urllib.request` in `clients`; fakes in `tests/unit/clients/fakes.py` | approval |
-| P5-04a | Worker B | first: the session-wide guard in `tests/conftest.py`. It points `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `XDG_*`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the Gemini system-path variables at a temporary root, and an audit hook on `open` **fails the session** if a real client configuration path is opened. Shared fixture builders in `tests/unit/clients/support.py`; a self-test that runs pytest in a subprocess and checks that it fails | P5-00c |
-| P5-01 | Worker A | `clients/locations.py`, the three adapters' readers, `clients/display.py` (masking, escaping); `tests/unit/clients/test_read_*.py` | P5-00c, P5-04a |
-| P5-02 | Worker A | `clients/edit.py` (wrap, unwrap, path rule, server IDs, already-wrapped detection), the adapters' editors, `clients/fileio.py`; tests including Windows paths | P5-01; P5-00s for formats |
+| P5-04a | Worker B | first: the session-wide guard in `tests/conftest.py`. It points `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `XDG_*`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME` and the Gemini system-path variables at a temporary root, and an audit hook on `open` **fails the session** if a real client configuration path is opened. Shared fixture builders in `tests/unit/clients/clients_support.py` (named so it cannot clash with `tests/unit/fakes.py` on `sys.path`); a self-test that runs pytest in a subprocess and checks that it fails | P5-00c |
+| P5-00s2 | Orchestrator, owner | Claude Desktop spike (revision 2), throwaway profile only: config path per OS, including a Microsoft Store (MSIX) install that may redirect `%APPDATA%`; JSON formatting and round trip; whether the app rewrites the file while running; whether desktop extensions appear in the file or elsewhere; whether `approve` finds a proxy the app started. Result in `docs/research/phase-5/` | revision 2 approval |
+| P5-01 | Worker A | `clients/locations.py`, the four adapters' readers (Claude Desktop after P5-00s2), `clients/display.py` (masking, escaping); `tests/unit/clients/test_read_*.py` | P5-00c, P5-04a |
+| P5-02 | Worker A | `clients/edit.py` (wrap, unwrap, path rule, server IDs, already-wrapped detection), the adapters' editors (Claude Desktop after P5-00s2), `clients/fileio.py`; tests including Windows paths | P5-01; P5-00s for formats |
 | P5-03 | Worker B | `clients/backup.py` (store, manifest, checksums, the restore planner of 4.9), `clients/state.py`, masked diff; tests | P5-00c; the entry-level part after P5-02 |
 | P5-05 | Worker C | `policy/starter.py`; `clients/flow.py` and `clients/ui.py` (`discover`, `protect`, `restore`); `cli.py` dispatch (sole writer), stub removal, `tests/unit/test_cli.py` updates | P5-02, P5-03 (`starter.py` may start after P5-00c) |
 | P5-06 | Worker C | `telemetry/reader.py` and `status`; its `cli.py` lines after P5-05 | P5-05 |
@@ -473,6 +476,31 @@ CLIs; pruning old backups; macOS CI; intent for Codex.
 | One shared atomic-write helper for the three copies (fact 7) | **Leave** for the Phase 7 backlog; `clients/fileio.py` does not replace them |
 | Backup pruning | **Leave** |
 
+## Revision 2 (2026-11-29)
+
+Owner decisions of 2026-11-29, after the kickoff spike and a product review:
+
+- **Claude Desktop becomes a fourth client**, limited to config path discovery and rewriting of
+  local stdio servers in `claude_desktop_config.json`, on the same JSON entry shape as Claude
+  Code. It is a single user-scope file. Remote entries and desktop extensions are listed as not
+  covered. Expected locations, **all unverified until P5-00s2**: `%APPDATA%\Claude\` on
+  Windows (possibly redirected under `%LOCALAPPDATA%\Packages\` for a Store install) and
+  `~/Library/Application Support/Claude/` on macOS; there is no supported Linux build, and CI has
+  no macOS. If P5-00s2 shows that the file is not plain JSON with the Claude Code entry shape,
+  Claude Desktop returns to a design call instead of entering P5-01.
+- Contract: `ClientId.CLAUDE_DESKTOP = "claude-desktop"` (orchestrator, after P5-00c merges).
+  The P5-04a guard also protects the real Claude Desktop paths and isolates `GEMINI_CLI_HOME`,
+  `GEMINI_CLI_SYSTEM_SETTINGS_PATH` and `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` (kickoff spike).
+- Spike decisions D1-D3 ([spike note](../research/phase-5/P5-00s-client-spike.md)): merged Codex
+  layers are listed, never wrapped (`merged_layers`); `status` reads events from both state
+  directories when Codex's environment differs (D2); commented Gemini files are not written.
+- Not in Phase 5: remote (Streamable HTTP) upstreams and cross-server taint go to Phase 8+
+  ([ADR-0017](../decisions/0017-streamable-http-upstreams.md),
+  [ADR-0018](../decisions/0018-cross-server-taint.md)); approval UX and per-server example
+  policies go to Phase 7 ([roadmap](phase-roadmap.md)).
+- Brief: Claude Desktop is added to the target clients, and vendor-hosted connectors are named
+  as outside what a local proxy can see (this revision's pull request).
+
 ## 11. Proposed brief amendments
 
 None is required. Three points are interpretations to confirm: F2's "relevant settings" means
@@ -533,6 +561,10 @@ Each needs a decision; my recommendation is in bold.
   as written. Code tasks wait for Phase 4's G4 (Q15); P5-00c and P5-00s may start. Worker
   models: Sonnet 5.5 high for P5-04a and P5-07, Opus 5.5 high for the rest (section 5).
 - 2026-11-29: Phase 4 closed at gate G4 (owner). Q15's condition is met; code tasks may start.
+- 2026-11-29: P5-00c (#96) and P5-00s (#97) delivered; spike decisions D1-D3 by the owner.
+- 2026-11-29: **revision 2** approved by the owner in conversation, recorded by this revision's
+  pull request: Claude Desktop as a fourth client (gated on P5-00s2); remote upstreams and
+  cross-server taint to Phase 8+; approval UX and example policies to Phase 7.
 - Not verified, to be settled by P5-00s or the owner: every Gemini CLI fact (not installed);
   whether `CLAUDE_CONFIG_DIR` moves `.claude.json`; how often and how Claude Code rewrites it;
   whether a rewritten project server needs approval again; Codex trust storage and profile

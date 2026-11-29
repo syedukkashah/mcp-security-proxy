@@ -337,6 +337,9 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 
 **Goal.** `<cli> discover` (read-only), `<cli> protect` (interactive, with consent and backups) and `<cli> restore`.
 
+Revision 2 (2026-11-29) adds Claude Desktop's local servers as a fourth client, gated on the
+P5-00s2 spike ([plan](phase-5.md#revision-2-2026-11-29)).
+
 **Tasks**
 
 | ID | Owner | Scope |
@@ -393,11 +396,32 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 - Tagged release built locally (`uv build`); publishing to PyPI only if the user asks.
 - Report figures exported from Phase 6.
 - Fix the backlog of MINOR findings.
+- Approval UX and accessibility (owner, 2026-11-29): a terminal bell when an approval request
+  arrives, readable multi-line argument formatting instead of single-line JSON, and a visible
+  countdown to the approval timeout. Display only: no change to what is approved or for how long.
+- Opt-in example policies per server type under `examples/` (for instance email, issue tracker,
+  filesystem), chosen and reviewed by the user. `protect` never writes them as defaults; its
+  starter policy keeps no allow rules (ADR-0005, Phase 5 plan 4.11).
+- Keep unmeasured numbers out of the docs: no detection, cost or latency figure appears unless
+  Phase 6 measured it.
 - Deferred OPTIONAL findings from the Phase 2 review (`docs/worklogs/phase-2/P2-09.md`): harden the
   marking boundary (scan outgoing arguments for it, case-insensitive and NFKC collision check,
   per-result tokens) (O1); keyed (HMAC) content digests so short outputs can't be guessed from
   the event log (O2); forward the numeric code of upstream JSON-RPC errors without their text
   (O3); bound the size of a single upstream message and result (O4).
+
+## Phase 8+: post-course extensions (not on the Phase 5-7 critical path)
+
+Recorded 2026-11-29 (owner). Each needs its ADR accepted and its own plan and approval.
+
+- **Remote upstreams:** wrap Streamable HTTP MCP servers while keeping stdio towards the client
+  ([ADR-0017](../decisions/0017-streamable-http-upstreams.md), proposed).
+- **Cross-server taint:** carry taint between the proxies of different servers
+  ([ADR-0018](../decisions/0018-cross-server-taint.md), proposed). Whether policy-triggered taint
+  inside one proxy comes earlier is decided when the Phase 6 plan is drafted (ADR-0018).
+- Out of reach for a local proxy, recorded so they are not re-proposed: vendor-hosted connectors
+  (for example connectors inside claude.ai or ChatGPT) and the agents' built-in shell and file
+  tools.
 
 ---
 

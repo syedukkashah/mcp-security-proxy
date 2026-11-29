@@ -8,7 +8,7 @@
 > pull request.
 >
 > Source: restated from the original course project brief, a private input that is not kept in
-> the repository. Last reviewed: 2026-11-06.
+> the repository. Last reviewed: 2026-11-29.
 
 **Implementation status:** this brief states requirements, not progress. The requirements
 describe what the project must eventually do. For what is implemented today, see the
@@ -21,7 +21,8 @@ defense routing.*
 
 The project is an installable, open-source Python security proxy that sits
 between MCP-enabled coding agents and selected upstream MCP servers. Target
-clients are Claude Code, Codex CLI and Gemini CLI. The proxy examines MCP tool
+clients are Claude Code, Codex CLI and Gemini CLI, and the local MCP servers of Claude Desktop
+(added 2026-11-29). The proxy examines MCP tool
 metadata, outgoing tool calls and returned tool content.
 
 It is a university course project that satisfies the requirements of two
@@ -195,6 +196,11 @@ course-scale MVP:
 traffic it can see; it does not and cannot prove that an agent is safe. Its limits follow
 from the threat model in section 2: it sees only proxied MCP traffic, and a guard model can
 miss attacks or flag benign content. No document in this repository may claim otherwise.
+
+**Outside what a local proxy can see** (added 2026-11-29). Connectors hosted by an agent's
+vendor (for example email or file-storage connectors that run inside claude.ai or ChatGPT)
+exchange their traffic on the vendor's servers, never on the user's machine, so the proxy cannot
+inspect or block them. Covering them would need cloud hosting, which is excluded above.
 
 ## 6. Development process requirements
 
