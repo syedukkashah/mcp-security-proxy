@@ -12,12 +12,16 @@ Tests use pytest with `--strict-markers`, so every marker must be registered in
 | Integration | `tests/integration/` | `integration` | yes |
 | Model | `tests/integration/transport/test_proxy_real_guard.py` | `model` | no; opt-in only |
 
-- **Unit tests** are fast and run in-process. In Phase 0 they cover the CLI: `--version`
-  matches the package metadata, `--help` lists the planned subcommands, the stub subcommands
-  fail honestly with "not implemented yet", and `python -m mcp_security_proxy` works.
+- **Unit tests** are fast and run in-process. The CLI tests (`tests/unit/test_cli.py`) check
+  that `--version` matches the package metadata, that `--help` lists every subcommand, that
+  each subcommand's arguments reach its handler, and that `python -m mcp_security_proxy` works.
+  The onboarding unit tests are in `tests/unit/clients/`.
 - **Integration tests** exercise the package from outside, for example by running the installed
-  `mcp-security-proxy` console script in a subprocess. From Phase 2 they will also run the proxy
-  against fixture MCP servers over stdio.
+  `mcp-security-proxy` console script in a subprocess, and run the proxy against fixture MCP
+  servers over stdio (`tests/integration/transport/`). The onboarding tests are in
+  `tests/integration/onboarding/`: `discover`, `protect --dry-run` and the refusal without a
+  terminal through the console script, and protect, wrapped server through the real proxy,
+  restore, end to end.
 - **Model tests** run a real local guard model only when explicitly selected. They are opt-in,
   skipped in CI, and never download a model without explicit consent.
 - `tests/fixtures/` holds conventions and, later, fixture data and fixture MCP servers.
@@ -44,9 +48,11 @@ on pull requests:
 
 ## Rules for tests
 
-- **Never touch real MCP client configurations.** Tests that deal with configs (from Phase 5) use
-  temporary directories with the home directory overridden, and fail if a real config path is
-  opened.
+- **Never touch real MCP client configurations.** Tests that deal with configs use temporary
+  directories with the home directory overridden. A session-wide guard in `tests/conftest.py`
+  points the clients' variables at a temporary root and fails the session if a real config path
+  is opened (`tests/unit/test_client_config_isolation.py`,
+  `tests/integration/test_client_config_guard.py`).
 - **No model downloads.** Tests use deterministic stub guards; real-model tests are opt-in.
 - **No network access.** Tests must pass offline once dependencies are installed.
 - **Phase 4 approval and intent tests** use in-process SDK peers, temporary policy/state roots,
