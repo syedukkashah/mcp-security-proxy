@@ -8,8 +8,8 @@ run when a lightweight router decides it is needed. It is a university course pr
 requirements are in the [project brief](docs/project-brief.md).
 
 > [!WARNING]
-> **Research prototype. Phase 4 is in progress; its pull requests are under review and have not
-> been merged.** `mcp-security-proxy run` proxies **tools** over stdio: it applies deterministic
+> **Research prototype. Phase 4 is merged and closed (gate G4, 2026-11-29). Phase 5 (client
+> onboarding) is implemented and awaits gate G5; it is not approved.** `mcp-security-proxy run` proxies **tools** over stdio: it applies deterministic
 > policy and tool pinning to listings and calls, blocks prohibited calls before they reach the
 > server, wraps untrusted result text in content markers, and records redacted events. The
 > optional local guard modes (`always`, `adaptive`) are implemented and tested without models,
@@ -17,11 +17,10 @@ requirements are in the [project brief](docs/project-brief.md).
 > [pinned Windows environment](docs/guard.md#5-supported-environment). PG2 22M remains a
 > `candidate` and is refused by guard modes. A small real-model pilot made Wolf Small the
 > provisional default ([results](docs/guard.md#14-pilot-results)). Phase 4 implements opt-in
-> approval and intent features, both off without their policy sections. Phase 4 remains
-> incomplete: the owner-led same-machine second-account IPC proof passed (three access denials,
-> 3/3, exit 0); POSIX runtime coverage remains open. Fresh whole-phase review, human native-UI observations and the G4 gate remain
-> outstanding. Resources and prompts are not
-> proxied, and an upstream's `instructions` are not
+> approval and intent features, both off without their policy sections. Phase 5 adds the
+> `discover`, `protect`, `restore` and `status` commands; nothing is written to a client
+> configuration until you answer yes in a terminal ([guide](docs/onboarding.md)). Resources and
+> prompts are not proxied, and an upstream's `instructions` are not
 > forwarded. In the default `deterministic` mode, tool names, descriptions and input schemas
 > reach the agent unmarked and uninspected; pinning only detects later changes. Content marking
 > is a mitigation a model may ignore. The proxy only sees MCP traffic routed through it and
@@ -36,7 +35,7 @@ requirements are in the [project brief](docs/project-brief.md).
 | C. Local prompt-injection guard | implemented (opt-in modes `always`, `adaptive`; `guard download`, `guard doctor`, `guard validate`); Horizon/Wolf validated for the pinned Windows environment, PG2 candidate and pilot observation-only; provisional default Wolf Small, which flagged 27/40 attacks and 1/40 benign examples in the small held-out pilot ([results](docs/guard.md#14-pilot-results)) | Phase 3 |
 | D. Adaptive defense routing | implemented: deterministic router table ([ADR-0008](docs/decisions/0008-adaptive-router.md)) used by `adaptive` mode; fixture comparison observed zero adaptive savings | Phase 3 |
 | E. Approval and escalation (ALLOW / BLOCK / ESCALATE) | implemented in opt-in `[approval]`: client forms, terminal approval and CLI mode control; Phase 4 proof/review/gate remain open | Phase 1 (decision model), Phase 4 (approvals) |
-| F. MCP configuration discovery and consented onboarding | not implemented | Phase 5 |
+| F. MCP configuration discovery and consented onboarding | implemented (`discover`, `protect`, `restore`, `status`; [guide](docs/onboarding.md)); awaiting gate G5, not approved; Gemini CLI covered by fixtures only, not run | Phase 5 |
 | G. Optional user-intent hooks | implemented for opt-in Claude Code prompt capture and session-linked destination checks; Codex compatibility is unverified; provenance is planned | Phase 4 |
 | H. Local observability and evaluation | redacted events and four modes; pilot/benchmark harness implemented; fixture comparison with `StubGuard` observed equal blocking and zero adaptive savings; bounded real-model pilot and benchmark done ([evidence](docs/research/phase-3/pilot/README.md)); broader evaluation pending | Phase 1–3 (telemetry, modes), Phase 6 (evaluation) |
 
@@ -49,7 +48,7 @@ Requires [uv](https://docs.astral.sh/uv/) and Git. Full, Windows-first instructi
 
 ```sh
 uv sync --locked                 # create .venv and install locked dependencies
-uv run mcp-security-proxy --help # run, policy validate, guard; discover/protect/restore are stubs
+uv run mcp-security-proxy --help # run, policy validate, guard, discover, protect, restore, status, approve, mode
 uv run ruff format --check .
 uv run ruff check .
 uv run mypy
@@ -79,6 +78,27 @@ configuration while it is a prototype; use a project-scoped test setup.
 Approval and intent are disabled unless their respective `[approval]` and `[intent]` policy
 sections are present. See the [approval operator guide](docs/approval.md) and
 [intent hook guide](docs/intent.md); the example policy does not enable either feature.
+
+## Protect your clients
+
+`discover` lists the MCP servers that Claude Code, Claude Desktop, Codex CLI and Gemini CLI
+start, `protect` puts the local (stdio) ones behind the proxy, `status` shows what is protected
+and what drifted, and `restore` undoes it. Run `restore` before you uninstall the proxy.
+
+```sh
+uv run mcp-security-proxy discover                 # read-only, values masked
+uv run mcp-security-proxy protect --dry-run        # show the plan, write nothing
+uv run mcp-security-proxy protect                  # asks about each server, backs up, writes
+uv run mcp-security-proxy status
+uv run mcp-security-proxy restore
+```
+
+The commands are the same in PowerShell. Nothing is written without a yes typed in an
+interactive terminal for each server, and there is no `--yes` flag. Under the starter policy,
+every tool asks for terminal approval ([approval guide](docs/approval.md)). Plugin, extension
+and remote servers are not covered. The package is not on PyPI; install it from a checkout.
+Read the [onboarding guide](docs/onboarding.md) first: it lists the files each client reads,
+what is verified and what is not, and the known limits.
 
 ## Guard modes (opt-in)
 
@@ -112,7 +132,7 @@ the session-taint reset and residual risks are in the [guard guide](docs/guard.m
 ## Project layout
 
 ```
-src/mcp_security_proxy/   package: decision core, policy, telemetry, transport, marking, guard, router, CLI
+src/mcp_security_proxy/   package: decision core, policy, telemetry, transport, marking, guard, router, clients, CLI
 tests/                    unit/ and integration/ tests, fixtures/ (fixture MCP servers, policies)
 docs/project-brief.md     canonical requirements
 docs/architecture/        architecture overview (components, dependencies and invariants)
@@ -128,6 +148,7 @@ AGENTS.md, CLAUDE.md      instructions for coding agents
 - [Project brief](docs/project-brief.md): the canonical specification.
 - [Architecture overview](docs/architecture/overview.md)
 - [Local guard guide](docs/guard.md): guard modes, models, `[guard]` settings, residual risk
+- [Onboarding guide](docs/onboarding.md): `discover`, `protect`, `restore`, `status`
 - [Approval operator guide](docs/approval.md) and [intent hook guide](docs/intent.md)
 - [Development setup](docs/development/setup.md) and [testing](docs/development/testing.md)
 - [Contributing](CONTRIBUTING.md)
