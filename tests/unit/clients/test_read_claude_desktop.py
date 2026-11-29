@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 from clients_support import isolated_environment, json_text
 
 from mcp_security_proxy.clients.claude_desktop import ClaudeDesktopAdapter
@@ -19,7 +18,6 @@ from mcp_security_proxy.clients.model import (
     EntryState,
     Scope,
     Transport,
-    WrapSpec,
 )
 
 SECRET = "sk-desktop-SECRET"  # noqa: S105 (a fake value the tests look for)
@@ -90,13 +88,3 @@ def test_duplicate_keys_are_unparseable(tmp_path: Path) -> None:
     document = adapter.read(adapter.locations(env, None)[0])
     assert document.problem is EntryReason.UNPARSEABLE
     assert document.entries == ()
-
-
-def test_wrap_and_unwrap_are_not_implemented(tmp_path: Path) -> None:
-    env, _, _ = _desktop_files(tmp_path)
-    adapter = ClaudeDesktopAdapter(OsFamily.WINDOWS)
-    document = adapter.read(adapter.locations(env, None)[0])
-    with pytest.raises(NotImplementedError):
-        adapter.wrap(document, document.entries[0], WrapSpec(proxy_command="p", server_id="fs"))
-    with pytest.raises(NotImplementedError):
-        adapter.unwrap(document, None)  # type: ignore[arg-type]

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from mcp_security_proxy.clients import locations as loc
 from mcp_security_proxy.clients._jsonconfig import mark_shadowed, read_json, top_level_servers
+from mcp_security_proxy.clients.edit import WrapRefused, unwrap_json, wrap_json
 from mcp_security_proxy.clients.model import (
     ClientId,
     ConfigDocument,
@@ -92,7 +93,13 @@ class GeminiAdapter:
         return mark_shadowed(documents, self._rank)
 
     def wrap(self, document: ConfigDocument, entry: ServerEntry, spec: WrapSpec) -> bytes:
-        raise NotImplementedError("wrapping Gemini CLI entries is planned, not implemented yet")
+        self._check(document)
+        return wrap_json(document, entry, spec, self._os)
 
     def unwrap(self, document: ConfigDocument, record: ProtectedRecord) -> bytes:
-        raise NotImplementedError("unwrapping Gemini CLI entries is planned, not implemented yet")
+        self._check(document)
+        return unwrap_json(document, record)
+
+    def _check(self, document: ConfigDocument) -> None:
+        if document.location.client is not self.client:
+            raise WrapRefused("the file belongs to another client")

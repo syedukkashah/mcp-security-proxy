@@ -14,7 +14,6 @@ from mcp_security_proxy.clients.model import (
     EntryState,
     Scope,
     Transport,
-    WrapSpec,
 )
 
 SECRET = "gemini-SECRET"  # noqa: S105 (a fake value the tests look for)
@@ -162,13 +161,3 @@ def test_broken_jsonc_is_unparseable(tmp_path: Path, raw: bytes) -> None:
     (document,) = [d for d in _read_all(fx.env, None) if d.location.scope is Scope.USER]
     assert document.problem is EntryReason.UNPARSEABLE
     assert document.entries == ()
-
-
-def test_wrap_and_unwrap_are_not_implemented(tmp_path: Path) -> None:
-    fx = gemini_fixture(tmp_path, user_servers={"u": _server("node")})
-    adapter = GeminiAdapter()
-    (document,) = _read_all(fx.env, None, adapter)
-    with pytest.raises(NotImplementedError):
-        adapter.wrap(document, document.entries[0], WrapSpec(proxy_command="p", server_id="u"))
-    with pytest.raises(NotImplementedError):
-        adapter.unwrap(document, None)  # type: ignore[arg-type]

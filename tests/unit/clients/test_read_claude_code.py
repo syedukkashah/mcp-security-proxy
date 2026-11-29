@@ -18,7 +18,6 @@ from mcp_security_proxy.clients.model import (
     EntryState,
     Scope,
     Transport,
-    WrapSpec,
     fingerprint,
 )
 
@@ -377,13 +376,3 @@ def test_location_of_another_client_is_rejected(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="another client"):
         ClaudeCodeAdapter().read(location)
-
-
-def test_wrap_and_unwrap_are_not_implemented(tmp_path: Path) -> None:
-    fx = claude_code_fixture(tmp_path, user_servers={"gh": stdio_server("x")})
-    document = _by_scope(_read_all(fx.env, None))[Scope.USER]
-    adapter = ClaudeCodeAdapter()
-    with pytest.raises(NotImplementedError):
-        adapter.wrap(document, document.entries[0], WrapSpec(proxy_command="p", server_id="gh"))
-    with pytest.raises(NotImplementedError):
-        adapter.unwrap(document, None)  # type: ignore[arg-type]
