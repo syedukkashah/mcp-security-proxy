@@ -92,7 +92,10 @@ def test_wrap_then_unwrap_gives_back_entry_and_bytes(
     if scope is Scope.PROJECT:
         spec = WrapSpec(proxy_command=PROXY_NAME, server_id="target")
     else:
-        bin_dir = root / "bin" / (proxy_dir.replace("/", "_").replace("\\", "_") or "x")
+        # One directory name: no separator and no character Windows forbids in a name
+        # ("0:" would even read as a drive and make the joined path relative).
+        segment = "".join("_" if ch in '/\\:<>"|?*' else ch for ch in proxy_dir)
+        bin_dir = root / "bin" / (segment or "x")
         spec = WrapSpec(
             proxy_command=str(bin_dir / "mcp-security-proxy"),
             server_id="target",
