@@ -54,6 +54,7 @@ from mcp_security_proxy.clients.edit import (
     current_entry_digest,
     derive_server_id,
     entry_body,
+    is_already_wrapped,
     sanitise_server_id,
     separator_tail,
 )
@@ -71,6 +72,7 @@ from mcp_security_proxy.clients.model import (
     ClientId,
     ConfigDocument,
     ConfigLocation,
+    EntryReason,
     EntryState,
     Prompter,
     ProtectedRecord,
@@ -259,6 +261,35 @@ def _report_unreadable(out: Prompter, scan: _Scan) -> None:
         _say(out, f"Cannot read {_where(location)}: {escape_line(error)}")
 
 
+# Why a file is never written (ADR-0016 decision 7), as (fixed code, explanation). Neither part
+# carries text from the file.
+_NOT_ROUND_TRIPPABLE = (
+    "writing it would change bytes the client wrote, e.g. comments or formatting; "
+    "it is never written"
+)
+_UNPARSEABLE = "the file does not parse, so no server in it can be read; it is never written"
+
+
+def _never_written(document: ConfigDocument) -> tuple[str, str] | None:
+    location = document.location
+    if not location.writable:
+        scope = location.scope.value
+        return "read_only_scope", f"the {scope} scope is read-only; it is never written"
+    if document.problem is EntryReason.UNPARSEABLE:
+        return EntryReason.UNPARSEABLE.value, _UNPARSEABLE
+    if document.problem is EntryReason.NOT_ROUND_TRIPPABLE:
+        return EntryReason.NOT_ROUND_TRIPPABLE.value, _NOT_ROUND_TRIPPABLE
+    return None
+
+
+def _say_never_written(out: Prompter, verdict: str, document: ConfigDocument) -> None:
+    """One line naming the file and why it is never written; no entry or value is listed."""
+    why = _never_written(document)
+    if why is not None:
+        code, text = why
+        _say(out, f"{verdict}: {_where(document.location)} ({code}): {text}")
+
+
 def _load_state(ctx: FlowContext, out: Prompter) -> ProtectedState | None:
     try:
         return load_state(ctx.data_root)
@@ -322,6 +353,22 @@ def _offerable(document: ConfigDocument, entry: ServerEntry) -> bool:
         and entry.transport is Transport.STDIO
         and entry.state is EntryState.UNPROTECTED
     )
+
+
+def _report_not_offered(out: Prompter, scan: _Scan) -> None:
+    """Say why a file with stdio entries (or one that does not parse) is not offered (4.8)."""
+    for document in scan.documents:
+        if document.writable:
+            continue
+        held_back = any(
+            entry.transport is Transport.STDIO
+            and entry.state is EntryState.NOT_SUPPORTED
+            and not is_already_wrapped(entry)
+            for entry in document.entries
+        )
+        broken = document.location.writable and document.problem is EntryReason.UNPARSEABLE
+        if held_back or broken:
+            _say_never_written(out, "Not offered", document)
 
 
 def _record_fingerprint(record: ProtectedRecord) -> str | None:
@@ -485,6 +532,7 @@ def protect(ctx: FlowContext, out: Prompter, *, dry_run: bool) -> int:
                 _say(out, f"Already protected: {where}")
             elif entry.state is EntryState.WRAPPED_UNMANAGED:
                 _say(out, f"Already starts the proxy (no record of protect): {where}")
+    _report_not_offered(out, scan)
     if not candidates:
         _say(out, "No unprotected local (stdio) server was found; nothing to change.")
         return EXIT_OK
@@ -850,6 +898,15 @@ class _Files:
             return None
         return current_entry_digest(document, record.locator)
 
+    def parses(self, record: ProtectedRecord, raw: bytes) -> bool:
+        """Whether ``raw`` parses as ``record``'s file. Only then can an entry be called gone."""
+        document = self.document(record, raw)
+        return (
+            document is not None
+            and document.data is not None
+            and document.problem is not EntryReason.UNPARSEABLE
+        )
+
 
 @dataclass
 class _Chain:
@@ -859,6 +916,8 @@ class _Chain:
     restored: list[ProtectedRecord] = field(default_factory=list)
     refused: list[ProtectedRecord] = field(default_factory=list)
     gone: list[ProtectedRecord] = field(default_factory=list)
+    # In a file that does not parse: never unwrapped, never removed.
+    unparseable: list[ProtectedRecord] = field(default_factory=list)
     already: list[ProtectedRecord] = field(default_factory=list)
     failed: list[tuple[ProtectedRecord, str]] = field(default_factory=list)
 
@@ -936,6 +995,8 @@ def _chain(
         for record in edited:
             if not force:
                 result.refused.append(record)
+            elif not files.parses(record, snapshot):
+                result.unparseable.append(record)
             elif files.digest(record, snapshot) is None:
                 result.gone.append(record)
             else:
@@ -966,6 +1027,15 @@ def _flag_server_id(args: Sequence[str]) -> str | None:
     return None
 
 
+def _say_unparseable(out: Prompter, record: ProtectedRecord) -> None:
+    code = EntryReason.UNPARSEABLE.value
+    _say(out, f"Not restored: {_where(record)} ({code}): {_UNPARSEABLE}")
+
+
+def _unmanaged_id(entry: ServerEntry) -> str:
+    return _flag_server_id(entry.args) or sanitise_server_id(entry.name)
+
+
 def _unmanaged_records(
     ctx: FlowContext, out: Prompter, scan: _Scan, wanted: set[str]
 ) -> list[ProtectedRecord]:
@@ -976,11 +1046,19 @@ def _unmanaged_records(
     records: list[ProtectedRecord] = []
     for document in scan.documents:
         if not document.writable:
+            # A hand-wrapped entry here is never rebuilt: say why, per file (ADR-0016 decision 7).
+            if any(
+                entry.transport is Transport.STDIO
+                and is_already_wrapped(entry)
+                and (not wanted or _unmanaged_id(entry) in wanted)
+                for entry in document.entries
+            ):
+                _say_never_written(out, "Not restored", document)
             continue
         for entry in document.entries:
             if entry.state is not EntryState.WRAPPED_UNMANAGED:
                 continue
-            server_id = _flag_server_id(entry.args) or sanitise_server_id(entry.name)
+            server_id = _unmanaged_id(entry)
             if wanted and server_id not in wanted:
                 continue
             tail = separator_tail(entry.args)
@@ -1069,6 +1147,13 @@ def restore(
             _say(out, f"Cannot read {_path(path)}: {_message(exc)}")
             failed = True
             continue
+        if not all(known.parses(r, currents[path]) for r in records):
+            # Nothing in it can be checked: no entry is unwrapped and no record removed, with or
+            # without --force.
+            _say_unparseable(out, records[0])
+            del currents[path]
+            failed = True
+            continue
         real = [r for r in records if r not in stand_ins]
         chain = _chain(ctx, known, backups, path, currents[path], real, state.records, force=False)
         stale += chain.already
@@ -1133,6 +1218,9 @@ def restore(
             done.append(record)
         for record, why in chain.failed:
             _say(out, f"Cannot restore {escape(record.name)}: {escape_line(why)}")
+            failed = True
+        for record in chain.unparseable:
+            _say_unparseable(out, record)
             failed = True
         for record in chain.gone:
             _say(
@@ -1226,13 +1314,15 @@ def _stale_after(
 ) -> tuple[ProtectedRecord, ...]:
     """Records of ``path`` that no longer describe the file once ``restored`` is in place.
 
-    A record whose file the client no longer lists cannot be checked and is kept.
+    A record whose file the client no longer lists, or whose restored bytes do not parse, cannot
+    be checked and is kept.
     """
     return tuple(
         record
         for record in state.records
         if record.path == path
         and known.location(record) is not None
+        and known.parses(record, restored)
         and known.digest(record, restored) != record.wrapped_digest
     )
 
