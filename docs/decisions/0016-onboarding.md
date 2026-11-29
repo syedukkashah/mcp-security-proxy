@@ -100,7 +100,11 @@ because it depends on client versions, cannot be tested in CI and does not cover
 12. **`status`** is read-only: per file, protected entries and drift (`ok`,
     `drift: unwrapped`, `drift: changed`, `file missing`), unmanaged and unprotected entries,
     the policy's validity and approval mode, and blocks per server over 7 days from bounded
-    reads of the event files (IDs and reason codes only).
+    reads of the event files (IDs and reason codes only). Codex does not forward `XDG_*`
+    variables on POSIX, so a proxy it starts may use the default state directory under `HOME`
+    while the user's shell uses `XDG_STATE_HOME`: when the two differ, `status` reads events
+    from both and says which (owner decision D2, 2026-11-29). Approval discovery is not
+    affected; it uses the temporary directory, which Codex forwards.
 13. **Dependency.** `tomlkit` becomes a runtime dependency (pure Python, MIT).
 
 Out of scope: releasing quarantined results (PX-02 R3), Codex profiles as writable targets,
