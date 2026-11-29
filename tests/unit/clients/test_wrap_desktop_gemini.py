@@ -33,6 +33,7 @@ from mcp_security_proxy.clients.model import (
     WrapSpec,
 )
 
+# A Windows path: every adapter that wraps with it uses OsFamily.WINDOWS, on any host.
 PROXY = r"C:\Program Files\mcp tools\mcp-security-proxy.exe"
 
 
@@ -137,7 +138,7 @@ def _gemini_documents(env: dict[str, str], project: Path) -> dict[Scope, list[Co
 def test_gemini_wrap_then_unwrap_keeps_the_name(tmp_path: Path, scope: Scope) -> None:
     servers = {"my-server": stdio_server("node", ["srv.js", "--port", "1"], {"K": "v"})}
     fx = gemini_fixture(tmp_path, user_servers=servers, project_servers=servers)
-    adapter = GeminiAdapter()
+    adapter = GeminiAdapter(OsFamily.WINDOWS)
     (document,) = _gemini_documents(fx.env, fx.project)[scope]
     if scope is Scope.PROJECT:
         spec = WrapSpec(proxy_command=PROXY_NAME, server_id="my-server")
@@ -153,7 +154,7 @@ def test_gemini_wrap_then_unwrap_keeps_the_name(tmp_path: Path, scope: Scope) ->
 
 def test_gemini_name_with_underscore_is_kept(tmp_path: Path) -> None:
     fx = gemini_fixture(tmp_path, user_servers={"my server!": stdio_server("node")})
-    adapter = GeminiAdapter()
+    adapter = GeminiAdapter(OsFamily.WINDOWS)
     (document,) = _gemini_documents(fx.env, fx.project)[Scope.USER]
     after, _ = protect(adapter, document, "my server!", _user_spec(tmp_path, "my-server"))
     assert list(json.loads(after.raw)["mcpServers"]) == ["my server!"]
@@ -166,7 +167,7 @@ def test_gemini_comments_and_system_files_are_refused(tmp_path: Path) -> None:
         system_servers={"s": stdio_server("node")},
         comments=True,
     )
-    adapter = GeminiAdapter()
+    adapter = GeminiAdapter(OsFamily.WINDOWS)
     documents = _gemini_documents(fx.env, fx.project)
     (user,) = documents[Scope.USER]
     with pytest.raises(WrapRefused):
