@@ -4,8 +4,9 @@ The orchestrator owns the argument surface in this module. The bodies of ``_run_
 ``_policy_validate_command`` are owned by the Phase 2 transport task (P2-03): ``run`` starts the
 stdio proxy (ADR-0006) with content marking in ``deterministic`` mode (ADR-0007), and
 ``policy validate`` checks a policy file. ``discover``, ``protect`` and ``restore`` are the guided
-onboarding flows of ``clients.ui`` (ADR-0016); this module passes them the policy callbacks, so
-``clients`` never imports ``policy``.
+onboarding flows of ``clients.ui`` (ADR-0016), and ``status`` its read-only report; this module
+passes them the policy and event-reader callbacks, so ``clients`` never imports ``policy`` or
+``telemetry``.
 
 ``run`` takes the upstream command after a literal ``--``. The split is done here rather than by
 argparse, whose handling of ``--`` with ``nargs=REMAINDER`` differs between Python versions.
@@ -463,10 +464,13 @@ def _run_command(options: RunOptions) -> int:
 
 
 def _client_hooks() -> "CliHooks":
-    """Policy callbacks for the onboarding flows (``clients`` never imports ``policy``)."""
+    """Callbacks for the onboarding flows and ``status`` (``clients`` never imports ``policy``
+    or ``telemetry``)."""
     from mcp_security_proxy.clients.flow import PolicyCheck, PolicyHooks
+    from mcp_security_proxy.clients.status import WINDOW_DAYS, PolicyStatus, StatusHooks
     from mcp_security_proxy.clients.ui import CliHooks
     from mcp_security_proxy.policy.starter import render_starter_policy
+    from mcp_security_proxy.telemetry.reader import EventSummary, summarise_events
 
     def summary(config: PolicyConfig) -> PolicyCheck:
         if config.provenance is not None:
@@ -481,6 +485,16 @@ def _client_hooks() -> "CliHooks":
             approval=config.approval is not None,
         )
 
+    def policy_status(path: Path) -> PolicyStatus:
+        config = load_policy(path)
+        summary(config)  # the same provenance check as the flows
+        if config.approval is None:
+            return PolicyStatus(approval_mode=None)
+        return PolicyStatus(approval_mode=config.approval.mode_policy().startup.mode.value)
+
+    def events(directory: Path, now: datetime) -> EventSummary:
+        return summarise_events(directory, now, days=WINDOW_DAYS)
+
     return CliHooks(
         policy=PolicyHooks(
             check_file=lambda path: summary(load_policy(path)),
@@ -489,6 +503,7 @@ def _client_hooks() -> "CliHooks":
         ),
         policy_path=_default_policy_path(),
         tool_version=__version__,
+        status=StatusHooks(check_policy=policy_status, summarise_events=events),
     )
 
 
@@ -653,7 +668,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _policy_validate_command(parsed.path)
     if parsed.command == "guard":
         return _guard_command(parsed)
-    if parsed.command in {"discover", "protect", "restore"}:
+    if parsed.command in {"discover", "protect", "restore", "status"}:
         from mcp_security_proxy.clients.ui import run_command
 
         return run_command(parsed, _client_hooks())
