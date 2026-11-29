@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from mcp_security_proxy.clients import locations as loc
-from mcp_security_proxy.clients._jsonconfig import read_json, top_level_servers
+from mcp_security_proxy.clients._jsonconfig import parse_json_document, top_level_servers
 from mcp_security_proxy.clients.edit import WrapRefused, unwrap_json, wrap_json
 from mcp_security_proxy.clients.model import (
     ClientId,
@@ -44,7 +44,12 @@ class ClaudeDesktopAdapter:
     def read(self, location: ConfigLocation) -> ConfigDocument:
         if location.client is not self.client:
             raise ValueError("location belongs to another client")
-        return read_json(self.client, location, top_level_servers)
+        return self.parse(location, location.path.read_bytes())
+
+    def parse(self, location: ConfigLocation, raw: bytes) -> ConfigDocument:
+        if location.client is not self.client:
+            raise ValueError("location belongs to another client")
+        return parse_json_document(self.client, location, raw, top_level_servers)
 
     def resolve(self, documents: Sequence[ConfigDocument]) -> list[ConfigDocument]:
         return list(documents)

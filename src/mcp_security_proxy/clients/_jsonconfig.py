@@ -366,11 +366,15 @@ def document_from(
     return ConfigDocument(location, sha, entries, problem, raw, stored)
 
 
-def read_json(
-    client: ClientId, location: ConfigLocation, select: Selector, *, allow_comments: bool = False
+def parse_json_document(
+    client: ClientId,
+    location: ConfigLocation,
+    raw: bytes,
+    select: Selector,
+    *,
+    allow_comments: bool = False,
 ) -> ConfigDocument:
-    """Read and parse one JSON file. Raises ``FileNotFoundError`` if it does not exist."""
-    raw = location.path.read_bytes()
+    """Parse ``raw`` as the JSON file at ``location``. Pure: no I/O."""
     parsed = parse_json(raw, allow_comments=allow_comments)
     return document_from(client, location, raw, parsed.data, parsed.problem, select)
 

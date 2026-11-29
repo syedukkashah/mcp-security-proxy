@@ -442,6 +442,14 @@ class ClientAdapter(Protocol):
         """Read and parse one file. Raises ``FileNotFoundError`` if it does not exist."""
         ...
 
+    def parse(self, location: ConfigLocation, raw: bytes) -> ConfigDocument:
+        """Parse ``raw`` as the file at ``location``. Pure: no I/O.
+
+        The same result as ``read`` on a file holding ``raw``; the flows use it to plan chained
+        edits of one file in memory.
+        """
+        ...
+
     def wrap(self, document: ConfigDocument, entry: ServerEntry, spec: WrapSpec) -> bytes:
         """New file bytes with ``entry``'s ``command`` and ``args`` replaced per ``spec``.
 
