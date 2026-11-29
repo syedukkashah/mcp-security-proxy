@@ -9,7 +9,7 @@
 > A bounded real-model pilot made Wolf Small the provisional default
 > ([results](../guard.md#14-pilot-results)). Phase 4 approval, intent and provenance are present
 > and opt-in; corrected hosted CI, revised owner smoke and the final Astra review are complete.
-> Publication through task/stack PRs, owner merge and G4 remain open ([status](../traceability.md)).
+> Phase 4 is merged to `main` and closed (gate G4, 2026-11-29; [status](../traceability.md)).
 > Client configuration discovery and rewriting are **planned** for Phase 5.
 > Requirements come from [`../project-brief.md`](../project-brief.md); this document
 > describes how the code is meant to be organized to meet them.
@@ -102,8 +102,8 @@ UX emphasizes ease, convenience and security together for programmers new to pro
 desktop agents/LLMs. Future UI work needs separate approval. No native integration, new
 dependency or configuration framework is introduced; local-first operation, operator control
 and ADR-0012's same-user residual risk remain. The final independent Astra review completed with
-APPROVE MERGING and two nonblocking documentation findings; task/stack PR publication, owner
-merge and G4 remain open. This is not a Phase 4 PASS or evidence that Phase 4 is on `main`.
+APPROVE MERGING and two nonblocking documentation findings. Phase 4 is merged to `main`
+(through #94) and closed at gate G4 on 2026-11-29.
 
 ## 3. The five interfaces (defined in Phase 1)
 

@@ -1,9 +1,10 @@
 # Phase 4 plan: approval and optional intent hooks (capabilities E, G)
 
-> **Status: approved, in progress.** Revision 2, 2026-11-19. `APPROVED: PHASE 4.` was given on
-> 2026-11-19 with every section 12 recommendation accepted, except as recorded at the end of
-> this file (Q11, Q17). Revision 1 was drafted by a Claude Fable 5.2 design session; models are
-> now chosen per AGENTS.md rule 11 (Opus 5.5 by default). P4-00c is done; the rest is in progress.
+> **Status: complete (gate G4 passed, 2026-11-29).** Revision 2, 2026-11-19. `APPROVED: PHASE 4.`
+> was given on 2026-11-19 with every section 12 recommendation accepted, except as recorded at
+> the end of this file (Q11, Q17). Revision 1 was drafted by a Claude Fable 5.2 design session;
+> models are now chosen per AGENTS.md rule 11. All task pull requests are merged to `main`
+> (through #94, `fb2a26e`), and the owner closed the phase after the final Astra review.
 
 Base: `ff6f5a0` (`main` @ `7f84629`, Phase 3 merged, plus its status note). Sources: brief §3 D, E, G, H, §5, §7, §9; roadmap
 Phase 4 and its carry-forwards; [S3](../research/S3-client-capabilities.md) C3-C5, X3-X5,
@@ -382,8 +383,9 @@ This accommodation leaves all CI criteria above mandatory, including both protoc
 all security invariants. It adds no physical Linux, resize or model-context gate. Other
 deployments' form support requires actual complete rendering; no future-version fix or
 clientInfo-based security guard is assumed. No real client configuration is read or modified.
-Native smoke, final Astra whole-phase review, owner merge and G4 remain open pending their
-own evidence. The failed complete-form display is not relabeled as passed.
+The revised owner smoke (2026-11-23), the final Astra whole-phase review (2026-11-23, APPROVE
+MERGING), the owner merge (through #94) and G4 (2026-11-29) are now complete. The failed
+complete-form display is not relabeled as passed.
 
 ## 8. Risks and residual risk
 
@@ -498,3 +500,8 @@ Each needs a decision; my recommendation is in bold.
   default and for all design, security, protocol and review work; Haiku only for read-only
   search and test runs; Sonnet only for mechanical work with a known answer. Every
   implementation task in section 5 is Opus.
+- 2026-11-23: the final independent Astra whole-phase review returned APPROVE MERGING with two
+  nonblocking documentation findings; the revised owner smoke is complete.
+- 2026-11-29: **gate G4 passed; Phase 4 complete.** All task pull requests are merged to
+  `main` (through #94, `fb2a26e`). The owner confirmed the phase is complete. Open follow-up:
+  the Astra review report and its two documentation findings are not in the repository.
