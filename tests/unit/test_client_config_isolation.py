@@ -14,6 +14,7 @@ if os.name == "nt":
     FIXED_SYSTEM_PATHS = [
         Path(r"C:\ProgramData\gemini-cli"),
         Path(r"C:\ProgramData\ClaudeCode"),
+        Path(r"C:\Program Files\ClaudeCode"),
     ]
     OTHER_OS_PATHS = [Path("/etc/codex"), Path("/etc/claude-code")]
 else:
@@ -124,6 +125,14 @@ def test_claude_data_under_local_app_data_is_protected_as_a_whole(
     paths = protected_paths_for({"LOCALAPPDATA": str(local)})
     assert _norm(local / "Claude-Data") in paths
     assert not any(path.startswith(_norm(local / "Claude-Data") + os.sep) for path in paths)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Program Files is Windows only")
+def test_claude_code_under_program_files_is_protected(
+    tmp_path: Path, protected_paths_for: Callable[[Mapping[str, str]], tuple[str, ...]]
+) -> None:
+    paths = protected_paths_for({"ProgramFiles": str(tmp_path / "pf")})
+    assert _norm(tmp_path / "pf" / "ClaudeCode") in paths
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows protects Claude-Data")
