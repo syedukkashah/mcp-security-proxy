@@ -374,10 +374,18 @@ P5-00s2 spike ([plan](phase-5.md#revision-2-2026-11-29)).
 **Metrics reported by P6-04**
 - Utility on benign tasks.
 - Utility under attack.
-- Attack success rate.
+- Attack success rate (end to end, not classifier accuracy alone).
 - Guard invocation rate.
 - p50 and p95 added latency.
 - Total guard compute time.
+- Human escalations per task (approval friction).
+- Results per attack class: tool-description rug pull, injection that causes an unauthorized call
+  or argument, injection that steers the output of an allowed tool.
+
+**Scenario focus (owner, 2026-11-29; [product vision](../product-vision.md)).** P6-02's custom
+scenarios model the servers with the highest injection exposure: email, file storage (Drive),
+issue trackers (GitHub), team chat (Slack), web fetch and the local filesystem, using fixture
+servers only, never real accounts. P6-05 fixes the exact set and sizes.
 
 **Exit criteria**
 - One command reproduces every table from saved results.
@@ -399,8 +407,10 @@ P5-00s2 spike ([plan](phase-5.md#revision-2-2026-11-29)).
 - Approval UX and accessibility (owner, 2026-11-29): a terminal bell when an approval request
   arrives, readable multi-line argument formatting instead of single-line JSON, and a visible
   countdown to the approval timeout. Display only: no change to what is approved or for how long.
-- Opt-in example policies per server type under `examples/` (for instance email, issue tracker,
-  filesystem), chosen and reviewed by the user. `protect` never writes them as defaults; its
+- Opt-in example policies per server type under `examples/` (email, file storage, issue
+  tracker, team chat, filesystem), written around destination and argument boundaries (trusted
+  recipient domains, approved channels, sharing scopes, blocked secret paths), chosen and
+  reviewed by the user. Terminal approval stays the primary, reproducible approval mechanism. `protect` never writes them as defaults; its
   starter policy keeps no allow rules (ADR-0005, Phase 5 plan 4.11).
 - Keep unmeasured numbers out of the docs: no detection, cost or latency figure appears unless
   Phase 6 measured it.
@@ -419,6 +429,16 @@ Recorded 2026-11-29 (owner). Each needs its ADR accepted and its own plan and ap
 - **Cross-server taint:** carry taint between the proxies of different servers
   ([ADR-0018](../decisions/0018-cross-server-taint.md), proposed). Whether policy-triggered taint
   inside one proxy comes earlier is decided when the Phase 6 plan is drafted (ADR-0018).
+- **Desktop and non-technical users** ([product vision](../product-vision.md); each item needs a
+  new ADR):
+  - a native OS approval dialog raised by the proxy process, with complete disclosure, threat
+    analysed against agents that can operate the desktop (computer use);
+  - a compact in-chat summary only if complete argument and reason disclosure stays reachable
+    and is verified per client (ADR-0011, ADR-0015);
+  - guided setup of vetted local email and file-storage MCP servers with opt-in destination
+    policies; candidate servers are to be evaluated, none is endorsed yet;
+  - never a localhost HTTP approval page ([ADR-0012](../decisions/0012-terminal-approval.md)
+    note of 2026-11-29).
 - Out of reach for a local proxy, recorded so they are not re-proposed: vendor-hosted connectors
   (for example connectors inside claude.ai or ChatGPT) and the agents' built-in shell and file
   tools.
