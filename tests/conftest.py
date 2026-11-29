@@ -4,8 +4,13 @@ The onboarding code reads and edits MCP client configuration files, so no test m
 developer's real ones. This module does two things, once, when pytest loads it:
 
 1. It computes every real client-config location from the *original* environment (Claude Code,
-   Codex, Gemini CLI and Claude Desktop), then points the home, XDG and client environment
-   variables at a fresh temporary root. ``PATH``, ``TEMP``, ``TMP`` and ``TMPDIR`` are left alone.
+   Codex, Gemini CLI and Claude Desktop), and the proxy's own real data, config and state
+   directories as ``platformdirs`` names them. Then it points the home, XDG, client and
+   ``WIN_PD_OVERRIDE_*`` environment variables at a fresh temporary root; on Windows,
+   ``platformdirs`` asks the known-folder API and ignores ``APPDATA`` and ``LOCALAPPDATA``, so
+   only ``WIN_PD_OVERRIDE_*`` moves the proxy's directories reliably (a redirected folder
+   would not follow ``USERPROFILE``). ``PATH``, ``TEMP``, ``TMP`` and ``TMPDIR`` are left
+   alone.
 2. It installs an audit hook on ``open`` events. Opening anything at or under a real location
    raises, and the session is marked failed (non-zero exit status) even if a test swallows the
    exception. Messages name the guard and the path, never file contents.
@@ -26,9 +31,11 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
+import platformdirs
 import pytest
 
 GUARD_NAME = "real-client-config-guard"
+APP_NAME = "mcp-security-proxy"
 
 # Variables pointed at the temporary root. PATH, TEMP, TMP and TMPDIR are deliberately absent.
 ISOLATED_VARIABLES = (
@@ -45,6 +52,9 @@ ISOLATED_VARIABLES = (
     "GEMINI_CLI_HOME",
     "GEMINI_CLI_SYSTEM_SETTINGS_PATH",
     "GEMINI_CLI_SYSTEM_DEFAULTS_PATH",
+    "WIN_PD_OVERRIDE_APPDATA",
+    "WIN_PD_OVERRIDE_LOCAL_APPDATA",
+    "WIN_PD_OVERRIDE_COMMON_APPDATA",
 )
 
 
@@ -55,6 +65,7 @@ class RealClientConfigAccessError(RuntimeError):
 @dataclass
 class _GuardState:
     protected: tuple[str, ...] = ()
+    proxy_paths: tuple[str, ...] = ()
     root: Path | None = None
     violations: list[str] = field(default_factory=list)
     active: bool = False
@@ -162,6 +173,25 @@ def compute_protected_paths(env: Mapping[str, str]) -> tuple[str, ...]:
     return tuple(found)
 
 
+def compute_proxy_paths() -> tuple[str, ...]:
+    """The proxy's data, config and state directories, as ``platformdirs`` names them now.
+
+    ``platformdirs`` reads the process environment (and on Windows the known-folder API), so
+    this is called before the environment is isolated.
+    """
+    raw = [
+        platformdirs.user_data_path(APP_NAME, appauthor=False),
+        platformdirs.user_config_path(APP_NAME, appauthor=False),
+        platformdirs.user_state_path(APP_NAME, appauthor=False),
+    ]
+    found: list[str] = []
+    for path in raw:
+        for form in _normalize(str(path)):
+            if form not in found:
+                found.append(form)
+    return tuple(found)
+
+
 def _is_protected(candidate: str, protected: tuple[str, ...]) -> bool:
     return any(candidate == path or candidate.startswith(path + os.sep) for path in protected)
 
@@ -183,7 +213,7 @@ def _audit_hook(event: str, args: tuple[object, ...]) -> None:
     except (TypeError, ValueError, OSError):
         return
     if any(_is_protected(form, _STATE.protected) for form in forms):
-        message = f"{GUARD_NAME}: blocked open of a real client configuration path: {text}"
+        message = f"{GUARD_NAME}: blocked open of a real client-config or proxy path: {text}"
         _STATE.violations.append(message)
         raise RealClientConfigAccessError(message)
 
@@ -203,6 +233,10 @@ def _isolate(root: Path) -> None:
         "CLAUDE_CONFIG_DIR": root / "claude-config",
         "CODEX_HOME": root / "codex-home",
         "GEMINI_CLI_HOME": root / "gemini-home",
+        # platformdirs on Windows: without these it asks the known-folder API (see above).
+        "WIN_PD_OVERRIDE_APPDATA": root / "appdata",
+        "WIN_PD_OVERRIDE_LOCAL_APPDATA": root / "localappdata",
+        "WIN_PD_OVERRIDE_COMMON_APPDATA": root / "programdata",
     }
     for name, directory in directories.items():
         directory.mkdir(parents=True, exist_ok=True)
@@ -217,12 +251,15 @@ def _install() -> None:
     if _STATE.active:
         return
     # Compute the real locations first, from the untouched environment.
+    proxy_paths = compute_proxy_paths()
     protected = compute_protected_paths(os.environ)
+    protected += tuple(path for path in proxy_paths if path not in protected)
     root = Path(tempfile.mkdtemp(prefix="mcp-sp-isolated-")).resolve()
     if _is_protected(os.path.normcase(str(root)), protected):
         shutil.rmtree(root, ignore_errors=True)
         raise RuntimeError(f"{GUARD_NAME}: the temporary directory is inside a client config path")
     _STATE.protected = protected
+    _STATE.proxy_paths = proxy_paths
     _STATE.root = root
     _isolate(root)
     _STATE.active = True
@@ -243,6 +280,12 @@ def isolated_root() -> Path:
 def protected_client_paths() -> tuple[str, ...]:
     """The real client-config locations (normalised) that opens are blocked from."""
     return _STATE.protected
+
+
+@pytest.fixture(scope="session")
+def protected_proxy_paths() -> tuple[str, ...]:
+    """The proxy's real data, config and state directories (normalised), also blocked."""
+    return _STATE.proxy_paths
 
 
 @pytest.fixture(scope="session")

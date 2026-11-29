@@ -6,6 +6,7 @@ import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+import platformdirs
 import pytest
 
 # Fixed system and managed locations are per OS family: a path of the other family would only
@@ -181,3 +182,48 @@ def test_missing_packages_directory_is_not_an_error(
     tmp_path: Path, protected_paths_for: Callable[[Mapping[str, str]], tuple[str, ...]]
 ) -> None:
     assert protected_paths_for({"LOCALAPPDATA": str(tmp_path / "absent")})
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        platformdirs.user_data_path,
+        platformdirs.user_config_path,
+        platformdirs.user_state_path,
+        platformdirs.user_cache_path,
+    ],
+    ids=["data", "config", "state", "cache"],
+)
+def test_the_proxy_directories_resolve_inside_the_temporary_root(
+    isolated_root: Path, where: Callable[..., Path]
+) -> None:
+    assert where("mcp-security-proxy", appauthor=False).resolve().is_relative_to(isolated_root)
+    assert where("mcp-security-proxy").resolve().is_relative_to(isolated_root)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="WIN_PD_OVERRIDE_* is read on Windows only")
+@pytest.mark.parametrize(
+    ("variable", "roaming"),
+    [("WIN_PD_OVERRIDE_LOCAL_APPDATA", False), ("WIN_PD_OVERRIDE_APPDATA", True)],
+)
+def test_platformdirs_follows_the_override_the_guard_sets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, roaming: bool
+) -> None:
+    # platformdirs ignores APPDATA and LOCALAPPDATA here and asks the known-folder API, which
+    # a folder redirection points at the real profile; the override is what the guard relies on.
+    monkeypatch.setenv(variable, str(tmp_path))
+    path = platformdirs.user_data_path("mcp-security-proxy", appauthor=False, roaming=roaming)
+    assert path == tmp_path / "mcp-security-proxy"
+
+
+def test_the_real_proxy_directories_are_blocked(
+    isolated_root: Path,
+    protected_client_paths: tuple[str, ...],
+    protected_proxy_paths: tuple[str, ...],
+) -> None:
+    # Computed before isolation; tests/integration/test_client_config_guard.py opens one.
+    assert protected_proxy_paths
+    root = os.path.normcase(str(isolated_root))
+    for path in protected_proxy_paths:
+        assert path in protected_client_paths
+        assert not path.startswith(root), path
