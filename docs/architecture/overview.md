@@ -10,17 +10,18 @@
 > ([results](../guard.md#14-pilot-results)). Phase 4 approval, intent and provenance are present
 > and opt-in; corrected hosted CI, revised owner smoke and the final Astra review are complete.
 > Phase 4 is merged to `main` and closed (gate G4, 2026-11-29; [status](../traceability.md)).
-> Client configuration discovery and rewriting are **planned** for Phase 5.
+> Phase 5 (client configuration discovery and consented onboarding) is implemented and awaits
+> gate G5; it is not approved yet. See the [onboarding guide](../onboarding.md).
 > Requirements come from [`../project-brief.md`](../project-brief.md); this document
 > describes how the code is meant to be organized to meet them.
 
-## 1. What exists (Phases 0–4 implementation; phase gates tracked separately)
+## 1. What exists (Phases 0–5 implementation; phase gates tracked separately)
 
 | Path | Purpose |
 |---|---|
 | `src/mcp_security_proxy/__init__.py` | Package version (`__version__`) |
 | `src/mcp_security_proxy/__main__.py` | `python -m mcp_security_proxy` entry point |
-| `src/mcp_security_proxy/cli.py` | argparse CLI: `--version`, `--help`, `run` and `policy validate` (Phase 2); the stub subcommands `discover`, `protect`, `restore` print "not implemented yet" and exit with code 3 |
+| `src/mcp_security_proxy/cli.py` | argparse CLI: `--version`, `--help`, `run` and `policy validate` (Phase 2); Phase 5 dispatches `discover`, `protect`, `restore` and `status` to `clients/ui.py` and passes it the policy and telemetry callbacks (`_client_hooks`) |
 | `src/mcp_security_proxy/py.typed` | Marks the package as typed |
 | `src/mcp_security_proxy/core/` | Phase 1: shared models and protocols ([ADR-0004](../decisions/0004-decision-model.md)) |
 | `src/mcp_security_proxy/policy/` | Phase 1: TOML policy engine and constraints ([ADR-0005](../decisions/0005-policy-file-format.md)); `JsonPinStore` tool-identity pinning |
@@ -39,6 +40,9 @@
 | `src/mcp_security_proxy/policy/inspections.py` | Phase 3: `JsonInspectionStore`, persistent tool-metadata inspection records, separate from pins |
 | `src/mcp_security_proxy/pipeline.py`, `marking.py`, `transport/` | Phase 3 additions: guard path in `check_tools`/`check_call`/`check_result` (thresholds, session taint, result cache, inspection states); bounded candidate selection and notices; fixed guard responses |
 | `src/mcp_security_proxy/cli.py` | Phase 3 additions: `run --mode always|adaptive`, `run --inspections`, `guard download`, `guard doctor`, `guard validate` |
+| `src/mcp_security_proxy/clients/` | Phase 5: onboarding ([ADR-0016](../decisions/0016-onboarding.md), [guide](../onboarding.md)). Per-client adapters (`claude_code.py`, `claude_desktop.py`, `codex.py`, `gemini.py`) over `locations.py` (paths from an injected environment mapping, never `os.environ` or `Path.home()`), pure wrap and unwrap rules (`edit.py`), atomic writes and the run lock (`fileio.py`, `privatefs.py`), backups and the restore planner (`backup.py`), protected state (`state.py`), masking and escaping (`display.py`, `diff.py`), and the flows and terminal wiring (`flow.py`, `ui.py`, `status.py`). Imports only `core`; no process, socket or HTTP use |
+| `src/mcp_security_proxy/policy/starter.py` | Phase 5: renders the starter policy `protect` offers when none exists (no allow rules, `[approval] mode = "terminal-only"`) |
+| `src/mcp_security_proxy/telemetry/reader.py` | Phase 5: bounded, read-only reader of the event files behind `status` (IDs and reason codes only) |
 | `scripts/guard_pilot.py`, `scripts/guard_benchmark.py`, `scripts/phase3_pilot/`, `tests/fixtures/guard_pilot/` | Phase 3 (P3-04): pilot corpus, runner and latency/memory benchmark, outside the package and not proxy subcommands |
 
 The dependency rules in section 5 are enforced by `tests/unit/test_architecture.py`.
@@ -141,7 +145,7 @@ empty abstractions.
 | `router/` | Adaptive routing decision table | Phase 3 (exists) |
 | `escalation/` | Approvers | Phase 4 |
 | `intent/` | Optional local user-intent capture | Phase 4 |
-| `clients/` | Config discovery, backup/restore, consented rewriting | Phase 5 |
+| `clients/` | Config discovery, backup/restore, consented rewriting, `status` | Phase 5 (exists) |
 
 Outside the package:
 
@@ -160,7 +164,12 @@ Checked by `tests/unit/test_architecture.py` (Phase 1), which parses every modul
 - `marking` imports only `core`; it holds the pure, SDK-free result conversion, so evaluation
   can reuse it.
 - `transport` imports `core`, `pipeline` and `marking`, and is the **only** importer of `mcp`.
-- `clients` stands alone and does not import `transport`.
+- `clients` imports only `core` (and its own modules). It does not import `policy`,
+  `telemetry` or `transport`: `cli` passes it the policy and telemetry behaviour it needs as
+  callbacks (`clients.ui.CliHooks`, `clients.status.StatusHooks`), for example the policy
+  check and the event reader. `tests/unit/test_architecture.py` also forbids `subprocess`,
+  `socket`, `http`, `urllib.request` and process-starting `os` calls in `clients`, so it never
+  runs a client.
 - `cli` wires everything together.
 - `eval/` lives outside the package and uses **only the public API**, so evaluation reuses
   the production decision logic with no coupling in the other direction.
@@ -199,6 +208,7 @@ without its guard (or, in `adaptive`, its router) blocks every check.
 - [ADR-0003](../decisions/0003-mcp-foundation.md): MCP foundation.
 - [ADR-0008](../decisions/0008-adaptive-router.md): adaptive router decision table (Accepted, 2026-11-16).
 - [ADR-0009](../decisions/0009-local-guard.md): local guard and flagged-content handling (Accepted, 2026-11-16).
+- [ADR-0016](../decisions/0016-onboarding.md): client configuration discovery and consented onboarding (Accepted, 2026-11-29).
 
 ## 9. Phase 3 guard path
 

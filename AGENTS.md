@@ -26,9 +26,10 @@ uv run pytest tests/unit/test_cli.py::test_version
 uv build
 
 implemented subcommands: run, policy validate (Phase 2);
-                         guard download, guard doctor, guard validate (Phase 3)
+                         guard download, guard doctor, guard validate (Phase 3);
+                         approve, mode, hook (Phase 4);
+                         discover, protect, restore, status (Phase 5)
 optional extra:          uv sync --extra guard   (torch + transformers; never needed by CI)
-planned subcommands (stubs only, exit code 3 "not implemented yet"): discover, protect, restore
 Python: requires >=3.11, development on 3.12 (.python-version)
 CI: ubuntu 3.11/3.12/3.13 + windows 3.12
 License: MIT

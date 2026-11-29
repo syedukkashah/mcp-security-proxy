@@ -329,6 +329,10 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 
 ## Phase 5: MCP configuration discovery and consented onboarding (capability F)
 
+> **Status (2026-11-30): implemented, awaiting gate G5 (not approved).** The commands are in
+> `main` through P5-06 and P5-04b; user documentation is the [onboarding guide](../onboarding.md).
+> The whole-phase review (P5-08) and the owner's manual check have not happened.
+>
 > **Superseded by [`phase-5.md`](phase-5.md)** (approved 2026-11-29). That plan's task table
 > (P5-00s, P5-00c, P5-01, P5-02, P5-03, P5-04a, P5-04b, P5-05, P5-06, P5-07, P5-08), exit
 > criteria and section 12 answers replace the table and questions below. The open questions are

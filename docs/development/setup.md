@@ -3,8 +3,8 @@
 Windows (PowerShell) is the primary development platform; Linux and macOS equivalents follow
 each step. All project commands are the same on every platform.
 
-> Phase 0 note: the package is a skeleton. Setup gives you a working CLI whose subcommands are
-> stubs, plus the lint, type-check, test and build tooling.
+> Setup gives you the working CLI (see section 5 for its subcommands) plus the lint,
+> type-check, test and build tooling.
 
 ## 1. Prerequisites
 
@@ -65,9 +65,10 @@ uv run pytest
 uv build
 ```
 
-`--help` lists the planned subcommands `run`, `discover`, `protect` and `restore`; each one
-currently prints "not implemented yet" and exits with code 3. See [testing.md](testing.md) for
-test options.
+`--help` lists the implemented subcommands: `run`, `policy`, `guard`, `approve`, `mode`, `hook`,
+`discover`, `protect`, `restore` and `status`. The onboarding commands (`discover`, `protect`,
+`restore`, `status`) are described in the [onboarding guide](../onboarding.md). See
+[testing.md](testing.md) for test options.
 
 ## 6. Optional: a local Python 3.11
 
