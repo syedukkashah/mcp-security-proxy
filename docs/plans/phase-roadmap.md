@@ -341,6 +341,9 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 
 **Goal.** `<cli> discover` (read-only), `<cli> protect` (interactive, with consent and backups) and `<cli> restore`.
 
+Revision 2 (2026-11-29) adds Claude Desktop's local servers as a fourth client, gated on the
+P5-00s2 spike ([plan](phase-5.md#revision-2-2026-11-29)).
+
 **Tasks**
 
 | ID | Owner | Scope |
@@ -375,10 +378,18 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 **Metrics reported by P6-04**
 - Utility on benign tasks.
 - Utility under attack.
-- Attack success rate.
+- Attack success rate (end to end, not classifier accuracy alone).
 - Guard invocation rate.
 - p50 and p95 added latency.
 - Total guard compute time.
+- Human escalations per task (approval friction).
+- Results per attack class: tool-description rug pull, injection that causes an unauthorized call
+  or argument, injection that steers the output of an allowed tool.
+
+**Scenario focus (owner, 2026-11-29; [product vision](../product-vision.md)).** P6-02's custom
+scenarios model the servers with the highest injection exposure: email, file storage (Drive),
+issue trackers (GitHub), team chat (Slack), web fetch and the local filesystem, using fixture
+servers only, never real accounts. P6-05 fixes the exact set and sizes.
 
 **Exit criteria**
 - One command reproduces every table from saved results.
@@ -397,11 +408,59 @@ git grep -nIE "(C:\\\\Users|/home/|api[_-]?key|token\s*=)"   # expect no hits
 - Tagged release built locally (`uv build`); publishing to PyPI only if the user asks.
 - Report figures exported from Phase 6.
 - Fix the backlog of MINOR findings.
+- Approval UX and accessibility (owner, 2026-11-29): a terminal bell when an approval request
+  arrives, readable multi-line argument formatting instead of single-line JSON, and a visible
+  countdown to the approval timeout. Display only: no change to what is approved or for how long.
+  The readable view must keep today's escaping (`escalation/prompt.py` `escape`: every control
+  and non-ASCII character escaped), with tests that ESC/CSI/OSC sequences and bidirectional
+  overrides from a hostile server or argument cannot hide or spoof text in the approve window.
+- Opt-in example policies per server type under `examples/` (email, file storage, issue
+  tracker, team chat, filesystem), written around destination and argument boundaries (trusted
+  recipient domains, approved channels, sharing scopes, blocked secret paths), chosen and
+  reviewed by the user. Terminal approval stays the primary, reproducible approval mechanism. `protect` never writes them as defaults; its
+  starter policy keeps no allow rules (ADR-0005, Phase 5 plan 4.11).
+- Keep unmeasured numbers out of the docs: no detection, cost or latency figure appears unless
+  Phase 6 measured it.
 - Deferred OPTIONAL findings from the Phase 2 review (`docs/worklogs/phase-2/P2-09.md`): harden the
   marking boundary (scan outgoing arguments for it, case-insensitive and NFKC collision check,
   per-result tokens) (O1); keyed (HMAC) content digests so short outputs can't be guessed from
   the event log (O2); forward the numeric code of upstream JSON-RPC errors without their text
   (O3); bound the size of a single upstream message and result (O4).
+
+## Phase 8+: post-course extensions (not on the Phase 5-7 critical path)
+
+Recorded 2026-11-29 (owner). Each needs its ADR accepted and its own plan and approval.
+
+- **Remote upstreams:** wrap Streamable HTTP MCP servers while keeping stdio towards the client
+  ([ADR-0017](../decisions/0017-streamable-http-upstreams.md), proposed).
+- **Cross-server taint:** carry taint between the proxies of different servers
+  ([ADR-0018](../decisions/0018-cross-server-taint.md), proposed). Whether policy-triggered taint
+  inside one proxy comes earlier is decided when the Phase 6 plan is drafted (ADR-0018).
+- **Desktop and non-technical users** ([product vision](../product-vision.md); each item needs a
+  new ADR):
+  - a native OS approval dialog raised by the proxy process, with complete disclosure, threat
+    analysed against agents that can operate the desktop (computer use);
+  - a compact in-chat summary only if complete argument and reason disclosure stays reachable
+    and is verified per client (ADR-0011, ADR-0015);
+  - guided setup of vetted local email and file-storage MCP servers with opt-in destination
+    policies; candidate servers are to be evaluated, none is endorsed yet;
+  - never a localhost HTTP approval page ([ADR-0012](../decisions/0012-terminal-approval.md)
+    note of 2026-11-29);
+  - **onboarding allow lists without heuristics** (owner, 2026-11-29): `protect` offers the
+    matching `examples/` policy, with a diff to review, when it recognises a known server; for
+    other servers it shows an explicit per-tool allow checklist in which a server's
+    `readOnlyHint` is only an informational label and unchecked tools stay deny-by-default. Never
+    an automatic allow from hints or tool names (ADR-0005). Open point: where the tool list comes
+    from, because `clients` starts no processes (for example tools already recorded by the pin
+    store, or a preceding audit-mode run);
+  - **audit (dry-run) mode** (proposed, owner input 2026-11-29): a new mode that evaluates policy
+    and pins, records the verdict it *would* have reached in the existing content-free events,
+    and forwards every call. `none` stays the unchanged evaluation baseline. `status` would
+    summarise would-block and would-escalate counts per server and tool. Never a default, never
+    switchable by the runtime `mode` command, and shown by `status` as unenforced.
+- Out of reach for a local proxy, recorded so they are not re-proposed: vendor-hosted connectors
+  (for example connectors inside claude.ai or ChatGPT) and the agents' built-in shell and file
+  tools.
 
 ---
 

@@ -208,3 +208,11 @@ execution, not a person misunderstanding harmful arguments. No approval bypasses
   verified fact. If the spike cannot meet it, the owner must decide the implementation path.
 - Revisit after the IPC spike or measured approval fatigue; do not weaken invariants to avoid
   that review.
+
+## Note 2026-11-29 (no localhost HTTP approval page)
+
+Owner decision, recorded with the Phase 5 revision 2 pull request: approvals are never offered
+through a web page served on `127.0.0.1` (or any local HTTP endpoint). The agent can reach
+loopback addresses itself, through a fetch MCP server or its own shell, and could approve its
+own request; other local software and web pages can reach them too. Out-of-band approval stays
+a real terminal (this ADR) or, in a future ADR, a native OS dialog raised by the proxy process.
