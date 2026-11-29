@@ -8,6 +8,27 @@ from pathlib import Path
 
 import pytest
 
+# Fixed system and managed locations are per OS family: a path of the other family would only
+# become a relative path under this OS's ``abspath``.
+if os.name == "nt":
+    FIXED_SYSTEM_PATHS = [
+        Path(r"C:\ProgramData\gemini-cli"),
+        Path(r"C:\ProgramData\ClaudeCode"),
+    ]
+    OTHER_OS_PATHS = [Path("/etc/codex"), Path("/etc/claude-code")]
+else:
+    FIXED_SYSTEM_PATHS = [
+        Path("/etc/gemini-cli"),
+        Path("/etc/claude-code"),
+        Path("/etc/codex"),
+        Path("/Library/Application Support/ClaudeCode"),
+    ]
+    OTHER_OS_PATHS = [Path(r"C:\ProgramData\ClaudeCode")]
+
+
+def _norm(path: Path) -> str:
+    return os.path.normcase(os.path.abspath(path))
+
 
 def test_every_variable_points_inside_the_temporary_root(
     isolated_root: Path, isolated_variables: tuple[str, ...]
@@ -64,11 +85,10 @@ def test_protected_paths_cover_the_documented_locations(
         tmp_path / "sys" / "settings.json",
         tmp_path / "sys" / "defaults.json",
         tmp_path / "appdata" / "Claude",
-        Path("/etc/gemini-cli"),
+        *FIXED_SYSTEM_PATHS,
     ]
     for path in expected:
-        assert os.path.normcase(os.path.abspath(path)) in paths, path
-    assert os.path.normcase("C:\\ProgramData\\gemini-cli") in paths
+        assert _norm(path) in paths, path
 
 
 @pytest.mark.parametrize("name", [".claude.json", ".claude/x.json", ".codex/config.toml"])
@@ -86,15 +106,29 @@ def test_protected_paths_cover_system_and_managed_locations(
     program_data = tmp_path / "programdata"
     paths = protected_paths_for({"PROGRAMDATA": str(program_data)})
     expected = [
-        Path("C:\\ProgramData\\ClaudeCode"),
-        Path("/etc/claude-code"),
-        Path("/Library/Application Support/ClaudeCode"),
-        Path("/etc/codex"),
+        *FIXED_SYSTEM_PATHS,
         program_data / "ClaudeCode",
         program_data / "gemini-cli",
     ]
     for path in expected:
-        assert os.path.normcase(os.path.abspath(path)) in paths, path
+        assert _norm(path) in paths, path
+    for other in OTHER_OS_PATHS:
+        assert _norm(other) not in paths, other
+
+
+def test_environment_values_that_are_not_absolute_here_are_skipped(
+    protected_paths_for: Callable[[Mapping[str, str]], tuple[str, ...]],
+) -> None:
+    relative = {
+        "PROGRAMDATA": "pd-rel",
+        "LOCALAPPDATA": "la-rel",
+        "APPDATA": "ad-rel",
+        "CODEX_HOME": "cx-rel",
+        "GEMINI_CLI_HOME": "gh-rel",
+    }
+    paths = protected_paths_for(relative)
+    for marker in relative.values():
+        assert not any(marker in path for path in paths), marker
 
 
 def test_store_packages_of_claude_desktop_are_protected(

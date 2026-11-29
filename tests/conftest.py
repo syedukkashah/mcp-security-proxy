@@ -93,6 +93,12 @@ def _store_claude_packages(packages: str) -> list[str]:
     return [os.path.join(packages, n) for n in names if n.casefold().startswith("claude")]
 
 
+def _absolute(env: Mapping[str, str], name: str) -> str:
+    """``env[name]`` when it is an absolute path on this OS, else an empty string."""
+    value = env.get(name, "")
+    return value if value and os.path.isabs(value) else ""
+
+
 def compute_protected_paths(env: Mapping[str, str]) -> tuple[str, ...]:
     """Every real client-config location, derived from ``env`` (the original environment)."""
     raw: list[str] = []
@@ -104,32 +110,39 @@ def compute_protected_paths(env: Mapping[str, str]) -> tuple[str, ...]:
             os.path.join(home, ".gemini"),
             os.path.join(home, "Library", "Application Support", "Claude"),
         ]
-    if env.get("GEMINI_CLI_HOME"):
-        raw.append(os.path.join(env["GEMINI_CLI_HOME"], ".gemini"))
+    gemini_home = _absolute(env, "GEMINI_CLI_HOME")
+    if gemini_home:
+        raw.append(os.path.join(gemini_home, ".gemini"))
     for name in (
         "CLAUDE_CONFIG_DIR",
         "CODEX_HOME",
         "GEMINI_CLI_SYSTEM_SETTINGS_PATH",
         "GEMINI_CLI_SYSTEM_DEFAULTS_PATH",
     ):
-        if env.get(name):
-            raw.append(env[name])
-    if env.get("APPDATA"):
-        raw.append(os.path.join(env["APPDATA"], "Claude"))
-    # Fixed system and managed locations that later adapters may compute as constants.
-    raw += [
-        "/etc/gemini-cli",
-        "C:\\ProgramData\\gemini-cli",
-        "C:\\ProgramData\\ClaudeCode",
-        "/etc/claude-code",
-        "/Library/Application Support/ClaudeCode",
-        "/etc/codex",
-    ]
-    if env.get("PROGRAMDATA"):
-        raw.append(os.path.join(env["PROGRAMDATA"], "gemini-cli"))
-        raw.append(os.path.join(env["PROGRAMDATA"], "ClaudeCode"))
-    if env.get("LOCALAPPDATA"):
-        raw += _store_claude_packages(os.path.join(env["LOCALAPPDATA"], "Packages"))
+        value = _absolute(env, name)
+        if value:
+            raw.append(value)
+    app_data = _absolute(env, "APPDATA")
+    if app_data:
+        raw.append(os.path.join(app_data, "Claude"))
+    # Fixed system and managed locations that later adapters may compute as constants. A path of
+    # the other OS family would only turn into a relative path here, so each set is per OS.
+    if os.name == "nt":
+        raw += ["C:\\ProgramData\\gemini-cli", "C:\\ProgramData\\ClaudeCode"]
+    else:
+        raw += [
+            "/etc/gemini-cli",
+            "/etc/claude-code",
+            "/etc/codex",
+            "/Library/Application Support/ClaudeCode",
+        ]
+    program_data = _absolute(env, "PROGRAMDATA")
+    if program_data:
+        raw.append(os.path.join(program_data, "gemini-cli"))
+        raw.append(os.path.join(program_data, "ClaudeCode"))
+    local_app_data = _absolute(env, "LOCALAPPDATA")
+    if local_app_data:
+        raw += _store_claude_packages(os.path.join(local_app_data, "Packages"))
     found: list[str] = []
     for path in raw:
         for form in _normalize(path):
