@@ -1,9 +1,9 @@
 # ADR-0019: Evaluation harness
 
-- **Status:** Proposed (2026-11-30), revision 2. Draft for the Phase 6 plan
+- **Status:** Accepted (2026-11-30), revision 2. The owner, in the orchestrator conversation:
+  "accept ADR-0019" (plan Q17). Proposed the same day for the Phase 6 plan
   ([`../plans/phase-6.md`](../plans/phase-6.md), revision 2), integrating the owner
-  architecture proposal of 2026-11-30. Takes effect only after the owner's sign-off (AGENTS.md
-  rule 11; plan Q17).
+  architecture proposal of 2026-11-30.
 - **Deciders:** project owner; orchestrator
 - **Related:** [brief §3 C, H; §5](../project-brief.md), [ADR-0002](0002-python-tooling-stack.md),
   [ADR-0005](0005-policy-file-format.md), [ADR-0006](0006-mcp-transport-surface.md),
@@ -36,7 +36,7 @@ runs:
    permissions and tool loop; it is not a drop-in replacement for AgentDojo's single LLM
    pipeline element.
 
-## Decision (proposed)
+## Decision
 
 1. **Location.** Evaluation code lives in a top-level `eval/` directory, outside
    `src/mcp_security_proxy/`, run as `python -m eval.<command>`. It is never part of the wheel.
