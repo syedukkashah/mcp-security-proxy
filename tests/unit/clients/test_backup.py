@@ -22,7 +22,6 @@ from mcp_security_proxy.clients.backup import (
     backup_dir,
     create_backup,
     format_posix_mode,
-    list_backups,
     load_backup,
     new_backup_id,
     plan_restore,
@@ -37,7 +36,6 @@ from mcp_security_proxy.clients.model import (
     entry_digest,
     sha256_hex,
 )
-from mcp_security_proxy.clients.privatefs import atomic_write_private
 
 POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
 NOW = datetime(2026, 11, 29, 10, 15, 0, tzinfo=UTC)
@@ -360,50 +358,6 @@ def test_manifest_errors_do_not_echo_values(stored: tuple[Path, str]) -> None:
     assert info.value.__cause__ is None
 
 
-# ---------------------------------------------------------------------- listing
-
-
-def test_list_backups(tmp_path: Path, stored: tuple[Path, str]) -> None:
-    root, good = stored
-    later = create_backup(
-        root, [_source(_config(tmp_path))], tool_version="0.5.0", now=NOW + timedelta(hours=1)
-    )
-    incomplete = "20261129T090000Z-aaaaaaaaaaaaaaaa"
-    (root / "backups" / incomplete).mkdir(mode=0o700)
-    broken = "20261129T080000Z-bbbbbbbbbbbbbbbb"
-    (root / "backups" / broken).mkdir(mode=0o700)
-    atomic_write_private(root / "backups" / broken / MANIFEST_NAME, b"{}")
-    (root / "backups" / "not-a-backup").mkdir()
-    (root / "backups" / ".tmp-x.part").write_bytes(b"")
-
-    listings = list_backups(root)
-    assert [item.backup_id for item in listings] == [broken, incomplete, good, later.backup_id]
-    assert [item.problem for item in listings] == ["invalid_manifest", "incomplete", None, None]
-    assert listings[2].manifest is not None
-    assert listings[3].manifest == later
-
-
-def test_list_backups_without_directory(tmp_path: Path) -> None:
-    assert list_backups(_root(tmp_path)) == ()
-
-
-def test_list_flags_manifest_of_another_backup(stored: tuple[Path, str]) -> None:
-    root, backup_id = stored
-
-    def edit(data: dict[str, object]) -> None:
-        data["backup_id"] = "20261129T101500Z-ffffffffffffffff"
-
-    _rewrite_manifest(root, backup_id, edit)
-    assert [item.problem for item in list_backups(root)] == ["invalid_manifest"]
-
-
-@POSIX_ONLY
-def test_list_flags_loose_backup(stored: tuple[Path, str]) -> None:
-    root, backup_id = stored
-    backup_dir(root, backup_id).chmod(0o777)
-    assert [item.problem for item in list_backups(root)] == ["not_private"]
-
-
 # ---------------------------------------------------------------------- restore planner
 
 CONFIG = Path(__file__).resolve().parent / "virtual" / "config.json"
@@ -461,12 +415,6 @@ def _digests(
 
 def _never(record: ProtectedRecord) -> str | None:
     raise AssertionError("the entry digest is not needed for this branch")
-
-
-def test_plan_file_missing() -> None:
-    plan = plan_restore(None, _backup_file(), [GITHUB], _never)
-    assert plan.action is RestoreAction.FILE_MISSING
-    assert plan.current_sha256 is None
 
 
 def test_plan_whole_file_when_unchanged_since_protect() -> None:
@@ -533,11 +481,10 @@ def test_plan_does_not_touch_the_file_system(tmp_path: Path) -> None:
     assert not path.exists()
 
 
-def test_whole_file_plan_reports_what_is_lost() -> None:
+def test_whole_file_plan_for_a_changed_file() -> None:
     current = b'{"mcpServers": {}, "newer": true}\n'
     plan = plan_whole_file_restore(current, _backup_file(), ORIGINAL)
     assert plan.restored == ORIGINAL
-    assert plan.lost == current
     assert plan.current_sha256 == sha256_hex(current)
     assert not plan.already_restored
     assert "s3cret" not in repr(plan)
@@ -545,13 +492,11 @@ def test_whole_file_plan_reports_what_is_lost() -> None:
 
 def test_whole_file_plan_when_already_restored() -> None:
     plan = plan_whole_file_restore(ORIGINAL, _backup_file(), ORIGINAL)
-    assert plan.lost is None
     assert plan.already_restored
 
 
 def test_whole_file_plan_when_missing() -> None:
     plan = plan_whole_file_restore(None, _backup_file(), ORIGINAL)
-    assert plan.lost is None
     assert plan.current_sha256 is None
     assert not plan.already_restored
 

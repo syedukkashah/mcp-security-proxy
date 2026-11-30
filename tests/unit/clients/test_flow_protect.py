@@ -30,7 +30,7 @@ from test_flow_support import (
 )
 
 from mcp_security_proxy.clients import flow
-from mcp_security_proxy.clients.backup import list_backups, load_backup
+from mcp_security_proxy.clients.backup import BACKUPS_DIR, load_backup
 from mcp_security_proxy.clients.display import escape
 from mcp_security_proxy.clients.fileio import LOCK_NAME, MAX_ATTEMPTS, ConfigChangedError
 from mcp_security_proxy.clients.flow import EXIT_FAILED, EXIT_OK, discover, protect
@@ -80,7 +80,7 @@ def test_claude_code_three_scopes_yes_no_mix(tmp_path: Path) -> None:
         ("files", Scope.USER),
         ("github", Scope.PROJECT),
     ]
-    assert len(list_backups(ctx.data_root)) == 1
+    assert len(list((ctx.data_root / BACKUPS_DIR).iterdir())) == 1
     policy = load_policy(ctx.policy_path)
     assert sorted(s.id for s in policy.servers) == ["files", "github"]
     assert policy.rules == []

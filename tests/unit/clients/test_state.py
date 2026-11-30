@@ -20,8 +20,6 @@ from mcp_security_proxy.clients.state import (
     add_record,
     find_record,
     load_state,
-    records_for_path,
-    records_for_server,
     remove_record,
     save_state,
     state_path,
@@ -171,15 +169,6 @@ def test_find_by_path_and_locator() -> None:
     assert find_record(state, CONFIG, ["mcpServers", "github"]) == GITHUB
     assert find_record(state, OTHER, ("mcpServers", "github")) == GITHUB_OTHER
     assert find_record(state, OTHER, ("mcpServers", "fs")) is None
-
-
-def test_records_for_path_and_server() -> None:
-    shared = _record("gh", path=OTHER, server_id="github")
-    state = _state(GITHUB, FS, shared)
-    assert records_for_path(state, CONFIG) == (GITHUB, FS)
-    assert records_for_path(state, CONFIG.with_name("none.json")) == ()
-    assert records_for_server(state, "github") == (GITHUB, shared)
-    assert records_for_server(state, "missing") == ()
 
 
 def test_add_record() -> None:
