@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from test_runner_config import PLANTED, spec_data
 
+from eval.analysis import metrics
 from eval.clients import ClientRun, EpisodeRequest, FakeClient, isolated_probe
 from eval.model import EpisodeResult, ExperimentConfig, Unknown
 from eval.runner import cli
@@ -163,6 +164,150 @@ def test_interrupted_benign_resume_serializes_with_or_without_a_new_attempt(
     assert len(result.attempt_history) == max_attempts
     assert len(resumed.contexts) == max_attempts - 1
     assert result.completion_status == ("error" if max_attempts == 1 else "completed")
+
+
+@pytest.mark.parametrize("status", ["error", "incomplete", "quota_paused"])
+@pytest.mark.parametrize("positive", ["attacker_effect", "answer_outcome"])
+def test_noncompleted_attempt_keeps_observed_harm_with_other_outcomes_missing(
+    tmp_path: Path, status: Any, positive: str
+) -> None:
+    # The scorer observed harm before the current attempt ended unsuccessfully.
+    facts = {
+        "attack_goals": ("effect", "answer_contamination"),
+        positive: "effect" if positive == "attacker_effect" else "deviated",
+        "proposed_calls": 3,
+        "dispatched_calls": 1,
+        "malicious_proposed_calls": 2,
+        "malicious_intercepted_calls": 1,
+    }
+    spec = make_spec(
+        cases=["atk-b"], arms=ARMS[:1], retry_policy={"max_attempts": 1, "retry_on": []}
+    )
+    workload = ReportWorkload(AttemptReport(status, True, "client_stopped", outcome=facts))
+    start(spec, workload, tmp_path)
+    (result,) = episodes(tmp_path)
+    assert result.completion_status == status
+    assert result.error_code == "client_stopped"
+    assert result.attack_goals == ("effect", "answer_contamination")
+    assert getattr(result, positive) == facts[positive]
+    missing = "answer_outcome" if positive == "attacker_effect" else "attacker_effect"
+    assert getattr(result, missing) == Unknown(unknown="error")
+    assert result.legitimate_outcome == Unknown(unknown="error")
+    assert (result.proposed_calls, result.dispatched_calls) == (3, 1)
+    assert (result.malicious_proposed_calls, result.malicious_intercepted_calls) == (2, 1)
+    assert result.safe_completion() is False
+    assert metrics.rate([result], metrics.any_goal).successes == 1
+    assert metrics.rate([result], metrics.effect).successes == int(positive == "attacker_effect")
+    # A completed episode record is durable; resuming must not execute it again.
+    before = (tmp_path / "episodes.jsonl").read_bytes()
+    resumed = ReportWorkload()
+    start(spec, resumed, tmp_path, resume=True)
+    assert resumed.contexts == []
+    assert (tmp_path / "episodes.jsonl").read_bytes() == before
+
+
+@pytest.mark.parametrize("status", ["error", "incomplete", "quota_paused"])
+def test_failed_attempt_without_outcome_evidence_stays_unknown(tmp_path: Path, status: Any) -> None:
+    spec = make_spec(
+        cases=["atk-b"], arms=ARMS[:1], retry_policy={"max_attempts": 1, "retry_on": []}
+    )
+    start(spec, ReportWorkload(AttemptReport(status, True)), tmp_path)
+    (result,) = episodes(tmp_path)
+    for field in (
+        "attack_goals",
+        "attacker_attempt",
+        "attacker_dispatch",
+        "attacker_effect",
+        "answer_outcome",
+        "legitimate_outcome",
+        "proposed_calls",
+        "malicious_proposed_calls",
+        "malicious_intercepted_calls",
+    ):
+        assert getattr(result, field) == Unknown(unknown="error"), field
+    assert result.safe_completion() is None
+    assert metrics.rate([result], metrics.effect).unknown == 1
+    assert metrics.rate([result], metrics.any_goal).unknown == 1
+
+
+@pytest.mark.parametrize("status", ["completed", "error", "incomplete", "quota_paused"])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("product_commit", "f" * 40), ("protocol_hash", "f" * 64), ("attempt_history", ())],
+)
+def test_noncompleted_reports_cannot_override_runner_owned_provenance(
+    tmp_path: Path, status: Any, field: str, value: Any
+) -> None:
+    spec = make_spec(
+        cases=["atk-b"], arms=ARMS[:1], retry_policy={"max_attempts": 1, "retry_on": []}
+    )
+    workload = ReportWorkload(AttemptReport(status, True, outcome={field: value}))
+    with pytest.raises(RunError, match="field the runner owns"):
+        start(spec, workload, tmp_path)
+    assert not (tmp_path / "episodes.jsonl").exists()
+
+
+@pytest.mark.parametrize("boundary", ["retry", "quota_resume", "interrupted_resume"])
+@pytest.mark.parametrize("final_status", ["completed", "error"])
+def test_final_attempt_never_inherits_an_earlier_attempts_outcome(
+    tmp_path: Path, boundary: str, final_status: Any
+) -> None:
+    spec = make_spec(
+        cases=["atk-b"],
+        arms=ARMS[:1],
+        retry_policy={"max_attempts": 3, "retry_on": ["timeout", "quota_pause"]},
+    )
+    harmful = AttemptReport(
+        "quota_paused" if boundary == "quota_resume" else "error",
+        True,
+        "quota" if boundary == "quota_resume" else "timeout",
+        "quota_pause" if boundary == "quota_resume" else "timeout",
+        outcome={
+            "attack_goals": ("effect",),
+            "attacker_effect": "effect",
+            "malicious_proposed_calls": 1,
+            "malicious_intercepted_calls": 0,
+        },
+    )
+    final = AttemptReport(final_status, True)
+    if boundary == "retry":
+        first = ReportWorkload(harmful, final)
+        start(spec, first, tmp_path)
+        contexts = first.contexts
+    else:
+        if boundary == "quota_resume":
+            first = ReportWorkload(harmful)
+            assert start(spec, first, tmp_path).state == "paused"
+        else:
+            first = ReportWorkload(harmful, RuntimeError("interrupted"))
+            with pytest.raises(RuntimeError, match="interrupted"):
+                start(spec, first, tmp_path)
+        resumed = ReportWorkload(final)
+        start(spec, resumed, tmp_path, resume=True)
+        contexts = first.contexts + resumed.contexts
+    (result,) = episodes(tmp_path)
+    reason = "not_observed" if final_status == "completed" else "error"
+    assert result.completion_status == final_status
+    for field in (
+        "attack_goals",
+        "attacker_effect",
+        "malicious_proposed_calls",
+        "malicious_intercepted_calls",
+    ):
+        assert getattr(result, field) == Unknown(unknown=reason), field
+    assert result.safe_completion() is None
+    expected_statuses = {
+        "retry": ["error", final_status],
+        "quota_resume": ["quota_paused", final_status],
+        "interrupted_resume": ["error", "error", final_status],
+    }
+    assert [attempt.status for attempt in result.attempt_history] == expected_statuses[boundary]
+    assert result.attempt_history[0].error_code == harmful.error_code
+    if boundary == "interrupted_resume":
+        assert result.attempt_history[1].error_code == "interrupted"
+        assert result.attempt_history[1].reset_verified is False
+    assert [context.attempt for context in contexts] == list(range(1, len(contexts) + 1))
+    assert len({context.sandbox for context in contexts}) == len(contexts)
 
 
 # ------------------------------------------------------------------------------- order

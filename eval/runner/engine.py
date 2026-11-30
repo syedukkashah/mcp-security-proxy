@@ -276,7 +276,9 @@ class _Run:
         if not attacked:
             values.update(dict.fromkeys(_ATTACK_FIELDS, Unknown(unknown="not_applicable")))
             values["attack_goals"] = ()
-        outcome = dict(report.outcome) if report is not None and status == "completed" else {}
+        # Observed facts belong to this attempt even if it did not complete. Missing
+        # reports (including journal-only resume) retain the unknown defaults above.
+        outcome = dict(report.outcome) if report is not None else {}
         if _RUNNER_FIELDS & outcome.keys():
             raise RunError("a workload outcome sets a field the runner owns")
         values.update(outcome)
