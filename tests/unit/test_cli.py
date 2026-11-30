@@ -13,7 +13,7 @@ import platformdirs
 import pytest
 
 import mcp_security_proxy
-from mcp_security_proxy import cli
+from mcp_security_proxy import cli, session
 from mcp_security_proxy.cli import EXIT_USAGE, RunOptions, main
 from mcp_security_proxy.core import (
     DefenseMode,
@@ -498,7 +498,7 @@ def test_run_captures_claude_session_environment_once(
             return super().get(key, default)
 
     environment = Environment(CLAUDE_CODE_SESSION_ID="captured-once")
-    monkeypatch.setattr(cli.os, "environ", environment)
+    monkeypatch.setattr(session.os, "environ", environment)
     policy = tmp_path / "policy.toml"
     policy.write_text(VALID_POLICY + "\n[intent]\n", encoding="utf-8")
     assert main(_run_argv(tmp_path, "--policy", str(policy))) == 0
@@ -663,7 +663,7 @@ def test_run_wires_guard_and_starts_background_warmup(mode, tmp_path, monkeypatc
         seen.append(settings)
         return stub
 
-    monkeypatch.setattr(cli, "open_guard", opened)
+    monkeypatch.setattr(session, "open_guard", opened)
 
     def run(**kwargs):
         pipeline = kwargs["pipeline"]
@@ -700,7 +700,7 @@ def test_run_guard_static_failure_is_one_fixed_line(
     def failed(settings):
         raise getattr(guard_module, error_type)("PRIVATE-GUARD-ERROR")
 
-    monkeypatch.setattr(cli, "open_guard", failed)
+    monkeypatch.setattr(session, "open_guard", failed)
     assert main(_run_argv(tmp_path, "--mode", "always", "--policy", str(policy))) == EXIT_USAGE
     captured = capsys.readouterr()
     assert captured.out == ""
@@ -724,7 +724,7 @@ def test_run_refuses_bad_inspections_before_opening_guard(
     def forbidden(settings):
         pytest.fail("must validate records before opening guard")
 
-    monkeypatch.setattr(cli, "open_guard", forbidden)
+    monkeypatch.setattr(session, "open_guard", forbidden)
     assert main(_run_argv(tmp_path, "--mode", "always", "--policy", str(policy))) == EXIT_USAGE
     assert (
         capsys.readouterr().err == "mcp-security-proxy run: cannot read tool inspection records\n"

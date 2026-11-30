@@ -15,9 +15,7 @@ Nothing in this module writes to stdout during ``run``: stdout belongs to the MC
 
 import argparse
 import logging
-import os
 import sys
-import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -31,55 +29,34 @@ from mcp_security_proxy.core import (
     ApprovalMode,
     ApprovalModePolicy,
     ApprovalSettings,
-    DecisionContext,
     DefenseMode,
-    GuardSettings,
     ImpactClass,
-    IntentSettings,
-    IntentSource,
-    ResultMarker,
-    marks_results,
     resolve_approval_mode,
-    uses_guard,
     validate_server_id,
 )
 from mcp_security_proxy.escalation import (
-    ApprovalModeController,
-    ApprovalTable,
-    ElicitationApprover,
     ModeChange,
     classify_change,
 )
-from mcp_security_proxy.escalation.endpoint import ApprovalEndpoint, new_instance
-from mcp_security_proxy.escalation.protocol import ControlService
-from mcp_security_proxy.escalation.terminal import TerminalApprover
 from mcp_security_proxy.guard import (
     REGISTRY,
-    ArtifactError,
     DownloadError,
     RegistryError,
     default_models_dir,
     describe,
     download,
-    open_guard,
     run_doctor,
     run_validation,
     write_report,
 )
 from mcp_security_proxy.guard.validate import default_report_path
-from mcp_security_proxy.marking import new_marker
-from mcp_security_proxy.pipeline import DefensePipeline
-from mcp_security_proxy.policy.engine import PolicyEngine
-from mcp_security_proxy.policy.inspections import InspectionStoreError, JsonInspectionStore
 from mcp_security_proxy.policy.loader import PolicyError, load_policy, parse_policy
 from mcp_security_proxy.policy.model import (
     APPROVAL_OVERRIDE_FIELDS,
     ApprovalSection,
     PolicyConfig,
 )
-from mcp_security_proxy.policy.pinning import JsonPinStore
-from mcp_security_proxy.router import AdaptiveRouter
-from mcp_security_proxy.telemetry import JsonlEventSink, default_events_path
+from mcp_security_proxy.session import SessionError, SessionOptions, build_session
 from mcp_security_proxy.transport import run_stdio
 
 if TYPE_CHECKING:
@@ -325,142 +302,40 @@ def configure_logging(stream: TextIO) -> None:
 
 
 def _run_command(options: RunOptions) -> int:
-    """Start the proxy (ADR-0006 §3). Owned by P2-03 (transport).
+    """Start the proxy (ADR-0006 §3) on a session built by the factory (ADR-0019 §2).
 
     The policy is loaded and the pin store opened before anything else starts; a missing or
     invalid policy is one line on stderr and exit 2, and the upstream is never launched. Mode
     ``none`` needs no policy and never constructs the pin store. Exit 1 after degraded serving.
     """
-    # The client link is distinct from the proxy UUID below and is captured once per process.
-    client_session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
-    policy: PolicyEngine | None = None
-    pins: JsonPinStore | None = None
-    marker: ResultMarker | None = None  # mode none: no marking (ADR-0006 §7)
-    local_guard = None
-    inspections = None
-    settings = GuardSettings()
-    approval: ApprovalModePolicy | None = None  # no [approval]: every ESCALATE blocks
-    intent_settings: IntentSettings | None = None
-    intent_source: IntentSource | None = None
-    provenance_settings = None
-    if marks_results(options.mode):
-        policy_path = options.policy if options.policy is not None else _default_policy_path()
-        try:
-            # Relative path constraints resolve against the working directory, which the
-            # upstream inherits (cwd=None).
-            config = load_policy(policy_path)
-            policy = PolicyEngine(config, root=Path.cwd())
-            settings = config.guard or GuardSettings()
-            approval = config.approval.mode_policy() if config.approval is not None else None
-            intent_settings = config.intent
-            provenance_settings = config.provenance
-            if provenance_settings is not None:
-                from mcp_security_proxy.intent.provenance import compile_exemptions
-
-                try:
-                    compile_exemptions(provenance_settings)
-                except ValueError:
-                    raise PolicyError("Invalid provenance configuration") from None
-            if intent_settings is not None:
-                # Import and read the shared hook store only when explicitly enabled by policy.
-                from mcp_security_proxy.intent.source import LocalIntentSource
-
-                intent_source = LocalIntentSource(intent_settings, client_session_id)
-        except PolicyError as exc:
-            print(f"mcp-security-proxy run: {exc}", file=sys.stderr)
-            return EXIT_USAGE
-        pins = JsonPinStore(options.pins)  # selects the path only; no disk access yet
-        marker = new_marker()  # fresh session boundary per process (ADR-0007)
-
-    if uses_guard(options.mode):
-        try:
-            inspections = JsonInspectionStore(options.inspections)
-            inspections.validate()
-        except InspectionStoreError:
-            print("mcp-security-proxy run: cannot read tool inspection records", file=sys.stderr)
-            return EXIT_USAGE
-        try:
-            local_guard = open_guard(settings)  # static checks before upstream startup
-        except (RegistryError, ArtifactError):
-            print(
-                "mcp-security-proxy run: local guard is unavailable; run guard doctor",
-                file=sys.stderr,
-            )
-            return EXIT_USAGE
-
-    configure_logging(sys.stderr)
-    session_id = uuid.uuid4().hex  # once per process, never from the client
-    provenance = None
-    if provenance_settings is not None:
-        from mcp_security_proxy.intent.provenance import LocalProvenance
-
-        provenance = LocalProvenance(provenance_settings, session_id)
-    events_path = (
-        options.events
-        if options.events is not None
-        else default_events_path(session_id, datetime.now(UTC))
-    )
-    sink = JsonlEventSink(events_path)
     try:
-        controller: ApprovalModeController | None = None
-        approver: ElicitationApprover | None = None
-        endpoint: ApprovalEndpoint | None = None
-        if approval is not None:
-            # ADR-0011 sections 1a-1d: the control events go through the session's event sink;
-            # the startup event is recorded here. Forms reach the client through per-request
-            # channels built by the transport; the terminal shares this controller and table.
-            controller = ApprovalModeController(
-                approval,
-                record=sink.emit,
-                session_id=session_id,
+        session = build_session(
+            SessionOptions(
                 server_id=options.server_id,
-            )
-            table = ApprovalTable()
-            terminal = TerminalApprover(controller, table)
-            if approval.startup.terminal:
-                instance = new_instance()
-                service = ControlService(
-                    terminal,
-                    controller,
-                    approval,
-                    instance_id=instance.instance_id,
-                    token=instance.token,
-                )
-                endpoint = ApprovalEndpoint(service, instance)
-            approver = ElicitationApprover(controller, terminal=terminal, table=table)
-        pipeline = DefensePipeline(
-            policy,
-            pins,
-            sink,
-            approver=approver,
-            mode_source=controller,
-            guard=local_guard,
-            router=AdaptiveRouter() if options.mode is DefenseMode.ADAPTIVE else None,
-            thresholds=local_guard.profile.default_thresholds if local_guard is not None else None,
-            guard_settings=settings,
-            inspection_store=inspections,
-            intent_source=intent_source,
-            intent_settings=intent_settings,
-            provenance=provenance,
-            provenance_settings=provenance_settings,
+                mode=options.mode,
+                policy=options.policy if options.policy is not None else _default_policy_path(),
+                events=options.events,
+            ),
+            pins=options.pins,
+            inspections=options.inspections,
         )
-        if local_guard is not None:
-            local_guard.start()  # background warm-up; never waits for model readiness
+    except SessionError as exc:
+        print(f"mcp-security-proxy run: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        configure_logging(sys.stderr)
+        session.start()
         return run_stdio(
             server_id=options.server_id,
             upstream_command=options.upstream,
-            pipeline=pipeline,
-            ctx=DecisionContext(session_id=session_id, mode=options.mode),
-            marker=marker,
+            pipeline=session.pipeline,
+            ctx=session.ctx,
+            marker=session.marker,
             server_version=__version__,
-            approval_endpoint=endpoint,
+            approval_endpoint=session.approval_endpoint,
         )
     finally:
-        if provenance is not None:
-            provenance.close()
-        if local_guard is not None:
-            local_guard.close(timeout=0)  # do not hold client shutdown for in-flight inference
-        sink.close()
+        session.close()
 
 
 def _client_hooks() -> "CliHooks":
