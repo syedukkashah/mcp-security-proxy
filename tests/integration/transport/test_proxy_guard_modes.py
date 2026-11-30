@@ -50,7 +50,7 @@ _fakes_spec.loader.exec_module(unit_fakes)
 
 # The shared harness bounds upstream startup at 5 s. Every test here spawns a fresh Python
 # fixture upstream, and its cold start (interpreter, `mcp` import, initialize) overran 5 s
-# under memory pressure (P6-07b). Startup is not what this file tests, so it uses the
+# under memory pressure. Startup is not what this file tests, so it uses the
 # product's own bound instead of a tighter test-only one.
 proxied = functools.partial(harness.proxied, startup_timeout=STARTUP_TIMEOUT_SECONDS)
 
