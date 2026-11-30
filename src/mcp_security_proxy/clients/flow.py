@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from mcp_security_proxy.clients._jsonconfig import proxy_options
 from mcp_security_proxy.clients.backup import (
     Backup,
     BackupError,
@@ -99,11 +100,14 @@ __all__ = [
     "EXIT_FAILED",
     "EXIT_OK",
     "EXIT_USAGE",
+    "PROJECT_OPTIONS_LABEL",
     "FlowContext",
     "PolicyCheck",
     "PolicyHooks",
     "discover",
+    "locate_record",
     "protect",
+    "read_client",
     "restore",
     "restore_whole_file",
 ]
@@ -111,6 +115,9 @@ __all__ = [
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_USAGE = 2
+
+# How an ``EntryReason.PROJECT_PROXY_OPTIONS`` entry is described in every command.
+PROJECT_OPTIONS_LABEL = "proxy with project-supplied options"
 
 
 @dataclass(frozen=True)
@@ -188,6 +195,17 @@ def _before_write_notices(out: Prompter, targets: Iterable[tuple[ClientId, Scope
         _say(out, "session before you confirm, or it may write its own copy over this change.")
 
 
+def _project_notices(out: Prompter, targets: Iterable[tuple[ClientId, Scope]]) -> None:
+    """Notices for project files (Phase 5 plan section 8; P5-00s spike, Consequences row 3)."""
+    targets = list(targets)
+    if not any(scope is Scope.PROJECT for _client, scope in targets):
+        return
+    _say(out, "A project file may be shared or tracked in version control: if this change is")
+    _say(out, "committed, teammates who do not have mcp-security-proxy installed lose the server.")
+    if any(c is ClientId.CLAUDE_CODE and s is Scope.PROJECT for c, s in targets):
+        _say(out, "Claude Code will ask you to approve each wrapped project server again.")
+
+
 def _after_write_notices(out: Prompter, clients: Iterable[ClientId]) -> None:
     clients = set(clients)
     if ClientId.CLAUDE_DESKTOP in clients:
@@ -231,9 +249,10 @@ def _mark_protected(document: ConfigDocument, state: ProtectedState) -> ConfigDo
     return dataclasses.replace(document, entries=entries)
 
 
-def _read_client(
+def read_client(
     adapter: ClientAdapter, locations: Iterable[ConfigLocation]
 ) -> tuple[list[ConfigDocument], list[tuple[ConfigLocation, str]]]:
+    """The documents of ``locations`` that exist, and those that cannot be read (error name)."""
     documents: list[ConfigDocument] = []
     unreadable: list[tuple[ConfigLocation, str]] = []
     for location in locations:
@@ -250,10 +269,18 @@ def _scan(ctx: FlowContext, state: ProtectedState) -> _Scan:
     documents: list[ConfigDocument] = []
     unreadable: list[tuple[ConfigLocation, str]] = []
     for adapter in ctx.adapters:
-        found, problems = _read_client(adapter, adapter.locations(ctx.env, ctx.project))
+        found, problems = read_client(adapter, adapter.locations(ctx.env, ctx.project))
         unreadable += problems
         documents += [_mark_protected(doc, state) for doc in adapter.resolve(found)]
     return _Scan(tuple(documents), tuple(unreadable))
+
+
+def _report_project_options(out: Prompter, scan: _Scan) -> None:
+    for document in scan.documents:
+        for entry in document.entries:
+            if entry.reason is EntryReason.PROJECT_PROXY_OPTIONS:
+                where = f"{escape(entry.name)} in {_where(document.location)}"
+                _say(out, f"Not covered ({PROJECT_OPTIONS_LABEL}): {where}")
 
 
 def _report_unreadable(out: Prompter, scan: _Scan) -> None:
@@ -306,6 +333,7 @@ def discover(ctx: FlowContext, out: Prompter) -> int:
     state = _load_state(ctx, out)
     scan = _scan(ctx, state if state is not None else ProtectedState())
     out.write(render_discover(scan.documents))
+    _report_project_options(out, scan)
     _report_unreadable(out, scan)
     return EXIT_OK
 
@@ -532,6 +560,7 @@ def protect(ctx: FlowContext, out: Prompter, *, dry_run: bool) -> int:
                 _say(out, f"Already protected: {where}")
             elif entry.state is EntryState.WRAPPED_UNMANAGED:
                 _say(out, f"Already starts the proxy (no record of protect): {where}")
+    _report_project_options(out, scan)
     _report_not_offered(out, scan)
     if not candidates:
         _say(out, "No unprotected local (stdio) server was found; nothing to change.")
@@ -575,6 +604,7 @@ def protect(ctx: FlowContext, out: Prompter, *, dry_run: bool) -> int:
         _say(out, f"Changes to {_path(plan.path)} (environment values and credentials masked):")
         _show_diff(out, plan.client, plan.base, plan.new)
     _say(out)
+    _project_notices(out, [(c.location.client, c.location.scope) for p in plans for c in p.choices])
     if dry_run:
         _say(out, "Dry run: nothing was written.")
         return EXIT_OK
@@ -637,7 +667,7 @@ def _replan(ctx: FlowContext, out: Prompter, scan: _Scan, plan: _FilePlan) -> _F
     arguments changed, or that is no longer unprotected, is left alone.
     """
     adapter = ctx.adapter(plan.client)
-    documents, problems = _read_client(adapter, [d.location for d in plan.documents])
+    documents, problems = read_client(adapter, [d.location for d in plan.documents])
     if problems or len(documents) != len(plan.documents):
         _say(out, f"Cannot read {_path(plan.path)} again; it was not written.")
         return None
@@ -847,14 +877,38 @@ class _Backups:
         return self._loaded[backup_id]
 
 
-class _Files:
-    """Where each state record's file is, as its adapter names it (cached per run).
+def locate_record(
+    ctx: FlowContext, record: ProtectedRecord, *, writable_only: bool
+) -> ConfigLocation | None:
+    """The location of a record's file, as its adapter names it now.
 
     A record keeps client, scope, path and locator; the location (with its project root) is
     found again through the adapter: a local entry's project is the key in its locator, a
-    project file sits inside its project. A file the client no longer lists (for example a
-    Codex project that is no longer trusted) has no location and is not restored.
+    project file sits inside its project. ``None`` when the client no longer lists the file
+    (for example a Codex project that is no longer trusted), or, with ``writable_only``, when
+    the file is never written.
     """
+    candidates: list[Path | None]
+    if record.scope is Scope.LOCAL:
+        candidates = [Path(record.locator[1])] if len(record.locator) > 1 else []
+    elif record.scope is Scope.PROJECT:
+        candidates = list(record.path.parents)
+    else:
+        candidates = [None]
+    adapter = ctx.adapter(record.client)
+    for project in candidates:
+        try:
+            found = adapter.locations(ctx.env, project)
+        except ValueError:  # not an absolute path on this system
+            continue
+        for location in found:
+            if (location.scope, location.path) == (record.scope, record.path):
+                return location if location.writable or not writable_only else None
+    return None
+
+
+class _Files:
+    """Where each state record's writable file is (``locate_record``, cached per run)."""
 
     def __init__(self, ctx: FlowContext) -> None:
         self._ctx = ctx
@@ -864,27 +918,8 @@ class _Files:
         project_key = record.locator[1] if record.scope is Scope.LOCAL else ""
         key = (record.client, record.scope, record.path, project_key)
         if key not in self._found:
-            self._found[key] = self._lookup(record)
+            self._found[key] = locate_record(self._ctx, record, writable_only=True)
         return self._found[key]
-
-    def _lookup(self, record: ProtectedRecord) -> ConfigLocation | None:
-        candidates: list[Path | None]
-        if record.scope is Scope.LOCAL:
-            candidates = [Path(record.locator[1])] if len(record.locator) > 1 else []
-        elif record.scope is Scope.PROJECT:
-            candidates = list(record.path.parents)
-        else:
-            candidates = [None]
-        adapter = self._ctx.adapter(record.client)
-        for project in candidates:
-            try:
-                found = adapter.locations(self._ctx.env, project)
-            except ValueError:  # not an absolute path on this system
-                continue
-            for location in found:
-                if (location.scope, location.path) == (record.scope, record.path):
-                    return location if location.writable else None
-        return None
 
     def document(self, record: ProtectedRecord, raw: bytes) -> ConfigDocument | None:
         location = self.location(record)
@@ -922,10 +957,6 @@ class _Chain:
     failed: list[tuple[ProtectedRecord, str]] = field(default_factory=list)
 
 
-def _digest_of(files: _Files, raw: bytes, record: ProtectedRecord) -> str | None:
-    return files.digest(record, raw)
-
-
 def _classify(
     files: _Files, raw: bytes, records: Sequence[ProtectedRecord]
 ) -> tuple[RestoreAction, list[ProtectedRecord], list[ProtectedRecord]]:
@@ -950,9 +981,12 @@ def _chain(
 
     Each step gives ``plan_restore`` only that backup's records (ADR-0016 decision 9). A step
     writes the backup's original bytes back only when every record of that backup for this file
-    is being restored; otherwise its entries are restored one by one.
+    is being restored and no other record names this file: writing the original back would
+    also unwrap the entries of those records. Otherwise its entries are restored one by one.
     """
     result = _Chain(final=current)
+    chosen = {(r.path, r.locator) for r in selected}
+    partial = any(r.path == path and (r.path, r.locator) not in chosen for r in every_record)
     groups: dict[str, list[ProtectedRecord]] = {}
     for record in selected:
         groups.setdefault(record.backup_id, []).append(record)
@@ -973,13 +1007,10 @@ def _chain(
                 backup_file = backup.file(path)
             except KeyError:
                 backup_file = None
-        partial = any(
-            r.backup_id == backup_id and r.path == path and r not in records for r in every_record
-        )
         if backup is None or backup_file is None:
             action, unchanged, edited = _classify(files, snapshot, records)
         else:
-            digest_of = functools.partial(_digest_of, files, snapshot)
+            digest_of = functools.partial(files.digest, raw=snapshot)
             plan = plan_restore(snapshot, backup_file, records, digest_of)
             action, unchanged, edited = plan.action, list(plan.unchanged), list(plan.edited)
             if action is RestoreAction.WHOLE_FILE and partial:
@@ -1036,8 +1067,18 @@ def _unmanaged_id(entry: ServerEntry) -> str:
     return _flag_server_id(entry.args) or sanitise_server_id(entry.name)
 
 
+def _rebuildable(entry: ServerEntry, state: ProtectedState) -> bool:
+    """A wrapped entry no state record describes, including one passing project options."""
+    if entry.state is EntryState.WRAPPED_UNMANAGED:
+        return True
+    return (
+        entry.reason is EntryReason.PROJECT_PROXY_OPTIONS
+        and find_record(state, entry.path, entry.locator) is None
+    )
+
+
 def _unmanaged_records(
-    ctx: FlowContext, out: Prompter, scan: _Scan, wanted: set[str]
+    ctx: FlowContext, out: Prompter, scan: _Scan, state: ProtectedState, wanted: set[str]
 ) -> list[ProtectedRecord]:
     """Stand-in records for wrapped entries no state record describes (ADR-0016 decision 9).
 
@@ -1056,7 +1097,7 @@ def _unmanaged_records(
                 _say_never_written(out, "Not restored", document)
             continue
         for entry in document.entries:
-            if entry.state is not EntryState.WRAPPED_UNMANAGED:
+            if not _rebuildable(entry, state):
                 continue
             server_id = _unmanaged_id(entry)
             if wanted and server_id not in wanted:
@@ -1068,6 +1109,11 @@ def _unmanaged_records(
                 _say(out, f"{name} in {_where(document.location)} starts the proxy without an")
                 _say(out, "upstream command after '--'; it cannot be rebuilt.")
                 continue
+            options = proxy_options(entry.command or "", entry.args)
+            if entry.reason is EntryReason.PROJECT_PROXY_OPTIONS and options:
+                where = f"{escape(entry.name)} in {_where(document.location)}"
+                _say(out, f"{where} passes the proxy options from the project file:")
+                _say(out, f"  {', '.join(options)} (values not shown); restore drops them.")
             records.append(
                 ProtectedRecord(
                     server_id=server_id,
@@ -1116,7 +1162,7 @@ def restore(
     _report_unreadable(out, scan)
     wanted = set(server_ids)
     selected = [r for r in state.records if not wanted or r.server_id in wanted]
-    stand_ins = _unmanaged_records(ctx, out, scan, wanted)
+    stand_ins = _unmanaged_records(ctx, out, scan, state, wanted)
     failed = False
     for server_id in sorted(wanted - {r.server_id for r in [*selected, *stand_ins]}):
         _say(out, f"No protected server has the ID {escape(server_id)}.")

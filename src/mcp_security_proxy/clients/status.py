@@ -32,10 +32,17 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
-from mcp_security_proxy.clients._jsonconfig import is_wrapped
+from mcp_security_proxy.clients._jsonconfig import is_wrapped, proxy_options
 from mcp_security_proxy.clients.display import escape, escape_line
 from mcp_security_proxy.clients.edit import current_entry_digest, entry_body, is_already_wrapped
-from mcp_security_proxy.clients.flow import EXIT_FAILED, EXIT_OK, FlowContext
+from mcp_security_proxy.clients.flow import (
+    EXIT_FAILED,
+    EXIT_OK,
+    PROJECT_OPTIONS_LABEL,
+    FlowContext,
+    locate_record,
+    read_client,
+)
 from mcp_security_proxy.clients.locations import OsFamily
 from mcp_security_proxy.clients.model import (
     ClientId,
@@ -172,38 +179,20 @@ def _project_files(ctx: FlowContext) -> list[_File]:
     """Every file the clients read for the current project that exists, resolved per client."""
     files: list[_File] = []
     for adapter in ctx.adapters:
-        found = [_read(ctx, location) for location in adapter.locations(ctx.env, ctx.project)]
-        documents = [file.document for file in found if file.document is not None]
+        documents, unreadable = read_client(adapter, adapter.locations(ctx.env, ctx.project))
         for document in adapter.resolve(documents):
             loc = document.location
             files.append(_File(loc.client, loc.scope, loc.path, loc, document))
-        files += [f for f in found if f.document is None and f.problem != _MISSING]
+        files += [
+            _File(loc.client, loc.scope, loc.path, loc, problem=f"cannot read: {error}")
+            for loc, error in unreadable
+        ]
     return files
 
 
-def _record_location(ctx: FlowContext, record: ProtectedRecord) -> ConfigLocation | None:
-    """The location of a record's file, as its adapter names it (as ``restore`` finds it)."""
-    candidates: list[Path | None]
-    if record.scope is Scope.LOCAL:
-        candidates = [Path(record.locator[1])] if len(record.locator) > 1 else []
-    elif record.scope is Scope.PROJECT:
-        candidates = list(record.path.parents)
-    else:
-        candidates = [None]
-    adapter = ctx.adapter(record.client)
-    for project in candidates:
-        try:
-            found = adapter.locations(ctx.env, project)
-        except ValueError:  # not an absolute path on this system
-            continue
-        for location in found:
-            if (location.scope, location.path) == (record.scope, record.path):
-                return location
-    return None
-
-
 def _block_for(ctx: FlowContext, files: list[_File], record: ProtectedRecord) -> _File:
-    location = _record_location(ctx, record)
+    # The same lookup as ``restore``, so both agree on which file a record belongs to.
+    location = locate_record(ctx, record, writable_only=False)
     if location is not None:
         for file in files:
             if file.location == location:
@@ -249,20 +238,26 @@ def _record_state(file: _File, record: ProtectedRecord) -> str:
     body = entry_body(document, record.locator)
     if body is None:
         return "drift: unwrapped (the entry is gone)"
-    command, args = body.get("command"), body.get("args", [])
+    command, raw_args = body.get("command"), body.get("args", [])
+    args = [arg for arg in raw_args if isinstance(arg, str)] if isinstance(raw_args, list) else []
     if not (
         isinstance(command, str)
-        and isinstance(args, list)
-        and all(isinstance(arg, str) for arg in args)
-        and is_wrapped(command, [str(arg) for arg in args])
+        and isinstance(raw_args, list)
+        and len(args) == len(raw_args)
+        and is_wrapped(command, args)
     ):
         return "drift: unwrapped"
+    if document.location.scope is Scope.PROJECT and proxy_options(command, args):
+        # Not what protect writes in a project file (ADR-0016 decision 3), whatever the digest.
+        return "drift: changed"
     if current_entry_digest(document, record.locator) != record.wrapped_digest:
         return "drift: changed"
     return "ok"
 
 
 def _not_covered(entry: ServerEntry) -> str:
+    if entry.reason is EntryReason.PROJECT_PROXY_OPTIONS:
+        return f"not covered ({PROJECT_OPTIONS_LABEL})"
     if entry.reason is EntryReason.READ_ONLY_SCOPE:
         text = f"not covered ({entry.scope.value} scope, read-only)"
     elif entry.reason is not None:
@@ -276,7 +271,10 @@ def _not_covered(entry: ServerEntry) -> str:
 
 def _entry_line(entry: ServerEntry, state: ProtectedState, file: _File) -> str:
     record = find_record(state, entry.path, entry.locator)
-    if record is not None:
+    if record is not None and entry.reason is EntryReason.PROJECT_PROXY_OPTIONS:
+        server_id = escape(record.server_id)
+        text = f"{_not_covered(entry)}; record {server_id}: {_record_state(file, record)}"
+    elif record is not None:
         text = f"protected as {escape(record.server_id)}: {_record_state(file, record)}"
     elif entry.state is EntryState.WRAPPED_UNMANAGED:
         text = "wrapped-unmanaged (starts the proxy; protect has no record of it)"
