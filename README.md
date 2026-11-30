@@ -9,7 +9,7 @@ requirements are in the [project brief](docs/project-brief.md).
 
 > [!WARNING]
 > **Research prototype. Phase 4 is merged and closed (gate G4, 2026-11-29). Phase 5 (client
-> onboarding) is implemented and awaits gate G5; it is not approved.** `mcp-security-proxy run` proxies **tools** over stdio: it applies deterministic
+> onboarding) is merged and closed (gate G5, 2026-11-30).** `mcp-security-proxy run` proxies **tools** over stdio: it applies deterministic
 > policy and tool pinning to listings and calls, blocks prohibited calls before they reach the
 > server, wraps untrusted result text in content markers, and records redacted events. The
 > optional local guard modes (`always`, `adaptive`) are implemented and tested without models,
@@ -35,7 +35,7 @@ requirements are in the [project brief](docs/project-brief.md).
 | C. Local prompt-injection guard | implemented (opt-in modes `always`, `adaptive`; `guard download`, `guard doctor`, `guard validate`); Horizon/Wolf validated for the pinned Windows environment, PG2 candidate and pilot observation-only; provisional default Wolf Small, which flagged 27/40 attacks and 1/40 benign examples in the small held-out pilot ([results](docs/guard.md#14-pilot-results)) | Phase 3 |
 | D. Adaptive defense routing | implemented: deterministic router table ([ADR-0008](docs/decisions/0008-adaptive-router.md)) used by `adaptive` mode; fixture comparison observed zero adaptive savings | Phase 3 |
 | E. Approval and escalation (ALLOW / BLOCK / ESCALATE) | implemented in opt-in `[approval]`: client forms, terminal approval and CLI mode control; Phase 4 proof/review/gate remain open | Phase 1 (decision model), Phase 4 (approvals) |
-| F. MCP configuration discovery and consented onboarding | implemented (`discover`, `protect`, `restore`, `status`; [guide](docs/onboarding.md)); awaiting gate G5, not approved; Gemini CLI covered by fixtures only, not run | Phase 5 |
+| F. MCP configuration discovery and consented onboarding | implemented (`discover`, `protect`, `restore`, `status`; [guide](docs/onboarding.md)); closed at gate G5; Gemini CLI covered by fixtures only, not run | Phase 5 |
 | G. Optional user-intent hooks | implemented for opt-in Claude Code prompt capture and session-linked destination checks; Codex compatibility is unverified; provenance is planned | Phase 4 |
 | H. Local observability and evaluation | redacted events and four modes; pilot/benchmark harness implemented; fixture comparison with `StubGuard` observed equal blocking and zero adaptive savings; bounded real-model pilot and benchmark done ([evidence](docs/research/phase-3/pilot/README.md)); broader evaluation pending | Phase 1–3 (telemetry, modes), Phase 6 (evaluation) |
 

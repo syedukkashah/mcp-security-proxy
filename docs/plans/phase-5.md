@@ -1,6 +1,6 @@
 # Phase 5 plan: MCP configuration discovery and consented onboarding (capability F)
 
-> **Status: approved, in progress.** Revision 2, 2026-11-29 (adds Claude Desktop; see
+> **Status: closed at gate G5, 2026-11-30** (owner: "Check done, G5 approved"). Revision 2, 2026-11-29 (adds Claude Desktop; see
 > [revision 2](#revision-2-2026-11-29)). Revision 1, 2026-11-28. `APPROVED: PHASE 5.` was given on
 > 2026-11-29 with every section 12 recommendation accepted, and the worker models set per task
 > (section 5). Phase 4 closed at gate G4 the same day, so the Q15 condition is met and every
@@ -590,6 +590,8 @@ Each needs a decision; my recommendation is in bold.
 - 2026-11-30: P5-08 review fixes merged (#113, #114, #115) and the ADR-0016 note with local CI
   (#112). The full matrix passed locally on the final tree (`docs/worklogs/phase-5/G5.md`).
   Remaining for G5: the owner's manual check and approval.
+- 2026-11-30: **gate G5 passed.** The owner, answering the orchestrator: "Check done, G5
+  approved". Phase 5 is closed; the open items of the G5 worklog are accepted as listed there.
 - Not verified, to be settled by P5-00s or the owner: every Gemini CLI fact (not installed);
   whether `CLAUDE_CONFIG_DIR` moves `.claude.json`; how often and how Claude Code rewrites it;
   whether a rewritten project server needs approval again; Codex trust storage and profile

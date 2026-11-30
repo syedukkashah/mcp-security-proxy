@@ -10,8 +10,8 @@
 > ([results](../guard.md#14-pilot-results)). Phase 4 approval, intent and provenance are present
 > and opt-in; corrected hosted CI, revised owner smoke and the final Astra review are complete.
 > Phase 4 is merged to `main` and closed (gate G4, 2026-11-29; [status](../traceability.md)).
-> Phase 5 (client configuration discovery and consented onboarding) is implemented and awaits
-> gate G5; it is not approved yet. See the [onboarding guide](../onboarding.md).
+> Phase 5 (client configuration discovery and consented onboarding) is implemented and closed
+> at gate G5 (2026-11-30). See the [onboarding guide](../onboarding.md).
 > Requirements come from [`../project-brief.md`](../project-brief.md); this document
 > describes how the code is meant to be organized to meet them.
 
