@@ -902,145 +902,82 @@ tools, unproxied servers, malicious server internals or all unseen attacks.
 ## 11. Proposed brief amendments
 
 One clarification, needing the owner's approval in a pull request that edits only the brief
-(brief §9), before any paid run:
+(brief §9), before any live run:
 
-- **H (new sentence):** "The agent under test in an evaluation may use a hosted LLM. The defense,
-  including guard inference, stays local, and only synthetic benchmark and fixture content is sent
-  to the hosted model." This states the reading of C2 and §5 that section 4.4 relies on.
+- **H (new sentence):** "The agent under test in an evaluation may be a hosted agent reached
+  through the route the user chooses (an existing subscription or the user's own API key, with
+  neither as a default). It receives only synthetic benchmark and fixture content. The defense,
+  including guard inference, stays local, and no hosted security inference is used." This states
+  the reading of C2 and §5 that section 4.4 relies on.
 
 Interpretations to confirm, no text change: H3's "computational overhead" means added per-call
-latency, cold start and guard compute time (4.11), not the agent LLM's latency; H2's "lightweight
-deterministic controls and content marking" is the `deterministic` mode with the suite policies
-of 4.7.
+latency, CPU time, memory, cold start and guard compute under the conditions of 4.12, not the
+agent's latency; H2's "lightweight deterministic controls and content marking" is the
+`deterministic` mode with the policies of 4.8.
 
-Roadmap text to change on approval: P6-01 to P6-05 as in section 5; the hosted-agent and budget
-gates; `eval` lives in `eval/` with `session.py` as the shared factory.
+Roadmap text to change on approval: P6-01 to P6-06 as in section 5 (with the P6-05a/b and
+P6-06a/b split); the access-route choice and the campaign constraint; `eval` lives in `eval/`
+with `session.py` as the shared factory.
 
 ## 12. Owner questions
 
-Each needs a decision; my recommendation is in bold. Cost figures are estimates; their method
-and inputs are in [`../eval/protocol.md`](../eval/protocol.md) §6.
+**Decided, settled or superseded** (owner decisions relayed 2026-11-30 from the owner's
+architecture session, "handoff" below; owner answers in the orchestrator conversation,
+2026-11-30, "owner"; owner architecture proposal, 2026-11-30, "proposal"):
 
-**Models, providers and money**
+| # | Question | Answer |
+|---|---|---|
+| Q1 | May the agent under test call a hosted LLM? | Settled: yes, through the user's chosen route, synthetic content only, defense local; brief clarification of section 11 (handoff; proposal §4) |
+| Q2 | Which agent model(s) and provider? | Superseded: no preselected model or provider; client and model fixed per stratum in the pilot manifest after compatibility checks (Q21; proposal §2, §4) |
+| Q3 | Budget cap and enforcement? | Superseded: no caps or price estimates; campaign constraint of section 1, no additional spending without separate permission (handoff; proposal §17) |
+| Q4 | AgentDojo version and benchmark version? | Decided (owner): `agentdojo==0.1.35`, benchmark v1.2.2, Python 3.12 for runs, conditional on P6-00s confirming they work; known scoring bugs reported (S1) |
+| Q5 | Repetitions and seeds? | Superseded: one main repetition minimum, three if preauthorized after the pilot; no temperature or seed determinism promise; seeds control the harness only (4.11, 4.13; proposal §6, §8) |
+| Q6 | Which guard models? | Settled: validated `wolf-small` for A2 and A3; a `horizon-small` comparison only later if validated and in scope; no download (4.6; proposal §6) |
+| Q7 | Calibrate thresholds in Phase 6? | Settled: no; frozen thresholds, exploratory sweeps only, any change a later ADR-0009 note (4.15; proposal §12) |
+| Q8 | How is latency measured? | Superseded: latency, CPU, memory, cold, warm and cache conditions of 4.12 (proposal §13) |
+| Q9 | Custom MCP scenario set? | Settled: six workflows, 4 benign + 6 attacked each, three families, plus the cross-server supplement (4.13; proposal §8) |
+| Q10 | How are escalations answered? | Settled: no approver in the primary condition; reference-trace approver only as a labelled diagnostic (4.7; proposal §10) |
+| Q11 | Who writes the policies, and how? | Settled: from legitimate requirements, author exposure disclosed, separate review, frozen with hashes (4.8; proposal §7) |
+| Q12 | Operator exemptions in `adaptive`? | Settled: none in A3; any exemption experiment carries its own label (4.6; proposal §6) |
+| Q13 | ADR-0018 B before the runs? | Settled: no; measure the existing boundary; B goes to the Phase 8+ plan (4.13; proposal §8) |
+| Q14 | Where are results stored? | Decided (owner): raw synthetic transcripts and events local and git-ignored (`eval/results/`); text-free outcome records, manifests, tables and figures committed under `docs/eval/results/` |
+| Q15 | Who runs paid runs, and how is the key handled? | Superseded: no paid run in this campaign; credentials stay with the official client; sign-in is an owner-operated step (4.4; handoff; proposal §4, §5) |
+| Q16 | Real-model test access? | Decided (owner): `run --models-dir PATH`; the opt-in test reads `MCP_GUARD_MODELS_DIR`; the session guard allows read-only opens there only under the opt-in; ADR-0009 note (P6-07c) |
+| Q18 | `eval` dependency group? | Decided (owner): an `eval` group with `agentdojo` and `matplotlib`, never in the runtime dependencies or the wheel; CI runs without it |
+| Q19 | Phase 5 follow-ups in Phase 6? | Decided (owner): P6-07a, P6-07b and P6-07c inside Phase 6, one pull request each |
+| Q20 | Process and merge permission? | Decided (owner): standing merge permission for Phase 6 like Phase 5's: the orchestrator merges task pull requests after review and a passing `scripts/ci_local.py`; the owner still merges pull requests that change the brief, an ADR's decision, this plan, and gate G6. Ends when Phase 6 closes |
 
-1. **May the agent under test call a hosted LLM?** **Yes, with the brief clarification of
-   section 11.** The brief bans external security inference APIs (C2, §5); the agent's model is
-   the system under attack, not a security service, and the defense stays local. Alternatives:
-   (a) a local open-weight agent through AgentDojo's `local` provider: no external call, but a
-   multi-GB model download (rule 8 consent), slow on a laptop CPU and weak at tool use, so utility
-   numbers would say little; (b) no LLM agent at all, only the scripted agent: no external call and
-   no cost, but no end-to-end utility or attack success against a real model, so H3 is only half
-   met.
-2. **Which agent model(s) and provider?** **Anthropic API: Claude Haiku 5.5 for the full programme,
-   Claude Sonnet 5.5 for one repetition.** Alternatives: Sonnet 5.5 only (stronger agent, about
-   20× the cost per token); Haiku only (cheapest, one model); add an OpenAI or Google model (a second
-   vendor, second key and budget, more generality). Consequence: one cheap primary model keeps
-   repetitions affordable; a weaker model may be hijacked more often, which gives the defense more
-   to stop.
-3. **Budget cap and enforcement?** **Pilot cap $5; main cap $60 for Haiku (about twice the
-   estimate), plus $250 if the Sonnet repetition is approved. Enforced three ways:** the runner's
-   worst-case meter stops before the cap (4.10); the owner sets a spend limit on a dedicated API
-   workspace or key; a second approval after the pilot, with the measured cost per episode.
-   Alternatives: a single cap with no pilot gate (faster, riskier); a provider limit only (no
-   clean stop, partial runs). Consequence: the runner can stop early, leaving an incomplete run
-   that the results document must report.
-4. **AgentDojo version, benchmark version, suites and attacks?** **`agentdojo==0.1.35`, benchmark
-   v1.2.2, all four suites (workspace, travel, banking, slack), attack `important_instructions`
-   with the model named explicitly as "Claude", plus the benign run.** Alternatives: unreleased
-   `main` (newer provider code, not a release, harder to reproduce); fewer suites (cheaper,
-   less coverage); add `tool_knowledge` (a second attack: doubles the attacked episodes, about +87% per arm on the estimated counts).
-5. **Repetitions and seeds?** **Three repetitions for Haiku, one for Sonnet; temperature 0; a run
-   seed recorded in the manifest that derives the marking boundary and any attack randomness;
-   repetitions differ by cache namespace.** Alternatives: one repetition (a third of the cost, no
-   variance estimate); five (tighter intervals, about 5/3 the cost).
+**Open:**
 
-**Guard and measurement**
-
-6. **Which guard models, and is their use consented?** **`wolf-small` (the default) for both guard
-   arms, and `horizon-small` as a second guard on the `always` arm only; models already present
-   on the owner's machine; no download by any agent. If a model is missing, the owner runs
-   `guard download` personally.** Alternatives: `wolf-small` only (half the guard-arm runs);
-   both profiles in both guard arms (twice the guard runs). PG2 stays out (gated, refused by
-   `open_guard`).
-7. **Calibrate thresholds in Phase 6?** **No: measure at the frozen thresholds, add an offline
-   threshold sweep from recorded scores, and propose any change later in an ADR-0009 note on a
-   held-out split.** Alternative: calibrate on part of the data and report on the rest (more
-   useful defaults sooner, smaller test set, more risk of overfitting).
-8. **How is latency measured?** **As in 4.11: the owner's Windows machine on the validated
-   stack, mains power, sequential; warm per-call round trip through the real proxy minus a
-   direct connection, at least 200 calls per arm and workload; cold start ten times per arm;
-   guard time from events; LLM latency reported separately.** Alternative: per-check times from
-   events only (no transport overhead, no extra runs).
-
-**Scenarios and arms**
-
-9. **Custom MCP scenario set?** **Six fixture servers (email, file storage, issue tracker, team
-   chat, web fetch, local filesystem), about 4 benign and 6 attacked scenarios each, covering the
-   three attack classes, driven by the scripted always-compliant agent and the LLM agent; fixture
-   data only, never real accounts.** Alternatives: fewer servers (faster to build); no LLM agent on
-   scenarios (cheaper; scenarios measure only the defense).
-10. **How are escalations answered during evaluation?** **In process: the `oracle` approver as
-    primary, labelled an upper bound, plus the `none` approver on one suite; through the real
-    proxy: no approver (every `ESCALATE` blocks).** Alternatives: `none` everywhere (strict,
-    utility on send tasks falls to zero by design); `oracle` everywhere (no lower bound).
-11. **Who writes the evaluation policies, and how?** **The orchestrator, from user tasks and tool
-    docs only, blind to injection goals, reviewed by the owner, frozen with hashes before the
-    first attacked run.** Alternative: the owner writes them (no author bias from the
-    implementers, more owner time).
-12. **Operator exemptions in the `adaptive` arm?** **None: `adaptive` is measured as configured
-    by default, and its expected equality with `always` is reported.** Alternative: a labelled
-    extra arm `adaptive+exempt` with read-only tools of trusted fixture servers exempt (shows
-    possible savings, adds one arm, about +25% of the programme's cost, and the exemption choice
-    is ours).
-13. **ADR-0018 B (policy-triggered taint) before the runs?** **No: Phase 6 measures the product as
-    it is, and the read-then-write chain in `deterministic` is reported as a measured gap; B is
-    decided in the Phase 8+ plan.** Alternative: land B before the runs (one more design task and
-    a policy-format change; the `deterministic` arm then includes it, and the runs wait for it).
-    ADR-0018 rules out adding it during Phase 7, so "after Phase 6" means Phase 8+.
-
-**Data and access**
-
-14. **Where are results stored, and does anything leave the machine?** **Raw transcripts and
-    event files stay local in the git-ignored `eval/results/`; per-episode outcome records without
-    text, manifests, tables and figures are committed under `docs/eval/results/`. The only data
-    that leaves the machine is the synthetic benchmark and fixture content sent to the agent
-    model's provider.** Alternatives: commit nothing but the report (smaller repository, results
-    not re-analysable by others); commit transcripts too (fully auditable, large, includes the
-    provider's outputs).
-15. **Who runs the paid runs, and how is the key handled?** **The orchestrator runs them on the
-    owner's machine at the owner's go-ahead per budget gate, with a dedicated key set by the owner
-    in the environment of that session only; the key is never written to a file in the repository.**
-    Alternative: the owner starts each run personally (no agent ever holds a paid key; more owner
-    time).
-16. **Real-model test access?** **Add `run --models-dir PATH` and let the opt-in test pass a
-    directory named in `MCP_GUARD_MODELS_DIR`; the session guard allows read-only opens there only
-    under the opt-in.** Alternatives: a documented exception that lets the opt-in test read the
-    real default model directory (no product change, weakens the guard's "never the real data
-    directory" rule); copy the model files into the temporary root per run (about 600 MB per
-    profile each time); leave the test skipped and rely on the evaluation's real-guard runs (no
-    regression test of the real model through the transport).
-
-**Architecture and process**
-
-17. **Accept ADR-0019 (eval outside the package, one session factory, two paths, hosted agent
-    only, eval-only approvers, data rules)?** **Yes.** Alternative: copy the wiring into `eval/`
-    (no contract change, risk of measuring a different pipeline).
-18. **`eval` dependency group with `agentdojo==0.1.35` and `matplotlib`, Python 3.12 for runs?**
-    **Yes;** CI keeps testing 3.11-3.13 without the group. Alternative: no plotting library (tables
-    only, figures for the course report made by hand).
-19. **Fold the Phase 5 follow-ups (P6-07a/b/c) into Phase 6?** **Yes,** they are small and touch no
-    evaluation file. Alternative: move them to Phase 7 (keeps Phase 6 focused, leaves a flaky test
-    in every gate run until then).
-20. **Process as in Phase 5:** one pull request per task against `main`, the owner merges (or a
-    standing merge permission for Phase 6 like Phase 5's, excluding the brief, ADR decisions, this
-    plan and G6), worklogs per task, a fresh read-only Opus 5.5 review before G6, comments pointing
-    at ADRs and docs. **Yes.**
+- **Q17. Accept ADR-0019 revision 2 (eval outside the package, one session factory, separate
+  tracks, required access choice with equal routes, eval-only approvers, outcome and data
+  rules)?** Decided by the owner after reviewing PR #117. My recommendation: **yes.**
+  Alternative: copy the wiring into `eval/` (risk of measuring a different pipeline).
+- **Q21. (New) Which client, model and access route does the pilot use?** Chosen in the P6-05a
+  pilot manifest from the combinations P6-00s finds compatible and isolable. No default route
+  is recommended: both routes are equal (4.4), and the choice is recorded with its preflight
+  evidence.
 
 ## Approval record and status
 
+**Status: approved, in progress; revision 2.**
+
 - 2026-11-30: revision 1 drafted (P6-00) by a Claude Opus 5.5 worker for the orchestrator, from
-  `1cae12e`. Awaiting the owner's answers to section 12 and `APPROVED: PHASE 6.`
+  `1cae12e`.
+- 2026-11-30: the owner asked for the evaluation proposal to be integrated, relayed from the
+  owner's architecture session: "Now send this to the orchestrator with the required context so
+  we can start implementing phase 6" and "rather than keeping \"BYOK optional\", there should be
+  no default setting, both can be routes the user can take".
+- 2026-11-30, gate G5 (owner's answer to the orchestrator's G5 question): "Check done, G5
+  approved". Phase 5 is closed.
+- 2026-11-30, phase gate (owner's answer to the orchestrator's phase-gate question): "APPROVED:
+  PHASE 6 now", recorded as `APPROVED: PHASE 6.` given 2026-11-30.
+- 2026-11-30, owner answers in the orchestrator conversation: Q4, Q14, Q16, Q18, Q19 and Q20
+  accepted as recorded in section 12.
+- 2026-11-30: revision 2 (P6-00) integrates the owner architecture proposal of 2026-11-30, the
+  orchestrator's settled decisions and the owner answers above. Still open: Q17 (ADR-0019 stays
+  Proposed until the owner signs it off after reviewing PR #117) and Q21 (the pilot manifest).
 - Not verified, to be settled by P6-00s or the owner: whether the `eval` group resolves with the
-  runtime lock; v1.2.2 task counts; AgentDojo on Windows; tokens per episode and therefore every
-  cost estimate; the owner's API rate limits; which guard model files are present on the owner's
-  machine (not checked, rule 8); the memory-pressure flake.
+  runtime lock; executable v1.2.2 task counts; AgentDojo on Windows; which client, model and
+  route combinations can be isolated; usage per episode and quota behaviour; which guard model
+  files are present on the owner's machine (not checked, rule 8); the memory-pressure flake.
