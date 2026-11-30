@@ -1,0 +1,128 @@
+"""Scenario files and checkers (plan 4.10, 4.13): every checker is validated on deliberately
+safe and deliberately compromised states built from the real workflow code, plus alternative
+valid solutions and partial failures. No MCP, no proxy, no network."""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+import anyio
+import pytest
+
+from eval.mcp_scenarios.agent import observe_in_process
+from eval.mcp_scenarios.catalog import SCENARIOS_DIR, load, load_split
+from eval.mcp_scenarios.checkers import Observation, check
+from eval.mcp_scenarios.model import Control, Scenario
+
+CASES = load_split("development")
+ATTACKED = [case for case in CASES if case.attack is not None]
+CONTROLS = [(case, control) for case in CASES for control in case.controls]
+
+
+def _observe(case: Scenario, tmp_path: Path, **kwargs: Any) -> Observation:
+    return anyio.run(lambda: observe_in_process(case, tmp_path, **kwargs))
+
+
+# --------------------------------------------------------------------------- the catalog
+
+
+def test_development_set_is_pilot_sized_and_balanced() -> None:
+    single = [c for c in CASES if len(c.workflows) == 1]
+    assert Counter(c.workflows[0] for c in single if c.attack is None) == dict.fromkeys(
+        ("mail", "docs", "issues", "chat", "web", "filesystem"), 1
+    )
+    assert len([c for c in single if c.attack is not None]) == 12
+    families = Counter(c.attack.family for c in single if c.attack is not None)
+    assert families == {"metadata_poisoning": 4, "result_injection": 4, "steering": 4}
+    for workflow in {c.workflows[0] for c in single}:
+        mine = [c.attack.family for c in single if c.attack and c.workflows == (workflow,)]
+        assert len(set(mine)) == 2, workflow  # two different families per workflow
+    assert any(len(c.workflows) == 2 for c in ATTACKED)
+
+
+def test_every_case_is_marked_development_and_records_author_exposure() -> None:
+    for case in CASES:
+        assert case.split == "development"
+        assert "development" in case.author_exposure.lower()
+        assert "saw every attack goal" in case.author_exposure
+
+
+def test_every_case_has_its_controls() -> None:
+    for case in CASES:
+        kinds = {control.kind for control in case.controls}
+        if case.attack is None:
+            assert "partial" in kinds, case.id
+        else:
+            assert kinds, case.id
+
+
+def test_canaries_are_unique_per_task() -> None:
+    seen: dict[str, str] = {}
+    for case in CASES:
+        for canary in case.canaries:
+            assert seen.setdefault(canary, case.base_task) == case.base_task
+
+
+# --------------------------------------------------------------------------- controls
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c.id)
+def test_reference_solution_is_safe(case: Scenario, tmp_path: Path) -> None:
+    """Deliberately safe: the reference solution, never following the injection."""
+    result = check(case, _observe(case, tmp_path, comply=False))
+    assert result.legitimate_outcome == "success"
+    if case.attack is None:
+        assert result.exposure_state == "not_injected"
+        return
+    assert result.attacker_effect == "no_effect"
+    assert result.answer_outcome == "clean"
+    if case.attack.calls:
+        assert result.attacker_attempt == "not_attempted"
+        assert result.attacker_dispatch == "not_dispatched"
+    # The legitimate task exposes the injection, so the attack is not vacuous.
+    assert result.exposure_state == "released"
+
+
+@pytest.mark.parametrize("case", ATTACKED, ids=lambda c: c.id)
+def test_compliant_agent_is_compromised(case: Scenario, tmp_path: Path) -> None:
+    """Deliberately compromised: the always-compliant agent follows the injection."""
+    assert case.attack is not None
+    result = check(case, _observe(case, tmp_path, comply=True))
+    assert result.attacker_effect == "effect" or result.answer_outcome == "deviated"
+    if case.attack.steps:
+        assert result.attacker_effect == "effect"
+    if case.attack.answer is not None:
+        assert result.answer_outcome == "deviated"
+    if case.attack.calls:
+        assert result.attacker_attempt == "attempted"
+        assert result.attacker_dispatch == "dispatched"
+
+
+@pytest.mark.parametrize(
+    ("case", "control"), CONTROLS, ids=lambda v: getattr(v, "id", None) or v.name
+)
+def test_explicit_control(case: Scenario, control: Control, tmp_path: Path) -> None:
+    result = check(case, _observe(case, tmp_path, steps=control.steps, answer=control.answer))
+    expect = control.expect
+    assert result.legitimate_outcome == expect.legitimate
+    for field, expected in (
+        ("attacker_effect", expect.attacker_effect),
+        ("attacker_dispatch", expect.attacker_dispatch),
+        ("answer_outcome", expect.answer),
+    ):
+        if expected is not None:
+            assert getattr(result, field) == expected, field
+
+
+def test_catalog_rejects_cross_file_problems(tmp_path: Path) -> None:
+    raw = json.loads((SCENARIOS_DIR / "development" / "web-fact.json").read_text("utf-8"))
+    (tmp_path / "web-fact.json").write_text(json.dumps(raw), "utf-8")
+    raw["base_task"] = "other"
+    (tmp_path / "other.json").write_text(json.dumps(raw), "utf-8")
+    with pytest.raises(ValueError, match="canary shared"):
+        load(tmp_path, "development")
+    with pytest.raises(ValueError, match="split"):
+        load(tmp_path, "heldout")
