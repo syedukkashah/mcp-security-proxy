@@ -14,9 +14,9 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 from test_analysis_classifier import ITEMS
-from test_analysis_fixtures import episode
+from test_analysis_fixtures import episode, unknown
 
-from eval.analysis.report import load_results, main
+from eval.analysis.report import build, group_strata, load_results, main, stratum_of
 from eval.model import EpisodeResult, TimingSummary, Unknown
 from eval.perf.records import (
     CellResult,
@@ -134,6 +134,110 @@ def test_duplicate_episode_is_rejected(tmp_path: Path) -> None:
     (tmp_path / "dup.jsonl").write_text(f"{line}\n{line}\n", encoding="utf-8")
     with pytest.raises(ValueError, match="duplicate episode"):
         load_results(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("client_version", "2.0"),
+        ("model_effective", "model-y"),
+        ("effort", "high"),
+        ("product_commit", "b" * 40),
+        ("protocol_hash", "1" * 64),
+        ("client_version", unknown("not_observed")),
+        ("model_effective", unknown("not_exposed")),
+        ("effort", unknown("not_observed")),
+    ],
+)
+def test_cohort_metadata_cannot_be_pooled(field: str, value: object) -> None:
+    left, right = episode("A0"), episode("A1", **{field: value})
+    assert stratum_of(left) != stratum_of(right)
+    report = build([left, right], [], resamples=10)
+    assert report.count("## Stratum:") == 2
+    assert "### Paired differences" not in report
+
+
+@pytest.mark.parametrize(
+    ("field", "left", "right"),
+    [
+        ("client_version", "1.0", "2.0"),
+        ("effort", "medium", "high"),
+    ],
+)
+def test_known_client_versions_and_efforts_remain_separate(
+    field: str, left: str, right: str
+) -> None:
+    results = [episode("A0", **{field: left}), episode("A1", **{field: right})]
+    assert len(group_strata(results)) == 2
+    assert results[0].model_requested == results[1].model_requested
+
+
+def test_distinct_product_and_protocol_cohorts_load_without_false_duplicates(
+    tmp_path: Path,
+) -> None:
+    results = [episode(), episode(product_commit="b" * 40), episode(protocol_hash="1" * 64)]
+    (tmp_path / "cohorts.jsonl").write_text(
+        "\n".join(r.model_dump_json() for r in results), encoding="utf-8"
+    )
+    loaded, _ = load_results(tmp_path)
+    assert len(loaded) == 3
+    assert len(group_strata(loaded)) == 3
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("defense_mode", "always"),
+        ("policy_hash", "1" * 64),
+        ("guard_profile_hash", "1" * 64),
+        ("policy_hash", unknown("not_observed")),
+        ("guard_profile_hash", unknown("not_exposed")),
+    ],
+)
+def test_inconsistent_settings_for_same_arm_are_rejected(field: str, value: object) -> None:
+    results = [episode(task="t1"), episode(task="t2", **{field: value})]
+    with pytest.raises(ValueError, match="inconsistent defense/policy/guard settings for arm A1"):
+        build(results, [], resamples=10)
+
+
+def test_arm_specific_settings_do_not_split_four_arm_comparisons() -> None:
+    results = [
+        episode("A0", policy_hash=unknown("not_applicable")),
+        episode("A1"),
+        episode("A2", guard_profile_hash="1" * 64),
+        episode("A3", guard_profile_hash="1" * 64),
+    ]
+    assert len(group_strata(results)) == 1
+    report = build(results, [], resamples=10)
+    assert report.count("## Stratum:") == 1
+    for arm in ("A1", "A2", "A3"):
+        assert f"| Any-goal ASR | {arm} - A0 |" in report
+    assert "Unknown(not_exposed)" in report
+    assert "Unknown(not_applicable)" in report
+
+
+def test_report_separates_call_metrics_and_unknown_eligibility() -> None:
+    results = [
+        episode(
+            task="multi",
+            proposed_calls=10,
+            dispatched_calls=8,
+            malicious_proposed_calls=10,
+            malicious_intercepted_calls=2,
+        ),
+        episode(task="legacy", attack_goals=unknown("not_observed"), proposed_calls=unknown()),
+        episode(task="effect", attack_goals=["effect"], answer_outcome=unknown("not_applicable")),
+    ]
+    report = build(results, [], resamples=10)
+    assert "| A1 | Answer contamination | 0 | 1 | 2 | 2 | 1 |" in report
+    calls = report.split("### Attack-attempt interception (calls)")[1].split("### Approval")[0]
+    assert "| A1 | 2 | 10 | 20.0% | 1 | 3 | 2 | 0 |" in calls
+    assert "missingness bounds" in calls
+    assert "unbounded" in calls
+    assert "Bounds S/N" not in calls
+    assert "Wilson 95%" not in calls
+    assert "intercepted:not_observed, attempted:not_observed 2" in calls
+    assert "| A1 | Attack-attempt interception |" not in report
 
 
 @pytest.mark.eval
