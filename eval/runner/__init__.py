@@ -1,6 +1,7 @@
-"""The evaluation runner (ADR-0019; plan 3.1, 4.4, 4.5, 4.11).
+"""The evaluation runner (ADR-0019; plan 3.1, 4.4, 4.5, 4.9, 4.11).
 
-Run-file validation (:mod:`.config`), minimal child environments and the credential scan
-(:mod:`.isolation`), the preflight record (:mod:`.preflight`), and the manifest and record
-writing (:mod:`.manifest`).
+Run-file validation (:mod:`.config`), the preflight record (:mod:`.preflight`), the manifest
+and record writing (:mod:`.manifest`), episode order (:mod:`.schedule`), the resumable
+sequential runner (:mod:`.engine`), minimal child environments (:mod:`.isolation`) and
+``python -m eval.run`` (:mod:`.cli`).
 """
