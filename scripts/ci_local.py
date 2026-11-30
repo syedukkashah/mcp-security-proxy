@@ -35,10 +35,17 @@ IMAGE = (
     "ghcr.io/astral-sh/uv@sha256:f6da342fe598dc462a7e6f61e7b3bf7fc84e381467efbdf29ccc1d32f2fc68a4"
 )
 REPO = Path(__file__).resolve().parents[1]
+# Built once on top of IMAGE: git (some tests compare with git itself) and a user with a home
+# directory and a passwd entry (uid 1000), as on a GitHub runner.
+LOCAL_IMAGE = "mcp-security-proxy-ci-local:" + IMAGE.rsplit(":", 1)[1][:12]
+DOCKERFILE = f"""FROM {IMAGE}
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/* && useradd --create-home --uid 1000 ci
+"""
 
 _SETUP = (
-    "set -eu; export HOME=/tmp/home UV_CACHE_DIR=/tmp/uv-cache UV_PYTHON_INSTALL_DIR=/tmp/py; "
-    "mkdir -p /tmp/home /tmp/src; tar -x -C /tmp/src; cd /tmp/src; "
+    "set -eu; export UV_CACHE_DIR=/tmp/uv-cache UV_PYTHON_INSTALL_DIR=/tmp/py; "
+    "mkdir -p /tmp/src; tar -x -C /tmp/src; cd /tmp/src; "
 )
 LINUX_JOBS: dict[str, str] = {
     "lint": _SETUP + "uv sync --locked --python 3.12; uv run ruff format --check .; "
@@ -66,14 +73,36 @@ def _commit(ref: str) -> str:
     ).stdout.strip()
 
 
+def _local_image(log: Path) -> bool:
+    """Build ``LOCAL_IMAGE`` from ``DOCKERFILE`` unless it exists. False if the build fails."""
+    present = subprocess.run(  # noqa: S603
+        ["docker", "image", "inspect", LOCAL_IMAGE],  # noqa: S607
+        capture_output=True,
+        check=False,
+    )
+    if present.returncode == 0:
+        return True
+    with log.open("ab") as out:
+        built = subprocess.run(  # noqa: S603
+            ["docker", "build", "-t", LOCAL_IMAGE, "-"],  # noqa: S607
+            input=DOCKERFILE.encode(),
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+    return built.returncode == 0
+
+
 def _run_linux(job: str, commit: str, log: Path) -> int:
-    with log.open("wb") as out:
+    if not _local_image(log):
+        return 3
+    with log.open("ab") as out:
         archive = subprocess.Popen(  # noqa: S603
             ["git", "archive", "--format=tar", commit],  # noqa: S607
             cwd=REPO,
             stdout=subprocess.PIPE,
         )
-        docker = ["docker", "run", "--rm", "-i", "--user", "1000:1000", IMAGE]
+        docker = ["docker", "run", "--rm", "-i", "--user", "ci", "-e", "HOME=/home/ci", LOCAL_IMAGE]
         container = subprocess.run(  # noqa: S603
             [*docker, "sh", "-c", LINUX_JOBS[job]],
             stdin=archive.stdout,
@@ -89,9 +118,11 @@ def _run_windows(commit: str, log: Path) -> int:
     if sys.platform != "win32":
         log.write_text("test-windows runs only on Windows\n", encoding="utf-8")
         return 2
-    uv = [sys.executable, "-m", "uv"] if shutil.which("uv") is None else ["uv"]
+    # uv as on PATH, else the base interpreter's ``python -m uv`` (a venv may not carry uv).
+    base = getattr(sys, "_base_executable", sys.executable)
+    uv = ["uv"] if shutil.which("uv") else [base, "-m", "uv"]
     tree = Path(tempfile.mkdtemp(prefix="msp-ci-")) / "src"
-    with log.open("wb") as out:
+    with log.open("ab") as out:
 
         def step(args: list[str], cwd: Path) -> int:
             out.write(f"$ {' '.join(args)}\n".encode())
@@ -136,6 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     failed = False
     for job in jobs:
         log = out / f"{job}.log"
+        log.write_bytes(b"")
         print(f"{job}: running (log {log})", flush=True)
         begin = time.monotonic()
         code = _run_windows(commit, log) if job == "test-windows" else _run_linux(job, commit, log)
