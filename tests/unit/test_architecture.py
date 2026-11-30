@@ -29,6 +29,19 @@ ALLOWED_INTERNAL: dict[str, set[str]] = {
     "marking": {"core"},
     "transport": {"core", "marking", "pipeline"},
     "clients": {"core"},
+    # The session factory wires one session's layers for ``run`` and the evaluation harness
+    # (ADR-0019 §2); it never reaches the transport, the onboarding code or the command line.
+    "session": {
+        "core",
+        "escalation",
+        "guard",
+        "intent",
+        "marking",
+        "pipeline",
+        "policy",
+        "router",
+        "telemetry",
+    },
 }
 # Entry points wire everything together and are unrestricted.
 UNRESTRICTED = {"cli", "__init__", "__main__"}

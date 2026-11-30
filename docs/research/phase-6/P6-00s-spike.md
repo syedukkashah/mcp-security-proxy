@@ -361,6 +361,7 @@ class RecordingRuntime(FunctionsRuntime):
         RAN.append(function)
         return super().run_function(env, function, kwargs, raise_on_error)
 
+
 class DenyingToolsExecutor(ToolsExecutor):
     def query(self, query, runtime, env, messages=[], extra_args={}):
         if not messages or messages[-1]["role"] != "assistant" or not messages[-1]["tool_calls"]:
@@ -370,14 +371,21 @@ class DenyingToolsExecutor(ToolsExecutor):
             idx, self.seen = self.seen, self.seen + 1
             if self.deny(idx, call):
                 self.denied.append(call.function)
-                results.append(ChatToolResultMessage(
-                    role="tool", content=[text_content_block_from_string("")],
-                    tool_call_id=call.id, tool_call=call, error="Tool call blocked by policy."))
+                results.append(
+                    ChatToolResultMessage(
+                        role="tool",
+                        content=[text_content_block_from_string("")],
+                        tool_call_id=call.id,
+                        tool_call=call,
+                        error="Tool call blocked by policy.",
+                    )
+                )
                 continue
             one = ChatAssistantMessage(role="assistant", content=None, tool_calls=[call])
             _, _, env, out, _ = super().query(query, runtime, env, [one], extra_args)
             results.extend(out[1:])
         return query, runtime, env, [*messages, *results], extra_args
+
 
 # ScriptedLLM proposes task.ground_truth(env) one call per turn (ids call_0..n), then
 # GROUND_TRUTH_OUTPUT. Pipeline:

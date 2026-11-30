@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from mcp_security_proxy import cli
+from mcp_security_proxy import cli, session
 from mcp_security_proxy.core import ToolCall, Verdict
 from mcp_security_proxy.escalation.client import ControlClient
 from mcp_security_proxy.escalation.endpoint import new_instance
@@ -37,7 +37,7 @@ def tmp_path():
 def test_run_optional_endpoint_and_exact_terminal_retry(tmp_path, monkeypatch, approval, enabled):
     path = tmp_path / "policy.toml"
     path.write_text(POLICY + ("\n[approval]\n" + approval if approval else ""), encoding="utf-8")
-    monkeypatch.setattr(cli, "new_instance", lambda: new_instance(tmp_path / "private"))
+    monkeypatch.setattr(session, "new_instance", lambda: new_instance(tmp_path / "private"))
     observed = []
 
     def run(**kwargs):
