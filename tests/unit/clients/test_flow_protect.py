@@ -36,6 +36,7 @@ from mcp_security_proxy.clients.fileio import LOCK_NAME, MAX_ATTEMPTS, ConfigCha
 from mcp_security_proxy.clients.flow import EXIT_FAILED, EXIT_OK, discover, protect
 from mcp_security_proxy.clients.locations import OsFamily, claude_desktop_files
 from mcp_security_proxy.clients.model import ClientId, Scope, sha256_hex
+from mcp_security_proxy.clients.privatefs import ensure_private_dir
 from mcp_security_proxy.clients.state import load_state
 from mcp_security_proxy.policy.loader import load_policy
 
@@ -405,7 +406,8 @@ def test_server_id_collision_gets_client_suffix(tmp_path: Path) -> None:
 def test_lock_held_changes_nothing(tmp_path: Path) -> None:
     fx = claude_code_fixture(tmp_path, project_servers={"gh": stdio_server("npx", ["gh"])})
     ctx = make_context(tmp_path, fx.env, fx.project)
-    ctx.data_root.mkdir(parents=True)
+    # Private, as the flow creates it: on POSIX a 0755 directory fails the state check first.
+    ensure_private_dir(ctx.data_root)
     (ctx.data_root / LOCK_NAME).write_text("held\n", "utf-8")
     before = snapshot(tmp_path)
     prompter = FakePrompter.scripted([True, True])
