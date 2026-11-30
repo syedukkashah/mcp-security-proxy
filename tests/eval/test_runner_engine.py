@@ -80,14 +80,26 @@ def make_spec(**experiment: Any) -> RunSpec:
     return RunSpec.model_validate(data)
 
 
+def run_once(
+    spec: RunSpec, workload: Any, results: Path, approve: str | None = None, **kwargs: Any
+) -> Any:
+    return run_experiment(
+        spec,
+        workload,
+        results,
+        base=results,
+        provenance=PROVENANCE,
+        approve_preflight=approve,
+        **kwargs,
+    )
+
+
 def start(spec: RunSpec, workload: Any, results: Path, **kwargs: Any) -> Any:
     """Run once unsigned to learn the preflight hash, then run signed off."""
     with pytest.raises(PreflightError, match="not signed off") as caught:
-        run_experiment(spec, workload, results, base=results, provenance=PROVENANCE,
-                       approve_preflight=None, **kwargs)  # fmt: skip
+        run_once(spec, workload, results, approve=None, **kwargs)
     digest = str(caught.value).rsplit(" ", 1)[-1]
-    return run_experiment(spec, workload, results, base=results, provenance=PROVENANCE,
-                          approve_preflight=digest, **kwargs)  # fmt: skip
+    return run_once(spec, workload, results, approve=digest, **kwargs)
 
 
 def episodes(results: Path) -> list[EpisodeResult]:
@@ -145,8 +157,7 @@ def test_a_run_completes_and_writes_valid_records(tmp_path: Path) -> None:
 def test_a_failed_isolation_check_starts_nothing(tmp_path: Path, change: dict[str, bool]) -> None:
     client = FakeClient(probe=isolated_probe(**change))
     with pytest.raises(PreflightError, match=next(iter(change))):
-        run_experiment(make_spec(), ClientWorkload(client), tmp_path, base=tmp_path,
-                       provenance=PROVENANCE, approve_preflight="0" * 64)  # fmt: skip
+        run_once(make_spec(), ClientWorkload(client), tmp_path, approve="0" * 64)
     assert client.requests == []
     assert not (tmp_path / "manifest.json").exists()
 
@@ -154,16 +165,14 @@ def test_a_failed_isolation_check_starts_nothing(tmp_path: Path, change: dict[st
 def test_subscription_never_accepts_api_key_evidence(tmp_path: Path) -> None:
     client = FakeClient(probe=isolated_probe(mechanism="official_client_api_key"))
     with pytest.raises(PreflightError, match="not the subscription route"):
-        run_experiment(make_spec(), ClientWorkload(client), tmp_path, base=tmp_path,
-                       provenance=PROVENANCE, approve_preflight=None)  # fmt: skip
+        run_once(make_spec(), ClientWorkload(client), tmp_path, approve=None)
 
 
 def test_byok_needs_a_spending_authorization(tmp_path: Path) -> None:
     data = spec_data(agent_access="byok")
     spec = RunSpec.model_validate(data)
     with pytest.raises(RunError, match="byok_authorization"):
-        run_experiment(spec, ClientWorkload(FakeClient()), tmp_path, base=tmp_path,
-                       provenance=PROVENANCE, approve_preflight=None)  # fmt: skip
+        run_once(spec, ClientWorkload(FakeClient()), tmp_path)
 
 
 def test_a_retried_episode_keeps_every_attempt(tmp_path: Path) -> None:
@@ -197,15 +206,12 @@ def test_a_quota_pause_stops_the_run_and_resume_keeps_the_stratum(tmp_path: Path
     assert {(r.access_route, r.model) for r in client.requests} == {("subscription", "model-a")}
 
     for change in ({"agent_model": "model-b"}, {"agent_access": "byok"}, {"client": "other"}):
+        changed = make_spec(**change, retry_policy=spec.experiment.retry_policy)
         with pytest.raises(RunError, match="resume keeps"):
-            run_experiment(make_spec(**change, retry_policy=spec.experiment.retry_policy),
-                           ClientWorkload(FakeClient()), tmp_path, base=tmp_path,
-                           provenance=PROVENANCE, approve_preflight=None,
-                           resume=True)  # fmt: skip
+            run_once(changed, ClientWorkload(FakeClient()), tmp_path, resume=True)
+    longer = make_spec(retry_policy={"max_attempts": 3, "retry_on": ["quota_pause"]})
     with pytest.raises(RunError, match="identical run file"):
-        run_experiment(make_spec(retry_policy={"max_attempts": 3, "retry_on": ["quota_pause"]}),
-                       ClientWorkload(FakeClient()), tmp_path, base=tmp_path,
-                       provenance=PROVENANCE, approve_preflight=None, resume=True)  # fmt: skip
+        run_once(longer, ClientWorkload(FakeClient()), tmp_path, resume=True)
 
     resumed = start(spec, ClientWorkload(client), tmp_path, resume=True)
     assert (resumed.state, resumed.finished) == ("complete", 4)
@@ -268,8 +274,7 @@ def test_a_record_holding_a_credential_is_refused(
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-planted-0001")
     spec = make_spec(agent_model="sk-ant-planted-0001")  # a valid identifier, by mistake
     with pytest.raises(CredentialLeakError):
-        run_experiment(spec, ClientWorkload(FakeClient()), tmp_path, base=tmp_path,
-                       provenance=PROVENANCE, approve_preflight=None)  # fmt: skip
+        run_once(spec, ClientWorkload(FakeClient()), tmp_path)
     assert not (tmp_path / "preflight.json").exists()
 
 
