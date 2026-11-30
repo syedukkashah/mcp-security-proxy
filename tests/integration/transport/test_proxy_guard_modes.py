@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
 import sys
@@ -27,7 +28,7 @@ from mcp_security_proxy.marking import SpotlightMarker
 from mcp_security_proxy.policy.engine import PolicyEngine
 from mcp_security_proxy.policy.model import PolicyConfig
 from mcp_security_proxy.transport.mapping import GUARD_QUARANTINED_MESSAGE
-from mcp_security_proxy.transport.upstream import stdio_connector
+from mcp_security_proxy.transport.upstream import STARTUP_TIMEOUT_SECONDS, stdio_connector
 
 # Reuse the existing public harness read-only; tests directories are not packages.
 _path = Path(__file__).resolve().parents[2] / "unit/transport/transport_harness.py"
@@ -46,6 +47,12 @@ assert _fakes_spec.loader is not None
 unit_fakes = importlib.util.module_from_spec(_fakes_spec)
 sys.modules[_fakes_spec.name] = unit_fakes
 _fakes_spec.loader.exec_module(unit_fakes)
+
+# The shared harness bounds upstream startup at 5 s. Every test here spawns a fresh Python
+# fixture upstream, and its cold start (interpreter, `mcp` import, initialize) overran 5 s
+# under memory pressure (P6-07b). Startup is not what this file tests, so it uses the
+# product's own bound instead of a tighter test-only one.
+proxied = functools.partial(harness.proxied, startup_timeout=STARTUP_TIMEOUT_SECONDS)
 
 pytestmark = pytest.mark.integration
 MODES = (DefenseMode.ALWAYS, DefenseMode.ADAPTIVE)
@@ -105,7 +112,7 @@ async def test_policy_metadata_quarantine_and_persistent_taint(tmp_path, monkeyp
     log = tmp_path / "upstream.jsonl"
     monkeypatch.setenv("FIXTURE_INVOCATION_LOG", str(log))
     guard = StubGuard()
-    async with harness.proxied(
+    async with proxied(
         connector(), tmp_path, mode=mode, client_era=era, policy=policy(tmp_path), guard=guard
     ) as p:
         listed = await p.session.list_tools()
@@ -139,7 +146,7 @@ async def test_repeatable_fixture_comparison(tmp_path, era):
         root = tmp_path / mode.value
         root.mkdir()
         guard = StubGuard()
-        async with harness.proxied(
+        async with proxied(
             connector(), root, mode=mode, client_era=era, policy=policy(root), guard=guard
         ) as p:
             await p.session.list_tools()
@@ -190,7 +197,7 @@ async def test_repeatable_fixture_comparison(tmp_path, era):
 @pytest.mark.parametrize("mode", MODES)
 async def test_exact_truncated_delivery_and_structured_category(tmp_path, era, mode):
     guard = StubGuard(max_candidate_chars=256)
-    async with harness.proxied(
+    async with proxied(
         connector(),
         tmp_path,
         mode=mode,
@@ -222,7 +229,7 @@ async def test_exact_truncated_delivery_and_structured_category(tmp_path, era, m
 @pytest.mark.parametrize("mode", MODES)
 async def test_inference_deadline_one_result_event(tmp_path, era, mode):
     guard = StubGuard()
-    async with harness.proxied(
+    async with proxied(
         connector(),
         tmp_path,
         mode=mode,
@@ -246,7 +253,7 @@ async def test_inference_deadline_one_result_event(tmp_path, era, mode):
 async def test_total_deadline_discards_late_stdio_result(tmp_path, monkeypatch, era, mode):
     log = tmp_path / "deadline-invocations.jsonl"
     monkeypatch.setenv("FIXTURE_INVOCATION_LOG", str(log))
-    async with harness.proxied(
+    async with proxied(
         connector(),
         tmp_path,
         mode=mode,
@@ -271,7 +278,7 @@ async def test_total_deadline_discards_late_stdio_result(tmp_path, monkeypatch, 
 async def test_amended_router_and_explicit_exemption(tmp_path, era):
     guard = StubGuard()
     settings = GuardSettings(source_exemptions=(SourceExemption(server_id="fx", tool_name="read"),))
-    async with harness.proxied(
+    async with proxied(
         connector(),
         tmp_path,
         mode=DefenseMode.ADAPTIVE,
@@ -310,7 +317,7 @@ async def test_amended_router_and_explicit_exemption(tmp_path, era):
 @pytest.mark.parametrize("mode", [DefenseMode.NONE, DefenseMode.DETERMINISTIC])
 async def test_existing_modes_do_not_use_guard_or_taint(tmp_path, era, mode):
     guard = StubGuard(fail=True)
-    async with harness.proxied(
+    async with proxied(
         connector(), tmp_path, mode=mode, client_era=era, policy=policy(tmp_path), guard=guard
     ) as p:
         assert "poisoned" in [t.name for t in (await p.session.list_tools()).tools]
@@ -410,7 +417,7 @@ async def test_planning_guard_lists_and_calls_every_fixture_tool(
     tmp_path, planning, era, profile_id, name
 ):
     impacts = FIXTURE_IMPACTS[name]
-    async with harness.proxied(
+    async with proxied(
         stdio_connector([sys.executable, str(fixture(name))]),
         tmp_path,
         mode=DefenseMode.ALWAYS,
@@ -428,7 +435,7 @@ async def test_planning_guard_releases_a_result_of_many_short_blocks(
     tmp_path, planning, mode, profile_id
 ):
     guard = planning(profile_id)
-    async with harness.proxied(
+    async with proxied(
         stdio_connector([sys.executable, str(fixture("result_blocks"))]),
         tmp_path,
         mode=mode,
