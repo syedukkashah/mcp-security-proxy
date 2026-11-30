@@ -118,3 +118,59 @@ Implementation commit: `b1704731dbf2d7fc57983c5c8f1f8b1fe907783c`
 (`test: reject filesystem roots as model allowances`). The documentation commit hash and
 final branch log are included in the completion report. No push,
 merge, rebase, force push, branch deletion or AI attribution was performed.
+
+## 2026-12-01: completed candidate-stack matrix
+
+Task `task_b01f8485a8ff`, dispatch `ctx_f8a9137aa96b`. This dated completion evidence
+supersedes the earlier pending-CI status above; the earlier commands/results remain historical.
+
+The completed stack was tested at exactly
+`a5d2a908a3fc92fcc35b81f03c1b2dca07ff5d15`, on canonical foundation
+`1fb27266874aac610d660827c1bb09df80944df3` and guard slice
+`5b9fc4defc5cca34e4d9c553035336b303bce61e`. Its readiness regression is inherited from
+canonical ancestor `a8d6c4bc0811a376248cebb31289737304031b15`, without another cherry-pick.
+All ten P6-07c file blobs at that tested head equal reviewed source
+`fea60753a5e022689cf8567d7b1eca43059538ec`; the only other nine changes from the shared
+baseline are the exact approved foundation blobs.
+
+The orchestrator observed `scripts/ci_local.py` finish with exit 0 at that tested commit.
+This documentation task read the existing summary and all six job logs; it did not run CI,
+tests, installs or models. `summary.txt` identifies the tested commit and the pinned image
+`ghcr.io/astral-sh/uv@sha256:f6da342fe598dc462a7e6f61e7b3bf7fc84e381467efbdf29ccc1d32f2fc68a4`.
+The recorded start is `2026-11-30T20:57:40+00:00` (UTC). Linux jobs use the runner's clean
+Git-archive export of that commit; the Windows log explicitly records its detached checkout.
+
+| Job | Actual result |
+|---|---|
+| lint | Passed: 433 files already formatted; Ruff passed; mypy found no issues in 112 source files |
+| build | Passed: sdist and wheel built; installed wheel reported `mcp-security-proxy 0.1.0.dev0` |
+| Linux Python 3.11.18 | 4843 passed, 56 skipped in 499.18s |
+| Linux Python 3.12.16 | 4843 passed, 56 skipped in 455.74s |
+| Linux Python 3.13.18 | 4843 passed, 56 skipped in 434.02s |
+| Windows Python 3.12.6 | 4840 passed, 59 skipped in 795.65s |
+
+The Windows count comes from the actual pytest result in `test-windows.log`; the summary's
+last successful Windows line is temporary-worktree cleanup. Log filenames are `lint.log`,
+`build.log`, `test-3.11.log`, `test-3.12.log`, `test-3.13.log` and `test-windows.log` in the
+orchestrator's `p6-guard-ci-a5d2a90` evidence bundle. Full log digests and exact private artifact
+locations are recorded in the private publication-evidence manifest and completion report.
+
+The later publication-evidence commit changes only this worklog. It was not itself the matrix
+target: source, tests, dependencies, runner and every other tracked file remain byte-identical
+to tested `a5d2a90`. The private manifest records the later documentation head, exact ancestry,
+updated two-dot/three-dot sizes and the one-file documentation-only difference. No fresh
+execution is claimed for that documentation head.
+
+Linux CI now exercises the portable synthetic guard tests, including POSIX descriptor cases;
+the Windows descriptor cases remain skipped. This does not validate real guard models on
+Linux, macOS or any new inference stack: real-model cases remain opt-in and skipped in CI,
+and the optional eval dependency group is absent. The tripwire still is not an OS sandbox:
+existing descriptors, captured/native calls, hard-link aliases, unaudited native I/O,
+filesystem races and explicit child-process paths remain outside coverage. Under opt-in,
+descriptor-relative operations remain conservatively restricted.
+
+Root accepted the corrective review and source packaging proof before this matrix. Actual
+current-main/base reconciliation, final draft review and publication remain with root. The
+unchanged ADR-0009 draft note retains its separate review/delivery classification gate;
+preparing evidence grants no owner-reserved decision approval or merge authority. Original
+refs, the earlier guard candidate and PR135 remain untouched; no push or PR mutation was made.
