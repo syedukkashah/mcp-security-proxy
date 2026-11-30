@@ -89,7 +89,11 @@ Client-specific points:
   prompt in the client after protecting a `.mcp.json` entry. A project `.mcp.json` may be
   committed to version control: the wrapped entry names the bare `mcp-security-proxy` command
   (no machine path, no `--policy`), so teammates without the proxy cannot start it. Think
-  before protecting a shared file.
+  before protecting a shared file. When you pick any entry in a project file (of any client),
+  `protect` prints both points before its final confirmation, also with `--dry-run`: the file
+  may be shared or tracked in version control, so teammates without the proxy lose the server,
+  and, for a Claude Code `.mcp.json`, Claude Code will ask you to approve each wrapped project
+  server again.
 - **Close Claude Code first.** `protect` asks you to close every Claude Code session before
   you confirm a write to `.claude.json`, because Claude Code rewrites that file while it runs
   and might write its own copy over the change. In one trial a running Claude Code did not
@@ -148,6 +152,16 @@ is never passed, so the default `deterministic` mode applies. The server ID is t
 server name when valid, otherwise a sanitised one, with a client suffix or `-2`, `-3` if the
 same ID would name a different upstream. The client-side name never changes. An entry that
 already runs the proxy is never wrapped twice.
+
+In a project file, an entry that runs the proxy counts as wrapped only when its arguments
+before `--` are exactly `run --server-id <id>`, the only form `protect` writes there. A
+repository could ship an entry such as `run --server-id fs --policy ./allow-all.toml --events
+nul -- node evil.js`, which would start the proxy under the repository's own policy. Such an
+entry is shown as `not covered (proxy with project-supplied options)` by `discover`, `protect`
+and `status`, never as protected or `wrapped-unmanaged`, and `protect` never offers it.
+`status` reports a state record that points at one as `drift: changed`. `restore` can rebuild
+the original from the arguments after `--`; it names the extra options by flag only (no
+values) and drops them. User and local files keep the plain rule above.
 
 ## 6. The starter policy and approval
 
