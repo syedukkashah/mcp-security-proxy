@@ -58,7 +58,9 @@ class InProcessProxy:
         checked = await session.pipeline.check_tools(
             list(descriptors), session.ctx, complete_for=self._server_id
         )
-        return [descriptor for descriptor, decision in checked if decision.verdict is Verdict.ALLOW]
+        return [
+            descriptor for descriptor, decision in checked if decision.verdict is not Verdict.BLOCK
+        ]
 
     async def call(
         self,

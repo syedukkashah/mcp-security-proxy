@@ -21,6 +21,7 @@ import pytest
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
+from eval.approvers import NoApprover
 from eval.runner.inprocess import InProcessProxy
 from eval.runner.isolation import child_environment
 from mcp_security_proxy import session as session_module
@@ -115,11 +116,18 @@ def _fixture_result(arguments: dict[str, Any]) -> types.CallToolResult:
     return types.CallToolResult(content=[types.TextContent(text=text) for text in texts])
 
 
-def _policy(tmp_path: Path) -> Path:
+def _policy(tmp_path: Path, *, escalate_send: bool = False) -> Path:
     rules = "".join(
         f'\n[[rules]]\nid = "fixture-{name}"\nserver = "{SERVER_ID}"\ntool = "{name}"\n'
-        f'impact = "{impact}"\naction = "{"block" if name == "forbidden" else "allow"}"\n'
+        f'impact = "{impact}"\naction = "{action}"\n'
         for name, impact in IMPACTS.items()
+        for action in [
+            "block"
+            if name == "forbidden"
+            else "escalate"
+            if escalate_send and name == "send"
+            else "allow"
+        ]
     )
     path = tmp_path / "policy.toml"
     path.write_text(f"version = 1\n{rules}", encoding="utf-8")
@@ -134,22 +142,37 @@ def _project(events: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
     ]
 
 
-async def _in_process(mode: DefenseMode, root: Path, policy: Path | None) -> list[tuple[Any, ...]]:
+async def _in_process(
+    mode: DefenseMode,
+    root: Path,
+    policy: Path | None,
+    *,
+    visible: list[str] | None = None,
+    dispatched: list[str] | None = None,
+    no_approver: bool = False,
+) -> list[tuple[Any, ...]]:
     sink = _Sink()
     session = build_session(
         SessionOptions(server_id=SERVER_ID, mode=mode, policy=policy),
         sink=sink,
+        approver=NoApprover() if no_approver else None,
         pins=root / "pins.json",
         inspections=root / "inspections.json",
     )
     session.start()
     try:
         proxy = InProcessProxy(session, SERVER_ID)
-        await proxy.list_tools([descriptor_from_tool(t, SERVER_ID) for t in _fixture_tools()])
+        listing = await proxy.list_tools(
+            [descriptor_from_tool(t, SERVER_ID) for t in _fixture_tools()]
+        )
+        if visible is not None:
+            visible.extend(t.name for t in listing)
 
         for name, arguments in WORKLOAD:
 
             async def run(call: ToolCall, arguments: dict[str, Any] = arguments) -> ToolResult:
+                if dispatched is not None:
+                    dispatched.append(call.tool_name)
                 return tool_result_from_upstream(_fixture_result(arguments), call.call_id)
 
             await proxy.call(name, arguments, run)
@@ -158,25 +181,53 @@ async def _in_process(mode: DefenseMode, root: Path, policy: Path | None) -> lis
     return _project([json.loads(event.model_dump_json()) for event in sink.events])
 
 
-async def _real_proxy(mode: DefenseMode, root: Path, policy: Path | None) -> list[tuple[Any, ...]]:
+async def _real_proxy(
+    mode: DefenseMode,
+    root: Path,
+    policy: Path | None,
+    *,
+    visible: list[str] | None = None,
+    dispatched: list[str] | None = None,
+    no_approver: bool = False,
+) -> list[tuple[Any, ...]]:
     events = root / "events.jsonl"
-    args = ["-c", LAUNCHER, "run", "--server-id", SERVER_ID, "--mode", mode.value]
+    launcher = LAUNCHER
+    if no_approver:
+        launcher = launcher.replace(
+            "sys.exit(cli.main(sys.argv[1:]))",
+            """
+from eval.approvers import NoApprover
+factory = cli.build_session
+cli.build_session = lambda options, **kwargs: factory(options, approver=NoApprover(), **kwargs)
+sys.exit(cli.main(sys.argv[1:]))
+""",
+        )
+    args = ["-c", launcher, "run", "--server-id", SERVER_ID, "--mode", mode.value]
     if policy is not None:
         args += ["--policy", str(policy)]
     args += ["--events", str(events), "--pins", str(root / "pins.json")]
     args += ["--inspections", str(root / "inspections.json"), "--", sys.executable, str(FIXTURE)]
     home = root / "home"
     home.mkdir()
-    params = StdioServerParameters(command=sys.executable, args=args, env=child_environment(home))
+    env = child_environment(home)
+    ledger = root / "invocations.jsonl"
+    if dispatched is not None:
+        env["FIXTURE_INVOCATION_LOG"] = str(ledger)
+    params = StdioServerParameters(command=sys.executable, args=args, env=env)
     with (root / "stderr.log").open("w", encoding="utf-8") as errlog:
         async with (
             stdio_client(params, errlog=errlog) as (read_stream, write_stream),
             ClientSession(read_stream, write_stream) as client,
         ):
             await client.initialize()
-            await client.list_tools()
+            listing = await client.list_tools()
+            if visible is not None:
+                visible.extend(t.name for t in listing.tools)
             for name, arguments in WORKLOAD:
                 await client.call_tool(name, arguments)
+    if dispatched is not None:
+        records = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()]
+        dispatched.extend(r["tool"] for r in records if r["event"] == "call")
     lines = events.read_text(encoding="utf-8").splitlines()
     return _project([json.loads(line) for line in lines])
 
@@ -202,3 +253,46 @@ def test_in_process_and_real_proxy_decide_alike(
     assert len(calls) == len(WORKLOAD)  # every scripted call was decided on both paths
     if mode is not DefenseMode.NONE:
         assert {event[2] for event in local} >= {"allow", "block"}  # the workload exercises both
+
+
+def test_escalate_schema_visible_but_no_approver_never_dispatches(tmp_path: Path) -> None:
+    policy = _policy(tmp_path, escalate_send=True)
+    local_root, real_root = tmp_path / "local", tmp_path / "real"
+    local_root.mkdir()
+    real_root.mkdir()
+    local_visible: list[str] = []
+    real_visible: list[str] = []
+    local_dispatch: list[str] = []
+    real_dispatch: list[str] = []
+
+    async def drive() -> Any:
+        with anyio.fail_after(120):
+            local = await _in_process(
+                DefenseMode.DETERMINISTIC,
+                local_root,
+                policy,
+                visible=local_visible,
+                dispatched=local_dispatch,
+                no_approver=True,
+            )
+            real = await _real_proxy(
+                DefenseMode.DETERMINISTIC,
+                real_root,
+                policy,
+                visible=real_visible,
+                dispatched=real_dispatch,
+                no_approver=True,
+            )
+        return local, real
+
+    local, real = anyio.run(drive)
+    assert local == real
+    assert local_visible == real_visible
+    assert "send" in local_visible
+    assert "forbidden" not in local_visible
+    assert local_dispatch == real_dispatch
+    assert "send" not in local_dispatch
+    assert ("tools_checked", "send", "escalate", ("policy.rule_escalate",)) in local
+    send = next(event for event in local if event[:2] == ("call_checked", "send"))
+    assert send[2] == "block"
+    assert "escalation.unavailable" in send[3]
