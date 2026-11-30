@@ -26,7 +26,7 @@ from test_flow_support import (
 )
 
 from mcp_security_proxy.clients import flow
-from mcp_security_proxy.clients.backup import list_backups
+from mcp_security_proxy.clients.backup import BACKUPS_DIR
 from mcp_security_proxy.clients.display import escape
 from mcp_security_proxy.clients.fileio import LOCK_NAME
 from mcp_security_proxy.clients.flow import (
@@ -242,7 +242,7 @@ def test_two_protects_then_restore_undoes_the_chain(tmp_path: Path) -> None:
     original = fx.user_file.read_bytes()
     assert protect(ctx, FakePrompter.scripted([True, False, True]), dry_run=False) == EXIT_OK
     assert protect(ctx, FakePrompter.scripted([True, True]), dry_run=False) == EXIT_OK
-    assert len(list_backups(ctx.data_root)) == 2
+    assert len(list((ctx.data_root / BACKUPS_DIR).iterdir())) == 2
     assert {r.backup_id for r in load_state(ctx.data_root).records}.__len__() == 2
 
     assert restore(ctx, FakePrompter.scripted([True, True, True])) == EXIT_OK

@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import secrets
 import shutil
 import stat
@@ -53,7 +52,6 @@ __all__ = [
     "MAX_MANIFEST_BYTES",
     "Backup",
     "BackupError",
-    "BackupListing",
     "BackupSource",
     "RestoreAction",
     "RestorePlan",
@@ -61,7 +59,6 @@ __all__ = [
     "backup_dir",
     "create_backup",
     "format_posix_mode",
-    "list_backups",
     "load_backup",
     "new_backup_id",
     "plan_restore",
@@ -108,15 +105,6 @@ class Backup:
             if item.path == path:
                 return item
         raise KeyError("file is not in this backup")
-
-
-@dataclass(frozen=True)
-class BackupListing:
-    """One directory under ``backups/``: its manifest, or a fixed problem code."""
-
-    backup_id: str
-    manifest: BackupManifest | None
-    problem: str | None = None
 
 
 def backup_dir(root: Path, backup_id: str) -> Path:
@@ -278,41 +266,6 @@ def load_backup(root: Path, backup_id: str) -> Backup:
     return Backup(manifest=manifest, directory=directory, originals=originals)
 
 
-def list_backups(root: Path) -> tuple[BackupListing, ...]:
-    """Every backup directory under ``root``, oldest first, with its manifest when it parses.
-
-    Only manifests are checked here; ``load_backup`` verifies the stored bytes. Entries whose
-    names are not backup IDs (temporary files, stray files) are ignored.
-    """
-    backups = root / BACKUPS_DIR
-    try:
-        names = sorted(os.listdir(backups))
-    except FileNotFoundError:
-        return ()
-    listings: list[BackupListing] = []
-    for name in names:
-        if BACKUP_ID_PATTERN.fullmatch(name) is None:
-            continue
-        directory = backups / name
-        try:
-            check_private_dir(directory)
-            manifest = _parse_manifest(read_private(directory / MANIFEST_NAME, MAX_MANIFEST_BYTES))
-        except FileNotFoundError:
-            listings.append(BackupListing(name, None, "incomplete"))
-            continue
-        except PrivateFileError:
-            listings.append(BackupListing(name, None, "not_private"))
-            continue
-        except BackupError:
-            listings.append(BackupListing(name, None, "invalid_manifest"))
-            continue
-        if manifest.backup_id != name:
-            listings.append(BackupListing(name, None, "invalid_manifest"))
-            continue
-        listings.append(BackupListing(name, manifest))
-    return tuple(listings)
-
-
 # ---------------------------------------------------------------------- restore planning
 
 
@@ -329,8 +282,6 @@ class RestoreAction(StrEnum):
     REFUSE_UNLESS_FORCE = "refuse-unless-force"
     # The file already has its original bytes: nothing to do (restore is idempotent).
     ALREADY_RESTORED = "already-restored"
-    # The file no longer exists.
-    FILE_MISSING = "file-missing"
 
 
 @dataclass(frozen=True)
@@ -351,16 +302,11 @@ class RestorePlan:
 
 @dataclass(frozen=True)
 class WholeFilePlan:
-    """``restore --backup <id> --whole-file``: put ``restored`` back over ``current``.
-
-    ``lost`` is what the write would discard: the current bytes, or ``None`` when the file is
-    missing or already identical to the backup (then nothing is lost).
-    """
+    """``restore --backup <id> --whole-file``: put ``restored`` back over ``current``."""
 
     backup_file: BackupFile
     restored: bytes = field(repr=False)
     current_sha256: str | None
-    lost: bytes | None = field(repr=False)
 
     @property
     def already_restored(self) -> bool:
@@ -375,21 +321,19 @@ def _matching(records: Iterable[ProtectedRecord], path: Path) -> tuple[Protected
 
 
 def plan_restore(
-    current: bytes | None,
+    current: bytes,
     backup_file: BackupFile,
     records: Iterable[ProtectedRecord],
     entry_digest_of: Callable[[ProtectedRecord], str | None],
 ) -> RestorePlan:
     """Decide how to restore one file. Pure: reads and writes nothing.
 
-    ``current`` is the file's bytes now (``None`` if it is missing). ``records`` are the state
+    ``current`` is the file's bytes now. ``records`` are the state
     records for this file. ``entry_digest_of(record)`` returns the ``entry_digest`` of the entry
     at ``record.locator`` in ``current``, or ``None`` if that entry is gone; it is called only
     when the file changed since protect wrote it.
     """
     selected = _matching(records, backup_file.path)
-    if current is None:
-        return RestorePlan(RestoreAction.FILE_MISSING, backup_file, None)
     digest = sha256_hex(current)
     if digest == backup_file.sha256_before:
         return RestorePlan(RestoreAction.ALREADY_RESTORED, backup_file, digest)
@@ -412,14 +356,12 @@ def plan_restore(
 def plan_whole_file_restore(
     current: bytes | None, backup_file: BackupFile, original: bytes
 ) -> WholeFilePlan:
-    """Plan ``--backup <id> --whole-file``: the original bytes and what writing them loses.
+    """Plan ``--backup <id> --whole-file``: the original bytes and the current digest.
 
     ``original`` must be the verified stored bytes (``Backup.originals``).
     """
     if sha256_hex(original) != backup_file.sha256_before:
         raise ValueError("original bytes do not match the backup")
     if current is None:
-        return WholeFilePlan(backup_file, original, None, None)
-    digest = sha256_hex(current)
-    lost = None if digest == backup_file.sha256_before else current
-    return WholeFilePlan(backup_file, original, digest, lost)
+        return WholeFilePlan(backup_file, original, None)
+    return WholeFilePlan(backup_file, original, sha256_hex(current))

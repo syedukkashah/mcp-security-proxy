@@ -33,8 +33,6 @@ __all__ = [
     "add_record",
     "find_record",
     "load_state",
-    "records_for_path",
-    "records_for_server",
     "remove_record",
     "save_state",
     "state_path",
@@ -117,14 +115,6 @@ def find_record(
         if _key(record) == key:
             return record
     return None
-
-
-def records_for_path(state: ProtectedState, path: Path) -> tuple[ProtectedRecord, ...]:
-    return tuple(record for record in state.records if record.path == path)
-
-
-def records_for_server(state: ProtectedState, server_id: str) -> tuple[ProtectedRecord, ...]:
-    return tuple(record for record in state.records if record.server_id == server_id)
 
 
 def add_record(state: ProtectedState, record: ProtectedRecord) -> ProtectedState:
