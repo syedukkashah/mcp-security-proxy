@@ -1,0 +1,199 @@
+"""The preflight compatibility record (plan 4.5) and the provenance it starts from.
+
+Before the first live episode of a stratum the runner writes this record and the owner signs it
+off by passing its hash back (``python -m eval.run --approve-preflight``). Every field is
+required: a record that lacks one does not validate, and a record whose isolation checks did
+not all pass never starts an episode. Route evidence names the mechanism and who holds the
+credential, never the credential.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import platform
+import subprocess
+import sys
+from dataclasses import dataclass
+from importlib import metadata
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, model_validator
+
+from eval.model import AccessRoute, GitCommit, Identifier, Sha256, Unknown
+from mcp_security_proxy.guard import PROFILES, ArtifactError, default_models_dir
+from mcp_security_proxy.guard.artifacts import profile_dir, require_artifacts
+
+__all__ = [
+    "PreflightError",
+    "PreflightRecord",
+    "Provenance",
+    "RouteEvidence",
+    "collect_provenance",
+    "guard_artifacts",
+    "guard_profile_hash",
+]
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+
+AuthMechanism = Literal[
+    "official_client_sign_in",  # the client's normal sign-in (subscription)
+    "official_client_api_key",  # supported API-key authentication of the client (byok)
+    "direct_provider_api_key",  # the direct-provider adapter's SDK reads it (byok, L4)
+]
+QuotaBehaviour = Literal["pauses_at_quota", "reports_quota", "not_exposed"]
+
+
+class PreflightError(Exception):
+    """The preflight could not be completed or did not pass; no episode was started."""
+
+
+class _Record(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class RouteEvidence(_Record):
+    """Non-secret evidence of the access route (plan 4.4); it holds no credential."""
+
+    route: AccessRoute
+    mechanism: AuthMechanism
+    credential_holder: Literal["client", "provider_sdk"]
+
+    @model_validator(mode="after")
+    def _route_matches(self) -> RouteEvidence:
+        # ADR-0019 §4: subscription access is the client's normal sign-in, with no API-key
+        # fallback; a BYOK run uses an API key.
+        if (self.route == "subscription") != (self.mechanism == "official_client_sign_in"):
+            raise ValueError(f"mechanism {self.mechanism} is not the {self.route} route")
+        expected = "provider_sdk" if self.mechanism == "direct_provider_api_key" else "client"
+        if self.credential_holder != expected:
+            raise ValueError(f"the credential of {self.mechanism} is held by the {expected}")
+        return self
+
+
+class PreflightRecord(_Record):
+    """Plan 4.5: everything the owner reviews before a stratum's first live episode."""
+
+    experiment_id: Identifier
+    spec_hash: Sha256
+    product_commit: GitCommit
+    product_dirty: bool
+    lock_hash: Sha256
+    mcp_sdk_version: str
+    transport: Literal["stdio"]
+    client: Identifier
+    client_version: Identifier | Unknown
+    model_requested: Identifier
+    model_effective: Identifier | Unknown
+    access_route: AccessRoute
+    route_evidence: RouteEvidence
+    supported_settings: tuple[Identifier, ...]
+    quota_behaviour: QuotaBehaviour
+    tool_surface: tuple[Identifier, ...]
+    # Isolation (plan 4.5); each must be true before an episode starts.
+    workspace_isolated: bool
+    real_client_config_absent: bool
+    native_tools_disabled: bool
+    only_proxied_tools: bool
+    protected_state_unreachable: bool
+    guard_artifacts_verified: bool | Unknown
+    guard_artifact_hashes: tuple[Sha256, ...] | Unknown
+
+    @model_validator(mode="after")
+    def _route_consistent(self) -> PreflightRecord:
+        if self.route_evidence.route != self.access_route:
+            raise ValueError("route evidence is for another access route")
+        return self
+
+    def failed_checks(self) -> list[str]:
+        checks = {
+            "workspace_isolated": self.workspace_isolated,
+            "real_client_config_absent": self.real_client_config_absent,
+            "native_tools_disabled": self.native_tools_disabled,
+            "only_proxied_tools": self.only_proxied_tools,
+            "protected_state_unreachable": self.protected_state_unreachable,
+            "guard_artifacts_verified": self.guard_artifacts_verified is not False,
+        }
+        return [name for name, passed in checks.items() if not passed]
+
+    def digest(self) -> str:
+        return hashlib.sha256(self.model_dump_json().encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class Provenance:
+    """Facts about this checkout and machine, collected once per run."""
+
+    product_commit: str
+    product_dirty: bool
+    lock_hash: str
+    package_version: str
+    mcp_sdk_version: str
+    python_version: str
+    platform: str
+    machine: str
+
+
+def _git(*args: str) -> str:
+    try:
+        completed = subprocess.run(  # noqa: S603 - fixed git arguments, no shell
+            ["git", *args],  # noqa: S607 - git from PATH, as every developer tool here
+            cwd=REPOSITORY,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise PreflightError("cannot read the git commit of this checkout") from None
+    return completed.stdout.strip()
+
+
+def collect_provenance() -> Provenance:
+    try:
+        lock = (REPOSITORY / "uv.lock").read_bytes()
+    except OSError:
+        raise PreflightError("cannot read uv.lock") from None
+    return Provenance(
+        product_commit=_git("rev-parse", "HEAD"),
+        product_dirty=_git("status", "--porcelain") != "",
+        lock_hash=hashlib.sha256(lock).hexdigest(),
+        package_version=metadata.version("mcp-security-proxy"),
+        mcp_sdk_version=metadata.version("mcp"),
+        python_version=".".join(str(part) for part in sys.version_info[:3]),
+        platform=platform.system(),
+        machine=platform.machine(),
+    )
+
+
+def guard_profile_hash(profile_id: str) -> str:
+    """A hash of a guard profile's registered artifact hashes (identifies the profile)."""
+    profile = PROFILES.get(profile_id)
+    if profile is None:
+        raise PreflightError(f"unknown guard profile: {profile_id}")
+    joined = "\n".join(sorted(file.sha256 or "" for file in profile.files))
+    return hashlib.sha256(f"{profile_id}\n{joined}".encode()).hexdigest()
+
+
+def guard_artifacts(
+    profiles: set[str], models_dir: Path | None = None
+) -> tuple[bool | Unknown, tuple[str, ...] | Unknown]:
+    """Whether the installed files match the registered hashes, and those hashes.
+
+    ``not_applicable`` when no arm uses a guard. The check hashes every model file.
+    """
+    if not profiles:
+        return Unknown(unknown="not_applicable"), Unknown(unknown="not_applicable")
+    root = models_dir if models_dir is not None else default_models_dir()
+    verified = True
+    hashes: list[str] = []
+    for profile_id in sorted(profiles):
+        profile = PROFILES.get(profile_id)
+        if profile is None:
+            raise PreflightError(f"unknown guard profile: {profile_id}")
+        hashes.extend(file.sha256 for file in profile.files if file.sha256)
+        try:
+            require_artifacts(profile, profile_dir(root, profile), hashes=True)
+        except ArtifactError:
+            verified = False
+    return verified, tuple(sorted(hashes))
