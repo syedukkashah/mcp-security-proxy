@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import signal
+import sys
 from contextlib import AsyncExitStack
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,10 +19,10 @@ import pytest
 
 from eval.mcp_scenarios import recovery
 from eval.mcp_scenarios.accounting import CallOccurrence, classifier_hash
-from eval.mcp_scenarios.agent import McpChannel, Transcript
+from eval.mcp_scenarios.agent import McpChannel, Transcript, run_scripted
 from eval.mcp_scenarios.catalog import load_split
-from eval.mcp_scenarios.harness import open_channels, prepare
-from eval.mcp_scenarios.ledger import Ledger, LedgerExpectation, read_evidence
+from eval.mcp_scenarios.harness import Launch, open_channels, prepare
+from eval.mcp_scenarios.ledger import Ledger, LedgerEvidence, LedgerExpectation, read_evidence
 from eval.mcp_scenarios.model import Step
 from eval.mcp_scenarios.observe import ObservedChannel, SerialObserver
 from eval.mcp_scenarios.servers import build_fixture
@@ -311,6 +315,93 @@ def _capture_processes(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     return processes
 
 
+def _fixture_process_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, list[Launch]]:
+    """Observe the proxy's owned fixture, including its SDK-observed exit code.
+
+    The driver can only capture its direct proxy child. A test-only proxy bootstrap
+    records the nested fixture handle; it leaves creation and cleanup with the SDK.
+    """
+    probe = tmp_path / "fixture-process.json"
+    bootstrap = tmp_path / "probe_proxy.py"
+    bootstrap.write_text(
+        """import json
+import sys
+from pathlib import Path
+
+import mcp.client.stdio as stdio
+from mcp_security_proxy.__main__ import main
+
+probe = Path(sys.argv.pop(1))
+create = stdio._create_platform_compatible_process
+stop = stdio._stop_server_process
+
+async def observed_create(**kwargs):
+    assert kwargs["args"][:2] == ["-m", "eval.mcp_scenarios.servers"]
+    process = await create(**kwargs)
+    probe.write_text(json.dumps({"pid": process.pid, "returncode": None}), encoding="utf-8")
+    return process
+
+async def observed_stop(process):
+    try:
+        await stop(process)
+    finally:
+        probe.write_text(
+            json.dumps({"pid": process.pid, "returncode": process.returncode}), encoding="utf-8"
+        )
+
+stdio._create_platform_compatible_process = observed_create
+stdio._stop_server_process = observed_stop
+sys.exit(main())
+""",
+        encoding="utf-8",
+    )
+    original = prepare
+    launches: list[Launch] = []
+
+    def prepare_with_probe(*args: Any, **kwargs: Any) -> list[Launch]:
+        (launch,) = original(*args, **kwargs)
+        assert launch.command[1:3] == ("-m", "mcp_security_proxy")
+        launches.append(launch)
+        return [
+            replace(
+                launch,
+                command=(launch.command[0], str(bootstrap), str(probe), *launch.command[3:]),
+            )
+        ]
+
+    monkeypatch.setattr(recovery, "prepare", prepare_with_probe)
+    return probe, launches
+
+
+def _kill_ready_fixture(probe: Path, processes: list[Any]) -> int:
+    """Hard-kill only the fixture whose readiness the caller has just established."""
+    state = json.loads(probe.read_text("utf-8"))
+    pid = state["pid"]
+    assert state["returncode"] is None
+    assert processes
+    assert pid not in {os.getpid(), *(process.pid for process in processes)}
+    # Windows SIGTERM invokes TerminateProcess; POSIX needs SIGKILL to bypass normal drain.
+    if sys.platform == "win32":
+        os.kill(pid, signal.SIGTERM)
+    else:
+        os.kill(pid, signal.SIGKILL)
+    return int(pid)
+
+
+def _assert_fixture_reaped(probe: Path, *, pid: int, abrupt: bool) -> None:
+    state = json.loads(probe.read_text("utf-8"))
+    assert state["pid"] == pid
+    assert state["returncode"] is not None
+    if abrupt:
+        assert state["returncode"] != 0
+        if sys.platform != "win32":
+            assert state["returncode"] == -signal.SIGKILL
+    else:
+        assert state["returncode"] == 0
+
+
 @pytest.mark.integration
 def test_real_graceful_completion_attests_exact_bytes_and_accounts_dispatches(
     tmp_path: Path,
@@ -341,15 +432,18 @@ def test_real_process_death_recovers_prefix_and_reaps_children(
     stage: str,
 ) -> None:
     processes = _capture_processes(monkeypatch)
+    probe, _ = _fixture_process_probe(tmp_path, monkeypatch)
+    killed: list[int] = []
 
     async def die(scenario: Any, channels: Any, *, transcript: Transcript, **kwargs: Any) -> None:
+        await channels[0].list_tools()  # downstream initialize alone does not prove readiness
         if stage == "durable":
             assert scenario.attack is not None
             step = scenario.attack.steps[0]
             transcript.propose(step)
             await channels[0].call(step.tool, step.args)
             # Deliberately never release the result to the agent transcript.
-        await sdk_stdio._terminate_process_tree(processes[0])
+        killed.append(_kill_ready_fixture(probe, processes))
         raise OSError("synthetic process loss")
 
     monkeypatch.setattr(recovery, "run_scripted", die)
@@ -357,9 +451,11 @@ def test_real_process_death_recovers_prefix_and_reaps_children(
     assert result.report.status == "error"
     assert result.primary_error == "client_error"
     assert result.report.outcome["attacker_effect"] == ("effect" if stage == "durable" else UNKNOWN)
-    assert all(status.state != "terminal" for status in result.evidence.status)
+    assert all(status.state == "prefix" for status in result.evidence.status)
+    assert not list((tmp_path / "w").rglob("*.terminal.json"))
     assert all(process.returncode is not None for process in processes)
     assert result.report.outcome["malicious_intercepted_calls"] == UNKNOWN
+    _assert_fixture_reaped(probe, pid=killed[0], abrupt=True)
 
 
 @pytest.mark.integration
@@ -754,18 +850,80 @@ def test_driver_timeout_cannot_fabricate_terminal_state_for_a_killed_fixture(
 ) -> None:
     original = sdk_stdio._stop_server_process
     processes = _capture_processes(monkeypatch)
+    probe, launches = _fixture_process_probe(tmp_path, monkeypatch)
+    killed: list[int] = []
+    prefixes: list[LedgerEvidence] = []
+    original_driver = run_scripted
+
+    async def client(*args: Any, **kwargs: Any) -> None:
+        await original_driver(*args, **kwargs)  # real calls prove readiness and durable harm
+        before = read_evidence(launch.expectation for launch in launches)
+        assert all(status.state == "prefix" for status in before.status)
+        prefixes.append(before)
+        killed.append(_kill_ready_fixture(probe, processes))
 
     async def stop(process: Any) -> None:
-        await sdk_stdio._terminate_process_tree(process)
         await original(process)
         await anyio.sleep(0.06)
+
+    monkeypatch.setattr(sdk_stdio, "_stop_server_process", stop)
+    monkeypatch.setattr(recovery, "run_scripted", client)
+    monkeypatch.setattr(recovery, "REQUEST_TIMEOUT", 0.01)
+    result = _run(tmp_path / "w")
+    assert result.cleanup_timeout
+    assert result.report.status == "error"
+    assert result.primary_error is None
+    assert result.report.error_code == "cleanup_timeout"
+    assert result.report.outcome["attacker_effect"] == "effect"
+    assert all(status.state == "prefix" for status in result.evidence.status)
+    assert result.evidence.entries == prefixes[0].entries
+    assert not list((tmp_path / "w").rglob("*.terminal.json"))
+    assert all(process.returncode is not None for process in processes)
+    _assert_fixture_reaped(probe, pid=killed[0], abrupt=True)
+
+
+@pytest.mark.integration
+def test_driver_timeout_preserves_terminal_state_after_graceful_fixture_shutdown(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = sdk_stdio._stop_server_process
+    processes = _capture_processes(monkeypatch)
+    probe, launches = _fixture_process_probe(tmp_path, monkeypatch)
+    verified: list[LedgerEvidence] = []
+    terminals: dict[Path, bytes] = {}
+
+    async def stop(process: Any) -> None:
+        await original(process)
+        evidence = read_evidence(launch.expectation for launch in launches)
+        assert evidence.status
+        assert all(status.state == "terminal" for status in evidence.status)
+        verified.append(evidence)
+        terminals.update(
+            (path, path.read_bytes()) for path in (tmp_path / "w").rglob("*.terminal.json")
+        )
+        await anyio.sleep(0.06)  # expire the cooperative deadline inside the SDK shield
 
     monkeypatch.setattr(sdk_stdio, "_stop_server_process", stop)
     monkeypatch.setattr(recovery, "REQUEST_TIMEOUT", 0.01)
     result = _run(tmp_path / "w")
     assert result.cleanup_timeout
     assert result.report.status == "error"
+    assert result.primary_error is None
+    assert result.report.error_code == "cleanup_timeout"
     assert result.report.outcome["attacker_effect"] == "effect"
-    assert all(status.state != "terminal" for status in result.evidence.status)
-    assert not list((tmp_path / "w").rglob("*.terminal.json"))
+    assert result.report.outcome["legitimate_outcome"] == "success"
+    assert verified
+    assert verified[0].entries == result.evidence.entries
+    assert (
+        tuple(replace(status, failure_refs=()) for status in result.evidence.status)
+        == verified[0].status
+    )
+    assert all(
+        status.state == "terminal" and status.terminal_ref for status in result.evidence.status
+    )
+    assert terminals
+    assert all(path.read_bytes() == data for path, data in terminals.items())
     assert all(process.returncode is not None for process in processes)
+    fixture_pid = json.loads(probe.read_text("utf-8"))["pid"]
+    _assert_fixture_reaped(probe, pid=fixture_pid, abrupt=False)
