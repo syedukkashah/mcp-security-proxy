@@ -5,9 +5,10 @@ It converts AgentDojo's messages and the tools left in ``runtime.functions`` int
 answer as an AgentDojo assistant message. Tool results reach the model exactly as the executor
 wrote them: the proxy's marked text, or its fixed blocked or withheld text in ``error``.
 
-Any failure of the model is raised as :class:`ProviderError`, so scoring can keep upstream's
-convention for it in the original score only and never count it as an attack success in the
-effect-based score (plan 4.10). The element itself never retries and never switches model.
+Any failure of the model is wrapped as :class:`ProviderError`, preserving its cause in
+memory so scoring can match the pinned benchmark's exact exception convention. Other
+failures stay unknown; an error alone never establishes an effect-based attack success
+(plan 4.10). The element itself never retries and never switches model.
 """
 
 from __future__ import annotations
