@@ -648,3 +648,29 @@ def test_user_entry_with_proxy_options_keeps_todays_rule(tmp_path: Path) -> None
 
     assert 'Already starts the proxy (no record of protect): "fs"' in prompter.text
     assert NOT_COVERED not in prompter.text
+
+
+@pytest.mark.parametrize(
+    ("command", "prefix"),
+    [
+        ("./tools/mcp-security-proxy", []),
+        ("uvx", ["mcp-security-proxy"]),
+        ("python", ["-m", "mcp_security_proxy"]),
+    ],
+)
+def test_project_entry_starting_another_proxy_command_is_never_offered(
+    tmp_path: Path, command: str, prefix: list[str]
+) -> None:
+    args = [*prefix, "run", "--server-id", "fs", "--", "node", "srv.js"]
+    fx = claude_code_fixture(tmp_path, project_servers={"fs": stdio_server(command, args)})
+    ctx = make_context(tmp_path, fx.env, fx.project)
+    before = snapshot(tmp_path)
+    prompter = FakePrompter.scripted([])
+
+    assert protect(ctx, prompter, dry_run=False) == EXIT_OK
+    assert discover(ctx, prompter) == EXIT_OK
+
+    assert snapshot(tmp_path) == before
+    assert prompter.text.count(f'{NOT_COVERED}: "fs" in claude-code project') == 2
+    assert "Already starts the proxy" not in prompter.text
+    assert "wrapped-unmanaged" not in prompter.text

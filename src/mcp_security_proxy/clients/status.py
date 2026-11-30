@@ -32,7 +32,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
-from mcp_security_proxy.clients._jsonconfig import is_wrapped, proxy_options
+from mcp_security_proxy.clients._jsonconfig import is_wrapped, project_wrap_problems
 from mcp_security_proxy.clients.display import escape, escape_line
 from mcp_security_proxy.clients.edit import current_entry_digest, entry_body, is_already_wrapped
 from mcp_security_proxy.clients.flow import (
@@ -247,7 +247,7 @@ def _record_state(file: _File, record: ProtectedRecord) -> str:
         and is_wrapped(command, args)
     ):
         return "drift: unwrapped"
-    if document.location.scope is Scope.PROJECT and proxy_options(command, args):
+    if document.location.scope is Scope.PROJECT and project_wrap_problems(command, args):
         # Not what protect writes in a project file (ADR-0016 decision 3), whatever the digest.
         return "drift: changed"
     if current_entry_digest(document, record.locator) != record.wrapped_digest:

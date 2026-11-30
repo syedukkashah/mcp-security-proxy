@@ -52,6 +52,9 @@ _PYTHON = re.compile(r"(?:python[0-9.]*|pythonw|py)(?:\.exe)?")
 _RUN_OPTIONS = ("--server-id", "--policy", "--mode", "--events", "--pins", "--inspections")
 OTHER_ARGUMENTS = "other arguments"
 NO_SERVER_ID = "no valid --server-id"
+NOT_BARE_COMMAND = "a command other than the bare mcp-security-proxy"
+# The only command ``protect`` writes in a project file (ADR-0016 decision 3).
+_BARE_PROXY = "mcp-security-proxy"
 
 
 class _DuplicateKeyError(ValueError):
@@ -256,6 +259,20 @@ def proxy_options(command: str, args: Sequence[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(names))
 
 
+def project_wrap_problems(command: str, args: Sequence[str]) -> tuple[str, ...]:
+    """How a wrapped entry differs from the form ``protect`` writes in a project file.
+
+    That form is the bare ``mcp-security-proxy`` (no path, ``.exe``, ``uvx`` or ``python -m``)
+    with exactly ``run --server-id <valid ID>`` before ``--`` (ADR-0016 decisions 3 and 10).
+    Empty when the entry has that form or does not start the proxy; otherwise fixed strings
+    (``NOT_BARE_COMMAND`` and the names from ``proxy_options``), never text from the file.
+    """
+    if not is_wrapped(command, args):
+        return ()
+    options = proxy_options(command, args)
+    return options if command == _BARE_PROXY else (NOT_BARE_COMMAND, *options)
+
+
 def _is_json(value: object) -> bool:
     if value is None or isinstance(value, (bool, int, str)):
         return True
@@ -356,9 +373,10 @@ def build_entry(
     reason = _scope_reason(location)
     if reason is not None:
         state = EntryState.NOT_SUPPORTED
-    elif location.scope is Scope.PROJECT and proxy_options(command, argv):
-        # A repository can ship an entry that starts the proxy with its own policy or event
-        # paths; it is never shown as protected (ADR-0016 decision 10, note of 2026-11-30).
+    elif location.scope is Scope.PROJECT and project_wrap_problems(command, argv):
+        # A repository can ship an entry that starts its own copy of the proxy, or the proxy
+        # with its own policy or event paths; it is never shown as protected (ADR-0016
+        # decision 10, note of 2026-11-30).
         state, reason = EntryState.NOT_SUPPORTED, EntryReason.PROJECT_PROXY_OPTIONS
     elif is_wrapped(command, argv):
         # Listed as wrapped even in a file that cannot be written: the user may have wrapped

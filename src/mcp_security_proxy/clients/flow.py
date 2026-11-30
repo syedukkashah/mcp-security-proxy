@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from mcp_security_proxy.clients._jsonconfig import proxy_options
+from mcp_security_proxy.clients._jsonconfig import project_wrap_problems
 from mcp_security_proxy.clients.backup import (
     Backup,
     BackupError,
@@ -1109,11 +1109,11 @@ def _unmanaged_records(
                 _say(out, f"{name} in {_where(document.location)} starts the proxy without an")
                 _say(out, "upstream command after '--'; it cannot be rebuilt.")
                 continue
-            options = proxy_options(entry.command or "", entry.args)
-            if entry.reason is EntryReason.PROJECT_PROXY_OPTIONS and options:
+            problems = project_wrap_problems(entry.command or "", entry.args)
+            if entry.reason is EntryReason.PROJECT_PROXY_OPTIONS and problems:
                 where = f"{escape(entry.name)} in {_where(document.location)}"
-                _say(out, f"{where} passes the proxy options from the project file:")
-                _say(out, f"  {', '.join(options)} (values not shown); restore drops them.")
+                _say(out, f"{where} is not the form protect writes in a project file:")
+                _say(out, f"  {', '.join(problems)} (values not shown); restore drops them.")
             records.append(
                 ProtectedRecord(
                     server_id=server_id,

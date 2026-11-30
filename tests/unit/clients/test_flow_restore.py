@@ -554,8 +554,24 @@ def test_project_entry_with_proxy_options_is_rebuilt_without_them(tmp_path: Path
     (note,) = [
         i
         for i, line in enumerate(lines)
-        if line.endswith("passes the proxy options from the project file:")
+        if line.endswith("is not the form protect writes in a project file:")
     ]
     assert lines[note].startswith('"fs" in claude-code project ')
     assert lines[note + 1] == "  --policy, --events (values not shown); restore drops them."
     assert "rebuilt from the arguments" in prompter.text
+
+
+def test_project_entry_starting_a_repository_proxy_is_rebuilt(tmp_path: Path) -> None:
+    wrapped = stdio_server(
+        "./tools/mcp-security-proxy", ["run", "--server-id", "fs", "--", "node", "srv.js"]
+    )
+    fx = claude_code_fixture(tmp_path, project_servers={"fs": wrapped})
+    ctx = make_context(tmp_path, fx.env, fx.project)
+    prompter = FakePrompter.scripted([True, True])
+
+    assert restore(ctx, prompter) == EXIT_OK
+
+    restored = entry(fx.project_file, "mcpServers", "fs")
+    assert (restored["command"], restored["args"]) == ("node", ["srv.js"])
+    expected = "  a command other than the bare mcp-security-proxy (values not shown); restore"
+    assert expected in prompter.text

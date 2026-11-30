@@ -8,7 +8,13 @@ from pathlib import Path
 import pytest
 from clients_support import claude_code_fixture, http_server, json_text, stdio_server
 
-from mcp_security_proxy.clients._jsonconfig import NO_SERVER_ID, OTHER_ARGUMENTS, proxy_options
+from mcp_security_proxy.clients._jsonconfig import (
+    NO_SERVER_ID,
+    NOT_BARE_COMMAND,
+    OTHER_ARGUMENTS,
+    project_wrap_problems,
+    proxy_options,
+)
 from mcp_security_proxy.clients.claude_code import ClaudeCodeAdapter, project_key
 from mcp_security_proxy.clients.locations import OsFamily
 from mcp_security_proxy.clients.model import (
@@ -405,12 +411,20 @@ HOSTILE_OPTIONS = [
         ("mcp-security-proxy", ["run", "--policy", "p.toml", "--server-id", "fs", "--", "npx"]),
         ("uvx", ["mcp-security-proxy", "run", "--server-id", "fs", "--pins", "p", "--", "npx"]),
         ("python", ["-m", "mcp_security_proxy", "run", "--server-id", "fs", "x", "--", "npx"]),
+        # Exact arguments, but not the bare command protect writes in a project file.
+        ("./tools/mcp-security-proxy", ["run", "--server-id", "fs", "--", "npx"]),
+        ("/opt/bin/mcp-security-proxy", ["run", "--server-id", "fs", "--", "npx"]),
+        ("mcp-security-proxy.exe", ["run", "--server-id", "fs", "--", "npx"]),
+        ("MCP-Security-Proxy", ["run", "--server-id", "fs", "--", "npx"]),
+        ("uvx", ["mcp-security-proxy", "run", "--server-id", "fs", "--", "npx"]),
+        ("python", ["-m", "mcp_security_proxy", "run", "--server-id", "fs", "--", "npx"]),
     ],
 )
 def test_project_entry_starting_the_proxy_with_options_is_not_supported(
     tmp_path: Path, command: str, args: list[str]
 ) -> None:
-    """ADR-0016 decisions 3 and 10: protect writes only ``run --server-id <id>`` in a project."""
+    """ADR-0016 decisions 3 and 10: in a project file protect writes only the bare command
+    with ``run --server-id <id>`` before ``--``."""
     fx = claude_code_fixture(tmp_path, project_servers={"fs": stdio_server(command, args)})
     entry = _by_scope(_read_all(fx.env, fx.project))[Scope.PROJECT].entries[0]
     assert (entry.state, entry.reason) == (
@@ -443,6 +457,30 @@ def test_user_and_local_entries_with_proxy_options_keep_todays_rule(tmp_path: Pa
     for scope in (Scope.USER, Scope.LOCAL):
         entry = by_scope[scope].entries[0]
         assert (entry.state, entry.reason) == (EntryState.WRAPPED_UNMANAGED, None)
+
+
+@pytest.mark.parametrize(
+    ("command", "args", "problems"),
+    [
+        ("mcp-security-proxy", ["run", "--server-id", "fs", "--", "x"], ()),
+        (
+            "./tools/mcp-security-proxy",
+            ["run", "--server-id", "fs", "--", "x"],
+            (NOT_BARE_COMMAND,),
+        ),
+        (
+            "uvx",
+            ["mcp-security-proxy", "run", "--server-id", "fs", "--mode", "off"],
+            (NOT_BARE_COMMAND, "--mode"),
+        ),
+        ("mcp-security-proxy", ["run", "--policy", "p", "--", "x"], (NO_SERVER_ID, "--policy")),
+        ("npx", ["mcp-security-proxy", "run"], ()),
+    ],
+)
+def test_project_wrap_problems_name_fixed_strings_only(
+    command: str, args: list[str], problems: tuple[str, ...]
+) -> None:
+    assert project_wrap_problems(command, args) == problems
 
 
 @pytest.mark.parametrize(

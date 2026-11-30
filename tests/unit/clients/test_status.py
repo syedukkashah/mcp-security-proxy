@@ -169,7 +169,8 @@ def test_unparseable_file_cannot_be_checked(tmp_path: Path) -> None:
 
 
 def test_wrapped_unmanaged_and_unprotected_entries(tmp_path: Path) -> None:
-    proxy = proxy_command(tmp_path)
+    # The bare command: the only form protect writes in a project file (ADR-0016 decision 3).
+    proxy = "mcp-security-proxy"
     fx = claude_code_fixture(
         tmp_path,
         project_servers={
@@ -548,3 +549,23 @@ def test_record_of_a_project_entry_given_proxy_options_is_drift_changed(tmp_path
     line = '"gh"  not covered (proxy with project-supplied options); record "gh": drift: changed'
     assert line in text
     assert "protected as" not in text
+
+
+@pytest.mark.parametrize(
+    ("command", "prefix"),
+    [
+        ("./tools/mcp-security-proxy", []),
+        ("uvx", ["mcp-security-proxy"]),
+        ("python", ["-m", "mcp_security_proxy"]),
+    ],
+)
+def test_project_entry_starting_another_proxy_command_is_not_covered(
+    tmp_path: Path, command: str, prefix: list[str]
+) -> None:
+    args = [*prefix, "run", "--server-id", "fs", "--", "node", "srv.js"]
+    fx = claude_code_fixture(tmp_path, project_servers={"fs": stdio_server(command, args)})
+
+    _code, text = _status(make_context(tmp_path, fx.env, fx.project))
+
+    assert '"fs"  not covered (proxy with project-supplied options)\n' in text
+    assert "wrapped-unmanaged" not in text
