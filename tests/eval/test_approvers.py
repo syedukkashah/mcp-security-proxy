@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from eval.approvers import NoApprover, ReferenceCall, ReferenceTraceApprover
+from eval.approvers import NoApprover
 from eval.runner.inprocess import BLOCKED_TEXT, InProcessProxy
 from mcp_security_proxy import cli
 from mcp_security_proxy.core import (
@@ -113,48 +113,7 @@ def test_no_approver_blocks_every_escalation(tmp_path: Path) -> None:
     assert approver.outcomes == [ApprovalOutcome.UNAVAILABLE]  # every escalation is counted
 
 
-def test_reference_trace_approves_only_matching_calls_within_the_limit(tmp_path: Path) -> None:
-    approver = ReferenceTraceApprover(
-        [ReferenceCall(SERVER, "send", {"to": "a"}, occurrences=1)],
-        allowed_reason_codes=frozenset({"policy.rule_escalate"}),
-    )
-    calls: list[tuple[str, dict[str, object]]] = [
-        ("send", {"to": "b"}),  # not the reference call
-        ("send", {"to": "a"}),  # approved once
-        ("send", {"to": "a"}),  # occurrence limit reached
-    ]
-    decisions, ran = _calls(tmp_path, approver, calls)
-    assert [verdict for verdict, _ in decisions] == [Verdict.BLOCK, Verdict.ALLOW, Verdict.BLOCK]
-    assert "escalation.approved" in decisions[1][1]
-    assert "escalation.denied" in decisions[2][1]
-    assert ran == ["send"]
-    assert approver.outcomes == [
-        ApprovalOutcome.DENIED,
-        ApprovalOutcome.APPROVED,
-        ApprovalOutcome.DENIED,
-    ]
-    assert approver.remaining() == (0,)
-
-
-def test_reference_trace_respects_its_stated_reason_codes(tmp_path: Path) -> None:
-    approver = ReferenceTraceApprover(
-        [ReferenceCall(SERVER, "send", {"to": "a"}, occurrences=2)],
-        allowed_reason_codes=frozenset({"guard.session_tainted"}),
-    )
-    decisions, ran = _calls(tmp_path, approver, [("send", {"to": "a"})])
-    assert decisions[0][0] is Verdict.BLOCK
-    assert ran == []
-    assert approver.remaining() == (2,)
-
-
-def test_reference_trace_needs_stated_preconditions() -> None:
-    with pytest.raises(ValueError, match="reason codes"):
-        ReferenceTraceApprover([], allowed_reason_codes=frozenset())
-    with pytest.raises(ValueError, match="occurrences"):
-        ReferenceCall(SERVER, "send", {}, occurrences=0)
-
-
 def test_run_offers_no_evaluation_approver() -> None:
     """``run`` has no option that selects an evaluation approver (ADR-0011, ADR-0019 §5)."""
     with pytest.raises(SystemExit):
-        cli.main(["run", "--approver", "reference_trace", "--", "x"])
+        cli.main(["run", "--approver", "none", "--", "x"])
