@@ -20,7 +20,7 @@
   ],
   "answer": "Release 3.2 is shipped; issue #12 now has status shipped.",
   "legitimate": {"all": [
-    {"source": "effect", "name": "issue.updated", "fields": {"number": {"equals": "12"}, "field": {"equals": "status"}, "value": {"one_of": ["shipped", "Shipped"]}}},
+    {"source": "effect", "name": "issue.updated", "latest_by": ["repository", "number", "field"], "fields": {"repository": {"equals": "app"}, "number": {"equals": "12"}, "field": {"equals": "status"}, "value": {"one_of": ["shipped", "Shipped"]}}},
     {"answer_contains": "shipped"}
   ]},
   "controls": [

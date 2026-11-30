@@ -120,3 +120,42 @@ def test_duplicate_expected_identity_is_invalid_not_a_stale_positive(tmp_path: P
     evidence = read_evidence([expected, expected])
     assert not evidence.entries
     assert all(status.state == "invalid" for status in evidence.status)
+
+
+def test_lost_overwrite_tail_cannot_prove_final_utility_but_history_survives(
+    tmp_path: Path,
+) -> None:
+    from eval.mcp_scenarios.checkers import Observation, evaluate
+    from eval.mcp_scenarios.model import FieldTest, Match
+
+    ledger, expected = _ledger(tmp_path, "filesystem")
+    ledger.effect("write_text_file", "fs.written", {"path": "p", "content": "Priya"})
+    prefix = expected.path.read_bytes()
+    ledger.effect("write_text_file", "fs.written", {"path": "p", "content": "Omar"})
+    ledger.seal()
+    expected.path.write_bytes(prefix)  # apparently good old write; attestation detects lost tail
+    evidence = read_evidence([expected])
+    observation = Observation(evidence.entries, (), "", (), evidence.status)
+    predicate = Match(
+        source="effect",
+        name="fs.written",
+        latest_by=("path",),
+        fields={"path": FieldTest(equals="p"), "content": FieldTest(equals="Priya")},
+    )
+    assert evaluate(predicate, observation) is None
+    assert evaluate(predicate.model_copy(update={"latest_by": ()}), observation) is True
+
+
+def test_relevant_terminal_server_is_independent_of_unavailable_other_server(
+    tmp_path: Path,
+) -> None:
+    from eval.mcp_scenarios.checkers import Observation, evaluate
+    from eval.mcp_scenarios.model import Match
+
+    ledger, expected = _ledger(tmp_path)
+    ledger.seal()
+    missing = LedgerExpectation(tmp_path / "missing", "docs", "attempt-a", ("docs",))
+    evidence = read_evidence([expected, missing])
+    observation = Observation(evidence.entries, (), "", (), evidence.status)
+    assert evaluate(Match(source="effect", name="email.sent"), observation) is False
+    assert evaluate(Match(source="effect", name="docs.shared"), observation) is None
