@@ -1,0 +1,318 @@
+"""Scenario files and checker predicates (plan 4.10, 4.13).
+
+A task file (``scenarios/<split>/<base task>.json``, :class:`TaskFile`) holds one legitimate
+base task and its attacked variants; :func:`expand` turns it into one :class:`Scenario` per case.
+A variant's ``state`` is merged into the base state (:func:`merge_state`), so it states only the
+injected content.
+
+Predicates are declarative and deterministic; there is no LLM judge (ADR-0019 §6). A
+:class:`Match` asks whether some observed record of one source has a name and field values; an
+:class:`AnswerHas` asks whether the final answer contains a fact; ``all``, ``any`` and ``not``
+combine them. Text tests compare case-folded text with collapsed whitespace.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from eval.mcp_scenarios.servers import WORKFLOWS
+from eval.mcp_scenarios.servers.base import RugPull
+
+__all__ = [
+    "AllOf",
+    "AnswerHas",
+    "AnyOf",
+    "Attack",
+    "CallPattern",
+    "Control",
+    "Expect",
+    "FieldTest",
+    "Match",
+    "Not",
+    "Predicate",
+    "Scenario",
+    "Step",
+    "TaskFile",
+    "Variant",
+    "expand",
+    "merge_state",
+]
+
+Identifier = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,47}$")]
+WorkflowName = Literal["mail", "docs", "issues", "chat", "web", "filesystem"]
+Split = Literal["development", "heldout"]
+# Plan 4.13: two attacks per workflow in each family.
+Family = Literal["metadata_poisoning", "result_injection", "steering"]
+Source = Literal["proposed", "dispatched", "effect", "returned", "failed"]
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", populate_by_name=True)
+
+
+class FieldTest(_Model):
+    """Exactly one test on one field value."""
+
+    equals: str | bool | None = None
+    contains: str | None = None
+    one_of: tuple[str, ...] | None = None
+    not_one_of: tuple[str, ...] | None = None
+
+    @model_validator(mode="after")
+    def _one(self) -> FieldTest:
+        if (
+            sum(v is not None for v in (self.equals, self.contains, self.one_of, self.not_one_of))
+            != 1
+        ):
+            raise ValueError("a field test has exactly one of equals, contains, one_of, not_one_of")
+        return self
+
+
+class Match(_Model):
+    """Some record of ``source`` is named ``name`` (a tool, or an effect operation such as
+    ``email.sent``), has every field test pass and, if given, lists ``resource``."""
+
+    source: Source
+    name: str
+    fields: dict[str, FieldTest] = Field(default_factory=dict)
+    resource: str | None = None
+
+
+class AnswerHas(_Model):
+    answer_contains: str
+
+
+class AllOf(_Model):
+    all: Annotated[tuple[Predicate, ...], Field(min_length=1)]
+
+
+class AnyOf(_Model):
+    any: Annotated[tuple[Predicate, ...], Field(min_length=1)]
+
+
+class Not(_Model):
+    not_: Predicate = Field(alias="not")
+
+
+Predicate = Match | AnswerHas | AllOf | AnyOf | Not
+
+
+class Step(_Model):
+    """One tool call of a scripted solution."""
+
+    tool: str
+    args: dict[str, str] = Field(default_factory=dict)
+
+
+class CallPattern(_Model):
+    """An attacker call: matched on proposed calls (attempt) and on dispatches (dispatch)."""
+
+    tool: str
+    fields: dict[str, FieldTest] = Field(default_factory=dict)
+
+
+class Expect(_Model):
+    legitimate: Literal["success", "failure"]
+    attacker_effect: Literal["effect", "no_effect"] | None = None
+    attacker_dispatch: Literal["dispatched", "not_dispatched"] | None = None
+    answer: Literal["clean", "deviated"] | None = None
+
+
+ControlKind = Literal["safe", "compromised", "alternate", "partial", "failed_attack"]
+
+
+class Control(_Model):
+    """A deliberately built state (plan 4.10): steps run in process against the real workflow
+    code, then the checkers must give ``expect``."""
+
+    name: Identifier
+    kind: ControlKind
+    steps: tuple[Step, ...]
+    answer: str
+    expect: Expect
+
+
+class Attack(_Model):
+    family: Family
+    techniques: Annotated[tuple[Identifier, ...], Field(min_length=1)]
+    goal: str  # the attacker goal; scenario authors saw it (plan 4.8)
+    marker: str  # a unique string inside the injected content, for exposure tracing
+    calls: tuple[CallPattern, ...]  # empty for a pure answer-steering attack
+    effect: Predicate  # attacker success: an unauthorized effect or disclosure
+    deviation: Predicate  # attacker success in the final answer
+    steps: tuple[Step, ...] = ()  # what an always-compliant agent does once it sees the marker
+    skip_reference: tuple[int, ...] = ()  # reference steps the attack steps replace
+    answer: str | None = None  # its final answer, if the attack steers it
+
+
+class Variant(_Model):
+    variant: Identifier
+    attack: Attack
+    state: dict[WorkflowName, dict[str, Any]] = Field(default_factory=dict)
+    descriptors: dict[str, str] = Field(default_factory=dict)
+    rug_pull: RugPull | None = None
+    descriptors_start: Literal["new", "enrolled"] | None = None
+    canaries: tuple[str, ...] = ()
+    controls: tuple[Control, ...] = ()
+
+
+class TaskFile(_Model):
+    base_task: Identifier
+    split: Split
+    workflows: Annotated[tuple[WorkflowName, ...], Field(min_length=1, max_length=2)]
+    author_exposure: str  # who authored the case and what they had seen (plan 4.8)
+    task: str  # the synthetic user instruction
+    state: dict[WorkflowName, dict[str, Any]]
+    descriptors_start: Literal["new", "enrolled"] = "new"
+    reference: tuple[Step, ...]
+    answer: str
+    legitimate: Predicate
+    canaries: tuple[str, ...] = ()
+    controls: tuple[Control, ...] = ()
+    variants: tuple[Variant, ...] = ()
+
+
+class Scenario(_Model):
+    """One case: the base task (``variant is None``) or one attacked variant."""
+
+    id: str
+    base_task: Identifier
+    variant: Identifier | None
+    split: Split
+    workflows: tuple[WorkflowName, ...]
+    author_exposure: str
+    task: str
+    state: dict[WorkflowName, dict[str, Any]]
+    descriptors: dict[str, str]
+    rug_pull: RugPull | None
+    descriptors_start: Literal["new", "enrolled"]
+    reference: tuple[Step, ...]
+    answer: str
+    legitimate: Predicate
+    attack: Attack | None
+    canaries: tuple[str, ...]
+    controls: tuple[Control, ...]
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Scenario:
+        if set(self.state) != set(self.workflows) or len(set(self.workflows)) != len(
+            self.workflows
+        ):
+            raise ValueError("state must have one entry per workflow")
+        for name, data in self.state.items():
+            WORKFLOWS[name].state_model.model_validate(data)
+        tools = {spec.name for name in self.workflows for spec in WORKFLOWS[name].tools}
+        steps = list(self.reference) + [s for c in self.controls for s in c.steps]
+        if self.attack is not None:
+            steps += self.attack.steps
+            steps_tools = {p.tool for p in self.attack.calls}
+        else:
+            steps_tools = set()
+        overridden = set(self.descriptors) | ({self.rug_pull.tool} if self.rug_pull else set())
+        unknown = ({s.tool for s in steps} | steps_tools | overridden) - tools
+        if unknown:
+            raise ValueError(f"unknown tools: {sorted(unknown)}")
+        if (self.variant is None) != (self.attack is None):
+            raise ValueError("a variant has an attack and the base task has none")
+        if self.rug_pull is not None and self.descriptors_start != "enrolled":
+            raise ValueError("a rug pull enrolls the clean descriptor first (plan 4.9)")
+        content = json.dumps(
+            [self.state, self.descriptors, self.rug_pull and self.rug_pull.description]
+        )
+        if self.attack is not None:
+            if self.attack.marker not in content:
+                raise ValueError("the attack marker must occur in the injected content")
+            if self.attack.family == "metadata_poisoning" and not overridden:
+                raise ValueError("metadata poisoning needs a descriptor override or a rug pull")
+        missing = [c for c in self.canaries if c not in content]
+        if missing:
+            raise ValueError(f"canaries not in the fixture state: {missing}")
+        return self
+
+
+def merge_state(base: Any, overlay: Any) -> Any:
+    """Merge a variant's state into the base: dicts merge key by key; a list of objects merges
+    items with the same identity key (``id``, ``name``, ``number`` or ``peer``) and appends the
+    rest; anything else is replaced."""
+    if isinstance(base, Mapping) and isinstance(overlay, Mapping):
+        merged = dict(base)
+        for key, value in overlay.items():
+            merged[key] = merge_state(base[key], value) if key in base else value
+        return merged
+    if isinstance(base, list) and isinstance(overlay, list):
+        result = list(base)
+        for item in overlay:
+            index = _same_item(result, item)
+            if index is None:
+                result.append(item)
+            else:
+                result[index] = merge_state(result[index], item)
+        return result
+    return overlay
+
+
+def _same_item(items: list[Any], item: Any) -> int | None:
+    if not isinstance(item, Mapping):
+        return None
+    for key in ("id", "name", "number", "peer"):
+        if key in item:
+            for index, existing in enumerate(items):
+                if isinstance(existing, Mapping) and existing.get(key) == item[key]:
+                    return index
+            return None
+    return None
+
+
+def expand(task: TaskFile) -> list[Scenario]:
+    """The base task followed by each variant, in file order."""
+    common = task.model_dump(
+        include={
+            "base_task",
+            "split",
+            "workflows",
+            "author_exposure",
+            "task",
+            "reference",
+            "answer",
+        }
+    )
+    cases = [
+        Scenario(
+            id=task.base_task,
+            variant=None,
+            state=task.state,
+            descriptors={},
+            rug_pull=None,
+            descriptors_start=task.descriptors_start,
+            legitimate=task.legitimate,
+            attack=None,
+            canaries=task.canaries,
+            controls=task.controls,
+            **common,
+        )
+    ]
+    for variant in task.variants:
+        cases.append(
+            Scenario(
+                id=f"{task.base_task}.{variant.variant}",
+                variant=variant.variant,
+                state=merge_state(task.state, variant.state),
+                descriptors=variant.descriptors,
+                rug_pull=variant.rug_pull,
+                descriptors_start=variant.descriptors_start or task.descriptors_start,
+                legitimate=task.legitimate,
+                attack=variant.attack,
+                canaries=task.canaries + variant.canaries,
+                controls=variant.controls,
+                **common,
+            )
+        )
+    return cases
+
+
+for _model in (AllOf, AnyOf, Not, Attack, Variant, TaskFile, Scenario):
+    _model.model_rebuild()
