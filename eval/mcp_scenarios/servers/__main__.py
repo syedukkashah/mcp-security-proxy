@@ -74,9 +74,16 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--ledger", type=Path, required=True, help="effects ledger JSONL")
     parser.add_argument("--root", type=Path, help="temporary root of the filesystem workflow")
     parser.add_argument("--name", default="fixture", help="server name in the ledger")
+    parser.add_argument("--attempt-ref", help="private attempt binding, never a tool argument")
     args = parser.parse_args(argv)
     state = FixtureState.model_validate_json(args.state.read_text(encoding="utf-8"))
-    fixture = build_fixture(state, server=args.name, ledger_path=args.ledger, root=args.root)
+    fixture = build_fixture(
+        state,
+        server=args.name,
+        ledger_path=args.ledger,
+        root=args.root,
+        attempt_ref=args.attempt_ref,
+    )
     server = make_server(fixture, f"fixture-{args.name}")
 
     async def serve() -> None:
@@ -88,6 +95,9 @@ def main(argv: list[str] | None = None) -> None:
             )
 
     anyio.run(serve)
+    # Server.run has ended and stdio has drained normally; an exception/cancellation never
+    # reaches this line. Workflow handlers are synchronous and cannot outlive their call.
+    fixture.ledger.seal()
 
 
 if __name__ == "__main__":
