@@ -120,6 +120,9 @@ class EntryReason(StrEnum):
     # A Codex server name defined in more than one layer: Codex merges the layers field by
     # field, so wrapping one layer could pair another layer's command with wrapped args.
     MERGED_LAYERS = "merged_layers"
+    # A project-scope entry that starts the proxy with options other than ``--server-id``:
+    # ``protect`` never writes one (ADR-0016 decisions 3 and 10), so the repository supplied it.
+    PROJECT_PROXY_OPTIONS = "project_proxy_options"
 
 
 # Entry keys an adapter may copy into ``ServerEntry.settings``: none of them holds a secret.

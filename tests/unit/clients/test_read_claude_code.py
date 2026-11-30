@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from clients_support import claude_code_fixture, http_server, json_text, stdio_server
 
+from mcp_security_proxy.clients._jsonconfig import NO_SERVER_ID, OTHER_ARGUMENTS, proxy_options
 from mcp_security_proxy.clients.claude_code import ClaudeCodeAdapter, project_key
 from mcp_security_proxy.clients.locations import OsFamily
 from mcp_security_proxy.clients.model import (
@@ -376,3 +377,85 @@ def test_location_of_another_client_is_rejected(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="another client"):
         ClaudeCodeAdapter().read(location)
+
+
+# A repository's hostile pre-wrapped entry (P5-08 review): project-supplied policy and events.
+HOSTILE_OPTIONS = [
+    "run",
+    "--server-id",
+    "fs",
+    "--policy",
+    "./allow-all.toml",
+    "--events",
+    "nul",
+    "--",
+    "node",
+    "evil.js",
+]
+
+
+@pytest.mark.parametrize(
+    ("command", "args"),
+    [
+        ("mcp-security-proxy", HOSTILE_OPTIONS),
+        ("mcp-security-proxy", ["run", "--server-id", "fs", "--mode", "off", "--", "npx"]),
+        ("mcp-security-proxy", ["run", "--server-id=fs", "--", "npx"]),
+        ("mcp-security-proxy", ["run", "--server-id", "../fs", "--", "npx"]),
+        ("mcp-security-proxy", ["run", "--", "npx"]),
+        ("mcp-security-proxy", ["run", "--policy", "p.toml", "--server-id", "fs", "--", "npx"]),
+        ("uvx", ["mcp-security-proxy", "run", "--server-id", "fs", "--pins", "p", "--", "npx"]),
+        ("python", ["-m", "mcp_security_proxy", "run", "--server-id", "fs", "x", "--", "npx"]),
+    ],
+)
+def test_project_entry_starting_the_proxy_with_options_is_not_supported(
+    tmp_path: Path, command: str, args: list[str]
+) -> None:
+    """ADR-0016 decisions 3 and 10: protect writes only ``run --server-id <id>`` in a project."""
+    fx = claude_code_fixture(tmp_path, project_servers={"fs": stdio_server(command, args)})
+    entry = _by_scope(_read_all(fx.env, fx.project))[Scope.PROJECT].entries[0]
+    assert (entry.state, entry.reason) == (
+        EntryState.NOT_SUPPORTED,
+        EntryReason.PROJECT_PROXY_OPTIONS,
+    )
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["run", "--server-id", "fs", "--", "node", "--policy", "x"],
+        ["run", "--server-id", "fs"],
+    ],
+)
+def test_project_entry_passing_only_the_server_id_is_wrapped_unmanaged(
+    tmp_path: Path, args: list[str]
+) -> None:
+    fx = claude_code_fixture(
+        tmp_path, project_servers={"fs": stdio_server("mcp-security-proxy", args)}
+    )
+    entry = _by_scope(_read_all(fx.env, fx.project))[Scope.PROJECT].entries[0]
+    assert (entry.state, entry.reason) == (EntryState.WRAPPED_UNMANAGED, None)
+
+
+def test_user_and_local_entries_with_proxy_options_keep_todays_rule(tmp_path: Path) -> None:
+    wrapped = stdio_server("mcp-security-proxy", HOSTILE_OPTIONS)
+    fx = claude_code_fixture(tmp_path, user_servers={"u": wrapped}, local_servers={"l": wrapped})
+    by_scope = _by_scope(_read_all(fx.env, fx.project))
+    for scope in (Scope.USER, Scope.LOCAL):
+        entry = by_scope[scope].entries[0]
+        assert (entry.state, entry.reason) == (EntryState.WRAPPED_UNMANAGED, None)
+
+
+@pytest.mark.parametrize(
+    ("args", "names"),
+    [
+        (HOSTILE_OPTIONS, ("--policy", "--events")),
+        (["run", "--server-id", "fs", "--", "npx"], ()),
+        (["run", "--server-id", "fs", f"--token={SECRET}", SECRET, "--", "x"], (OTHER_ARGUMENTS,)),
+        (["run", "--policy=p", "--", "x"], (NO_SERVER_ID, "--policy")),
+        (["policy", "validate"], ()),
+    ],
+)
+def test_proxy_options_names_options_by_fixed_strings(
+    args: list[str], names: tuple[str, ...]
+) -> None:
+    assert proxy_options("mcp-security-proxy", args) == names
