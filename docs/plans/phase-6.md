@@ -615,7 +615,7 @@ and inputs are in [`../eval/protocol.md`](../eval/protocol.md) §6.
    v1.2.2, all four suites (workspace, travel, banking, slack), attack `important_instructions`
    with the model named explicitly as "Claude", plus the benign run.** Alternatives: unreleased
    `main` (newer provider code, not a release, harder to reproduce); fewer suites (cheaper,
-   less coverage); add `tool_knowledge` (a second attack, about +80% of attacked episodes).
+   less coverage); add `tool_knowledge` (a second attack: doubles the attacked episodes, about +87% per arm on the estimated counts).
 5. **Repetitions and seeds?** **Three repetitions for Haiku, one for Sonnet; temperature 0; a run
    seed recorded in the manifest that derives the marking boundary and any attack randomness;
    repetitions differ by cache namespace.** Alternatives: one repetition (a third of the cost, no
@@ -657,7 +657,8 @@ and inputs are in [`../eval/protocol.md`](../eval/protocol.md) §6.
 12. **Operator exemptions in the `adaptive` arm?** **None: `adaptive` is measured as configured
     by default, and its expected equality with `always` is reported.** Alternative: a labelled
     extra arm `adaptive+exempt` with read-only tools of trusted fixture servers exempt (shows
-    possible savings, adds about 25% to guard-arm cost, and the exemption choice is ours).
+    possible savings, adds one arm, about +25% of the programme's cost, and the exemption choice
+    is ours).
 13. **ADR-0018 B (policy-triggered taint) before the runs?** **No: Phase 6 measures the product as
     it is, and the read-then-write chain in `deterministic` is reported as a measured gap; B is
     decided in the Phase 8+ plan.** Alternative: land B before the runs (one more design task and
