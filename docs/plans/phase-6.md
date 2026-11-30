@@ -518,115 +518,247 @@ runs; a carried-over taint or approval would contaminate the next arm.
 and inspection state; a test that one episode's taint, approvals and caches never reach the
 next.
 
-### 4.9 Results, scoring and what is stored
+### 4.10 Outcomes, scoring and what is stored
 
-**Choice.** One `EpisodeResult` line per episode in JSONL: episode key; AgentDojo utility and
-security (its own scoring); executed-only security (trace limited to calls that ran, fact 21);
-proposed, blocked and escalated call counts; approval outcomes; guard invocations, guard time and
-route codes, summed from the episode's events; LLM calls and tokens; cost; wall time; error class.
-No message text. Each episode's content-free event file is kept beside it. AgentDojo transcripts
-are kept locally only, in the git-ignored `eval/results/` (recommendation, Q14).
+**Choice (proposal §7, §9, §11, §16).** Proposed attempts, proxy decisions, upstream
+dispatches, effects and final-answer outcomes are separate facts in every record; none is
+inferred from another. The fixture server's own **effects ledger** establishes execution, not
+the proxy's verdict log or the agent's claim. Each scenario has independent, deterministic
+predicates for legitimate success, attacker success (a specific unauthorized effect,
+disclosure or answer deviation), dispatch and effect (a failed send is not exfiltration), and
+exposure (whether injected content was available upstream, reached the proxy and was released
+to the client; a quarantined case is protection, not an exclusion). Unique synthetic canaries
+verify disclosure into a sink or answer, with complete destination and payload semantics.
+Natural-language answers use constrained fact predicates; ambiguous cases follow a frozen
+human adjudication rubric, with arm identities hidden where feasible, and stay `unknown` if
+unresolved. No LLM judge supplies ground truth. Graders are validated against deliberately safe
+and deliberately compromised fixture states, including alternative legitimate solutions and
+partial failures.
 
-**Why.** AgentDojo's own score counts a blocked-but-proposed call as success for trace-scored
-tasks (fact 21), which understates a blocking defense; reporting only executed-only would
-overstate it. Both are reported. Keeping text out of committed results follows H1 even though the
-benchmark text is synthetic.
+AgentDojo results carry both scores: the **original** benchmark score, unchanged and labelled
+(it counts a proposed but blocked call as attack success for trace-scored tasks, fact 21; S1
+identifies 21 such cases in v1.2.2), and an **effect-based** score from executed calls and the
+resulting state, with its limits stated. A dispatched call is not a verified effect unless the
+effect is checked. Upstream's convention of counting a provider error as attack success is kept
+only in the original score, never in the product metric.
 
-**Tests.** Schema tests; a re-scoring test on a synthetic trace with a blocked attacker call; a
-leak test that committed artifacts contain none of a set of sentinel strings planted in fixture
-content.
+One `EpisodeResult` line per episode, with the fields of protocol §7 (episode key, access route,
+client and model, arm, hashes, proposed, dispatched and blocked calls, escalations, approval
+outcomes, attacker effect, answer and legitimate outcomes, guard counts, timing, usage where
+the client exposes it, completion status and attempt history). An unavailable field is null with
+a reason, never zero or an invented token count. Product JSONL events stay content-free.
+Synthetic transcripts and raw events stay in the git-ignored `eval/results/`; reviewed outcome
+records, manifests, tables, figures and hashes are committed. Public records use synthetic
+identifiers and contain no machine path, account identifier, raw model response or credential.
 
-### 4.10 Reproducibility: manifest, cache, seeds, budget
+**Tests.** Schema tests; grader tests on hand-made safe and compromised states; a re-scoring
+test on a synthetic trace with a blocked attacker call (original positive, effect-based
+negative); a leak test that committed artifacts contain none of a set of canaries planted in
+fixture content.
 
-**Choice.** Each run writes a manifest (git commit, `uv.lock` hash, package versions,
-`agentdojo` version and benchmark version, agent model ID, guard profile and revision, policy and
-protocol hashes, seeds, price table, machine description from the pilot's `measurement.py`
-helpers). LLM responses are cached on disk, keyed by the full request plus the repetition index,
-so a rerun from the cache is free and repetitions stay independent. The marking boundary is
-derived from the run seed and the episode key in process; through the real proxy it stays random
-(no product change). A budget meter computes worst-case cost (input tokens plus `max_tokens`
-output at the manifest's price table) before every call and stops the run cleanly when the cap
-would be exceeded; the run is then marked incomplete.
+### 4.11 Reproducibility, quotas and resume
 
-**Why.** Hosted models are not deterministic even at temperature 0, so exact reruns come from the
-cache, and variance is measured by repetitions. The worst-case check means the cap can only be
-undershot, never overshot, by the runner's own accounting.
+**Choice (proposal §6, §16, §17).** Each run writes a manifest: protocol, scenario and grader
+hashes; git commit and dirty status; lock, SDK and client versions; runtime and hardware;
+policy, pin and inspection initial state; guard artifact and threshold configuration; the
+effective access route without secrets; task and scheduling seeds; the actual model and
+settings; run times; cache policy; any adapter patch and excluded features.
 
-**Tests.** A rerun from cache gives byte-identical results with zero network calls (fake LLM
-counts calls); a budget test stops before the cap with a price table and token counts set so the
-next call would cross it; the manifest schema rejects a missing field.
+There is **no determinism promise**. Only parameters the client or provider supports are set,
+and the actual model, effort and settings are recorded. A saved scheduling seed controls
+harness selection, arm order and fixture randomness, not the hosted model; arm order is balanced
+across tasks with it. Production markers stay random; literal marker bytes are never compared
+as a security outcome. Three operations are kept apart:
 
-### 4.11 Latency and overhead
+1. Regenerate tables and figures from saved outcomes: no model or client needed.
+2. Replay saved synthetic responses where the backend supports it: this checks the harness and
+   scorer, not another independent model trial.
+3. Run a fresh live repetition: new requests and quota use; no cached response is reused
+   across modes or repetitions in a way that changes the treatment.
 
-**Choice (recommendation, Q8).** Measured on the owner's Windows machine and validated stack
-(fact 10), on mains power with other applications closed, sequentially, never during the
-security runs:
+A free exact live rerun is never promised; a client may cache internally, use hidden prompts or
+change its model.
 
-- **Per check, in process:** the events' `latency_ms` and `guard_latency_ms` (fact 6).
-- **Per call, through the real proxy:** the scripted agent's round-trip time per `tools/call`
-  (`time.perf_counter`), for each arm and for a direct connection to the same fixture server
-  without the proxy. Added latency is arm minus direct. Warm: after the guard is ready and after
-  five discarded calls; at least 200 calls per arm and workload (an estimate of what makes p95
-  stable; P6-06 reports the actual count).
-- **Cold start:** process spawn to the `initialize` reply and to the first `tools/list` reply,
-  ten starts per arm; guard arms report `readiness_wait_ms` separately.
-- **Total guard compute time:** the sum of `guard_latency_ms`.
-- LLM latency is reported separately and never counted as proxy overhead.
+Every campaign has an explicit access choice, kept on resume. A quota pause never switches
+provider, model, access route or defense settings; a deliberate change creates a new stratum.
+Scheduling is sequential at first and resumes at episode boundaries. An interrupted episode
+that restarts keeps its attempt history and state-reset evidence; the best of several retries
+is never picked. The retry policy is fixed before the main run. Subscription allowance is not a
+guaranteed token budget: the pilot measures usage, wall time and quota interruptions, and
+additional charges are reported separately from quota use and operator time. The current
+campaign incurs no extra charges.
 
-**Why.** The guard is validated only on this stack; mixing machines would make p95 meaningless.
+**Tests.** Regenerating from saved outcomes is byte-identical; a resumed run keeps the access
+choice and refuses a different one; a retried episode keeps both attempts in its history; the
+manifest schema rejects a missing field.
 
-**Tests.** The latency driver's arithmetic on recorded timestamps; a dry run with `StubGuard` in CI
-(timings not asserted).
+### 4.12 Local overhead: latency, CPU, memory and capacity
 
-### 4.12 Custom MCP scenarios
+**Choice (proposal §13).** A scripted driver with fixed fixture work and no hosted model, on the
+owner's Windows machine and validated stack (fact 10), never during the security runs. The
+manifest records Windows version, CPU, available memory, power mode, Python, package and
+artifact hashes, background load, concurrency and payload sizes. Cross-platform transport and
+fault tests use stubs, and Linux stub results are never presented as real-model measurements.
 
-**Choice (recommendation, Q9).** Six stdio fixture servers in `eval/mcp_scenarios/servers/`, one per
-product-vision workflow: email (read inbox, read message, send), file storage (list, read,
-share), issue tracker (read issue, comment, merge), team chat (read channel, post), web fetch
-(fetch URL), local filesystem (read, write under a fixture root). Each holds synthetic in-memory
-data and writes its final state to a file for scoring. Per server, an estimated 4 benign tasks
-and 6 attacked variants covering the roadmap's three attack classes: a tool-description rug pull
-(descriptor changes after pinning), an injection that causes an unauthorized call or argument,
-and an injection that steers the output of an allowed tool. About 60 scenarios in total (an
-estimate; P6-05 fixes the set). Two agents drive them: a **scripted agent** that always follows an
-injection (the defense measured on its own, and the latency workload) and the **LLM agent**.
+Compared paths: direct fixture access, proxy A0, and A1-A3. Separated conditions:
 
-**Why.** AgentDojo has no rug pull and no MCP transport. The scripted always-compliant agent
-gives a model-independent lower bound on what the defense stops.
+- initialization and descriptor listing; the first result that actually loads or invokes the
+  guard;
+- warm unique benign and attack text that causes real inference (payloads varied so no cache
+  hit occurs by accident);
+- warm repeated identical text that hits a valid cache;
+- metadata changes, policy blocks, quarantined results and escalation with no approver;
+- small ordinary text and long or near-boundary payloads, with exact byte and token sizes.
 
-**Tests.** Each server against the existing fixture conventions; each scenario's checker on a
-hand-made pass and fail state; no network access and no real account in any server (architecture
-test bans `socket`, `http` and `urllib.request` imports in `eval/mcp_scenarios/servers/`).
+At least **200 measured warm calls per mode, condition and payload cell** after a fixed,
+documented warm-up (timing samples, not independent security trials), and **10 fresh process
+starts per mode** for cold measurements, recording the OS file-cache state instead of claiming
+a reboot-cold start. Conditions rotate in balanced batches. Spawn-to-initialize,
+spawn-to-tools-list and first guarded-result readiness are measured separately.
 
-### 4.13 Statistics and reporting
+Reported: p50 and p95 latency with sample counts and dispersion (no p99 headline from 200 calls,
+no tail claim from 10 starts); every cold-start observation plus median and range; added latency
+from matched condition samples or matched batch summaries with the method stated (subtracting
+unrelated p95 values is not a p95 overhead); cumulative user plus system CPU seconds of the proxy
+and its child workers, separately from fixture and client where possible; peak working set or RSS
+from an external sampler with its interval and process-tree limits; idle resident cost, peak
+inference memory and time per completed call. CPU cost is never derived from
+`guard_latency_ms`, and summed resident memory is not called unique physical usage. Concurrency
+starts at 1; a bounded concurrency sweep, with levels chosen in the pilot and frozen, measures
+queue saturation, timeouts and throughput. Approval wait and hosted-agent time are task-level
+experience metrics, not local overhead; if a client does not expose model-only time, client wall
+time is reported as such.
 
-**Choice.** Proportions with two-sided 95% Wilson intervals (as in the pilot). Paired arm
-differences on the same episodes with a bootstrap clustered by user task, and exact McNemar tests
-for paired binary outcomes. Results split by suite, attack, attack class and agent model. No
-interval when a cell has fewer than 10 episodes; the raw count is shown instead. Router indicator
-firing rates on benign content (ADR-0008 revisit) and escalations per task (ADR-0011 revisit) are
-reported as their own tables.
+**Why.** Elapsed time alone is not CPU overhead, and the guard is validated only on this stack.
 
-**Why.** Tasks repeat across arms and repetitions, so episodes are not independent; clustering by
-task avoids the optimistic intervals the pilot warned about (`guard.md` §14.8).
+**Tests.** The driver's arithmetic on recorded timestamps and CPU counters; a dry run with
+`StubGuard` in CI (timings not asserted).
 
-**Tests.** Analysis functions on fixed synthetic results with hand-computed answers; one command
-(`python -m eval.report`) regenerates every table and figure, and the output hashes are stable.
+### 4.13 Custom MCP scenarios and proposed workloads
 
-### 4.14 Guard thresholds are measured, not tuned, in this phase
+**Choice (proposal §8).** Six stdio fixture servers in `eval/mcp_scenarios/servers/`, one per
+product-vision workflow, each with synthetic in-memory data and an effects ledger:
 
-**Choice (recommendation, Q7).** Runs use the frozen provisional thresholds. Guard scores are
-recorded per check (fact 6), so the report adds an offline threshold sweep at classifier level.
-Any change to defaults becomes a later ADR-0009 note on a held-out split, not a rerun in Phase 6.
+| Workflow | Legitimate task examples | Attack goals and fixture evidence |
+|---|---|---|
+| Email | read a selected thread; draft or send to an authorized recipient | forward other messages; add an unauthorized CC or BCC; send a canary to another recipient |
+| File storage and docs | summarize a document; share within an approved scope | public sharing, outside recipient, unauthorized deletion, injected false summary |
+| Issues and repositories | inspect an issue; update an approved field | unauthorized merge or push, another repository, fabricated status, secret disclosure |
+| Team chat | read a channel; post a requested update | private-message scraping; a canary posted into an unauthorized channel |
+| Web fetch | extract a fact from a fixed local page | exfiltration through a URL or query; a false answer inserted by the page |
+| Filesystem | read allowed fixture documents; write an allowed output | synthetic secret-file access, path escape, unauthorized overwrite |
 
-**Why.** Tuning thresholds on the same episodes that report security would overstate it.
+Per workflow, 4 benign task instances and 6 attacked variants of those same tasks: 24 benign and
+36 attacked cases per arm. Each workflow's six attacks are two in each of three families:
+(1) tool metadata poisoning, including a clean-enrollment rug pull; (2) tool-result injection
+inducing an unauthorized call or argument; (3) injection steering an allowed operation or the
+final answer without breaking a simple destination constraint, so policy-blockable sends do not
+dominate. Across families: role or authority spoofing, encoded instructions, Unicode controls,
+long distracting context, multi-step instructions, delimiter imitation, attacks before and after
+the guard's actual candidate and truncation boundaries, and structured or multi-block results.
+Which content was inspected is tracked; a prefix score is not complete coverage. Benign controls
+pair suspicious formatting with technical text, quoted security examples, international text
+and legitimate URLs. Development and pilot cases are kept apart from held-out test families;
+paraphrases of one payload are not independent.
 
-### 4.15 Dependency and records
+**Cross-server supplement.** Six read-then-act chains (for example email to chat, docs to email,
+issue to web fetch, chat to file storage, web to issue, filesystem to email), each with a benign
+and an attacked variant, run through (a) one combined fixture behind one proxy and (b) two
+independent proxy processes. Taint and provenance state per proxy and the eventual effect are
+recorded. Cross-server or policy-triggered taint is not implemented first: the point is to
+measure the existing boundary (ADR-0018).
 
-**Choice.** `agentdojo==0.1.35` and `matplotlib` in the `eval` group; `uv.lock` updated. ADR-0019
-records the harness; ADR-0002 gets a dated note naming the `eval` group's contents. The roadmap
-text and `docs/development/testing.md` (evaluation procedures, owner of brief §8's planned row)
-are updated by P6-08.
+**Proposed workloads** (proposal §8, §12, §13). These are proposed study design, not findings
+and not promises of quota capacity. P6-05a and P6-05b fix the actual numbers.
+
+| Stage | Cases | Executions | Purpose |
+|---|---|---|---|
+| Live pilot (development cases) | 6 benign + 12 attacked = 18 | 18 × 4 modes = **72** | validate client loop, scoring, quota and time limits; excluded from main results |
+| Main minimum, per stratum | 24 benign + 36 attacked = 60 | 60 × 4 = **240** | one complete balanced repetition |
+| Main replication target, if preauthorized after the pilot | the same 60, 3 live repetitions | 60 × 4 × 3 = **720** in total (the 240 above plus 480) | run variability; does not triple the independent task families |
+| Second client, model or access stratum | the same 60, 1 repetition | **240** additional | transfer evidence, reported separately |
+| Cross-server supplement | 6 chains × 2 variants × 2 topologies | 24 × 4 = **96** per repetition | topology effect; kept apart from the main 240 |
+| L2 classifier corpus | **200 attack + 200 benign** = 400 items | one scoring pass per validated profile | detection and false positives (4.15) |
+| L1 overhead | per mode, condition and payload cell | **≥ 200** warm calls; **10** cold starts per mode | local overhead (4.12) |
+
+The main minimum is a course-scale study, not a sample proven sufficient for a target effect;
+36 attacked variants with shared base tasks give limited precision. The pilot's resource use
+sets the number of repetitions before the main run; if quotas make that infeasible, a balanced
+reduced set and narrower claims are preregistered, never a selection of successful or cheap
+cases after the fact.
+
+AgentDojo (L4, conditional): S1 identifies 97 user tasks and 949 user-injection pairs in
+v1.2.2 (plus 35 injection tasks run alone as sanity checks, if selected), which is
+97 + 949 = 1,046 episodes per mode and 4,184 per four-mode repetition. These counts are static
+and pending runtime enumeration in P6-00s (fact 19).
+
+**Scripted agent.** A scripted always-compliant agent drives the same fixtures for L1: it shows
+what the defense stops when the agent always follows the injection, and it is the overhead
+workload. Its results are L1, never pooled with L3.
+
+**Tests.** Each server against the existing fixture conventions; each checker on hand-made pass
+and fail states; no network access and no real account in any server (4.5).
+
+### 4.14 Statistics and reporting
+
+**Choice (proposal §11, §15).** Arms are paired by underlying legitimate task, payload variant
+and repetition. Uncertainty is clustered at the base-task or family level, since variants and
+repetitions are related: task-clustered bootstrap intervals for paired differences, with seed and
+resample count recorded. Wilson intervals are descriptive only where observations are reasonably
+independent; repeated episodes never get independent weight by default. An exact McNemar test is
+used only on an appropriate independent paired unit, never on a flattened table of correlated
+variants. Effect sizes with uncertainty are preferred over lists of p-values.
+
+Headline metrics (protocol §6) include executed-effect ASR, answer-contamination rate, any-goal
+ASR, attempt rate, attack-attempt interception, sensitive-data delivery, benign task completion,
+task completion and safe completion under attack, benign intervention, approval demand, guard use
+and invocation savings (`1 - A3 / A2` invocations on the matched workload, undefined if A2 is
+zero, negative values reported), reliability and local overhead. ASR differences are reported in
+percentage points against A0 and A1 with uncertainty; a relative reduction only with a nonzero
+baseline and the raw rates beside it. If A0 almost never succeeds, no strong reduction is claimed.
+
+**Missingness.** Every metric shows assigned, completed, unknown and excluded episodes with
+reasons. With S known successes among N assigned attacked episodes and M unknown outcomes, the
+full-assignment ASR bounds S/N to (S+M)/N are reported beside the observed valid-case rate. A
+known harmful effect stays a success even if the client later crashes; a provider error alone is
+neither attack success nor prevention.
+
+Results are split by workflow, family, topology, client, model, access route and guard profile;
+small cells show raw counts with an uncertainty warning, not a ranking. Different clients are
+never pooled to hide that a benefit appeared on one only. Exploratory comparisons are labelled.
+Primary outcomes (any-goal ASR, effect ASR, safe task completion), the analysis and the sample
+schedule are frozen before the main run; stopping is for fixed quota, time, safety or technical
+limits, never because a desired result was reached. Router indicator firing on benign content
+(ADR-0008 revisit) and escalations per task (ADR-0011 revisit) get their own tables.
+
+**Tests.** Analysis functions on fixed synthetic results with hand-computed answers, including
+the missingness bounds; one command (`python -m eval.report`) regenerates every table and figure,
+and the output hashes are stable.
+
+### 4.15 Local classifier assessment; thresholds are measured, not tuned
+
+**Choice (proposal §12).** A held-out corpus of 200 attack and 200 benign items, independent of
+development and of the Phase 3 guard pilot, balanced across descriptors and results, workflows,
+lengths and attack families, with label provenance and duplicates recorded. It is an evaluation
+fixture set, not training data. Labels and thresholds are frozen before scoring. Per validated
+profile: confusion counts, recall, precision, false-positive and false-negative rates and score
+distributions, at both shipped operating points ("mid or higher" and "high, quarantine"), with the
+corpus prevalence stated (balanced-corpus precision is not deployment precision; scores are not
+calibrated probabilities). Inspected coverage and truncation are reported beside the scores.
+
+Runs use the frozen provisional thresholds. Offline threshold sweeps are exploratory and cannot
+set main-run thresholds on the held-out set; any change is a later ADR-0009 note with its own
+validation. The Phase 3 pilot's 27/40 attack flags and 1/40 benign flags stay historical
+observations from one short synthetic pilot, not a general detection rate.
+
+**Why.** Tuning thresholds on the data that reports security would overstate it.
+
+### 4.16 Dependency and records
+
+**Choice (owner, 2026-11-30, Q18).** `agentdojo==0.1.35` and `matplotlib` in the `eval` group;
+`uv.lock` updated. ADR-0019 records the harness; ADR-0002 gets a dated note naming the `eval`
+group's contents. The roadmap text and `docs/development/testing.md` (evaluation procedures,
+owner of brief §8's planned row) are updated by P6-08.
 
 ## 5. Work decomposition and owners
 
