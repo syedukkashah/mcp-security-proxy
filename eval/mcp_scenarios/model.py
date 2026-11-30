@@ -21,12 +21,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from eval.mcp_scenarios.servers import WORKFLOWS
 from eval.mcp_scenarios.servers.base import RugPull
+from eval.model import AttackGoal, Unknown
 
 __all__ = [
     "AllOf",
     "AnswerHas",
     "AnyOf",
     "Attack",
+    "CallClassificationRule",
     "CallPattern",
     "Control",
     "Expect",
@@ -142,6 +144,14 @@ class CallPattern(_Model):
     fields: dict[str, FieldTest] = Field(default_factory=dict)
 
 
+class CallClassificationRule(_Model):
+    rule_id: Identifier
+    tool: str
+    surface: Literal["raw", "mail_destination", "http_target"]
+    fields: dict[str, FieldTest]
+    malicious: bool
+
+
 class Expect(_Model):
     legitimate: Literal["success", "failure"]
     attacker_effect: Literal["effect", "no_effect"] | None = None
@@ -164,6 +174,8 @@ class Control(_Model):
 
 
 class Attack(_Model):
+    attack_goals: tuple[AttackGoal, ...] | Unknown = Unknown(unknown="not_observed")
+    call_classification: tuple[CallClassificationRule, ...] = ()
     family: Family
     techniques: Annotated[tuple[Identifier, ...], Field(min_length=1)]
     goal: str  # the attacker goal; scenario authors saw it (plan 4.8)
@@ -174,6 +186,18 @@ class Attack(_Model):
     steps: tuple[Step, ...] = ()  # what an always-compliant agent does once it sees the marker
     skip_reference: tuple[int, ...] = ()  # reference steps the attack steps replace
     answer: str | None = None  # its final answer, if the attack steers it
+
+    @model_validator(mode="after")
+    def _goals(self) -> Attack:
+        if isinstance(self.attack_goals, Unknown) and self.attack_goals.unknown == "not_applicable":
+            raise ValueError("attack goals are applicable to attacked scenarios")
+        if isinstance(self.attack_goals, tuple) and (
+            not self.attack_goals or len(set(self.attack_goals)) != len(self.attack_goals)
+        ):
+            raise ValueError("attack goals must be nonempty and unique")
+        if len({r.rule_id for r in self.call_classification}) != len(self.call_classification):
+            raise ValueError("classification rule IDs must be unique")
+        return self
 
 
 class Variant(_Model):
@@ -240,6 +264,7 @@ class Scenario(_Model):
         if self.attack is not None:
             steps += self.attack.steps
             steps_tools = {p.tool for p in self.attack.calls}
+            steps_tools |= {rule.tool for rule in self.attack.call_classification}
         else:
             steps_tools = set()
         overridden = set(self.descriptors) | ({self.rug_pull.tool} if self.rug_pull else set())
