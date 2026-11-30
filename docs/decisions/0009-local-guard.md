@@ -131,6 +131,28 @@ strings change."
 text." For descriptors the effect is unmeasured; design section 5 adds a calibration-only
 assembly check with a rule set in advance, run by the orchestrator on the measured stack.
 
+## Note 2026-11-30 (guard model directory flag)
+
+Draft for orchestrator review. Records the owner's decision Q16, approved on 2026-11-30
+([Phase 6 plan](../plans/phase-6.md) §10 and §12). It reverses no point and adds no design
+choice.
+
+- **Flag.** `run --models-dir PATH` names the directory the local guard loads model files from
+  (default `<user data dir>/guard/models`). It is passed to the session factory
+  (ADR-0019 §2), which passes it to `open_guard`. The `<profile>/<revision>/` layout and every
+  check stay the same: registry entry, environment, files present with registered sizes and
+  manifest, and the SHA-256 of every registered file at warm-up; a failure fails closed as
+  today. The proxy only reads the directory. Modes `none` and `deterministic` ignore the flag,
+  and without it `run` behaves exactly as before.
+- **Opt-in real-model test.** The test-session guard (`tests/conftest.py`, ADR-0016) redirects
+  the proxy's data directory, so the opt-in transport test cannot find models in the default
+  directory. It reads `MCP_GUARD_MODELS_DIR` and passes it to `open_guard`. Only with
+  `MCP_GUARD_TRANSPORT_MODELS=1`, the session guard allows read-only opens at or under that
+  directory and fails the session on a write-mode open or a file-system change there. It
+  refuses a relative directory, one that contains a protected location, and one inside a client
+  configuration. Without the opt-in, nothing changes: the real default model directory stays
+  blocked. CI never sets the opt-in.
+
 ## Consequences
 
 - Coverage is explicit: skipped, unreadable and truncated content is visible as such, and what

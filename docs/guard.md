@@ -86,7 +86,8 @@ file list with sizes and hashes, and a per-result character budget.
 
 Model files live in a proxy-owned directory, `<user data dir>/guard/models/<profile>/<revision>/`,
 never in the shared Hugging Face cache. Loading is local-files-only, safetensors only, with
-`trust_remote_code=False`.
+`trust_remote_code=False`. `run --models-dir PATH` (section 6) reads the same
+`<profile>/<revision>/` layout from another directory; the checks do not change.
 
 ## 4. Commands
 
@@ -198,8 +199,22 @@ uv run mcp-security-proxy policy validate policy.toml
 uv run mcp-security-proxy run --server-id fs --policy policy.toml --mode adaptive -- <upstream command> [args...]
 ```
 
-The same commands work in PowerShell. In a guard mode, `run` does these steps in order and exits
-with code 2 at the first failure, before the upstream server is launched:
+The same commands work in PowerShell. `--models-dir PATH` names the guard model directory
+(default `<user data dir>/guard/models`, section 3); it holds the same
+`<profile>/<revision>/` layout, and every check below applies to it unchanged, including the
+SHA-256 verification of each registered file. The proxy only reads there. Modes `none` and
+`deterministic` ignore it.
+
+```powershell
+uv run mcp-security-proxy run --server-id fs --policy policy.toml --mode adaptive --models-dir D:\guard-models -- <upstream command> [args...]
+```
+
+```sh
+uv run mcp-security-proxy run --server-id fs --policy policy.toml --mode adaptive --models-dir /srv/guard-models -- <upstream command> [args...]
+```
+
+In a guard mode, `run` does these steps in order and exits with code 2 at the first failure,
+before the upstream server is launched:
 
 1. load and validate the policy, including its `[guard]` section;
 2. open and read the tool inspection-record store (`--inspections PATH`, default

@@ -23,7 +23,8 @@ Tests use pytest with `--strict-markers`, so every marker must be registered in
   terminal through the console script, and protect, wrapped server through the real proxy,
   restore, end to end.
 - **Model tests** run a real local guard model only when explicitly selected. They are opt-in,
-  skipped in CI, and never download a model without explicit consent.
+  skipped in CI, and never download a model without explicit consent. See
+  [Running the real-model test](#running-the-real-model-test).
 - `tests/fixtures/` holds conventions and, later, fixture data and fixture MCP servers.
 
 ## Running tests
@@ -32,6 +33,29 @@ Tests use pytest with `--strict-markers`, so every marker must be registered in
 uv run pytest                                      # the whole suite
 uv run pytest -m "not integration"                 # unit tests only
 uv run pytest tests/unit/test_cli.py::test_version # a single test
+```
+
+### Running the real-model test
+
+`tests/integration/transport/test_proxy_real_guard.py` runs only with
+`MCP_GUARD_TRANSPORT_MODELS=1` and `MCP_GUARD_MODELS_DIR` set to the absolute path of a guard
+model directory (the layout `run --models-dir` takes, `<profile>/<revision>/`), plus the
+`[guard]` extra and a validated profile on its measured stack. Otherwise every case is skipped
+with the reason. The session guard (see [Rules for tests](#rules-for-tests)) redirects the
+proxy's data directory, so the default model directory is always empty in a test session; under
+the opt-in it allows read-only opens in `MCP_GUARD_MODELS_DIR` and fails the session on any
+write there. It refuses a directory that contains a protected location or lies inside a client
+configuration. The guard still verifies every registered file hash when it opens.
+
+```powershell
+$env:MCP_GUARD_TRANSPORT_MODELS = "1"
+$env:MCP_GUARD_MODELS_DIR = "D:\guard-models"
+uv run --no-sync pytest tests/integration/transport/test_proxy_real_guard.py
+Remove-Item Env:MCP_GUARD_TRANSPORT_MODELS, Env:MCP_GUARD_MODELS_DIR
+```
+
+```sh
+MCP_GUARD_TRANSPORT_MODELS=1 MCP_GUARD_MODELS_DIR=/srv/guard-models uv run --no-sync pytest tests/integration/transport/test_proxy_real_guard.py
 ```
 
 ## What CI runs
@@ -80,7 +104,9 @@ lockfile and commands are the same.
   directories with the home directory overridden. A session-wide guard in `tests/conftest.py`
   points the clients' variables at a temporary root and fails the session if a real config path
   is opened (`tests/unit/test_client_config_isolation.py`,
-  `tests/integration/test_client_config_guard.py`).
+  `tests/integration/test_client_config_guard.py`). The proxy's own data, config and state
+  directories are blocked the same way; the only exception is the read-only model directory of
+  the opt-in real-model test (`tests/integration/test_models_allowance_guard.py`).
 - **No model downloads.** Tests use deterministic stub guards; real-model tests are opt-in.
 - **No network access.** Tests must pass offline once dependencies are installed.
 - **Phase 4 approval and intent tests** use in-process SDK peers, temporary policy/state roots,
