@@ -157,6 +157,11 @@ improve task-alignment decisions.
   computational overhead.
 - **H4** AgentDojo is a possible benchmark, subject to early compatibility verification.
 
+The agent under test in an evaluation may be a hosted agent reached through the route the
+user chooses (an existing subscription or the user's own API key, with neither as a default).
+It receives only synthetic benchmark and fixture content. The defense, including guard
+inference, stays local, and no hosted security inference is used.
+
 ## 4. Technical requirements
 
 - Primary implementation language: **Python**.
