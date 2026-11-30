@@ -17,3 +17,4 @@ htmlcov/
 .vscode/
 *.swp
 .mcp-security-proxy/
+eval/results/
