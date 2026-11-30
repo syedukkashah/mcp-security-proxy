@@ -131,8 +131,17 @@ Writing needs your explicit yes, in a terminal. These rules are not settings:
 - `--dry-run` prints the plan (questions shown as answered yes) without writing, and works
   without a terminal. It still requires the `mcp-security-proxy` command to be on `PATH`.
 
-Environment values are masked in full everywhere (including diff context lines), and so are
-credentials in arguments and URLs. Backups and state are never printed.
+Environment values are masked in full everywhere (including diff context lines). In a diff,
+every other string value is masked too, except an entry's `command`, `args` and plain settings.
+In arguments, masking is pattern-based: it masks URL user information, query values and
+fragments; the value after a credential-looking name (one containing `token`, `secret`,
+`password`, `passwd`, `passphrase`, `pwd`, `auth`, `credential`, `bearer`, `cookie`, `private`,
+`session`, `api_key` or `access_key`, or `key` or `pat` as a word part) in the forms
+`--name value`, `--name=value`, `--name:value`, `NAME=value` (also inside a longer shell string
+such as `set TOKEN=x&& npx srv`) and `Header: value` (also after `-H`/`--header`); the value of
+every `-e NAME=value` and `--env NAME=value`, whatever the name; and `Bearer`/`Basic` tokens.
+Pattern matching can miss an unusual form, and it sometimes masks a harmless value; check a
+secret passed some other way before you share the output. Backups and state are never printed.
 
 ## 5. What a wrapped entry looks like
 
