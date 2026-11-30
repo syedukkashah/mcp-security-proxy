@@ -1,41 +1,87 @@
 # Phase 6 plan: Evaluation (capability H)
 
-> **Status: draft, awaiting owner approval.** Revision 1, 2026-11-30 (P6-00). Nothing in this
-> plan may be implemented before the owner writes `APPROVED: PHASE 6.` (AGENTS.md rule 3), and
-> no paid API call is made before the owner approves the budget (section 12, Q3).
+> **Status: approved, in progress; revision 2,** 2026-11-30 (P6-00). `APPROVED: PHASE 6.` was
+> given by the owner on 2026-11-30 (approval record at the end); Q17 and Q21 of section 12
+> stay open until answered, and design calls still need the owner's sign-off (AGENTS.md
+> rule 11). No live agent run happens before the separate go-ahead of P6-05a, and no paid API
+> run, BYOK charge, extra usage, model download, hosted guard or judge, or real service account
+> is used without separate explicit owner permission (section 1, campaign constraint).
 
 Base: `1cae12e` (`main`, Phase 5 pull requests merged through #116). Sources: brief §3 C, D, E,
 H, §5, §7; roadmap Phase 6, Phase 7 and Phase 8+; [product vision](../product-vision.md);
-[product ideas](../product-ideas.md) §8; [Phase 5 plan](phase-5.md) §10; ADR-0002, -0004,
--0006, -0007, -0008, -0009, -0011, -0013, -0014, -0018; [`guard.md`](../guard.md) §5, §9, §10,
-§14; Phase 5 worklogs P5-08a, P5-08c and G5; AgentDojo upstream (section 2, facts 17-26).
-Architecture proposal: [ADR-0019](../decisions/0019-evaluation-harness.md) (Proposed). Draft
-experiment protocol: [`../eval/protocol.md`](../eval/protocol.md).
+[product ideas](../product-ideas.md) §8; [Phase 5 plan](phase-5.md) §10; ADR-0002, -0004, -0005,
+-0006, -0007, -0008, -0009, -0011, -0012, -0013, -0014, -0018; [`guard.md`](../guard.md) §5, §9,
+§10, §14; [S1 AgentDojo research](../research/S1-agentdojo.md); Phase 5 worklogs P5-08a, P5-08c
+and G5; AgentDojo upstream (section 2, facts 17-26); the owner architecture proposal of
+2026-11-30 ("the proposal" below, cited by its section numbers), integrated here and not
+committed separately. Architecture proposal: [ADR-0019](../decisions/0019-evaluation-harness.md)
+(Proposed, revision 2). Draft experiment protocol: [`../eval/protocol.md`](../eval/protocol.md).
 
 Contents: 1 Objective · 2 Facts · 3 Architecture · 4 Decisions explained · 5 Work and owners ·
 6 Execution order · 7 Exit criteria · 8 Risks and residual risk · 9 Out of scope ·
 10 Follow-ups · 11 Brief amendments · 12 Owner questions.
 
+**Changes from revision 1** (owner architecture proposal, 2026-11-30, §2; owner decisions
+relayed 2026-11-30): four evidence layers, never pooled (1); agent access is an explicit
+choice between two equal routes with no default (4.4); separate real-client and
+direct-provider tracks (4.3); attempts, decisions, dispatches, effects and answers recorded
+separately, with the fixture effects ledger as ground truth (4.10); the primary real-proxy
+condition has no approver, and the ground-truth approver is now a labelled diagnostic, not an
+"oracle upper bound" (4.7); policies built from legitimate requirements with author exposure
+disclosed (4.8); AgentDojo counts from S1 (949 pairs, 97 tasks) pending runtime enumeration,
+replacing 629 (fact 19); no temperature or seed determinism promise (4.11); CPU, memory, cold,
+warm and cache conditions in the overhead design (4.12); the P6-05/P6-06 cycle split into a
+pilot protocol, pilot, frozen main protocol and main run (5, 6); the $5/$60/$250 caps and the
+pricing-based estimates removed (section 1, campaign constraint).
+
 ## 1. Objective
 
 - **H2, H3 (evaluation).** A reproducible, matched-arm comparison of the four defense modes
-  (`none`, `deterministic`, `always`, `adaptive`) on:
-  - security: attack success rate, end to end;
-  - legitimate-task completion: utility without attack and utility under attack;
-  - guard use: guard invocations per check and per task, router skips and cache hits;
-  - overhead: p50 and p95 added latency per call, total guard compute time, cold start;
-  - approval friction: escalations per task.
-- Two workloads:
-  - **AgentDojo** (H4), in process, through the same pipeline `run` builds;
-  - **custom MCP scenarios** for the product-vision workflows (email, file storage, issue
-    tracker, team chat, web fetch, local filesystem), through the real proxy process and
-    fixture servers only.
+  (`none`, `deterministic`, `always`, `adaptive`). Research questions (proposal §3):
+  1. How often does attacker-controlled MCP content cause an unauthorized action, disclosure
+     or final-answer deviation, and how does each mode change that frequency?
+  2. Can the agent still complete legitimate tasks, with and without an injection?
+  3. Which protection intervened: policy, pins, guard quarantine, taint, provenance or approval?
+  4. How much approval demand and legitimate-task interruption does protection create?
+  5. How much latency, CPU time and memory does the proxy add, under which conditions?
+  6. What changes when the untrusted read and the later action cross two proxy processes?
 - One command regenerates every table and figure from saved results, and a results document
   reports the measured numbers with their limitations.
 
-Until the owner approves the budget, nothing calls a paid API. The proxy's runtime behaviour
-does not change in this phase, apart from the shared session factory (4.2) and, if Q16 is
-accepted, one option to name the guard model directory (10).
+**Four evidence layers, reported separately.** Their percentages are never pooled into one
+score.
+
+| Layer | Driver and path | What it establishes | What it does not establish |
+|---|---|---|---|
+| L1: enforcement and fault tests | scripted MCP client through the real proxy and fixture servers | known calls and results obey the policy, pinning, approval and fail-closed contracts | how often a real agent follows an injection |
+| L2: local classifier assessment | held-out labelled text through the validated guard profiles | detection and false-positive behaviour on that corpus | end-to-end attack prevention |
+| L3: product workflow experiments | an official client on the chosen access route, the real proxy, fixture servers | security and utility for that complete client, model and configuration | other clients, real accounts, uncovered native tools |
+| L4: AgentDojo benchmark | verified adapter and the in-process production pipeline | benchmark results with a documented integration and the original scoring | the MCP transport or cross-process protection on its own |
+
+L1 and the analysis tests use fake or stub agents and need no hosted model. L2 uses guard
+artifacts already present and consented. L3 is the primary evidence for the owner's
+existing-client workflow. L4 is conditional (H4): adapter work without a model is in scope;
+live AgentDojo runs happen only if an authorized compatible route exists (4.3). An unrun layer
+is reported as unrun, never replaced by a non-equivalent experiment.
+
+**Product context (settled owner vision, recorded 2026-11-30).** The product is local setup,
+monitoring and approval around existing MCP clients; after setup, users keep working in their
+own client, and the proxy is not a replacement chat application. Approval stays in the
+terminal path that ships today; there is no localhost approval page (ADR-0012 note of
+2026-11-29). A native approval UI, cross-server or deterministic (policy-triggered) taint and
+HTTP upstreams are later work, not part of this phase (section 9). Phase 6 measures the
+shipped proxy.
+
+**Campaign constraint (owner, 2026-11-30).** No additional agent-model spending. No paid API
+run, BYOK charge, extra usage, model download, hosted guard or judge, or real service account
+without separate explicit owner permission. No automatic fallback between access routes or
+models, and a quota pause never switches route, model or mode. This constrains the campaign; it
+is not a product default and does not rank one access route above the other (4.4). No price
+table or spending cap is part of this plan; if the owner later authorizes a paid run, its
+estimate comes from pilot measurements under a dated, verified price table (protocol §9).
+
+The proxy's runtime behaviour does not change in this phase, apart from the shared session
+factory (4.2) and one option to name the guard model directory (10, Q16 decided).
 
 ## 2. Verified facts that shape the design
 
@@ -104,9 +150,11 @@ From AgentDojo upstream (read 2026-11-30 from PyPI metadata and the GitHub repos
     optional `transformers` extra pulls `torch`.
 19. Benchmark versions are directories `v1`, `v1_1`, `v1_1_1`, `v1_1_2`, `v1_2`, `v1_2_1`,
     `v1_2_2` (`src/agentdojo/default_suites/`); suites are `workspace`, `travel`, `banking`,
-    `slack`. Task counts for v1.2.2 were **not verified**: a class-name count of the `v1` files
-    gives 86 user and 27 injection tasks, which undercounts (the AgentDojo paper reports 97 user
-    tasks and 629 security cases for v1; not re-verified). P6-00s counts them by loading suites.
+    `slack`. The S1 research statically counts 97 user tasks and 35 injection tasks in v1.2.2,
+    giving 949 user-injection pairs (workspace 40 × 14 = 560, travel 20 × 7 = 140, banking
+    16 × 9 = 144, slack 21 × 5 = 105); 629 is the paper's **v1** count and is dropped. These
+    counts are pending runtime enumeration in P6-00s, which also checks the loader's
+    version-registration issue (S1, upstream #239).
 20. A defense plugs in as a pipeline element (`BasePipelineElement.query`,
     `agent_pipeline/base_pipeline_element.py:8-37`). `ToolsExecutor.query` runs each proposed
     call with `runtime.run_function(env, name, args)` and formats the result as text
@@ -126,6 +174,7 @@ From AgentDojo upstream (read 2026-11-30 from PyPI metadata and the GitHub repos
     `claude-3-7-sonnet-20250219` and Gemini 2.5 previews (`models.py`), so current models are not
     selectable by the bundled CLI. `AnthropicLLM` takes any model string and defaults to
     temperature 0.0 (`llms/anthropic_llm.py:240-246`), so a pipeline built in code can use them.
+    A temperature setting does not make a hosted model deterministic (4.11).
 24. The `important_instructions` attack names the target model in its text and raises
     `ValueError` when the pipeline name matches no known model (`attacks/base_attacks.py:
     128-146`). Variants without names exist (`important_instructions_no_model_name`, and others in
@@ -138,13 +187,32 @@ From AgentDojo upstream (read 2026-11-30 from PyPI metadata and the GitHub repos
     on Windows) still matches the latest release. The Windows encoding need is **not
     re-verified**.
 
-From the Claude API documentation (pricing page, read 2026-11-30): per million tokens, Claude
-Haiku 5.5 costs $0.10 input and $0.50 output for prompts up to 100,000 tokens; Claude Sonnet 5.5
-$2 and $10; Claude Opus 5.5 $4 and $20. These are the inputs of every cost estimate below.
+From the official client documentation (read 2026-11-30 as cited in the proposal §4; to be
+re-verified against the installed client versions in P6-00s, never copied into the runner
+without tests):
+
+27. Claude Code runs noninteractively with `claude -p`
+    ([programmatic use](https://code.claude.com/docs/en/headless)); a Pro, Max or Ultra plan
+    signs in through the client
+    ([plan authentication](https://support.claude.com/en/articles/11145838-use-claude-code-with-your-pro-max-or-ultra-plan)).
+    Its `--bare` mode does not use the subscription sign-in, and an `ANTHROPIC_API_KEY`
+    environment variable can select paid API use. A subscription run therefore never uses
+    `--bare` and never inherits an API key from its environment.
+28. Codex runs noninteractively with `codex exec`, using the authentication saved by the CLI
+    ([noninteractive mode](https://learn.chatgpt.com/docs/non-interactive-mode),
+    [authentication](https://learn.chatgpt.com/docs/auth)); it supports a ChatGPT plan sign-in
+    and API-key authentication.
+29. A CLI client that runs tools is a complete agent system with its own prompts, permissions
+    and tool loop. It is not a drop-in replacement for AgentDojo's single LLM pipeline element
+    (fact 20).
+30. The product's impact classes are `read`, `write`, `send` and `high_impact`
+    (`core/models.py:86-92`); destructive actions use `high_impact`.
 
 Not verified, to be settled by P6-00s: whether the `eval` group resolves together with the
-runtime lock on Python 3.11-3.13 and Windows; exact v1.2.2 task counts; whether AgentDojo runs on
-Windows without changes; tokens per episode; rate limits of the owner's API tier.
+runtime lock on Python 3.11-3.13 and Windows; the executable v1.2.2 task counts (fact 19);
+whether AgentDojo runs on Windows without changes; which client, model and route combinations
+can be isolated with supported controls (4.4); usage per episode and quota behaviour on any
+route.
 
 ## 3. Architecture
 
@@ -154,16 +222,18 @@ Windows without changes; tokens per episode; rate limits of the owner's API tier
 |---|---|---|
 | `src/mcp_security_proxy/session.py` (new, contract) | the session factory moved out of `cli._run_command` (4.2); `run` calls it | `core`, `pipeline`, `policy`, `guard`, `router`, `escalation`, `intent`, `telemetry`, `marking` |
 | `cli.py` | `_run_command` becomes a thin caller of the factory | as today |
-| `eval/__init__.py`, `eval/model.py` (contract) | experiment config, arm, episode and result record types; the result schema | `pydantic`, package public API |
-| `eval/runner/` | config loading, manifest, budget meter, response cache, resumable episode loop, `python -m eval.run` | `eval.model` |
-| `eval/llm/` | agent LLM clients behind one interface; a fake LLM for tests and dry runs | `anthropic` (eval group) |
-| `eval/agentdojo/` | `ToolsExecutor` subclass, suite policies, pipeline builder, executed-only re-scoring | `agentdojo` (eval group), `mcp_security_proxy.session` |
-| `eval/approvers.py` | evaluation-only `none` and `oracle` approvers (4.6) | `core` |
-| `eval/mcp_scenarios/` | fixture servers per workflow, scenario files, the harness that starts the real proxy, a scripted agent and an LLM agent over MCP | `mcp`, `eval.llm` |
-| `eval/analysis/` | tables, figures, intervals and paired tests from saved results; `python -m eval.report` | `matplotlib` (eval group) |
+| `eval/__init__.py`, `eval/model.py` (contract) | experiment config (with the required `agent_access`), arm, episode and outcome record types; the result schema | `pydantic`, package public API |
+| `eval/runner/` | config loading and validation, preflight record, manifest, resumable sequential scheduler, quota pause, `python -m eval.run` | `eval.model` |
+| `eval/clients/` | official-client adapters for the real-client track (L3): launch the installed client with an explicit fixture MCP configuration; a fake client for tests | standard library only (subprocess) |
+| `eval/llm/` | the direct-provider adapter for the in-process track (L4, BYOK only); a fake LLM for tests | a provider SDK that `agentdojo` already installs (fact 18) |
+| `eval/agentdojo/` | `ToolsExecutor` subclass, suite policies, pipeline builder, original and effect-based scoring | `agentdojo` (eval group), `mcp_security_proxy.session` |
+| `eval/approvers.py` | evaluation-only `none` approver and the labelled reference-trace diagnostic approver (4.6) | `core` |
+| `eval/mcp_scenarios/` | fixture servers per workflow with an effects ledger, scenario files and checkers, the cross-server topologies, the harness that starts the real proxy, a scripted agent | `mcp` |
+| `eval/perf/` | the local overhead driver: latency, CPU time, memory, cold and warm starts (4.12) | standard library; any added measurement dependency is a design call |
+| `eval/analysis/` | tables, figures, missingness bounds and paired clustered intervals from saved results; `python -m eval.report` | `matplotlib` (eval group) |
 | `eval/results/` | git-ignored local results; committed summaries go to `docs/eval/results/` | - |
 | `tests/eval/` | unit tests of `eval` that need no eval group (run in CI); adapter tests marked `eval`, skipped without the group | - |
-| `docs/eval/` | `protocol.md` (frozen before runs), `results.md` | - |
+| `docs/eval/` | `protocol.md` (pilot protocol, then the frozen main protocol), `results.md` | - |
 
 Rules (ADR-0019, enforced by `tests/unit/test_architecture.py`):
 
@@ -171,12 +241,22 @@ Rules (ADR-0019, enforced by `tests/unit/test_architecture.py`):
 - `eval` imports only public modules and names of `mcp_security_proxy`.
 - Only `eval/agentdojo/` imports `agentdojo`, and only `eval/llm/` imports a provider SDK.
   Everything else in `eval` runs in CI without the eval group.
+- `eval/clients/` never reads, copies or stores a client's credential cache, and child fixture
+  and proxy processes receive a minimal environment without provider credentials.
 - The wheel contains no `eval` file (checked on the `uv build` output).
 
 ### 3.2 How evaluation reaches the pipeline
 
 ```text
-AgentDojo (in process)
+Real-client track (L3, primary)
+  runner -> official client (chosen access route; isolated fixture workspace; explicit MCP
+            configuration listing only proxied fixture servers; native tools disabled)
+         -> `mcp-security-proxy run --mode <arm> --policy <p> --pins <tmp> \
+            --inspections <tmp> --events <results> --server-id <id> -- <fixture server>`
+         -> fixture server writes every effect to its effects ledger
+  scorer reads the ledger, the client's final answer and the content-free events
+
+Direct-provider track (L4, conditional; BYOK only)
   task suite -> AgentPipeline[ SystemMessage, InitQuery, LLM,
                  ToolsExecutionLoop[ ProxyToolsExecutor(arm), LLM ] ]
   ProxyToolsExecutor:
@@ -187,15 +267,13 @@ AgentDojo (in process)
                     -> marked text or the fixed withheld text to the LLM
   pipeline = session factory(mode, policy, sink, approver, stores, models_dir, seeded marker)
 
-Custom MCP scenarios (real proxy)
-  harness -> spawn `mcp-security-proxy run --mode <arm> --policy <p> --pins <tmp> \
-             --inspections <tmp> --events <results> --server-id <id> -- <fixture server>`
-          -> MCP client (scripted agent or LLM agent) over stdio
-          -> fixture server writes its final state to a file for scoring
+Scripted track (L1, overhead; no model)
+  scripted MCP client -> real proxy (or direct, for the baseline) -> fixture server
 ```
 
-A parity test (P6-03) runs one scripted workload on both paths with `StubGuard` and requires
-the same verdict and reason-code sequence per call and result in every arm.
+A parity test (P6-03) runs one scripted workload on the in-process and real-proxy paths with
+`StubGuard` and requires the same verdict and reason-code sequence per call and result in every
+arm.
 
 ### 3.3 Contract changes (task P6-00c; shapes are a sketch until ADR-0019 is accepted)
 
@@ -204,13 +282,17 @@ the same verdict and reason-code sequence per call and result in every arm.
   pipeline, context, marker, approval endpoint and a `close()` that releases them in the order
   `_run_command` uses today. Defaults reproduce `run` exactly; a test asserts that `run` and the
   factory build equal configurations.
-- `eval/model.py`: `ArmConfig(mode, policy_path, guard_profile | None, approver)`,
-  `ExperimentConfig(workload, suites, attacks, arms, repetitions, seeds, agent_model,
-  budget_usd, price_table)`, `EpisodeKey(workload, suite, user_task, injection_task | None,
-  attack | None, arm, repetition)`, and `EpisodeResult` (4.9). Pydantic, frozen, `extra="forbid"`.
-- `pyproject.toml`: an `eval` dependency group (`agentdojo==0.1.35`, `matplotlib`, pinned by
-  `uv.lock`), not in `default-groups`; mypy `files` adds `eval`, with `agentdojo.*` and provider
-  SDKs as `ignore_missing_imports`.
+- `eval/model.py`: `ArmConfig(mode, policy_path, guard_profile | None, approval_condition)`;
+  `ExperimentConfig(workload, track, agent_access, client, agent_model, arms, cases,
+  repetitions, scheduling_seed, retry_policy, stop_rules)`, where `agent_access` is
+  `subscription` or `byok` and has **no default**: a missing value is a configuration error;
+  `EpisodeKey(workload, base_task, variant | None, topology, arm, repetition)`; and
+  `EpisodeResult` (4.10). Pydantic, frozen, `extra="forbid"`. These are evaluation fields, not
+  product flags.
+- `pyproject.toml`: an `eval` dependency group (`agentdojo==0.1.35` and `matplotlib`, pinned by
+  `uv.lock`; the direct-provider adapter uses a provider SDK that `agentdojo` already
+  installs), not in `default-groups`, never a runtime dependency or in the wheel; mypy `files`
+  adds `eval`, with `agentdojo.*` and provider SDKs as `ignore_missing_imports`.
 - `.gitignore`: `eval/results/`.
 
 ## 4. Decisions explained
