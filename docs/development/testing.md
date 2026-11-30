@@ -23,7 +23,8 @@ Tests use pytest with `--strict-markers`, so every marker must be registered in
   terminal through the console script, and protect, wrapped server through the real proxy,
   restore, end to end.
 - **Model tests** run a real local guard model only when explicitly selected. They are opt-in,
-  skipped in CI, and never download a model without explicit consent.
+  skipped in CI, and never download a model without explicit consent. See
+  [Running the real-model test](#running-the-real-model-test).
 - `tests/fixtures/` holds conventions and, later, fixture data and fixture MCP servers.
 
 ## Running tests
@@ -32,6 +33,51 @@ Tests use pytest with `--strict-markers`, so every marker must be registered in
 uv run pytest                                      # the whole suite
 uv run pytest -m "not integration"                 # unit tests only
 uv run pytest tests/unit/test_cli.py::test_version # a single test
+```
+
+### Running the real-model test
+
+`tests/integration/transport/test_proxy_real_guard.py` runs only with
+`MCP_GUARD_TRANSPORT_MODELS=1` and `MCP_GUARD_MODELS_DIR` set to the absolute path of a guard
+model directory (the layout `run --models-dir` takes, `<profile>/<revision>/`), plus the
+`[guard]` extra and a validated profile on its measured stack. Otherwise every case is skipped
+with the reason. The session guard (see [Rules for tests](#rules-for-tests)) redirects the
+proxy's data directory, so the default model directory is always empty in a test session; under
+the opt-in it permits read-only opens whose resolved target stays inside the original allowed
+model root. Resolution is recomputed for each operation, including after cwd or link changes;
+an allowed lexical path cannot authorize a junction/symlink escape. Model-root link retargeting
+does not authorize a new resolved root. Write opens and audited mutations inside the allowance,
+and ancestor rename/replace/removal operations, fail the session even if the test catches the
+exception. Unrelated sibling operations remain available subject to the existing config guard.
+
+The allowance refuses overlap in either direction with client configurations and distinct
+proxy config/state roots, as well as ancestors of proxy data roots. Where proxy data, config
+and/or state roots alias, only the default `<data>/guard/models` subtree may be allowed within
+that shared root. A standalone model root is permitted only if it avoids protected locations.
+The model loader still verifies every registered file hash when it opens.
+
+This is a test tripwire, **not an OS security sandbox**. With a model allowance active,
+relative `dir_fd` mutations and calls through the wrapped `os.open` are conservatively refused,
+including unrelated descriptor-relative operations; use absolute paths. The `open` audit event
+does not include `dir_fd`, so previously captured/native open functions can evade that wrapper.
+Already-open descriptors, hard-link aliases, unaudited native I/O, and filesystem changes
+racing a check are outside its coverage. The audit hook applies only to this Python process;
+children inherit redirected environment variables, not the hook, and explicit paths in a child
+are not guarded. The guard's own isolated temporary tree is cleaned after session reporting
+with the tripwire temporarily inactive so POSIX descriptor-based cleanup works. Synthetic
+subprocess regressions cover both distinct and aliased roots, Windows junctions/POSIX symlinks,
+cwd/link changes, writes, ancestor mutations, and ordinary siblings; POSIX `dir_fd` cases skip
+on Windows.
+
+```powershell
+$env:MCP_GUARD_TRANSPORT_MODELS = "1"
+$env:MCP_GUARD_MODELS_DIR = "D:\guard-models"
+uv run --no-sync pytest tests/integration/transport/test_proxy_real_guard.py
+Remove-Item Env:MCP_GUARD_TRANSPORT_MODELS, Env:MCP_GUARD_MODELS_DIR
+```
+
+```sh
+MCP_GUARD_TRANSPORT_MODELS=1 MCP_GUARD_MODELS_DIR=/srv/guard-models uv run --no-sync pytest tests/integration/transport/test_proxy_real_guard.py
 ```
 
 ## What CI runs
@@ -80,7 +126,9 @@ lockfile and commands are the same.
   directories with the home directory overridden. A session-wide guard in `tests/conftest.py`
   points the clients' variables at a temporary root and fails the session if a real config path
   is opened (`tests/unit/test_client_config_isolation.py`,
-  `tests/integration/test_client_config_guard.py`).
+  `tests/integration/test_client_config_guard.py`). The proxy's own data, config and state
+  directories are blocked the same way; the only exception is the read-only model directory of
+  the opt-in real-model test (`tests/integration/test_models_allowance_guard.py`).
 - **No model downloads.** Tests use deterministic stub guards; real-model tests are opt-in.
 - **No network access.** Tests must pass offline once dependencies are installed.
 - **Phase 4 approval and intent tests** use in-process SDK peers, temporary policy/state roots,
