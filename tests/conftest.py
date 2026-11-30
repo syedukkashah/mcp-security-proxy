@@ -1,7 +1,7 @@
 """Shared test configuration: the real-client-config guard (ADR-0016).
 
 The onboarding code reads and edits MCP client configuration files, so no test may touch the
-developer's real ones. This module does two things, once, when pytest loads it:
+developer's real ones. This module does these things, once, when pytest loads it:
 
 1. It computes every real client-config location from the *original* environment (Claude Code,
    Codex, Gemini CLI and Claude Desktop), and the proxy's own real data, config and state
@@ -14,10 +14,19 @@ developer's real ones. This module does two things, once, when pytest loads it:
 2. It installs an audit hook on ``open`` events. Opening anything at or under a real location
    raises, and the session is marked failed (non-zero exit status) even if a test swallows the
    exception. Messages name the guard and the path, never file contents.
+3. The opt-in real-model test (``tests/integration/transport/test_proxy_real_guard.py``) needs
+   the guard model files, which normally live under the proxy's real data directory. Only when
+   ``MCP_GUARD_TRANSPORT_MODELS=1`` is set, the directory named by ``MCP_GUARD_MODELS_DIR`` (an
+   absolute path that must neither contain a protected location nor lie inside a client-config
+   location) becomes a read-only allowance: read-only opens at or under it pass, while
+   write-mode opens and file-system changes there (create, rename, remove, chmod, ...) are
+   blocked. Everything else stays protected, including
+   the real default model directory when the allowance names another directory (ADR-0009).
 
 The hook sees this process only. Subprocesses are covered by the environment variables, which
-they inherit. ``tests/integration/test_client_config_guard.py`` proves the guard works by running
-pytest in a subprocess against a throwaway "real" home.
+they inherit. ``tests/integration/test_client_config_guard.py`` and
+``tests/integration/test_models_allowance_guard.py`` prove the guard works by running pytest in a
+subprocess against a throwaway "real" home.
 """
 
 from __future__ import annotations
@@ -36,6 +45,28 @@ import pytest
 
 GUARD_NAME = "real-client-config-guard"
 APP_NAME = "mcp-security-proxy"
+MODELS_OPT_IN = "MCP_GUARD_TRANSPORT_MODELS"
+MODELS_DIR_VARIABLE = "MCP_GUARD_MODELS_DIR"
+# Any of these open flags, or a mode with one of these characters, makes an open a write.
+_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC | os.O_EXCL
+_WRITE_MODE_CHARACTERS = frozenset("wax+")
+# File-system changes, with how many leading arguments are paths (``os.replace`` raises
+# ``os.rename``). Checked against the read-only models allowance only.
+_MUTATING_EVENTS = {
+    "os.mkdir": 1,
+    "os.rename": 2,
+    "os.remove": 1,
+    "os.rmdir": 1,
+    "os.symlink": 2,
+    "os.link": 2,
+    "os.truncate": 1,
+    "os.chmod": 1,
+    "os.chown": 1,
+    "os.chflags": 1,
+    "os.lchflags": 1,
+    "os.utime": 1,
+    "shutil.rmtree": 1,
+}
 
 # Variables pointed at the temporary root. PATH, TEMP, TMP and TMPDIR are deliberately absent.
 ISOLATED_VARIABLES = (
@@ -67,6 +98,7 @@ class _GuardState:
     protected: tuple[str, ...] = ()
     proxy_paths: tuple[str, ...] = ()
     root: Path | None = None
+    models_allowance: tuple[str, ...] = ()  # read-only, opt-in only (see the module docstring)
     violations: list[str] = field(default_factory=list)
     active: bool = False
 
@@ -192,6 +224,39 @@ def compute_proxy_paths() -> tuple[str, ...]:
     return tuple(found)
 
 
+def compute_models_allowance(
+    env: Mapping[str, str], protected: tuple[str, ...], proxy_paths: tuple[str, ...]
+) -> tuple[str, ...]:
+    """The read-only models directory (normalised forms), or ``()`` without the opt-in.
+
+    The directory may lie inside the proxy's data directory (the default model directory does),
+    but a relative path, one at or above any protected location, or one inside a client-config
+    location is refused: the allowance must never make a client configuration, or the proxy's
+    own config or state, readable.
+    """
+    if env.get(MODELS_OPT_IN) != "1" or not env.get(MODELS_DIR_VARIABLE):
+        return ()
+    value = env[MODELS_DIR_VARIABLE]
+    if not os.path.isabs(value):
+        raise RuntimeError(f"{GUARD_NAME}: {MODELS_DIR_VARIABLE} must be an absolute path")
+    forms = _normalize(value)
+    client_paths = tuple(path for path in protected if path not in proxy_paths)
+    if any(_is_protected(path, forms) for path in protected) or any(
+        _is_protected(form, client_paths) for form in forms
+    ):
+        raise RuntimeError(
+            f"{GUARD_NAME}: {MODELS_DIR_VARIABLE} overlaps a protected location: {value}"
+        )
+    return forms
+
+
+def is_write_open(mode: object, flags: object) -> bool:
+    """Whether an ``open`` audit event's mode string or flags ask for more than reading."""
+    if isinstance(mode, str) and _WRITE_MODE_CHARACTERS.intersection(mode):
+        return True
+    return isinstance(flags, int) and bool(flags & _WRITE_FLAGS)
+
+
 def _is_protected(candidate: str, protected: tuple[str, ...]) -> bool:
     return any(candidate == path or candidate.startswith(path + os.sep) for path in protected)
 
@@ -201,21 +266,53 @@ def _forms(path: str) -> tuple[str, ...]:
     return _normalize(path)
 
 
-def _audit_hook(event: str, args: tuple[object, ...]) -> None:
-    if event != "open" or not _STATE.active or not args:
-        return
-    target = args[0]
+def _path_forms(target: object) -> tuple[str, tuple[str, ...]] | None:
+    """The text and comparable forms of an audit-event path argument, or ``None``."""
     if isinstance(target, int):  # a file descriptor: its open event already named the path
-        return
+        return None
     try:
         text = os.fsdecode(target)  # type: ignore[arg-type]
-        forms = _forms(text)
+        return text, _forms(text)
     except (TypeError, ValueError, OSError):
+        return None
+
+
+def _block(message: str) -> None:
+    _STATE.violations.append(message)
+    raise RealClientConfigAccessError(message)
+
+
+def _check_open(args: tuple[object, ...]) -> None:
+    found = _path_forms(args[0])
+    if found is None:
         return
+    text, forms = found
+    allowance = _STATE.models_allowance
+    if allowance and any(_is_protected(form, allowance) for form in forms):
+        mode = args[1] if len(args) > 1 else None
+        flags = args[2] if len(args) > 2 else None
+        if is_write_open(mode, flags):
+            _block(f"{GUARD_NAME}: blocked write open in the read-only models directory: {text}")
+        return  # a read-only open inside the allowance, which holds no protected location
     if any(_is_protected(form, _STATE.protected) for form in forms):
-        message = f"{GUARD_NAME}: blocked open of a real client-config or proxy path: {text}"
-        _STATE.violations.append(message)
-        raise RealClientConfigAccessError(message)
+        _block(f"{GUARD_NAME}: blocked open of a real client-config or proxy path: {text}")
+
+
+def _check_mutation(event: str, args: tuple[object, ...]) -> None:
+    allowance = _STATE.models_allowance
+    for target in args[: _MUTATING_EVENTS[event]]:
+        found = _path_forms(target)
+        if found is not None and any(_is_protected(form, allowance) for form in found[1]):
+            _block(f"{GUARD_NAME}: blocked {event} in the read-only models directory: {found[0]}")
+
+
+def _audit_hook(event: str, args: tuple[object, ...]) -> None:
+    if not _STATE.active or not args:
+        return
+    if event == "open":
+        _check_open(args)
+    elif _STATE.models_allowance and event in _MUTATING_EVENTS:
+        _check_mutation(event, args)
 
 
 def _isolate(root: Path) -> None:
@@ -258,7 +355,9 @@ def _install() -> None:
     if _is_protected(os.path.normcase(str(root)), protected):
         shutil.rmtree(root, ignore_errors=True)
         raise RuntimeError(f"{GUARD_NAME}: the temporary directory is inside a client config path")
+    allowance = compute_models_allowance(os.environ, protected, proxy_paths)
     _STATE.protected = protected
+    _STATE.models_allowance = allowance
     _STATE.proxy_paths = proxy_paths
     _STATE.root = root
     _isolate(root)
@@ -286,6 +385,12 @@ def protected_client_paths() -> tuple[str, ...]:
 def protected_proxy_paths() -> tuple[str, ...]:
     """The proxy's real data, config and state directories (normalised), also blocked."""
     return _STATE.proxy_paths
+
+
+@pytest.fixture(scope="session")
+def models_allowance() -> tuple[str, ...]:
+    """The read-only models directory (normalised), empty unless the real-model opt-in is set."""
+    return _STATE.models_allowance
 
 
 @pytest.fixture(scope="session")
