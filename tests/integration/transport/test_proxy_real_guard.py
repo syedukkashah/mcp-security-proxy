@@ -1,9 +1,13 @@
 """Opt-in: a real validated guard model through the stdio transport (P3-09, design section 4).
 
-Never in CI. Runs only with ``MCP_GUARD_TRANSPORT_MODELS=1``, the ``[guard]`` extra, a
-``validated`` registry entry whose files are in the proxy's model directory, and the measured
-stack that entry is pinned to; otherwise every case is skipped with the reason. Nothing is
-downloaded.
+Never in CI. Runs only with ``MCP_GUARD_TRANSPORT_MODELS=1``, ``MCP_GUARD_MODELS_DIR`` naming
+the model directory (an absolute path, the same one ``run --models-dir`` takes), the ``[guard]``
+extra, a ``validated`` registry entry whose files are in that directory, and the measured stack
+that entry is pinned to; otherwise every case is skipped with the reason. Nothing is
+downloaded. The session guard in ``tests/conftest.py`` redirects the proxy's own data directory
+into a temporary root, so the default model directory is empty here; under the opt-in it allows
+read-only opens in ``MCP_GUARD_MODELS_DIR`` and refuses writes there (ADR-0009). The proxy still
+verifies every registered file hash when the guard opens.
 
 These tests assert **coverage, not scores**: every descriptor inspection ends ``passed`` or
 ``flagged`` (never ``incomplete`` or ``inspection_failed``), and a short six-block result is not
@@ -14,9 +18,11 @@ to tune thresholds.
 PowerShell::
 
     $env:MCP_GUARD_TRANSPORT_MODELS = "1"
+    $env:MCP_GUARD_MODELS_DIR = "<absolute path of the guard model directory>"
     python -m uv run --no-sync pytest tests/integration/transport/test_proxy_real_guard.py
 
-POSIX shells: ``MCP_GUARD_TRANSPORT_MODELS=1 uv run --no-sync pytest <same path>``.
+POSIX shells: ``MCP_GUARD_TRANSPORT_MODELS=1 MCP_GUARD_MODELS_DIR=<dir> uv run --no-sync pytest
+<same path>``.
 """
 
 from __future__ import annotations
@@ -38,7 +44,7 @@ from mcp_security_proxy.core import (
     GuardSettings,
     ToolInspectionState,
 )
-from mcp_security_proxy.guard.artifacts import check_files, default_models_dir, profile_dir
+from mcp_security_proxy.guard.artifacts import check_files, profile_dir
 from mcp_security_proxy.guard.environment import detect_environment
 from mcp_security_proxy.guard.registry import REGISTRY, EntryStatus, RegistryError
 from mcp_security_proxy.guard.runtime import LocalGuard
@@ -58,6 +64,7 @@ _spec.loader.exec_module(harness)
 pytestmark = [pytest.mark.integration, pytest.mark.model]
 
 OPT_IN = "MCP_GUARD_TRANSPORT_MODELS"
+MODELS_DIR = "MCP_GUARD_MODELS_DIR"
 LOAD_TIMEOUT_S = 600.0
 # Generous: the model is loaded before listing, but CPU inference still takes time.
 SETTINGS = GuardSettings(
@@ -91,10 +98,19 @@ IMPACTS = {
 }
 
 
+def models_dir() -> Path | None:
+    """The opt-in model directory from ``MCP_GUARD_MODELS_DIR``, or ``None`` when unset."""
+    value = os.environ.get(MODELS_DIR, "")
+    return Path(value) if value else None
+
+
 def unavailable_reason(profile_id: str) -> str | None:
     """Collection-time checks only: no model runtime import, no hashing, no download."""
     if os.environ.get(OPT_IN) != "1":
         return f"{profile_id}: opt in with {OPT_IN}=1 on the measured stack"
+    root = models_dir()
+    if root is None or not root.is_absolute():
+        return f"{profile_id}: set {MODELS_DIR} to the absolute guard model directory"
     missing = [
         name
         for name in ("torch", "transformers", "tokenizers", "safetensors")
@@ -109,7 +125,7 @@ def unavailable_reason(profile_id: str) -> str | None:
         REGISTRY.require_loadable(profile_id, detect_environment(), production=True)
     except RegistryError as exc:
         return f"{profile_id}: {exc}"
-    directory = profile_dir(default_models_dir(), entry.profile)
+    directory = profile_dir(root, entry.profile)
     failed = [
         f"{c.path} ({c.state.value})"
         for c in check_files(entry.profile, directory, hashes=False)
@@ -143,7 +159,9 @@ def anyio_backend() -> str:
 def real_guard(profile_id: str) -> Iterator[LocalGuard]:
     from mcp_security_proxy.guard.loading import open_guard  # only once the case runs
 
-    guard = open_guard(GuardSettings(profile=profile_id))
+    root = models_dir()
+    assert root is not None  # unavailable_reason skipped the case otherwise
+    guard = open_guard(GuardSettings(profile=profile_id), models_dir=root)
     guard.start()
     try:
         yield guard
@@ -235,3 +253,29 @@ async def test_real_guard_covers_a_short_six_block_result(tmp_path, real_guard, 
         # Skip after leaving the block: inside it, the harness's anyio task group would
         # report the skip as an unhandled error in an exception group.
         pytest.skip(skip_reason)
+
+
+@pytest.mark.parametrize(
+    ("variables", "expected"),
+    [
+        ({}, f"opt in with {OPT_IN}=1"),
+        ({MODELS_DIR: "models"}, f"opt in with {OPT_IN}=1"),
+        ({OPT_IN: "1"}, f"set {MODELS_DIR}"),
+        ({OPT_IN: "1", MODELS_DIR: "models"}, f"set {MODELS_DIR}"),
+    ],
+    ids=["nothing", "directory-only", "opt-in-only", "relative-directory"],
+)
+def test_the_real_guard_cases_skip_without_the_opt_in_and_directory(
+    monkeypatch: pytest.MonkeyPatch, variables: dict[str, str], expected: str
+) -> None:
+    # Collection-time checks only: neither variable set, nothing is imported, hashed or opened.
+    monkeypatch.delenv(OPT_IN, raising=False)
+    monkeypatch.delenv(MODELS_DIR, raising=False)
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    profile_id = next(
+        p for p in REGISTRY.profile_ids if REGISTRY.get(p).status is EntryStatus.VALIDATED
+    )
+    reason = unavailable_reason(profile_id)
+    assert reason is not None
+    assert expected in reason

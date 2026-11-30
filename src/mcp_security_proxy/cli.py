@@ -78,6 +78,7 @@ class RunOptions:
     pins: Path | None  # None: the default pin store path
     upstream: tuple[str, ...]  # the upstream command and its arguments, never empty
     inspections: Path | None = None  # separate completed metadata inspections
+    models_dir: Path | None = None  # None: the default guard model directory (ADR-0009)
 
 
 def _server_id(value: str) -> str:
@@ -105,7 +106,8 @@ def _build_parser() -> argparse.ArgumentParser:
         usage=(
             "mcp-security-proxy run --server-id ID [--policy PATH] "
             "[--mode {none,deterministic,always,adaptive}] "
-            "[--events PATH] [--pins PATH] [--inspections PATH] -- COMMAND [ARG ...]"
+            "[--events PATH] [--pins PATH] [--inspections PATH] [--models-dir PATH] "
+            "-- COMMAND [ARG ...]"
         ),
     )
     run.add_argument("--server-id", required=True, type=_server_id, help="proxy-assigned server ID")
@@ -120,6 +122,14 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument("--pins", type=Path, help="tool pin store (default: user state dir)")
     run.add_argument(
         "--inspections", type=Path, help="tool inspection records (default: user state dir)"
+    )
+    run.add_argument(
+        "--models-dir",
+        type=Path,
+        help=(
+            "guard model directory for modes always and adaptive; registered file hashes are "
+            "still verified on start (default: user data dir)"
+        ),
     )
 
     policy = commands.add_parser(
@@ -318,6 +328,7 @@ def _run_command(options: RunOptions) -> int:
             ),
             pins=options.pins,
             inspections=options.inspections,
+            models_dir=options.models_dir,
         )
     except SessionError as exc:
         print(f"mcp-security-proxy run: {exc}", file=sys.stderr)
@@ -537,6 +548,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 pins=parsed.pins,
                 upstream=tuple(upstream),
                 inspections=parsed.inspections,
+                models_dir=parsed.models_dir,
             )
         )
     if parsed.command == "policy":

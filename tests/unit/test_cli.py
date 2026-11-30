@@ -239,7 +239,24 @@ def test_run_defaults(captured_run: list[RunOptions]) -> None:
     assert options.events is None
     assert options.pins is None
     assert options.inspections is None
+    assert options.models_dir is None
     assert options.upstream == ("srv",)
+
+
+def test_run_parses_models_dir(captured_run: list[RunOptions]) -> None:
+    assert main(["run", "--server-id", "fs", "--models-dir", "models", "--", "srv"]) == 0
+    (options,) = captured_run
+    assert options.models_dir == Path("models")
+    assert options.upstream == ("srv",)
+
+
+def test_run_help_documents_models_dir(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as raised:
+        main(["run", "--help"])
+    assert raised.value.code == 0
+    out = " ".join(capsys.readouterr().out.split())
+    assert "[--models-dir PATH]" in out
+    assert "registered file hashes are still verified on start" in out
 
 
 @pytest.mark.parametrize(
@@ -728,6 +745,47 @@ def test_run_refuses_bad_inspections_before_opening_guard(
     assert main(_run_argv(tmp_path, "--mode", "always", "--policy", str(policy))) == EXIT_USAGE
     assert (
         capsys.readouterr().err == "mcp-security-proxy run: cannot read tool inspection records\n"
+    )
+    assert not transport_calls
+
+
+@pytest.mark.parametrize("given", [None, "models"], ids=["absent", "given"])
+def test_run_passes_models_dir_to_build_session(tmp_path, monkeypatch, transport_calls, given):
+    seen: list[dict[str, Any]] = []
+
+    def fake_build_session(options, **kwargs):
+        seen.append(kwargs)
+        raise session.SessionError("stop before anything starts")
+
+    monkeypatch.setattr(cli, "build_session", fake_build_session)
+    extra = ("--models-dir", str(tmp_path / given)) if given else ()
+    assert main(_run_argv(tmp_path, "--mode", "always", *extra)) == EXIT_USAGE
+    (kwargs,) = seen
+    assert kwargs["models_dir"] == (tmp_path / given if given else None)
+    assert not transport_calls
+
+
+def test_run_models_dir_reaches_the_guard_and_keeps_its_static_checks(
+    tmp_path, monkeypatch, transport_calls, capsys
+):
+    import mcp_security_proxy.guard as guard_module
+
+    policy = tmp_path / "policy.toml"
+    policy.write_text(VALID_POLICY, encoding="utf-8")
+    seen: list[Path] = []
+
+    def opened(settings, *, models_dir):
+        seen.append(models_dir)  # the real open_guard verifies the files and hashes here
+        raise guard_module.ArtifactError("PRIVATE-HASH-MISMATCH")
+
+    monkeypatch.setattr(session, "open_guard", opened)
+    models = tmp_path / "models"
+    argv = _run_argv(tmp_path, "--mode", "adaptive", "--policy", str(policy), "--models-dir")
+    argv.insert(argv.index("--models-dir") + 1, str(models))
+    assert main(argv) == EXIT_USAGE
+    assert seen == [models]
+    assert capsys.readouterr().err == (
+        "mcp-security-proxy run: local guard is unavailable; run guard doctor\n"
     )
     assert not transport_calls
 
