@@ -587,6 +587,9 @@ Each needs a decision; my recommendation is in bold.
   on; the owner allowed merging on local test runs (Windows) meanwhile. Exit criterion 9 still
   needs the CI matrix before G5. P5-08 review found 4 important and 4 minor issues; the owner
   decided F3 (ADR-0016 note 2026-11-30); fixes run as P5-08a/b/c.
+- 2026-11-30: P5-08 review fixes merged (#113, #114, #115) and the ADR-0016 note with local CI
+  (#112). The full matrix passed locally on the final tree (`docs/worklogs/phase-5/G5.md`).
+  Remaining for G5: the owner's manual check and approval.
 - Not verified, to be settled by P5-00s or the owner: every Gemini CLI fact (not installed);
   whether `CLAUDE_CONFIG_DIR` moves `.claude.json`; how often and how Claude Code rewrites it;
   whether a rewritten project server needs approval again; Codex trust storage and profile
