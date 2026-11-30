@@ -24,6 +24,8 @@ uv run pytest
 uv run pytest -m "not integration"
 uv run pytest tests/unit/test_cli.py::test_version
 uv build
+python scripts/ci_local.py   (the CI matrix on this machine: Linux jobs in Docker, Windows
+                              natively; used while GitHub Actions is unavailable)
 
 implemented subcommands: run, policy validate (Phase 2);
                          guard download, guard doctor, guard validate (Phase 3);

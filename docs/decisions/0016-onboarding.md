@@ -134,3 +134,25 @@ file (absolute proxy path, absolute `--policy`, strict JSON round trip). It is a
 user-scope file; remote entries and desktop extensions are listed as not covered. Adapters for
 it start only after the P5-00s2 spike confirms the location and format; if the spike
 contradicts this, it returns to a design call. The contract gains `ClientId.CLAUDE_DESKTOP`.
+
+## Note 2026-11-30 (Phase 5 review, project entries that already start the proxy)
+
+Amends decision 10 for project scope (owner decision, 2026-11-30). A repository's
+`.mcp.json` can ship an entry that already starts the proxy with options `protect` never
+writes into a project file, such as a project-supplied `--policy`, `--events` or `--mode`.
+Shown as wrapped, it would read as protected while it runs under the repository's own rules.
+In project scope, an entry counts as wrapped only in the exact form `protect` writes there: the
+bare command `mcp-security-proxy` and, before the first `--`, exactly `run --server-id <id>`. Any
+other entry that starts the proxy there (a project-supplied `--policy` or other option, a path
+such as `./tools/mcp-security-proxy` to a file the repository ships, `uvx` or `python -m`) is
+therefore `not-supported` with reason
+`project_proxy_options`, shown as not covered in `discover`, `protect` and `status`, never
+offered by `protect` and never counted as protected. `restore` can still rebuild the original
+command from the arguments after `--`, naming the extra options by flag only. User and local
+scopes keep decision 10 as written. The contract gains `EntryReason.PROJECT_PROXY_OPTIONS`.
+
+The same review added two notices `protect` shows before writing a project file (it may be
+shared, and Claude Code asks to approve a changed project server again), and the contract
+additions approved by the orchestrator during implementation are recorded here for the owner:
+`ClientAdapter.resolve` (precedence and merged layers across one client's documents) and
+`ClientAdapter.parse` (a document from bytes, so restore can plan in memory).

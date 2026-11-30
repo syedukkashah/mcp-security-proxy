@@ -395,6 +395,8 @@ Opus.
 | P5-06 | Worker C | `telemetry/reader.py` and `status`; its `cli.py` lines after P5-05 | P5-05 |
 | P5-04b | Worker B | end-to-end tests: protect, then a fixture server through the wrapped entry and the real proxy process, then restore, byte-identical, for each client on Windows and Linux; subprocess tests for refusal without a terminal and for `--dry-run`; property tests for wrap and unwrap | P5-05 |
 | P5-07 | Worker A | `docs/onboarding.md` with PowerShell equivalents; overview, traceability, README and roadmap text | P5-04b, P5-06 |
+| P5-05b | Worker C | follow-up: `protect` and `restore` say why a file is never written; restore keeps records of a file that does not parse | P5-04b |
+| P5-08a/b/c | Workers | review fixes: restore over-restoring, project entries with proxy options (ADR-0016 note 2026-11-30), project-file notices, restore race test, shared lookup (a); argument masking (b); Codex CRLF insert and Windows platformdirs isolation in the test guard (c) | P5-08 review |
 | P5-08 | Fresh read-only review session, orchestrator, owner | whole-phase review, fixes, manual check, gate G5 | all |
 
 `cli.py` has one writer at a time: P5-05, then P5-06.
@@ -431,7 +433,9 @@ In CI, with no real client and no model:
 8. No configuration content appears in any event or log line. Backups and state are
    user-only on POSIX.
 9. Format, Ruff, mypy and the full test matrix pass; the architecture test covers the
-   `clients` rules.
+   `clients` rules. While GitHub Actions cannot run (owner, 2026-11-30), the matrix runs with
+   `scripts/ci_local.py` (`docs/development/testing.md`), and its summary for the commit
+   under review is recorded in the gate worklog.
 
 Manual, by the owner, like the Phase 3 smoke run and the Phase 4 check: in a throwaway root
 with every environment override from P5-04a, a throwaway project and fixture servers only. Run
@@ -577,6 +581,12 @@ Each needs a decision; my recommendation is in bold.
   `Claude_<id>` under `%LOCALAPPDATA%\Packages`, no `%APPDATA%\Claude`; folder names only,
   nothing opened). P5-00s2 must establish where the packaged app reads its configuration and
   whether outside edits are visible to it.
+- 2026-11-30: delivered and merged: P5-00s2 (#103), P5-01 (#105), P5-03 (#104), P5-02
+  (#106), P5-05 (#107), P5-06 (#108), P5-04b (#109), P5-07 (#110), P5-05b (#111); revision 2
+  (#98) merged by the owner. GitHub Actions could not start jobs (account billing) from #107
+  on; the owner allowed merging on local test runs (Windows) meanwhile. Exit criterion 9 still
+  needs the CI matrix before G5. P5-08 review found 4 important and 4 minor issues; the owner
+  decided F3 (ADR-0016 note 2026-11-30); fixes run as P5-08a/b/c.
 - Not verified, to be settled by P5-00s or the owner: every Gemini CLI fact (not installed);
   whether `CLAUDE_CONFIG_DIR` moves `.claude.json`; how often and how Claude Code rewrites it;
   whether a rewritten project server needs approval again; Codex trust storage and profile
