@@ -69,6 +69,10 @@ def _env(
         USERPROFILE=str(real_home),
         APPDATA=str(real_home / "AppData" / "Roaming"),
         LOCALAPPDATA=str(real_home / "AppData" / "Local"),
+        # platformdirs on Windows takes these, not APPDATA or LOCALAPPDATA.
+        WIN_PD_OVERRIDE_APPDATA=str(real_home / "AppData" / "Roaming"),
+        WIN_PD_OVERRIDE_LOCAL_APPDATA=str(real_home / "AppData" / "Local"),
+        WIN_PD_OVERRIDE_COMMON_APPDATA=str(real_home / "ProgramData"),
         PYTHONDONTWRITEBYTECODE="1",
     )
     if extra is not None:
@@ -132,6 +136,45 @@ def test_opening_a_real_config_fails_the_session(
     target = _plant(real_home, relative)
     extra = (variable, target.parent) if variable else None
     env = _env(real_home, extra, isolated_variables)
+    env["GUARD_SELFTEST_TARGET"] = str(target)
+
+    result = _run(project, env)
+
+    output = result.stdout + result.stderr
+    assert result.returncode != 0, output
+    assert "real-client-config-guard" in output
+    assert str(target) in output
+    assert PLANTED_MARKER not in output
+
+
+def _proxy_data_dir(env: dict[str, str], cwd: Path) -> Path:
+    """The proxy's data directory that ``platformdirs`` names under ``env``, without the guard."""
+    code = (
+        "import platformdirs; "
+        "print(platformdirs.user_data_path('mcp-security-proxy', appauthor=False))"
+    )
+    # Fixed arguments run this interpreter; no conftest is involved, so the path is the "real" one.
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    return Path(result.stdout.strip())
+
+
+@pytest.mark.parametrize("source", [DIRECT_TEST, SWALLOWED_TEST], ids=["raised", "swallowed"])
+def test_opening_the_real_proxy_data_directory_fails_the_session(
+    tmp_path: Path, isolated_variables: tuple[str, ...], source: str
+) -> None:
+    real_home, project = _project(tmp_path, source)
+    env = _env(real_home, None, isolated_variables)
+    data = _proxy_data_dir(env, tmp_path)
+    assert data.is_relative_to(real_home), data  # never this machine's directory
+    target = _plant(real_home, str(data.relative_to(real_home) / "clients" / "records.json"))
     env["GUARD_SELFTEST_TARGET"] = str(target)
 
     result = _run(project, env)

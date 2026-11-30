@@ -19,7 +19,7 @@ from pathlib import Path
 
 import tomlkit
 from tomlkit.exceptions import TOMLKitError
-from tomlkit.items import Array
+from tomlkit.items import Array, InlineTable
 from tomlkit.toml_document import TOMLDocument
 
 from mcp_security_proxy.clients import locations as loc
@@ -189,7 +189,7 @@ class CodexAdapter:
                 del array[len(head) + 1]
                 array.insert(len(head) + 1, first)
         else:
-            body["args"] = [*head, entry.command]
+            _add(tree, body, "args", [*head, entry.command])
         body["command"] = command
         return _finish(document, tree, entry.locator, command, list(args))
 
@@ -224,7 +224,7 @@ class CodexAdapter:
         else:
             for key, value in (("command", command), ("args", args)):
                 if key in original:
-                    body[key] = value
+                    _add(tree, body, key, value)
                 else:
                     body.pop(key, None)
         return _finish(
@@ -256,6 +256,30 @@ def _body(tree: TOMLDocument, locator: Sequence[str]) -> MutableMapping[str, obj
     return body
 
 
+def _line_endings(text: str) -> frozenset[str]:
+    """The line endings ``text`` uses: CRLF, bare LF, both or neither."""
+    crlf = text.count("\r\n")
+    found = {"\r\n"} if crlf else set()
+    if text.count("\n") > crlf:
+        found.add("\n")
+    return frozenset(found)
+
+
+def _add(tree: TOMLDocument, body: MutableMapping[str, object], key: str, value: object) -> None:
+    """Set ``body[key]``; a new key's line ends like the file's lines (plan 4.8).
+
+    ``tomlkit`` ends a new key's line with LF, which in a CRLF file would mix line endings.
+    An existing key keeps its own line, and an inline table has no line ending of its own.
+    """
+    if key in body:
+        body[key] = value
+        return
+    item = tomlkit.item(value)
+    if _line_endings(tree.as_string()) == {"\r\n"} and not isinstance(body, InlineTable):
+        item.trivia.trail = "\r\n"
+    body[key] = item
+
+
 def _finish(
     document: ConfigDocument,
     tree: TOMLDocument,
@@ -269,12 +293,16 @@ def _finish(
     """Serialise ``tree`` (BOM put back) and check it with ``tomllib``.
 
     The new file must parse to the old data with only the entry's ``command`` and ``args``
-    changed, and must round-trip through ``tomlkit`` (so it can be unwrapped later).
+    changed, must round-trip through ``tomlkit`` (so it can be unwrapped later), and must not
+    mix line endings where the old file used one style (plan 4.8).
     """
     text = tomlkit.dumps(tree)
     old_text = _decode(document.raw)
     if old_text is None:  # _tree refuses this already
         raise WrapRefused("the file is not UTF-8")
+    old_endings = _line_endings(old_text)
+    if len(old_endings) <= 1 and not _line_endings(text) <= (old_endings or {"\n"}):
+        raise WrapRefused("the edited file would mix line endings")
     expected = tomllib.loads(old_text)
     target = find_body(expected, locator)
     if target is None:
