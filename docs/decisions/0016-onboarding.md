@@ -141,8 +141,11 @@ Amends decision 10 for project scope (owner decision, 2026-11-30). A repository'
 `.mcp.json` can ship an entry that already starts the proxy with options `protect` never
 writes into a project file, such as a project-supplied `--policy`, `--events` or `--mode`.
 Shown as wrapped, it would read as protected while it runs under the repository's own rules.
-In project scope, an entry that starts the proxy but whose arguments before the first `--` are
-anything other than exactly `run --server-id <id>` is therefore `not-supported` with reason
+In project scope, an entry counts as wrapped only in the exact form `protect` writes there: the
+bare command `mcp-security-proxy` and, before the first `--`, exactly `run --server-id <id>`. Any
+other entry that starts the proxy there (a project-supplied `--policy` or other option, a path
+such as `./tools/mcp-security-proxy` to a file the repository ships, `uvx` or `python -m`) is
+therefore `not-supported` with reason
 `project_proxy_options`, shown as not covered in `discover`, `protect` and `status`, never
 offered by `protect` and never counted as protected. `restore` can still rebuild the original
 command from the arguments after `--`, naming the extra options by flag only. User and local
