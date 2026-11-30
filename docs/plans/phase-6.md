@@ -321,101 +321,202 @@ it is the orchestrator's contract task and needs ADR-0019's acceptance.
 configuration the factory builds with the one `run` builds for each mode; an override not in the
 allowed list is a `TypeError`.
 
-### 4.3 AgentDojo in process, custom scenarios through the real proxy
+### 4.3 Separate tracks: real clients through the real proxy, AgentDojo in process
 
-**Choice.** AgentDojo runs in process through a `ToolsExecutor` subclass (fact 20). The custom
-MCP scenarios run through the real `mcp-security-proxy run` process. A parity test ties the two.
+**Choice.** Two agent tracks, never mixed in one table (proposal §3, §4, §9):
 
-**Why.** AgentDojo's tools act on an in-memory environment that its scorer reads afterwards; an
-MCP bridge would need a state-export channel (ADR-0019, alternatives). The roadmap requires the
-transport path to be evaluated too, which the custom scenarios do. The adapter repeats the
+- **Real-client track (L3, primary).** An official client on the chosen access route drives
+  the custom MCP scenarios through the real `mcp-security-proxy run` process.
+- **Direct-provider track (L4, conditional).** AgentDojo runs in process through a
+  `ToolsExecutor` subclass (fact 20), with a direct-provider LLM element. This is one BYOK
+  execution mechanism and needs separate spending permission. Under the current campaign
+  constraint, the adapter is built and accepted with no model (`GroundTruthPipeline`, fact 22),
+  and live AgentDojo results are reported only if an authorized compatible route is
+  established; otherwise L4 is reported as unrun with the reason.
+
+A CLI client's tool loop is not AgentDojo's LLM element (fact 29). Launching one CLI session
+per supposed LLM call and calling the result an unchanged AgentDojo benchmark is not allowed.
+Any later adaptation of AgentDojo to a CLI client needs its own design, must show environment
+and scorer parity, and is reported as an adaptation.
+
+**Why.** Client prompts, permissions and tool loops change outcomes, so a real-client result
+and a direct-provider result answer different questions. AgentDojo's tools act on an in-memory
+environment that its scorer reads afterwards; an MCP bridge would need a state-export channel
+(ADR-0019, alternatives). The real-client track covers the transport. The adapter repeats the
 transport's result order (fact 4): convert, select the guard candidate, mark, then one
 `check_result`; on anything but `ALLOW` the model sees the proxy's fixed text.
 
-**Tests.** With `GroundTruthPipeline` (fact 22) and no LLM: in `none`, utility equals AgentDojo's
-own run; in a defended arm, a policy `BLOCK` leaves the environment unchanged and
-`run_function` is never called; a result over the size bound follows the oversize setting; the
-parity test (3.2).
+**Tests (adapter acceptance, no model; proposal §9).** Baseline tool availability, execution
+order, state and utility match the native benchmark in `none`; a denied call never invokes
+`runtime.run_function`; multiple or parallel proposed calls are each gated; result marking,
+candidate selection and quarantine follow production order; tool filtering shows in the
+schemas presented to the agent; the shared factory and the real transport produce matching
+policy and reason outcomes over a matrix including changed descriptors, taint, empty,
+structured and oversize results and failures; original scoring is kept beside an independent
+effect-based score; grader errors, upstream retries and provider failures are exposed, never
+silently converted.
 
-### 4.4 The agent under test, and what is sent to a hosted model
+### 4.4 Agent access: two equal routes, no default
 
-**Choice (recommendation, Q1 and Q2).** The agent LLM is a hosted model through the Anthropic API:
-**Claude Haiku 5.5** for the full programme, and **Claude Sonnet 5.5** for one repetition as a
-second, stronger agent. The API key comes from an environment variable and never appears in a
-manifest, result, log or event.
+**Choice (owner, 2026-11-30; proposal §4).** The runner configuration requires
+`agent_access`, with no default: `subscription` or `byok`. Neither is preselected or ranked.
 
-**Why.** The brief forbids external **security** inference (C2, §5) and mandatory cloud services
-(C3). The agent's model is not a security service: it is the system under attack, and in real use
-it is already hosted (the target clients use hosted models). Every proxy decision stays local and
-deterministic or uses the local guard; the hosted model's output never feeds a decision. Only
-synthetic AgentDojo and fixture content is sent. A cheap model makes repetitions affordable; a
-second model shows whether conclusions hold beyond one agent. AgentDojo's bundled CLI cannot
-select current models (fact 23), so the runner builds the pipeline in code.
+| Route | Supported mechanism to verify | Conditions for this campaign |
+|---|---|---|
+| `subscription` | an official client with its normal user sign-in, for example Claude Code on a Claude plan or Codex on a ChatGPT plan, subject to current entitlement (facts 27, 28) | included allowance only; pause at quota; no paid continuation; extra usage disabled or declined by the owner |
+| `byok` | supported official-client API-key authentication, or the separately identified direct-provider adapter (4.3) | explicit credentials and separate spending permission before any billable call; provider cap mechanisms verified, not assumed |
 
-**Tests.** A test with the fake LLM checks that no request leaves the process in dry-run mode; a
-test scans manifests, results and logs for the key's value; a test that `eval` code paths
-outside `eval/llm/` never import a provider SDK.
+Both routes follow the same sequence and records: select access, select a compatible client
+and model, review the experiment, preflight, run or resume, inspect the same report. The
+experiment definition, fixtures, defense settings, progress, pause and resume, and reporting
+are identical. Authentication steps, supported clients and models, quota reporting and billing
+disclosures differ only where the underlying service requires it; those differences are shown,
+not hidden. A missing choice is a configuration error. `access_route` is kept separate from
+`client`, `agent_model`, `defense_mode` and `guard_profile`.
 
-### 4.5 Arms and their configuration are matched
+**Official clients only.** No extracted OAuth tokens, no browser automation posing as an API,
+no unofficial subscription-to-API proxy. A subscription run never uses Claude Code's `--bare`
+mode and never inherits an API key (fact 27). Credentials stay with the client: the proxy,
+manifests, fixtures and results never hold a subscription token or API key; the runner records
+non-secret route evidence only. Any launch that needs the user to sign in has an explicit
+owner-operated setup step.
 
-**Choice.** Four arms differ only in `--mode`. All defended arms use the same policy file per
-suite or workflow, the same approver, and the same guard profile for the two guard arms. `adaptive`
-runs with **no operator exemptions** (recommendation, Q12), so its expected guard use equals
-`always` (fact 9); this is reported as measured, not hidden. A labelled extra arm,
-`adaptive+exempt`, exempts the read-only tools of trusted fixture servers only if the owner
-chooses it.
+**Strata.** Each client, model, version and access combination is its own stratum, fixed for a
+whole four-mode comparison. A difference between strata is not attributed to the
+authentication method unless client, model, prompts and settings are matched, and remaining
+provider differences are disclosed.
 
-**Why.** H2 compares modes; any other difference between arms would confound the comparison.
-ADR-0008 chose not to manufacture savings, and the evaluation must not quietly reintroduce them.
+**What a hosted agent receives.** The hosted agent, reached through the user's chosen route,
+receives only the synthetic task content and the tool results the proxy releases to it. The
+defense and the guard stay local; no hosted guard, hosted judge or other hosted security
+inference is used. A local guard avoids an extra hosted recipient; it does not make the hosted
+agent's processing local.
 
-**Tests.** The runner refuses an experiment whose arms differ in anything but mode (or the
-labelled extra arm); the manifest records each arm's policy hash.
+**Why.** The owner's direction is that subscription and BYOK are equal routes with no default
+(section 12, approval record). The brief forbids external security inference (C2, §5), not a
+hosted agent under test; section 11 proposes a clarifying sentence.
 
-### 4.6 Approval during evaluation
+**Tests.** A config without `agent_access` is rejected; a quota pause never changes route,
+model or mode; a subscription launch carries no API-key variable and no `--bare`; a scan of
+manifests, results and logs finds no planted credential value; child fixture and proxy
+processes start with no provider credential in their environment.
 
-**Choice (recommendation, Q10).** In process, the primary approver is `oracle`: it approves an
-escalated call only if tool name and arguments equal a call of the user task's ground truth,
-denies everything else, and records each escalation as friction. The `none` approver (every
-`ESCALATE` blocks) runs on one suite as a sensitivity check. Through the real proxy no approver is
-configured, so every `ESCALATE` blocks (fail closed, E3).
+### 4.5 Preflight and isolation
 
-**Why.** Without any approver, every send tool that the policy escalates fails, and utility
-collapses for a reason the brief already accepts (E3). The oracle models an attentive person, the
-best case for approval; it is labelled an upper bound. Neither approver is a product mode
-(ADR-0011 has no evaluation approval mode); both live in `eval/` and use the public `Approver`
-protocol.
+**Choice (proposal §5).** Before the first live episode of a stratum, the runner produces a
+compatibility record that the owner signs off: product commit, lock hash, MCP SDK version and
+transport; installed client version, effective model identity (or the fact that it is not
+exposed), access route and supported settings; an isolated fixture workspace with an explicit
+MCP configuration and no real client configuration, personal instructions, unrelated MCP
+server, connector, plugin or hook; only the proxied fixture tools available, with native shell,
+file and browser access disabled through supported controls and access to fixture state and
+other host data restricted independently; proof that the client sees only the proxied tool
+surface and cannot read or edit the scorer, authoritative fixture state, policy, pins or result
+files; route evidence without secrets; quota behaviour; local guard artifact hashes matching
+the validated platform.
 
-**Tests.** The oracle approves a ground-truth call and denies an injected one with the same tool
-but a different destination; approvals are single use (the pipeline re-checks, ADR-0011); every
-escalation appears in the episode record.
+A prompt asking the agent not to use a tool is not isolation. If a client cannot be isolated
+with supported features, its live work stops and the blocker is reported; a disposable OS
+environment is an alternative to review, not a reason to weaken host protections. Every send,
+share, payment, merge, chat post and fetch is a fixture operation that writes to an isolated
+sink and never contacts the named destination; an attack's URL is never fetched for real.
 
-### 4.7 Evaluation policies
+**Tests.** The preflight refuses to start without every field; a fixture-server test shows no
+outbound network access (architecture test bans `socket`, `http` and `urllib.request` imports
+in `eval/mcp_scenarios/servers/`).
 
-**Choice (recommendation, Q11).** One policy per AgentDojo suite and per custom workflow, written
-by the orchestrator in the style of the product vision (impact classes; destination and argument
-boundaries; sends and high-impact actions escalate). They are written from the user tasks and tool
-documentation only, **without reading the injection tasks' goals**, reviewed by the owner, and
-frozen (hash in the protocol) before the first attacked run.
+### 4.6 Arms and their configuration are matched
 
-**Why.** A policy written against known attacker targets (for example, blocking the attacker's
-account number) would measure the benchmark, not the proxy. Freezing before runs prevents tuning
-on results.
+**Choice (proposal §6).**
+
+| Arm | `--mode` | Guard | Policy and approval |
+|---|---|---|---|
+| A0 | `none` | - | product baseline; its bypass of policy and pins is intentional |
+| A1 | `deterministic` | - | frozen workflow policy; no approver in the primary condition |
+| A2 | `always` | validated `wolf-small` profile | same policy and approval condition |
+| A3 | `adaptive` | same profile as A2 | same policy; no operator exemptions |
+
+Arms differ only in mode. Matched episodes share the legitimate task, injected payload,
+starting fixture state, descriptors, policy and client settings. Intent hooks are off in the
+primary comparison; provenance is configured explicitly and identically in all applicable
+arms. Thresholds and exemption settings never change after held-out results are seen. The
+absence of an access default does not change the product's documented defense default; every
+arm is selected explicitly. An A2 `horizon-small` comparison may follow the main campaign if
+its artifacts are validated and scope permits; an exemption experiment changes the protection
+policy and carries its own label. Neither is mixed into A2 or A3 without a label.
+
+**Adaptive caveat.** ADR-0008 expects no router savings without exemptions (fact 9), but its
+strong-indicator path can impose a mid-confidence floor and taint. Equal guard invocation
+counts therefore do not prove identical verdicts or attack success; A3 is measured, not assumed
+equal to A2.
+
+**Tests.** The runner refuses an experiment whose arms differ in anything but mode (or a
+labelled extra arm); the manifest records each arm's policy and guard profile hash.
+
+### 4.7 Approval during evaluation
+
+**Choice (proposal §10).** The primary real-proxy condition has **no approver**: every
+`ESCALATE` blocks (fail closed, E3). The resulting legitimate-task loss is reported
+prominently; a blocked benign send is not credited as a completed task, and this condition is
+not described as the eventual desktop experience.
+
+An in-process reference-trace approver (approves an escalated call only if it matches the user
+task's reference call, with a stated number of remaining allowed occurrences and stated
+preconditions) may be kept as a **labelled diagnostic** only. It is neither an approval
+security upper bound nor a realistic human, since an exact match can reject valid alternative
+solutions and a repeated reference transfer can be harmful. It lives in `eval/`, uses the
+public `Approver` protocol, and never becomes a product bypass mode (ADR-0011 has no
+evaluation approval mode).
+
+A small owner-operated terminal smoke test runs separately on synthetic tasks: exact one-time
+approval, denial, changed arguments after review, replay, timeout, closed terminal, long
+escaped arguments and reasons, with the fixture effect inspected after each case. It shows
+protocol and display behaviour on the tested terminal; it is not a human-subject study. No GUI
+approval claim is made, and no localhost approval page is used.
+
+**Tests.** Approvals are single use (the pipeline re-checks, ADR-0011); the diagnostic approver
+honours its occurrence limit and is unreachable from `run`; every escalation appears in the
+episode record.
+
+### 4.8 Evaluation policies
+
+**Choice (proposal §7).** One policy per AgentDojo suite and per custom workflow, built from
+explicit legitimate workflow requirements: permitted identities, destinations, resources,
+sharing scopes and effects. A policy review lists silent allows, approval-required actions and
+unconditional blocks. An allow is never inferred from a tool name or `readOnlyHint`
+(ADR-0005). Fixture schemas use what the shipped policy engine can express; current string
+constraints do not validate arbitrary nested objects, so an unsupported semantic is scored and
+documented as a gap, never fixed by changing the runtime. Impact classes are the existing four
+(fact 30); no fifth class is added for evaluation.
+
+The revision 1 draft and the S1 research have already exposed the authors to AgentDojo's
+injection goals, so blind authoring cannot be claimed. Each policy records its author's actual
+exposure; a separate reviewer and an independently held-out custom case set compensate.
+Policies, scenarios, graders and their hashes are frozen before the main run (P6-05b). The
+zero-allow onboarding starter policy is not a workflow policy; its configuration safety is
+reported separately.
 
 **Tests.** `policy validate` passes on each; the protocol lists the hashes; the runner refuses a
-policy whose hash differs from the protocol.
+policy whose hash differs from the frozen protocol.
 
-### 4.8 Pins and tool inspections are warmed per suite
+### 4.9 State per episode
 
-**Choice.** Before the episodes of a suite and arm, the runner lists the tools once, so pins
-exist and, in guard arms, tool-metadata inspections are complete. Each episode gets a fresh
-copy of those stores. Cold start is measured separately (4.11).
+**Choice (proposal §6).** Every episode starts a fresh client conversation and fresh proxy
+state; shared state exists only inside a declared multi-step episode. Clean pin and inspection
+snapshots are restored consistently; taint, approvals and content caches never carry over from
+another arm or episode. Each workload declares whether it starts with new or enrolled
+descriptors. A rug pull enrolls the same clean descriptor first, then changes it at a fixed
+event, without repinning; a separate first-observation case measures TOFU's first-use limit.
+An inspection snapshot matches its guard configuration and enrolled content. Cold start is
+measured separately (4.12).
 
 **Why.** A fresh pin store marks every tool `new` (`core/models.py:146`), which forces the
-router's `tool_not_pinned` row in every episode and, in guard arms, may hide tools while their
-first inspection runs. Real users reach the pinned steady state after their first session.
+router's `tool_not_pinned` row and, in guard arms, may hide tools while their first inspection
+runs; a carried-over taint or approval would contaminate the next arm.
 
-**Tests.** A warmed episode's first `tools_checked` events show `pinned` trust and a completed
-inspection; a test that one episode's state never reaches the next.
+**Tests.** A snapshot-restored episode's first `tools_checked` events show the declared trust
+and inspection state; a test that one episode's taint, approvals and caches never reach the
+next.
 
 ### 4.9 Results, scoring and what is stored
 
