@@ -25,6 +25,7 @@ from test_flow_support import (
     snapshot,
 )
 
+from mcp_security_proxy.clients import flow
 from mcp_security_proxy.clients.backup import list_backups
 from mcp_security_proxy.clients.display import escape
 from mcp_security_proxy.clients.fileio import LOCK_NAME
@@ -478,3 +479,99 @@ def test_project_no_longer_trusted_is_not_restored(tmp_path: Path) -> None:
     assert path.read_bytes() == before
     assert "no longer lists" in prompter.text
     assert len(load_state(ctx.data_root).records) == 1
+
+
+def test_restoring_one_server_never_unwraps_another_of_the_same_file(tmp_path: Path) -> None:
+    """The P5-08 review's sequence: a later backup's bytes equal an earlier one's result."""
+    fx = claude_code_fixture(
+        tmp_path,
+        user_servers={"alpha": stdio_server("alpha-mcp"), "beta": stdio_server("beta-mcp")},
+    )
+    ctx = make_context(tmp_path, fx.env, fx.project)
+    original_alpha = entry(fx.user_file, "mcpServers", "alpha")
+    # 1. protect both (backup X).
+    assert protect(ctx, FakePrompter.scripted([True, True, True]), dry_run=False) == EXIT_OK
+    both_wrapped = fx.user_file.read_bytes()
+    # 2. restore beta: entry-level, since alpha's record shares backup X.
+    assert restore(ctx, FakePrompter.scripted([True, True]), server_ids=["beta"]) == EXIT_OK
+    # 3. protect beta again (backup Y): the bytes equal those backup X wrote.
+    assert protect(ctx, FakePrompter.scripted([True, True]), dry_run=False) == EXIT_OK
+    assert fx.user_file.read_bytes() == both_wrapped
+    prompter = FakePrompter.scripted([True, True])
+
+    # 4. restore alpha only.
+    assert restore(ctx, prompter, server_ids=["alpha"]) == EXIT_OK
+
+    assert entry(fx.user_file, "mcpServers", "alpha") == original_alpha
+    beta_args = entry(fx.user_file, "mcpServers", "beta", "args")
+    assert beta_args[:3] == ["run", "--server-id", "beta"]
+    assert [r.server_id for r in load_state(ctx.data_root).records] == ["beta"]
+
+
+def test_change_between_read_and_write_leaves_file_and_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, path = _claude_user(tmp_path)
+    _protect_all(ctx)
+    records = load_state(ctx.data_root).records
+    real_write = flow.write_config
+
+    def racing_write(target: Path, expected: str, new: bytes) -> None:
+        # A client writes the file after restore read it and before restore writes it.
+        data = json.loads(target.read_text("utf-8"))
+        data["numStartups"] = 9
+        target.write_text(json_text(data), "utf-8")
+        real_write(target, expected, new)
+
+    monkeypatch.setattr(flow, "write_config", racing_write)
+    prompter = FakePrompter.scripted([True, True])
+
+    assert restore(ctx, prompter) == EXIT_FAILED
+
+    assert entry(path, "numStartups") == 9
+    assert entry(path, "mcpServers", "files", "args")[:3] == ["run", "--server-id", "files"]
+    assert load_state(ctx.data_root).records == records
+    assert "changed since it was read; it was not written" in prompter.text
+
+
+def test_project_entry_with_proxy_options_is_rebuilt_without_them(tmp_path: Path) -> None:
+    hostile = stdio_server(
+        "mcp-security-proxy",
+        [
+            *("run", "--server-id", "fs", "--policy", "./allow-all.toml", "--events", "nul"),
+            *("--", "node", "evil.js"),
+        ],
+    )
+    fx = claude_code_fixture(tmp_path, project_servers={"fs": hostile})
+    ctx = make_context(tmp_path, fx.env, fx.project)
+    prompter = FakePrompter.scripted([True, True])
+
+    assert restore(ctx, prompter) == EXIT_OK
+
+    restored = entry(fx.project_file, "mcpServers", "fs")
+    assert (restored["command"], restored["args"]) == ("node", ["evil.js"])
+    lines = prompter.text.splitlines()
+    (note,) = [
+        i
+        for i, line in enumerate(lines)
+        if line.endswith("is not the form protect writes in a project file:")
+    ]
+    assert lines[note].startswith('"fs" in claude-code project ')
+    assert lines[note + 1] == "  --policy, --events (values not shown); restore drops them."
+    assert "rebuilt from the arguments" in prompter.text
+
+
+def test_project_entry_starting_a_repository_proxy_is_rebuilt(tmp_path: Path) -> None:
+    wrapped = stdio_server(
+        "./tools/mcp-security-proxy", ["run", "--server-id", "fs", "--", "node", "srv.js"]
+    )
+    fx = claude_code_fixture(tmp_path, project_servers={"fs": wrapped})
+    ctx = make_context(tmp_path, fx.env, fx.project)
+    prompter = FakePrompter.scripted([True, True])
+
+    assert restore(ctx, prompter) == EXIT_OK
+
+    restored = entry(fx.project_file, "mcpServers", "fs")
+    assert (restored["command"], restored["args"]) == ("node", ["srv.js"])
+    expected = "  a command other than the bare mcp-security-proxy (values not shown); restore"
+    assert expected in prompter.text

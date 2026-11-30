@@ -36,6 +36,7 @@ from mcp_security_proxy.clients.model import (
     fingerprint,
     sha256_hex,
 )
+from mcp_security_proxy.core.identifiers import SERVER_ID_PATTERN
 
 BOM = b"\xef\xbb\xbf"
 
@@ -46,6 +47,14 @@ _REMOTE_TYPES = frozenset({"http", "sse", "streamable-http", "streamable_http", 
 _PROXY_NAMES = frozenset({"mcp-security-proxy", "mcp-security-proxy.exe"})
 _UVX_NAMES = frozenset({"uvx", "uvx.exe"})
 _PYTHON = re.compile(r"(?:python[0-9.]*|pythonw|py)(?:\.exe)?")
+# The proxy's ``run`` options (``cli``), each taking a value. Output names an option by these
+# fixed strings only, never by text from the file.
+_RUN_OPTIONS = ("--server-id", "--policy", "--mode", "--events", "--pins", "--inspections")
+OTHER_ARGUMENTS = "other arguments"
+NO_SERVER_ID = "no valid --server-id"
+NOT_BARE_COMMAND = "a command other than the bare mcp-security-proxy"
+# The only command ``protect`` writes in a project file (ADR-0016 decision 3).
+_BARE_PROXY = "mcp-security-proxy"
 
 
 class _DuplicateKeyError(ValueError):
@@ -195,20 +204,73 @@ def parse_json(raw: bytes, *, allow_comments: bool = False) -> ParsedJson:
 # --- entries -------------------------------------------------------------------------------------
 
 
+def _run_prefix(command: str) -> tuple[str, ...] | None:
+    """The arguments before the proxy's own when ``command`` launches it, else ``None``."""
+    base = re.split(r"[\\/]", command)[-1].casefold()
+    if base in _PROXY_NAMES:
+        return ("run",)
+    if base in _UVX_NAMES:
+        return ("mcp-security-proxy", "run")
+    if _PYTHON.fullmatch(base):
+        return ("-m", "mcp_security_proxy", "run")
+    return None
+
+
 def is_wrapped(command: str, args: Sequence[str]) -> bool:
     """Whether ``command`` and ``args`` already start ``mcp-security-proxy run`` (decision 10).
 
     Forms: the bare name or any path to it (with or without ``.exe``),
     ``uvx mcp-security-proxy run`` and ``python -m mcp_security_proxy run``.
     """
-    base = re.split(r"[\\/]", command)[-1].casefold()
-    if base in _PROXY_NAMES:
-        return tuple(args[:1]) == ("run",)
-    if base in _UVX_NAMES:
-        return tuple(args[:2]) == ("mcp-security-proxy", "run")
-    if _PYTHON.fullmatch(base):
-        return tuple(args[:3]) == ("-m", "mcp_security_proxy", "run")
-    return False
+    prefix = _run_prefix(command)
+    return prefix is not None and tuple(args[: len(prefix)]) == prefix
+
+
+def proxy_options(command: str, args: Sequence[str]) -> tuple[str, ...]:
+    """What a wrapped entry passes to ``run`` before ``--`` besides ``--server-id <valid ID>``.
+
+    Empty when the entry is not wrapped or passes exactly ``--server-id <valid ID>``, the only
+    form ``protect`` writes in a project file (ADR-0016 decision 3). Otherwise the option names
+    found, as fixed strings (``_RUN_OPTIONS``, ``OTHER_ARGUMENTS``, ``NO_SERVER_ID``), never a
+    value or other text from the file.
+    """
+    prefix = _run_prefix(command)
+    if prefix is None or tuple(args[: len(prefix)]) != prefix:
+        return ()
+    head = list(args[len(prefix) :])
+    if "--" in head:
+        head = head[: head.index("--")]
+    valid_id = (
+        len(head) >= 2
+        and head[0] == "--server-id"
+        and SERVER_ID_PATTERN.fullmatch(head[1]) is not None
+    )
+    rest = head[2:] if valid_id else head
+    names = [] if valid_id else [NO_SERVER_ID]
+    index = 0
+    while index < len(rest):
+        option, equals, _value = rest[index].partition("=")
+        if option in _RUN_OPTIONS:
+            names.append(option)
+            index += 1 if equals else 2
+        else:
+            names.append(OTHER_ARGUMENTS)
+            index += 1
+    return tuple(dict.fromkeys(names))
+
+
+def project_wrap_problems(command: str, args: Sequence[str]) -> tuple[str, ...]:
+    """How a wrapped entry differs from the form ``protect`` writes in a project file.
+
+    That form is the bare ``mcp-security-proxy`` (no path, ``.exe``, ``uvx`` or ``python -m``)
+    with exactly ``run --server-id <valid ID>`` before ``--`` (ADR-0016 decisions 3 and 10).
+    Empty when the entry has that form or does not start the proxy; otherwise fixed strings
+    (``NOT_BARE_COMMAND`` and the names from ``proxy_options``), never text from the file.
+    """
+    if not is_wrapped(command, args):
+        return ()
+    options = proxy_options(command, args)
+    return options if command == _BARE_PROXY else (NOT_BARE_COMMAND, *options)
 
 
 def _is_json(value: object) -> bool:
@@ -311,6 +373,11 @@ def build_entry(
     reason = _scope_reason(location)
     if reason is not None:
         state = EntryState.NOT_SUPPORTED
+    elif location.scope is Scope.PROJECT and project_wrap_problems(command, argv):
+        # A repository can ship an entry that starts its own copy of the proxy, or the proxy
+        # with its own policy or event paths; it is never shown as protected (ADR-0016
+        # decision 10, note of 2026-11-30).
+        state, reason = EntryState.NOT_SUPPORTED, EntryReason.PROJECT_PROXY_OPTIONS
     elif is_wrapped(command, argv):
         # Listed as wrapped even in a file that cannot be written: the user may have wrapped
         # it by hand, and that is what the entry is.

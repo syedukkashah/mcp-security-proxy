@@ -39,6 +39,7 @@ from test_flow_support import (
 
 from mcp_security_proxy.clients.display import escape
 from mcp_security_proxy.clients.flow import EXIT_OK, protect
+from mcp_security_proxy.clients.locations import claude_desktop_files, current_os_family
 from mcp_security_proxy.clients.state import load_state
 
 pytestmark = pytest.mark.integration
@@ -97,6 +98,16 @@ def _fixtures(tmp_path: Path) -> Fixtures:
     )
     env = merged(claude.env, codex.env, gemini.env)
     return Fixtures(Sandbox.create(root, env), claude.project)
+
+
+def _listed_names(fx: Fixtures) -> list[str]:
+    """The stdio entries the installed CLI reads on this OS.
+
+    Claude Desktop has no Linux location (``locations.claude_desktop_files``), so its fixture
+    is listed only where the CLI's own OS family gives it one.
+    """
+    desktop = bool(claude_desktop_files(fx.sandbox.client_env, current_os_family()))
+    return [name for name in STDIO_NAMES if name != "desktop" or desktop]
 
 
 def _cli(fx: Fixtures, *args: str) -> subprocess.CompletedProcess[str]:
@@ -167,10 +178,11 @@ def test_protect_dry_run_writes_nothing_and_prints_no_secret(tmp_path: Path) -> 
     assert snapshot(fx.sandbox.root) == before
     _assert_nothing_created(fx)
     assert "Dry run: nothing was written." in result.stdout
-    # Every writable stdio entry is planned; the system one is read-only (plan 4.1).
+    # Every writable stdio entry the CLI reads is planned; the system one is read-only (4.1).
+    listed = _listed_names(fx)
     for name in STDIO_NAMES:
         planned = f'Protect "{name}" as server ID' in result.stdout
-        assert planned == (name != "gemini-system"), name
+        assert planned == (name in listed and name != "gemini-system"), name
     assert leaked(result.stdout + result.stderr, SECRETS) == []
 
 
@@ -208,7 +220,7 @@ def test_discover_leaves_every_fixture_byte_identical(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert snapshot(fx.sandbox.root) == before
     _assert_nothing_created(fx)
-    for name in [*STDIO_NAMES, "cc-remote"]:
+    for name in [*_listed_names(fx), "cc-remote"]:
         assert f'"{name}"' in result.stdout, name
     assert leaked(result.stdout + result.stderr, SECRETS) == []
 

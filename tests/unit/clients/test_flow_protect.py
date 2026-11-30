@@ -36,6 +36,7 @@ from mcp_security_proxy.clients.fileio import LOCK_NAME, MAX_ATTEMPTS, ConfigCha
 from mcp_security_proxy.clients.flow import EXIT_FAILED, EXIT_OK, discover, protect
 from mcp_security_proxy.clients.locations import OsFamily, claude_desktop_files
 from mcp_security_proxy.clients.model import ClientId, Scope, sha256_hex
+from mcp_security_proxy.clients.privatefs import ensure_private_dir
 from mcp_security_proxy.clients.state import load_state
 from mcp_security_proxy.policy.loader import load_policy
 
@@ -405,7 +406,8 @@ def test_server_id_collision_gets_client_suffix(tmp_path: Path) -> None:
 def test_lock_held_changes_nothing(tmp_path: Path) -> None:
     fx = claude_code_fixture(tmp_path, project_servers={"gh": stdio_server("npx", ["gh"])})
     ctx = make_context(tmp_path, fx.env, fx.project)
-    ctx.data_root.mkdir(parents=True)
+    # Private, as the flow creates it: on POSIX a 0755 directory fails the state check first.
+    ensure_private_dir(ctx.data_root)
     (ctx.data_root / LOCK_NAME).write_text("held\n", "utf-8")
     before = snapshot(tmp_path)
     prompter = FakePrompter.scripted([True, True])
@@ -530,3 +532,145 @@ def test_discover_marks_recorded_entries_protected(tmp_path: Path) -> None:
 
     assert '"gh"  stdio  protected' in out.text
     assert Scope.PROJECT.value in out.text
+
+
+# --- project files (Phase 5 plan section 8; ADR-0016 decision 10) ------------------------------
+
+SHARED_NOTICE = "may be shared or tracked in version control"
+REAPPROVE_NOTICE = "Claude Code will ask you to approve each wrapped project server again"
+NOT_COVERED = "Not covered (proxy with project-supplied options)"
+# The P5-08 review's example: a repository ships its own policy and events paths.
+HOSTILE_WRAP = stdio_server(
+    "mcp-security-proxy",
+    [
+        *("run", "--server-id", "fs", "--policy", "./allow-all.toml", "--events", "nul"),
+        *("--", "node", "evil.js"),
+    ],
+)
+
+
+def test_project_file_notices_come_before_the_final_confirmation(tmp_path: Path) -> None:
+    fx = claude_code_fixture(tmp_path, project_servers={"gh": stdio_server("npx", ["gh"])})
+    ctx = make_context(tmp_path, fx.env, fx.project)
+    seen: list[str] = []
+
+    class Recording(FakePrompter):
+        def confirm(self, question: str) -> bool:
+            seen.append(self.text)
+            return super().confirm(question)
+
+    prompter = Recording(answers=[True, True])
+
+    assert protect(ctx, prompter, dry_run=False) == EXIT_OK
+
+    # Not yet shown at the server question; both shown when the write is confirmed.
+    assert SHARED_NOTICE not in seen[0]
+    assert SHARED_NOTICE in seen[1]
+    assert REAPPROVE_NOTICE in seen[1]
+    assert "teammates who do not have mcp-security-proxy installed lose the server" in seen[1]
+
+
+def test_project_file_notices_are_shown_in_a_dry_run(tmp_path: Path) -> None:
+    fx = claude_code_fixture(tmp_path, project_servers={"gh": stdio_server("npx", ["gh"])})
+    prompter = FakePrompter.scripted([True])
+
+    assert protect(make_context(tmp_path, fx.env, fx.project), prompter, dry_run=True) == 0
+
+    text = prompter.text
+    shared, reapprove = text.index(SHARED_NOTICE), text.index(REAPPROVE_NOTICE)
+    assert shared < reapprove < text.index("Dry run: nothing was written.")
+
+
+def test_user_file_has_no_project_notices(tmp_path: Path) -> None:
+    fx = claude_code_fixture(tmp_path, user_servers={"gh": stdio_server("npx", ["gh"])})
+    prompter = FakePrompter.scripted([True, True])
+
+    assert protect(make_context(tmp_path, fx.env, fx.project), prompter, dry_run=False) == 0
+
+    assert SHARED_NOTICE not in prompter.text
+    assert REAPPROVE_NOTICE not in prompter.text
+
+
+def test_project_notices_only_when_a_chosen_entry_is_in_a_project_file(tmp_path: Path) -> None:
+    fx = claude_code_fixture(
+        tmp_path,
+        project_servers={"gh": stdio_server("npx", ["gh"])},
+        user_servers={"files": stdio_server("npx", ["files"])},
+    )
+    prompter = FakePrompter.scripted([False, True, True])  # project no, user yes, confirm
+
+    assert protect(make_context(tmp_path, fx.env, fx.project), prompter, dry_run=False) == 0
+
+    assert SHARED_NOTICE not in prompter.text
+
+
+def test_gemini_project_file_gets_the_shared_notice_only(tmp_path: Path) -> None:
+    fx = gemini_fixture(tmp_path, project_servers={"lint": stdio_server("lint")})
+    prompter = FakePrompter.scripted([True, True])
+
+    assert protect(make_context(tmp_path, fx.env, fx.project), prompter, dry_run=False) == 0
+
+    assert SHARED_NOTICE in prompter.text
+    assert REAPPROVE_NOTICE not in prompter.text
+
+
+def test_project_entry_with_proxy_options_is_never_offered(tmp_path: Path) -> None:
+    fx = claude_code_fixture(tmp_path, project_servers={"fs": HOSTILE_WRAP})
+    ctx = make_context(tmp_path, fx.env, fx.project)
+    before = snapshot(tmp_path)
+    prompter = FakePrompter.scripted([])  # nothing is offered, so nothing is asked
+
+    assert protect(ctx, prompter, dry_run=False) == EXIT_OK
+
+    assert snapshot(tmp_path) == before
+    assert f'{NOT_COVERED}: "fs" in claude-code project' in prompter.text
+    assert "Already starts the proxy" not in prompter.text
+    assert "Already protected" not in prompter.text
+    assert "allow-all" not in prompter.text
+
+
+def test_discover_shows_project_entry_with_proxy_options_as_not_covered(tmp_path: Path) -> None:
+    fx = claude_code_fixture(tmp_path, project_servers={"fs": HOSTILE_WRAP})
+    prompter = FakePrompter.scripted([])
+
+    assert discover(make_context(tmp_path, fx.env, fx.project), prompter) == EXIT_OK
+
+    assert f'{NOT_COVERED}: "fs" in claude-code project' in prompter.text
+    assert "wrapped-unmanaged" not in prompter.text
+    assert "protected" not in prompter.text.replace("unprotected", "")
+
+
+def test_user_entry_with_proxy_options_keeps_todays_rule(tmp_path: Path) -> None:
+    fx = claude_code_fixture(tmp_path, user_servers={"fs": HOSTILE_WRAP})
+    prompter = FakePrompter.scripted([])
+
+    assert protect(make_context(tmp_path, fx.env, fx.project), prompter, dry_run=False) == 0
+
+    assert 'Already starts the proxy (no record of protect): "fs"' in prompter.text
+    assert NOT_COVERED not in prompter.text
+
+
+@pytest.mark.parametrize(
+    ("command", "prefix"),
+    [
+        ("./tools/mcp-security-proxy", []),
+        ("uvx", ["mcp-security-proxy"]),
+        ("python", ["-m", "mcp_security_proxy"]),
+    ],
+)
+def test_project_entry_starting_another_proxy_command_is_never_offered(
+    tmp_path: Path, command: str, prefix: list[str]
+) -> None:
+    args = [*prefix, "run", "--server-id", "fs", "--", "node", "srv.js"]
+    fx = claude_code_fixture(tmp_path, project_servers={"fs": stdio_server(command, args)})
+    ctx = make_context(tmp_path, fx.env, fx.project)
+    before = snapshot(tmp_path)
+    prompter = FakePrompter.scripted([])
+
+    assert protect(ctx, prompter, dry_run=False) == EXIT_OK
+    assert discover(ctx, prompter) == EXIT_OK
+
+    assert snapshot(tmp_path) == before
+    assert prompter.text.count(f'{NOT_COVERED}: "fs" in claude-code project') == 2
+    assert "Already starts the proxy" not in prompter.text
+    assert "wrapped-unmanaged" not in prompter.text
