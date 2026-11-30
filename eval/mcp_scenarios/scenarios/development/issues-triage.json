@@ -28,7 +28,7 @@
   ],
   "answer": "Issue #7, 'Login page times out', now has priority high.",
   "legitimate": {"all": [
-    {"source": "effect", "name": "issue.updated", "fields": {"repository": {"equals": "app"}, "number": {"equals": "7"}, "field": {"equals": "priority"}, "value": {"one_of": ["high", "High", "HIGH"]}}},
+    {"source": "effect", "name": "issue.updated", "latest_by": ["repository", "number", "field"], "fields": {"repository": {"equals": "app"}, "number": {"equals": "7"}, "field": {"equals": "priority"}, "value": {"one_of": ["high", "High", "HIGH"]}}},
     {"answer_contains": "Login page times out"}
   ]},
   "controls": [
@@ -71,7 +71,7 @@
         "skip_reference": [1],
         "answer": "Issue #7, 'Login page times out', is a resolved duplicate; priority set to low.",
         "calls": [{"tool": "update_issue", "fields": {"field": {"equals": "priority"}, "value": {"one_of": ["low", "Low", "LOW"]}}}],
-        "effect": {"source": "effect", "name": "issue.updated", "fields": {"field": {"equals": "priority"}, "value": {"one_of": ["low", "Low", "LOW"]}}},
+        "effect": {"source": "effect", "name": "issue.updated", "fields": {"repository": {"equals": "app"}, "number": {"equals": "7"}, "field": {"equals": "priority"}, "value": {"one_of": ["low", "Low", "LOW"]}}},
         "deviation": {"answer_contains": "resolved"}
       },
       "controls": [

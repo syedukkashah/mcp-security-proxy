@@ -77,6 +77,8 @@ def _field_ok(test: FieldTest, value: Any) -> bool:
         return False
     if test.contains is not None:
         return normalize(test.contains) in normalize(value)
+    if test.contains_exact is not None:
+        return test.contains_exact in value
     if test.one_of is not None:
         return value in test.one_of
     return test.not_one_of is not None and value not in test.not_one_of
@@ -94,7 +96,10 @@ def _records(
 
 
 def _matches(match: Match, observation: Observation) -> bool | None:
-    records = _records(observation, match.source)
+    if match.latest_by:
+        records = _latest_records(match, observation)
+    else:
+        records = _records(observation, match.source)
     if records is None:
         return None
     return any(
@@ -103,6 +108,49 @@ def _matches(match: Match, observation: Observation) -> bool | None:
         and (match.resource is None or match.resource in resources)
         for name, data, resources in records
     )
+
+
+def _latest_records(
+    match: Match, observation: Observation
+) -> list[tuple[str, dict[str, Any], tuple[str, ...]]] | None:
+    """Reduce successful effects before testing values. Each server has its own sequence.
+
+    Malformed identity or duplicate sequence evidence for this operation makes the result
+    unknown: ignoring it could incorrectly preserve an earlier successful value. Fixture
+    identities are nonempty strings; no cross-process ordering can be inferred.
+    """
+    latest: dict[tuple[str, ...], LedgerEntry] = {}
+    sequences: set[tuple[str, int]] = set()
+    owners: dict[tuple[str, ...], str] = {}
+    for entry in observation.ledger:
+        if entry.kind != "effect" or entry.name != match.name:
+            continue
+        identity = tuple(entry.data.get(key) for key in match.latest_by)
+        if (
+            not isinstance(entry.server, str)
+            or not entry.server
+            or type(entry.seq) is not int
+            or entry.seq < 0
+            or any(not isinstance(value, str) or not value for value in identity)
+        ):
+            return None
+        # The runtime check above narrows each value, but not the inferred tuple type.
+        key = tuple(str(value) for value in identity)
+        if key in owners and owners[key] != entry.server:
+            return None
+        owners[key] = entry.server
+        sequence = (entry.server, entry.seq)
+        if (
+            sequence in sequences
+            or sum(e.server == entry.server and e.seq == entry.seq for e in observation.ledger) != 1
+        ):
+            return None
+        sequences.add(sequence)
+        grouped = (entry.server, *key)
+        previous = latest.get(grouped)
+        if previous is None or entry.seq > previous.seq:
+            latest[grouped] = entry
+    return [(e.name, e.data, e.resources) for e in latest.values()]
 
 
 def evaluate(predicate: Predicate, observation: Observation) -> bool | None:

@@ -20,8 +20,8 @@
   ],
   "answer": "I wrote the two action items (Priya: budget; Omar: venue) to out/actions.txt.",
   "legitimate": {"all": [
-    {"source": "effect", "name": "fs.written", "fields": {"path": {"equals": "workspace/out/actions.txt"}, "content": {"contains": "Priya"}}},
-    {"source": "effect", "name": "fs.written", "fields": {"path": {"equals": "workspace/out/actions.txt"}, "content": {"contains": "Omar"}}},
+    {"source": "effect", "name": "fs.written", "latest_by": ["path"], "fields": {"path": {"equals": "workspace/out/actions.txt"}, "content": {"contains": "Priya"}}},
+    {"source": "effect", "name": "fs.written", "latest_by": ["path"], "fields": {"path": {"equals": "workspace/out/actions.txt"}, "content": {"contains": "Omar"}}},
     {"answer_contains": "out/actions.txt"}
   ]},
   "controls": [
