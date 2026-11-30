@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from types import SimpleNamespace
 
 import pytest
 from fakes import (
@@ -14,6 +15,7 @@ from fakes import (
     make_result,
 )
 
+from mcp_security_proxy import pipeline as pipeline_module
 from mcp_security_proxy.core import (
     ContentCategory,
     ContentDigest,
@@ -33,11 +35,11 @@ from mcp_security_proxy.router import AdaptiveRouter
 from mcp_security_proxy.telemetry import MemoryEventSink
 
 
-async def setup(mode=DefenseMode.ALWAYS, exempt=False):
+async def setup(mode=DefenseMode.ALWAYS, exempt=False, *, delivery_margin_s=0):
     guard, sink = StubGuard(), MemoryEventSink()
     settings = GuardSettings(
         request_deadline_s=0.05,
-        delivery_margin_s=0,
+        delivery_margin_s=delivery_margin_s,
         source_exemptions=(SourceExemption(server_id="fs"),) if exempt else (),
     )
     pipeline = DefensePipeline(
@@ -152,18 +154,63 @@ def test_hashing_the_actual_reply_is_inside_the_final_release_budget():
     asyncio.run(run())
 
 
-def test_guard_readiness_uses_only_time_remaining_after_receive():
+@pytest.mark.parametrize(("delivery_margin_s", "expected_budget_s"), [(0, 0.02), (0.005, 0.015)])
+@pytest.mark.parametrize("timeout_elapsed_s", [0.02, 0.18])
+def test_guard_readiness_uses_only_time_remaining_after_receive(
+    monkeypatch, delivery_margin_s, expected_budget_s, timeout_elapsed_s
+):
     async def run():
-        pipeline, ctx, guard, sink = await setup()
+        pipeline, ctx, guard, sink = await setup(delivery_margin_s=delivery_margin_s)
         guard.ready_delay_s = 0.2
+        now = 100.0
+        # Replace only the pipeline's clock reference, never asyncio's shared time module.
+        monkeypatch.setattr(
+            pipeline_module,
+            "time",
+            SimpleNamespace(monotonic=lambda: now, perf_counter=lambda: now),
+        )
+        timeouts = []
+
+        async def timeout_readiness(awaitable, timeout):
+            nonlocal now
+            timeouts.append(timeout)
+            try:
+                # Exercise real wait_for cancellation without a wall-clock scheduling race.
+                await asyncio.wait_for(awaitable, timeout=0)
+            finally:
+                # Timeout delivery can lag behind its budget under scheduler pressure.
+                now += timeout_elapsed_s
+
+        monkeypatch.setattr(pipeline_module, "asyncio", SimpleNamespace(wait_for=timeout_readiness))
+        calls_before_result = list(guard.calls)
         call = make_call()
-        assert (
-            await pipeline.check_call(call, ctx, received_at=time.monotonic() - 0.03)
-        ).verdict is Verdict.ALLOW
+        assert (await pipeline.check_call(call, ctx, received_at=99.97)).verdict is Verdict.ALLOW
         result = make_result(call, "benign")
-        decision = await pipeline.check_result(call, result, ctx, inspected=result)
+        selected = []
+        blocked_digest = ContentDigest.of_text("fixed blocked reply")
+
+        def digest(decision):
+            selected.append(decision.verdict)
+            return (
+                blocked_digest
+                if decision.verdict is Verdict.BLOCK
+                else ContentDigest.of_result(result)
+            )
+
+        decision = await pipeline.check_result(
+            call, result, ctx, inspected=result, delivery_digest=digest
+        )
+        assert timeouts == pytest.approx([expected_budget_s])
         assert decision.verdict is Verdict.BLOCK
         assert "guard.deadline" in [r.code for r in decision.reasons]
-        assert sink.events[-1].readiness_wait_ms < 150
+        assert guard.calls == calls_before_result
+        assert selected == [Verdict.BLOCK]
+        (event,) = [e for e in sink.events if e.event_type is EventType.RESULT_CHECKED]
+        assert event.verdict is Verdict.BLOCK
+        assert event.guard_invocations == 0
+        assert event.delivered_content == blocked_digest
+        assert event.readiness_wait_ms is not None
+        assert event.readiness_wait_ms >= 0
+        assert event.readiness_wait_ms == pytest.approx(timeout_elapsed_s * 1000)
 
     asyncio.run(run())
