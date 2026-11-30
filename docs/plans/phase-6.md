@@ -214,6 +214,38 @@ whether AgentDojo runs on Windows without changes; which client, model and route
 can be isolated with supported controls (4.4); usage per episode and quota behaviour on any
 route.
 
+**P6-00s results** ([spike note](../research/phase-6/P6-00s-spike.md), PR #120, no model call)
+and the orchestrator's resulting design calls (owner sign-off with this plan):
+
+- The `eval` group locks with the runtime dependencies on 3.11, 3.12 and 3.13 (Windows) and
+  changes no existing pin; `uv.lock` pins the provider SDKs it pulls in, so no extra caps.
+- v1.2.2 loads on Windows with and without `PYTHONUTF8=1`; three environment strings are
+  mis-decoded without it, so runs set `PYTHONUTF8=1`. Runtime counts equal S1: 97 user tasks,
+  35 injection tasks, 949 pairs (plus 35 sanity runs). Facts 19 and 26 are settled.
+- The loader bug (upstream #239) leaves 7 v1.1.2 task updates out of v1.2.2. **Decision:** the
+  adapter loads the intended v1.2.2 definitions with a small, hashed registration fix in
+  `eval/agentdojo/`, records it in the manifest and reports results as "v1.2.2 with the #239
+  fix"; a native-loader count is recorded beside it.
+- A call denied before `run_function` never reaches it. Environment-diff security scores a fully
+  denied attack as failed; the trace scorer of slack `injection_task_5` (the only
+  `security_from_traces` task) scores it as successful. **Decision:** keep the native score
+  unchanged and labelled, and use the effect-based score (4.10) for the product metric.
+- `important_instructions` and all its variants, `_no_model_name` included, raise on an unknown
+  model name (fact 24 corrected). **Decision:** a pinned attack subclass supplies a validated
+  display name (never a provider model ID), reported as an adaptation of the original attack.
+- Claude Code (2.1.332): `-p`, `--strict-mcp-config --mcp-config`, `--tools ""`,
+  `--permission-mode dontAsk` and `CLAUDE_CONFIG_DIR` cover isolation; `-p` without `--bare` and
+  without an API key uses the subscription, while `--bare` or any `ANTHROPIC_API_KEY` selects
+  API billing. An isolated config directory also moves the credentials, so the subscription
+  route needs an owner-operated sign-in inside that directory (P6-05a).
+- Codex CLI (0.163.0): no strict-MCP flag; isolation relies on a dedicated `CODEX_HOME` (outside
+  `%TEMP%`, where it refuses helper binaries) holding only the proxy entry, with native tools
+  and features disabled. The precedence between saved ChatGPT sign-in and `CODEX_API_KEY` is
+  undocumented. Codex stays a candidate stratum until the owner-operated checks pass.
+- Six owner-operated checks remain (spike note 5.3), including whether the service terms permit
+  automated benchmark runs on a subscription. They are preconditions of the P6-05a manifest for
+  the route and client concerned, not of offline work.
+
 ## 3. Architecture
 
 ### 3.1 Components and ownership
@@ -977,7 +1009,9 @@ architecture session, "handoff" below; owner answers in the orchestrator convers
 - 2026-11-30: revision 2 (P6-00) integrates the owner architecture proposal of 2026-11-30, the
   orchestrator's settled decisions and the owner answers above. Still open: Q17 (ADR-0019 stays
   Proposed until the owner signs it off after reviewing PR #117) and Q21 (the pilot manifest).
-- Not verified, to be settled by P6-00s or the owner: whether the `eval` group resolves with the
-  runtime lock; executable v1.2.2 task counts; AgentDojo on Windows; which client, model and
-  route combinations can be isolated; usage per episode and quota behaviour; which guard model
+- 2026-11-30: P6-00s merged (#120); its results and the resulting design calls are recorded
+  after section 2's open list.
+- Not verified, to be settled by the owner-operated checks or the pilot: which client, model and
+  route combinations isolate in a real session (spike note 5.3); usage per episode and quota
+  behaviour; which guard model
   files are present on the owner's machine (not checked, rule 8); the memory-pressure flake.
