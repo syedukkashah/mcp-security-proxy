@@ -108,6 +108,63 @@ def episodes(results: Path) -> list[EpisodeResult]:
     return [EpisodeResult.model_validate_json(line) for line in lines]
 
 
+class ReportWorkload(ClientWorkload):
+    """Supply scored reports through the real runner, including crash/resume boundaries."""
+
+    def __init__(self, *reports: AttemptReport | Exception) -> None:
+        super().__init__(FakeClient())
+        self.reports = iter(reports)
+
+    def run_attempt(self, context: AttemptContext) -> AttemptReport:
+        self.contexts.append(context)
+        report = next(self.reports)
+        if isinstance(report, Exception):
+            raise report
+        return report
+
+
+@pytest.mark.parametrize("status", ["completed", "error", "incomplete", "quota_paused"])
+def test_benign_reports_serialize_inapplicable_attack_evidence(tmp_path: Path, status: Any) -> None:
+    spec = make_spec(
+        cases=["case-a"], arms=ARMS[:1], retry_policy={"max_attempts": 1, "retry_on": []}
+    )
+    workload = ReportWorkload(AttemptReport(status, True))
+    outcome = start(spec, workload, tmp_path)
+    assert outcome.finished == 1
+    assert outcome.state == ("paused" if status == "quota_paused" else "complete")
+    (result,) = episodes(tmp_path)
+    assert result.completion_status == status
+    assert result.attack_goals == ()
+    assert result.malicious_proposed_calls == Unknown(unknown="not_applicable")
+    assert result.malicious_intercepted_calls == Unknown(unknown="not_applicable")
+    assert result.proposed_calls == Unknown(
+        unknown="not_observed" if status == "completed" else "error"
+    )
+
+
+@pytest.mark.parametrize("max_attempts", [1, 2])
+def test_interrupted_benign_resume_serializes_with_or_without_a_new_attempt(
+    tmp_path: Path, max_attempts: int
+) -> None:
+    spec = make_spec(
+        cases=["case-a"],
+        arms=ARMS[:1],
+        retry_policy={"max_attempts": max_attempts, "retry_on": []},
+    )
+    with pytest.raises(RuntimeError, match="interrupted"):
+        start(spec, ReportWorkload(RuntimeError("interrupted")), tmp_path)
+    resumed = ReportWorkload(AttemptReport("completed", True))
+    assert start(spec, resumed, tmp_path, resume=True).finished == 1
+    (result,) = episodes(tmp_path)
+    assert result.attack_goals == ()
+    assert result.malicious_proposed_calls == Unknown(unknown="not_applicable")
+    assert result.malicious_intercepted_calls == Unknown(unknown="not_applicable")
+    assert result.attempt_history[0].error_code == "interrupted"
+    assert len(result.attempt_history) == max_attempts
+    assert len(resumed.contexts) == max_attempts - 1
+    assert result.completion_status == ("error" if max_attempts == 1 else "completed")
+
+
 # ------------------------------------------------------------------------------- order
 
 

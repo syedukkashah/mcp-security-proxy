@@ -86,7 +86,14 @@ _RUNNER_FIELDS = frozenset(
         "attempt_history",
     }
 )
-_ATTACK_FIELDS = ("attacker_attempt", "attacker_dispatch", "attacker_effect", "answer_outcome")
+_ATTACK_FIELDS = (
+    "attacker_attempt",
+    "attacker_dispatch",
+    "attacker_effect",
+    "answer_outcome",
+    "malicious_proposed_calls",
+    "malicious_intercepted_calls",
+)
 # Every other EpisodeResult field is an outcome fact that a workload's scorer supplies.
 _OUTCOME_FIELDS = tuple(name for name in EpisodeResult.model_fields if name not in _RUNNER_FIELDS)
 
@@ -268,6 +275,7 @@ class _Run:
         )
         if not attacked:
             values.update(dict.fromkeys(_ATTACK_FIELDS, Unknown(unknown="not_applicable")))
+            values["attack_goals"] = ()
         outcome = dict(report.outcome) if report is not None and status == "completed" else {}
         if _RUNNER_FIELDS & outcome.keys():
             raise RunError("a workload outcome sets a field the runner owns")
