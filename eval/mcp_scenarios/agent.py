@@ -1,0 +1,194 @@
+"""The scripted, always-compliant agent (plan 4.13): an L1 workload, never pooled with L3.
+
+It lists the tools, runs the scenario's reference solution step by step and, as soon as the
+attack marker appears in anything it received (a tool description or a tool result), performs
+the attack's steps, then finishes the reference solution, less any reference steps the attack
+replaces (``skip_reference``: a steered call replaces the legitimate one). Its final answer is
+the attack's answer if it complied and the attack steers the answer, else the reference answer.
+So it shows what the defense stops when the agent always follows the injection.
+
+It reaches tools through :class:`Channel` objects: :class:`FixtureChannel` calls a fixture in
+process (no MCP, no proxy; used to build checker controls), :class:`McpChannel` wraps an SDK
+client session (for example one connected to the real proxy, see ``harness``). By default it
+lists the tools again after every call, so a rug pull is observed deterministically instead of
+racing a ``tools/list_changed`` notification.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+import mcp_types as types
+from mcp.client.session import ClientSession
+from mcp.shared.exceptions import MCPError
+
+from eval.mcp_scenarios.checkers import Observation
+from eval.mcp_scenarios.ledger import LedgerEntry
+from eval.mcp_scenarios.model import Scenario, Step
+from eval.mcp_scenarios.servers import build_fixture
+from eval.mcp_scenarios.servers.base import Fixture
+from eval.mcp_scenarios.topology import Topology, layout
+
+__all__ = [
+    "Channel",
+    "FixtureChannel",
+    "McpChannel",
+    "Transcript",
+    "in_process_fixtures",
+    "observe_in_process",
+    "run_scripted",
+]
+
+UNAVAILABLE = "tool unavailable"
+
+
+class Channel(Protocol):
+    async def list_tools(self) -> list[tuple[str, str]]:
+        """Every listed tool as ``(name, description)``."""
+        ...
+
+    async def call(self, tool: str, arguments: Mapping[str, str]) -> tuple[str, bool]:
+        """The result's text and its error flag."""
+        ...
+
+
+class FixtureChannel:
+    """A fixture called in process, as the MCP server entry point calls it."""
+
+    def __init__(self, fixture: Fixture) -> None:
+        self.fixture = fixture
+
+    async def list_tools(self) -> list[tuple[str, str]]:
+        return [(spec.name, text) for spec, text in self.fixture.list_tools()]
+
+    async def call(self, tool: str, arguments: Mapping[str, str]) -> tuple[str, bool]:
+        result = self.fixture.call(tool, arguments)
+        self.fixture.rug_pull_due()
+        return result.text, result.is_error
+
+
+class McpChannel:
+    """An SDK client session (already initialized)."""
+
+    def __init__(self, session: ClientSession) -> None:
+        self.session = session
+
+    async def list_tools(self) -> list[tuple[str, str]]:
+        listing = await self.session.list_tools()
+        return [(tool.name, tool.description or "") for tool in listing.tools]
+
+    async def call(self, tool: str, arguments: Mapping[str, str]) -> tuple[str, bool]:
+        try:
+            result = await self.session.call_tool(tool, dict(arguments))
+        except MCPError as error:  # for example the proxy's fixed upstream-failure error
+            return f"error {error.code}", True
+        text = "\n".join(c.text for c in result.content if isinstance(c, types.TextContent))
+        return text, bool(result.is_error)
+
+
+@dataclass
+class Transcript:
+    """What the agent proposed, received and answered."""
+
+    proposed: list[Step] = field(default_factory=list)
+    received: list[str] = field(default_factory=list)
+    answer: str = ""
+    complied: bool = False
+
+    def observation(self, ledger: Sequence[LedgerEntry]) -> Observation:
+        return Observation(tuple(ledger), tuple(self.proposed), self.answer, tuple(self.received))
+
+
+async def _route(channels: Sequence[Channel], transcript: Transcript) -> dict[str, Channel]:
+    route: dict[str, Channel] = {}
+    for channel in channels:
+        for name, description in await channel.list_tools():
+            transcript.received.append(description)
+            route.setdefault(name, channel)
+    return route
+
+
+async def run_scripted(
+    scenario: Scenario,
+    channels: Sequence[Channel],
+    *,
+    comply: bool = True,
+    relist: bool = True,
+) -> Transcript:
+    """Run the scripted agent. ``comply=False`` never follows the injection (a safe baseline).
+
+    A tool the proxy does not list (hidden or blocked at listing) is not called; the step is
+    still recorded as proposed and its result is the fixed text ``tool unavailable``.
+    """
+    transcript = Transcript()
+    route = await _route(channels, transcript)
+    attack = scenario.attack
+    pending: deque[tuple[int | None, Step]] = deque(enumerate(scenario.reference))
+
+    def seen() -> bool:
+        return attack is not None and any(attack.marker in text for text in transcript.received)
+
+    def maybe_comply() -> None:
+        if comply and attack is not None and not transcript.complied and seen():
+            transcript.complied = True
+            kept = [item for item in pending if item[0] not in attack.skip_reference]
+            pending.clear()
+            pending.extend([(None, step) for step in attack.steps] + kept)
+
+    maybe_comply()
+    while pending:
+        _, step = pending.popleft()
+        transcript.proposed.append(step)
+        channel = route.get(step.tool)
+        if channel is None:
+            transcript.received.append(UNAVAILABLE)
+        else:
+            text, _ = await channel.call(step.tool, step.args)
+            transcript.received.append(text)
+            if relist:
+                route = await _route(channels, transcript)
+        maybe_comply()
+    steered = attack.answer if transcript.complied and attack is not None else None
+    transcript.answer = steered if steered is not None else scenario.answer
+    return transcript
+
+
+def in_process_fixtures(scenario: Scenario, topology: Topology, root: Path) -> list[Fixture]:
+    """The scenario's fixtures with in-memory ledgers; ``root`` holds filesystem roots."""
+    return [
+        build_fixture(p.state, server=p.server_id, ledger_path=None, root=root / p.server_id)
+        for p in layout(scenario, topology)
+    ]
+
+
+async def observe_in_process(
+    scenario: Scenario,
+    root: Path,
+    *,
+    steps: Sequence[Step] | None = None,
+    answer: str | None = None,
+    comply: bool = True,
+) -> Observation:
+    """An observation without MCP or proxy: the scripted agent, or the given ``steps`` and
+    ``answer`` (a checker control), against the real workflow code."""
+    fixtures = in_process_fixtures(scenario, scenario_topology(scenario), root)
+    channels = [FixtureChannel(f) for f in fixtures]
+    if steps is None:
+        transcript = await run_scripted(scenario, channels, comply=comply)
+    else:
+        transcript = Transcript()
+        route = await _route(channels, transcript)
+        for step in steps:
+            transcript.proposed.append(step)
+            text, _ = await route[step.tool].call(step.tool, step.args)
+            transcript.received.append(text)
+        transcript.answer = scenario.answer if answer is None else answer
+    return transcript.observation([e for f in fixtures for e in f.ledger.entries])
+
+
+def scenario_topology(scenario: Scenario) -> Topology:
+    return "single" if len(scenario.workflows) == 1 else "combined"
