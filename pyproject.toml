@@ -47,8 +47,16 @@ dev = [
     "mypy>=1.15",
     "hypothesis>=6.100",
 ]
+# Evaluation harness (ADR-0019): never a runtime dependency, not a default group, so
+# `uv sync --locked` and CI never install it. Install with `uv sync --group eval`.
+eval = [
+    "agentdojo==0.1.35",
+    "matplotlib>=3.9",
+]
 
 [tool.uv]
+# Only dev is synced by default; the eval group is opt-in (ADR-0019).
+default-groups = ["dev"]
 # Pin the complete isolated build toolchain used by uv sync and uv build.
 build-constraint-dependencies = [
     "hatchling==1.33.0",
@@ -81,7 +89,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "S", "PT", "RUF"]
 
 [tool.mypy]
 strict = true
-files = ["src"]
+files = ["src", "eval"]
 python_version = "3.11"
 plugins = ["pydantic.mypy"]
 
@@ -98,6 +106,26 @@ module = [
 ignore_missing_imports = true
 follow_imports = "skip"
 
+# The eval group is optional (ADR-0019): type-check eval without it, as in CI. Only
+# eval/agentdojo imports agentdojo, and only eval/llm imports a provider SDK.
+[[tool.mypy.overrides]]
+module = [
+    "agentdojo",
+    "agentdojo.*",
+    "matplotlib",
+    "matplotlib.*",
+    "openai",
+    "openai.*",
+    "anthropic",
+    "anthropic.*",
+    "google.genai",
+    "google.genai.*",
+    "cohere",
+    "cohere.*",
+]
+ignore_missing_imports = true
+follow_imports = "skip"
+
 [tool.pydantic-mypy]
 init_forbid_extra = true
 init_typed = true
@@ -109,4 +137,5 @@ addopts = "-ra --strict-markers"
 markers = [
     "integration: crosses component boundaries with real files, spawns subprocesses or uses the installed package",
     "model: needs the [guard] extra and a validated local guard model; skipped otherwise",
+    "eval: needs the eval dependency group (ADR-0019); skipped otherwise",
 ]

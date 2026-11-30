@@ -263,3 +263,139 @@ def test_module_respects_dependency_rules(path: Path) -> None:
         assert target in ALLOWED_INTERNAL[component], (
             f"{component} must not import {target} ({name})"
         )
+
+
+# ---------------------------------------------------------------------------- evaluation
+# ADR-0019 decision 1 and plan 3.1: the package never imports ``eval``; ``eval`` uses only
+# public names of the package; only ``eval/agentdojo`` imports AgentDojo and only ``eval/llm``
+# imports a provider SDK, so everything else in ``eval`` runs without the eval group.
+
+EVAL = SRC.parents[1] / "eval"
+EVAL_MODULES = sorted(EVAL.rglob("*.py"))
+AGENTDOJO_MODULES = {"agentdojo"}
+AGENTDOJO_ALLOWED = "agentdojo"
+PROVIDER_SDK_MODULES = {
+    "anthropic",
+    "cohere",
+    "google.genai",
+    "google.generativeai",
+    "mistralai",
+    "openai",
+}
+PROVIDER_SDK_ALLOWED = "llm"
+
+
+def _eval_imports(path: Path, root: Path) -> list[tuple[str, list[str]]]:
+    """Return ``(module, imported names)`` for every import in a module under ``root``."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    relative = path.relative_to(root.parent).with_suffix("")
+    module = list(relative.parts)
+    if module[-1] == "__init__":
+        module.pop()
+    is_package = path.name == "__init__.py"
+    found: list[tuple[str, list[str]]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.extend((alias.name, []) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            names = [alias.name for alias in node.names]
+            if node.level:
+                base = module if is_package else module[:-1]
+                base = base[: len(base) - (node.level - 1)]
+                prefix = ".".join(base)
+                found.append((f"{prefix}.{node.module}" if node.module else prefix, names))
+            elif node.module:
+                found.append((node.module, names))
+    return found
+
+
+def _eval_violations(path: Path, root: Path) -> list[str]:
+    """Every breach of the evaluation import rules in one module of the tree at ``root``."""
+    subpackage = path.relative_to(root).parts[0] if len(path.relative_to(root).parts) > 1 else ""
+    violations: list[str] = []
+    for name, names in _eval_imports(path, root):
+        if name.split(".")[0] == PACKAGE:
+            private = [part for part in name.split(".") if part.startswith("_")]
+            private += [item for item in names if item.startswith("_") or item == "*"]
+            if private:
+                violations.append(f"non-public package name {private} via {name}")
+        if _matches(name, AGENTDOJO_MODULES) and subpackage != AGENTDOJO_ALLOWED:
+            violations.append(f"agentdojo outside eval/{AGENTDOJO_ALLOWED}: {name}")
+        if _matches(name, PROVIDER_SDK_MODULES) and subpackage != PROVIDER_SDK_ALLOWED:
+            violations.append(f"provider SDK outside eval/{PROVIDER_SDK_ALLOWED}: {name}")
+    if _dynamic_imports(path):
+        violations.append("dynamic import, which bypasses the evaluation import rules")
+    return violations
+
+
+def _eval_imported(path: Path, root: Path) -> list[str]:
+    return [name for name, _ in _eval_imports(path, root) if name.split(".")[0] == "eval"]
+
+
+@pytest.mark.parametrize("path", MODULES, ids=lambda p: p.relative_to(SRC).as_posix())
+def test_package_never_imports_eval(path: Path) -> None:
+    assert _eval_imported(path, SRC) == [], "the package must not import eval"
+
+
+def test_eval_tree_is_found() -> None:
+    assert (EVAL / "model.py") in EVAL_MODULES
+
+
+@pytest.mark.parametrize("path", EVAL_MODULES, ids=lambda p: p.relative_to(EVAL).as_posix())
+def test_eval_respects_import_rules(path: Path) -> None:
+    assert _eval_violations(path, EVAL) == []
+
+
+@pytest.mark.parametrize(
+    ("relative", "source"),
+    [
+        ("runner/run.py", "from mcp_security_proxy.cli import _run_command"),
+        ("runner/run.py", "from mcp_security_proxy.transport import _server"),
+        ("runner/run.py", "import mcp_security_proxy.transport._server_side"),
+        ("runner/run.py", "from mcp_security_proxy.core import *"),
+        ("model.py", "import agentdojo"),
+        ("runner/run.py", "from agentdojo.agent_pipeline import AgentPipeline"),
+        ("llm/adapter.py", "import agentdojo.task_suite"),
+        ("model.py", "import openai"),
+        ("agentdojo/executor.py", "from anthropic import Anthropic"),
+        ("analysis/report.py", "from google import genai\nimport google.genai.types"),
+        ("runner/run.py", 'import importlib\nimportlib.import_module("openai")'),
+    ],
+)
+def test_eval_rule_detector_catches_violations(tmp_path: Path, relative: str, source: str) -> None:
+    root = tmp_path / "eval"
+    probe = root / relative
+    probe.parent.mkdir(parents=True, exist_ok=True)
+    probe.write_text(source, encoding="utf-8")
+    assert _eval_violations(probe, root), f"not detected: {source!r} in {relative}"
+
+
+@pytest.mark.parametrize(
+    ("relative", "source"),
+    [
+        ("agentdojo/executor.py", "from agentdojo.functions_runtime import FunctionsRuntime"),
+        ("llm/adapter.py", "import openai\nfrom anthropic import Anthropic"),
+        ("model.py", "from mcp_security_proxy.core import DefenseMode"),
+        ("runner/run.py", "from mcp_security_proxy.session import build_session"),
+        ("runner/run.py", "from . import _helpers"),
+    ],
+)
+def test_eval_rule_detector_allows_permitted_imports(
+    tmp_path: Path, relative: str, source: str
+) -> None:
+    root = tmp_path / "eval"
+    probe = root / relative
+    probe.parent.mkdir(parents=True, exist_ok=True)
+    probe.write_text(source, encoding="utf-8")
+    assert _eval_violations(probe, root) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["import eval", "import eval.model", "from eval import model", "from eval.model import X"],
+)
+def test_package_eval_detector_catches_imports(tmp_path: Path, source: str) -> None:
+    probe = tmp_path / PACKAGE / "component" / "module.py"
+    probe.parent.mkdir(parents=True)
+    probe.write_text(source, encoding="utf-8")
+    assert _eval_imported(probe, tmp_path / PACKAGE), f"not detected: {source!r}"
