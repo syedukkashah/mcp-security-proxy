@@ -765,7 +765,7 @@ owner of brief §8's planned row) are updated by P6-08.
 Each task is one pull request of about 1,000 changed lines or less, against `main`, with its own
 tests, docs and worklog (`docs/worklogs/phase-6/<task-id>.md`). Workers escalate design
 questions; they do not answer them. Code comments and docstrings point at ADRs and docs, not task
-IDs.
+IDs. No task adds a product subcommand.
 
 Models (AGENTS.md rule 11), all at effort `high`: **Opus 5.5** for every task except P6-07a and
 P6-08 (**Sonnet 5.5**, mechanical with a known answer). Test and lint runs may use Haiku for
@@ -775,35 +775,40 @@ not check out is redone on Opus.
 | ID | Owner | Model | Scope and exclusive files | Depends on |
 |---|---|---|---|---|
 | P6-00 | Orchestrator (this draft) | Opus | this plan, ADR-0019 draft, `docs/eval/protocol.md` draft | - |
-| P6-00s | Orchestrator, owner | Opus | kickoff spike, throwaway virtual environment outside the repository: `uv lock` with the `eval` group on 3.11-3.13 (does it resolve with the runtime lock?); import AgentDojo on Windows with and without `PYTHONUTF8=1`; count v1.2.2 tasks per suite by loading them; run `GroundTruthPipeline` on one task per suite through a stub `ToolsExecutor` subclass; check `security_from_traces` per suite; **no LLM call**. Result in `docs/research/phase-6/` | approval |
-| P6-00c | Orchestrator | Opus | ADR-0019 (accepted text) and the ADR-0002 note; `session.py` and the `cli._run_command` change; `eval/__init__.py`, `eval/model.py`; `eval` group in `pyproject.toml`, `uv.lock`; mypy and `.gitignore`; architecture-test rules (3.1); `tests/eval/conftest.py` with the `eval` marker | approval; P6-00s for the lock |
-| P6-03 | Worker A | Opus | `eval/runner/` (config, manifest, budget meter, response cache, resume, `python -m eval.run`), `eval/llm/` (interface, Anthropic client, fake LLM), the parity test harness; `tests/eval/test_runner_*.py` | P6-00c |
-| P6-02a | Worker B | Opus | `eval/mcp_scenarios/servers/` (six fixture servers), scenario files and checkers, the scripted agent, the proxy-spawning harness with temporary stores; `tests/eval/test_scenarios_*.py` | P6-00c |
-| P6-01 | Worker A | Opus | `eval/agentdojo/` (executor subclass, pipeline builder, attack with an explicit model name, executed-only re-scoring), `eval/approvers.py`; adapter tests with `GroundTruthPipeline` (marker `eval`) | P6-03, P6-00s |
-| P6-01p | Orchestrator, owner review | Opus | suite and workflow policies (4.7), written blind to injection goals; hashes into the protocol | P6-00c |
-| P6-02b | Worker B | Opus | the LLM agent over MCP (`eval/mcp_scenarios/agent.py`) using `eval/llm/`; latency driver (4.11); tests with the fake LLM | P6-02a, P6-03 |
-| P6-04 | Worker C | Opus | `eval/analysis/` and `python -m eval.report`: tables, figures, intervals, paired tests, threshold sweep; tests on synthetic results | P6-00c (schema) |
-| P6-05 | Orchestrator | Opus | `docs/eval/protocol.md` final: models, suites, attacks, sizes, repetitions, seeds, policies, cost estimate from the pilot; frozen before P6-06 main runs | P6-01, P6-02b, owner Q3 |
-| P6-06 | Orchestrator with the owner | Opus | pilot run (budget gate 1), then main runs (budget gate 2) on the owner's machine; latency runs; `docs/eval/results/` summaries and `docs/eval/results.md` | P6-05; owner budget approval |
+| P6-00s | Orchestrator, owner | Opus | kickoff spike, throwaway virtual environment outside the repository, **no paid call and no real client configuration inspected**: `uv lock` with the `eval` group on 3.11-3.13; import AgentDojo on Windows with and without `PYTHONUTF8=1`; load the v1.2.2 suites, export the exact task IDs and effective implementations, check the loader's version-registration issue (S1, #239) and `security_from_traces` per suite; run `GroundTruthPipeline` on one task per suite through a stub `ToolsExecutor` subclass; record the installed client versions, their isolation controls and authentication behaviour (facts 27-28) and which backends are unsupported. Result in `docs/research/phase-6/` | approval |
+| P6-00c | Orchestrator | Opus | ADR-0019 (accepted text) and the ADR-0002 note; `session.py` and the `cli._run_command` change; `eval/__init__.py`, `eval/model.py` (required `agent_access`, episode schema); `eval` group in `pyproject.toml`, `uv.lock`; mypy and `.gitignore`; architecture-test rules (3.1); `tests/eval/conftest.py` with the `eval` marker. Product defaults unchanged | approval; P6-00s for the lock |
+| P6-03 | Worker A | Opus | `eval/runner/` (config validation, preflight record, manifest, resumable sequential scheduler, quota pause, `python -m eval.run`), `eval/clients/` interface and fake client, `eval/llm/` interface, direct-provider adapter and fake LLM, the parity test harness; `tests/eval/test_runner_*.py`. Accepts: missing access choice rejected; no fallback; secrets absent; fixtures isolated | P6-00c |
+| P6-02a | Worker B | Opus | `eval/mcp_scenarios/servers/` (six fixture servers with effects ledgers), scenario files and checkers with positive and negative controls, the cross-server topologies, the scripted agent, the proxy-spawning harness with temporary stores; `tests/eval/test_scenarios_*.py` | P6-00c |
+| P6-01 | Worker A | Opus | `eval/agentdojo/` (executor subclass, pipeline builder, attack with a validated model name, original and effect-based scoring), `eval/approvers.py` (`none`; reference-trace diagnostic only if retained); adapter acceptance tests of 4.3 with `GroundTruthPipeline` (marker `eval`) | P6-03, P6-00s |
+| P6-01p | Orchestrator, owner review | Opus | suite and workflow policies (4.8) from legitimate requirements, author exposure recorded, policy review; hashes into the protocol | P6-00c |
+| P6-02b | Worker B | Opus | the official-client workflow driver (`eval/clients/` adapters for the clients P6-00s found isolable) and the local overhead driver `eval/perf/` (4.12); fake-client and stub tests first; measurements tagged by path and condition | P6-02a, P6-03 |
+| P6-04 | Worker C | Opus | `eval/analysis/` and `python -m eval.report`: tables, figures, missingness bounds, paired clustered intervals, classifier tables, exploratory threshold sweep; tests on hand-calculated synthetic results; no hosted judge | P6-00c (schema) |
+| P6-05a | Orchestrator | Opus | **pilot protocol** in `docs/eval/protocol.md`: frozen development cases, the pilot manifest (explicit access choice, compatible client and model, isolation evidence, guard profile, no-extra-spend controls, limits, retry and stop rules) | P6-01, P6-02b, P6-01p; owner's live-run go-ahead within the campaign constraint |
+| P6-06a | Orchestrator with the owner | Opus | **pilot run** on the owner's machine: feasibility, usage and quota, truncation, execution and scorer checks; every arm covered; findings stored and excluded from main estimates | P6-05a |
+| P6-05b | Orchestrator | Opus | **frozen main protocol**: final cases, repetitions, hashes, model settings, analysis, sample schedule and scope, reviewed after the pilot; protocol hash recorded | P6-06a; owner review |
+| P6-06b | Orchestrator with the owner | Opus | **main runs**: primary campaign, declared supplements, classifier assessment and overhead runs; `docs/eval/results/` summaries and `docs/eval/results.md`; incomplete or unrun cells published honestly | P6-05b; authorized live scope |
 | P6-07a | Worker C | Sonnet | remove the dead code listed in the P5-08a worklog (F8) from `clients/backup.py` (`list_backups`, `BackupListing`, `WholeFilePlan.lost`, `RestoreAction.FILE_MISSING`) and `clients/state.py` (`records_for_path`, `records_for_server`), with their tests; `posix_mode` stays (10) | approval |
 | P6-07b | Worker C | Opus | the memory-pressure flake in `tests/integration/transport/test_proxy_guard_modes.py`: reproduce, find the cause, fix (10) | approval |
 | P6-07c | Orchestrator (contract) then Worker C | Opus | access for the opt-in real-model test (10, Q16) | P6-00c |
-| P6-08 | Worker A | Sonnet | `docs/development/testing.md` evaluation section with PowerShell equivalents; overview, traceability H row, roadmap, README; `guard.md` pointers to results | P6-06 |
+| P6-08 | Worker A | Sonnet | `docs/development/testing.md` evaluation section with PowerShell equivalents; overview, traceability H row, roadmap, README; `guard.md` pointers to results | P6-06b |
 | P6-09 | Fresh read-only review session, orchestrator, owner | Opus | whole-phase review, fixes, gate G6 | all |
 
-`cli.py` has one writer: P6-00c, then P6-07c if Q16 is accepted. `pyproject.toml` and `uv.lock`
-have one writer: P6-00c.
+`cli.py` has one writer: P6-00c, then P6-07c (Q16 decided). `pyproject.toml` and `uv.lock`
+have one writer: P6-00c. P6-07b and P6-07c may be prerequisites for valid guard measurements;
+the dead-code cleanup (P6-07a) is not needed to start graders.
 
 ## 6. Execution order
 
 P6-00s and P6-00c first (P6-00c's lock change waits for the spike), with P6-07a and P6-07b
 alongside, since they touch no evaluation file. Then three lanes: runner (P6-03, then P6-01),
 scenarios (P6-02a, then P6-02b) and analysis (P6-04, against synthetic results). P6-01p runs
-beside them. P6-05 freezes the protocol when P6-01 and P6-02b are merged. P6-06 runs only after
-the owner approves the budget: first the pilot, then a second approval for the main runs.
-P6-08 and P6-09 close the phase. At most three writers at a time. A spike result that
-contradicts facts 17-24 (for example, a lock conflict) returns to a design call before P6-00c
-changes the lock.
+beside them. Then, in order, with no cycle: **pilot protocol** (P6-05a) → **pilot** (P6-06a) →
+**frozen main protocol** (P6-05b) → **main runs** (P6-06b). P6-06a needs the owner's live-run
+go-ahead; P6-06b needs the authorized live scope after the pilot review. P6-08 and P6-09 close the
+phase. At most three writers at a time. A spike result that contradicts facts 17-29 (for example,
+a lock conflict or a client that cannot be isolated) returns to a design call before P6-00c
+changes the lock. If product code changes during the experiments, affected cohorts restart or are
+reported separately. No launch dates or completion-hour promises before the pilot.
 
 ## 7. Exit criteria
 
@@ -814,72 +819,85 @@ In CI (local matrix while GitHub Actions is unavailable), with no model and no p
    `scripts/ci_local.py`, and its summary is recorded in the gate worklog.
 2. `run` builds its session through the factory, and the existing transport, approval and guard
    suites pass unchanged.
-3. Adapter tests (with the `eval` group, on the owner's machine): `GroundTruthPipeline` utility in
-   `none` equals AgentDojo's own; a policy `BLOCK` never calls `run_function`; results reach the
-   model marked exactly as the transport marks them.
+3. Adapter acceptance (4.3; with the `eval` group, on the owner's machine): native baseline
+   parity in `none`; a policy `BLOCK` never calls `run_function`; results reach the model marked
+   exactly as the transport marks them; original and effect-based scores both produced.
 4. The parity test gives identical verdict and reason-code sequences on both paths in all four
    modes with `StubGuard`.
-5. A rerun from the response cache reproduces the result files byte for byte with zero API calls;
-   the budget meter stops before the cap in its test.
-6. No committed result contains message text, a planted sentinel string or the API key; events
-   stay content-free.
+5. A config without `agent_access` is rejected; a quota pause never changes route, model or
+   mode; regenerating from saved outcomes is byte-identical.
+6. No committed result contains message text, a planted canary or a credential; events stay
+   content-free; child processes get no provider credential.
+7. The L1 enforcement matrix (protocol §8) shows zero prohibited dispatches in its specified
+   tests. This is a release condition for those contracts, not proof that all attacks are
+   prevented. A critical invariant failure is preserved, fixed, reviewed and rerun on a new
+   product commit; pre-fix and post-fix arms never share a primary table.
 
 From the runs, on the owner's machine:
 
-7. Every planned episode of the frozen protocol has a result line, or the results document says
-   which are missing and why (budget stop, error class).
-8. `python -m eval.report` regenerates every table and figure from saved results; the output
+8. Every planned episode of the frozen protocol has a result line, or the results document says
+   which are missing and why (quota pause, error class, unrun layer).
+9. `python -m eval.report` regenerates every table and figure from saved results; the output
    hashes are listed in `docs/eval/results.md`.
-9. `docs/eval/results.md` reports the H3 metrics per arm with intervals, both AgentDojo and
-   executed-only security, per-class results for the custom scenarios, latency with the machine
-   description, the cost actually spent, and the limitations of section 8. No figure appears that
-   is not in a results file.
-10. The follow-ups of section 10 are closed or carried to Phase 7 with a reason.
+10. `docs/eval/results.md` follows the report package of protocol §11: each evidence layer
+    separate; per-arm metrics with uncertainty and missingness bounds; original and effect-based
+    AgentDojo scores, or an explicit unrun status; the attempt, decision, dispatch, effect and
+    answer breakdown; classifier tables; overhead with the machine description; usage and quota
+    observations; the limitations of section 8. No figure appears that is not in a results file.
+    A negative finding is reported as found; no minimum improvement is required.
+11. The follow-ups of section 10 are closed or carried to Phase 7 with a reason.
 
-Manual, by the owner: review the policies before they are frozen; approve each budget gate; watch
-the pilot run start and stop on the budget meter in a deliberately low-cap dry run.
+Manual, by the owner: review the policies before they are frozen; sign off each stratum's
+preflight record; give the live-run go-ahead for P6-06a and the authorized scope for P6-06b; run
+the terminal approval smoke test (4.7).
 
 ## 8. Risks and residual risk
 
 | Risk | Handling | What remains |
 |---|---|---|
 | The `eval` group does not resolve with the runtime lock | spike before P6-00c; a separate lock for `eval` as fallback (design call) | a second lock to maintain |
-| AgentDojo is stale for current models (fact 23, 24) | pipeline built in code; attack model name set explicitly and recorded | results are not comparable with AgentDojo's published table |
-| Hosted model changes, is retired, or is non-deterministic | exact model ID and date in manifests; response cache; repetitions | reruns months later may differ |
+| A client cannot be isolated with supported controls | preflight record (4.5); stop that backend's live work and report | fewer strata; L3 may cover one client only |
+| Route confusion or an unintended billing credential | required `agent_access`, no fallback, no `--bare` and no inherited key on subscription (4.4) | provider-side behaviour outside the runner's view |
+| Quota limits or long runtimes | pilot measures usage; sequential resumable runs; preregistered reduced set if needed | smaller samples, narrower claims |
+| No authorized route for live AgentDojo | adapter accepted without a model; L4 reported as unrun | no live benchmark numbers |
+| AgentDojo is stale for current models (facts 23, 24) | pipeline built in code; attack model name validated and recorded | results not comparable with AgentDojo's published table |
+| Hosted model changes, is retired, or is non-deterministic | effective model and date in manifests; repetitions; no determinism promise | reruns months later may differ |
 | Benchmark contamination (models trained on AgentDojo) | stated as a limitation; custom scenarios are new | absolute rates may be optimistic for the no-defense arm |
-| Policies fitted to the benchmark | written blind to injection goals, reviewed, frozen (4.7) | policy style still reflects the authors' judgement |
-| The oracle approver is optimistic | labelled upper bound; `none` approver sensitivity run | real people approve some attacks |
-| `adaptive` equals `always` | expected (fact 9); reported, optional labelled exemption arm | H2's "adaptive saves inference" may not be shown |
-| Guard runs only on one Windows stack | latency and guard arms there only; machine recorded | no Linux or macOS guard numbers |
-| Cost overrun | worst-case meter, owner-set provider spend limit, pilot first, cache | estimates may be off until the pilot |
-| Rate limits or long runtimes | resumable runner; bounded concurrency outside latency runs | the schedule depends on the owner's tier (unverified) |
-| In-process path differs from the transport | shared factory; parity test; real-proxy scenarios | MCP reply rebuilding is covered only by the custom scenarios |
-| Our own scenarios favour our defense | scripted always-compliant agent; scenarios fixed before runs; AgentDojo as external benchmark | scenario authorship bias |
-| Memory pressure with torch loaded | sequential guard arms; one shared guard instance per process in process | slower runs |
-| Hidden benign tools from guard false positives | measured as utility loss and reported | - |
-| AgentDojo trace scoring | both scores reported (4.9) | readers may quote only one |
+| Policies fitted to known attacks | authoring from legitimate requirements; exposure disclosed; separate review; held-out cases (4.8) | author exposure cannot be undone |
+| No approver lowers utility | reported prominently; reference-trace diagnostic labelled (4.7) | utility with a real person approving is not measured |
+| `adaptive` equals `always` in invocations | expected (fact 9); verdicts measured independently (4.6) | H2's "adaptive saves inference" may not be shown |
+| Guard runs only on one Windows stack | guard arms and overhead there only; machine recorded | no Linux or macOS guard numbers |
+| In-process path differs from the transport | shared factory; parity test; real-proxy scenarios | MCP reply rebuilding covered only by the real-proxy track |
+| Our own scenarios favour our defense | scripted always-compliant agent; cases frozen before runs; held-out families; AgentDojo as external benchmark | scenario authorship bias |
+| Memory pressure with torch loaded | sequential guard arms; P6-07b | slower runs |
+| Hidden benign tools from guard false positives | measured as benign intervention and utility loss | - |
+| AgentDojo trace scoring | both scores reported (4.10) | readers may quote only one |
 
 ## 9. Out of scope for Phase 6
 
 Guard fine-tuning or a new training dataset (brief §5); changing default thresholds or the
-default profile (4.14, later ADR-0009 note); comparing AgentDojo's built-in defenses (fact 25);
-the gated PG2 22M profile; policy-triggered or cross-server taint (ADR-0018, unless Q13 decides
-otherwise); remote upstreams (ADR-0017); a human-subject study of approval; Linux or macOS guard
-validation; publishing results outside the repository; a graphical dashboard; the Phase 7 items
+default profile (4.15, later ADR-0009 note); comparing AgentDojo's built-in defenses (fact 25);
+the gated PG2 22M profile; policy-triggered or cross-server taint (ADR-0018; measured as a
+boundary, not built); HTTP upstreams (ADR-0017); a native approval UI, a first-use walkthrough
+and hardware guidance (later phases); a localhost approval page (never); a human-subject study of
+approval; Linux or macOS guard validation; any paid API run, BYOK charge, extra usage, model
+download, hosted guard or judge, or real service account without separate explicit owner
+permission; publishing results outside the repository; a graphical dashboard; the Phase 7 items
 (approval UX, example policies, hardening backlog), although Phase 6 policies may later seed the
-`examples/` policies.
+`examples/` policies. Product claims never cover vendor-hosted connectors, native shell or file
+tools, unproxied servers, malicious server internals or all unseen attacks.
 
 ## 10. Follow-ups from Phase 5
 
 | Item | Recommendation |
 |---|---|
-| The opt-in real-model test (`tests/integration/transport/test_proxy_real_guard.py`, `MCP_GUARD_TRANSPORT_MODELS=1`) finds models through `default_models_dir()` (`:112`), which the session guard now redirects into the temporary root, so it skips; opening the real directory is blocked (P5-08c worklog §3; G5) | **In** (P6-07c, Q16): add `run --models-dir PATH` (the proxy already verifies registered file hashes on start, `guard/loading.py:29-43`); the test reads `MCP_GUARD_MODELS_DIR` and passes it; the session guard allows read-only opens under that directory only when the opt-in is set. ADR-0009 note |
+| The opt-in real-model test (`tests/integration/transport/test_proxy_real_guard.py`, `MCP_GUARD_TRANSPORT_MODELS=1`) finds models through `default_models_dir()` (`:112`), which the session guard now redirects into the temporary root, so it skips; opening the real directory is blocked (P5-08c worklog §3; G5) | **In** (P6-07c, Q16 decided): add `run --models-dir PATH` (the proxy already verifies registered file hashes on start, `guard/loading.py:29-43`); the test reads `MCP_GUARD_MODELS_DIR` and passes it; the session guard allows read-only opens under that directory only when the opt-in is set. ADR-0009 note |
 | Dead code from the P5-08a worklog (F8): `backup.list_backups` / `BackupListing`, `state.records_for_path` / `records_for_server`, `WholeFilePlan.lost`, `RestoreAction.FILE_MISSING`, `BackupFile.posix_mode` (recorded, never read) | **In** (P6-07a): remove, except `BackupFile.posix_mode`, which a restore could use to restore permissions; that one goes to the Phase 7 backlog with a decision |
 | `tests/integration/transport/test_proxy_guard_modes.py` flakes under memory pressure (reported by the orchestrator; **not reproduced here**). The file has tight timing tests (`inspection_timeout_s=0.01` at `:232`, `request_deadline_s=0.1` and a 0.35 s sleep at `:256-265`); whether they cause it is a hypothesis | **In** (P6-07b): reproduce under a memory limit, find the cause, fix the test or the code; never a blind retry or a skip |
 | Local CI: GitHub Actions cannot start jobs; `scripts/ci_local.py` runs the matrix | **Keep** as the gate check for every Phase 6 pull request and G6; the eval group stays out of CI; the owner decides when GitHub Actions returns |
 | ADR-0016 note of 2026-11-30 (project-entry command forms) awaiting the owner's confirmation (G5) | **Owner**, at G5; not a Phase 6 task |
-| ADR-0018 B (policy-triggered taint) "decide when the Phase 6 plan is drafted" | **Owner, Q13**; recommendation: leave it out of Phase 6 |
-| ADR-0008 and ADR-0011 "revisit after Phase 6" (indicator precision, prompt load) | **In** as report tables (4.13); any decision change is a later ADR note |
+| ADR-0018 B (policy-triggered taint) "decide when the Phase 6 plan is drafted" | **Settled** (Q13): not before the runs; the cross-server supplement measures the existing boundary; B is decided in the Phase 8+ plan |
+| ADR-0008 and ADR-0011 "revisit after Phase 6" (indicator precision, prompt load) | **In** as report tables (4.14); any decision change is a later ADR note |
 
 ## 11. Proposed brief amendments
 
