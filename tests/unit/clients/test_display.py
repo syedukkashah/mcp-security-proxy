@@ -160,3 +160,100 @@ def test_render_entry_lists_env_names_with_masked_values(tmp_path: Path) -> None
     assert 'command: "npx"' in text
     assert 'args: ["gh"]' in text
     assert 'settings: {"type":"stdio"}' in text
+
+
+# Credential forms from the review of decision 6; each must lose its "S3CR3T" value.
+_LEAKY_ARGS = [
+    ["-e", "GITHUB_PERSONAL_ACCESS_TOKEN=S3CR3T"],
+    ["-e", "ANY_NAME=S3CR3T"],
+    ["--env", "ANY_NAME=S3CR3T"],
+    ["--env=ANY_NAME=S3CR3T"],
+    ["-eANY_NAME=S3CR3T"],
+    ["API_KEY=S3CR3T", "node", "x.js"],
+    ["-H", "X-Api-Key: S3CR3T"],
+    ["--header", "Authorization: Basic S3CR3T"],
+    ["--header=X-Api-Key: S3CR3T"],
+    ["--key", "S3CR3T"],
+    ["--private-key=S3CR3T"],
+    ["--password:S3CR3T"],
+    ["/c", "set TOKEN=S3CR3T&& npx srv"],
+    ["/c", 'set "TOKEN=S3CR3T S3CR3T"&& npx srv'],
+    ["-c", "docker run -e ANY=S3CR3T img && curl -H 'X-Api-Key: S3CR3T' h"],
+    ["X-Api-Key:", "S3CR3T"],
+    ["--session", "S3CR3T"],
+    ["--session-id=S3CR3T"],
+    ["--pat", "S3CR3T"],
+    ["GITHUB_PAT=S3CR3T"],
+    ["--apiKey=S3CR3T"],
+    ["--token=S3CR3T with spaces S3CR3T"],
+    ['TOKEN=ab"S3CR3T S3CR3T"S3CR3T'],
+    ["--opts=API_KEY=S3CR3T,mode=1"],
+    ["--api-key", "S3CR3T"],
+    ["--apikey=S3CR3T"],
+    ["--client-secret", "S3CR3T"],
+    ["Authorization: Bearer S3CR3T"],
+    ["https://u:S3CR3T@h.test/"],
+]
+
+
+@pytest.mark.parametrize("args", _LEAKY_ARGS, ids=lambda args: " ".join(args))
+def test_mask_args_hides_every_listed_credential_form(args: list[str]) -> None:
+    masked = display.mask_args(args)
+    assert len(masked) == len(args)
+    assert not any("S3CR3T" in arg for arg in masked), masked
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (["-e", "GH_TOKEN=x"], ["-e", "GH_TOKEN=***"]),
+        (["-e", "FOO"], ["-e", "FOO"]),
+        (["--env=FOO=x"], ["--env=FOO=***"]),
+        (["API_KEY=x", "node"], ["API_KEY=***", "node"]),
+        (["-H", "X-Api-Key: x"], ["-H", "X-Api-Key: ***"]),
+        (["-H", "Accept: text/plain"], ["-H", "Accept: text/plain"]),
+        (["--password:x"], ["--password:***"]),
+        (["/c", "set TOKEN=x&& npx srv"], ["/c", "set TOKEN=***&& npx srv"]),
+        (["--key", "x", "--port", "8080"], ["--key", "***", "--port", "8080"]),
+    ],
+)
+def test_mask_args_keeps_names_and_the_rest_readable(args: list[str], expected: list[str]) -> None:
+    assert display.mask_args(args) == expected
+
+
+def test_plain_arguments_stay_readable() -> None:
+    plain = [
+        "-y",
+        "@modelcontextprotocol/server-github",
+        "/home/u/app",
+        r"C:\Users\u\app",
+        "--port",
+        "8080",
+        "--port=8080",
+        "PATH=/usr/bin",
+        "--path=/srv/data",
+        "--pattern=*.py",
+        "--monkey=1",
+        "--keyboard=us",
+        "--name=abc",
+        "mcp-server-fetch",
+        "https://example.test/mcp",
+        "node -e console.log(1)",
+    ]
+    assert display.mask_args(plain) == plain
+
+
+def test_render_entry_masks_nested_setting_values(tmp_path: Path) -> None:
+    server = {
+        "command": "npx",
+        "timeout": {"token": "S3CR3T"},
+        "enabled_tools": ["a", "b"],
+        "cwd": "/work",
+    }
+    fx = claude_code_fixture(tmp_path, user_servers={"gh": server})
+    (document,) = [d for d in _read(ClaudeCodeAdapter(), fx.env, None) if d.entries]
+    text = display.render_entry(document.entries[0])
+    assert "S3CR3T" not in text
+    assert '"timeout":{"token":"***"}' in text
+    assert '"enabled_tools":["a","b"]' in text
+    assert '"cwd":"/work"' in text

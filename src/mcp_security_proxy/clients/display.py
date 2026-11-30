@@ -2,8 +2,11 @@
 
 A hostile repository's ``.mcp.json`` can carry terminal escape sequences, so every value taken
 from a file is escaped before it is shown. Environment values never reach this module (entries
-hold names only) and are shown as a fixed mask; inside arguments, URL user information, query
-values and fragments, and the values of credential-looking options are masked as well.
+hold names only) and are shown as a fixed mask. Inside arguments, masking is pattern-based (see
+``mask_arg`` and ``mask_args``): URL user information, query values and fragments, the values of
+credential-looking names in every ``NAME=value``, ``--name value`` and ``Header: value`` form,
+``-e``/``--env`` assignments and ``Bearer`` tokens. Patterns can miss an unusual form, so they
+lean towards masking a harmless value rather than showing a secret (docs/onboarding.md).
 
 Pure functions returning strings; nothing here prints.
 """
@@ -71,11 +74,27 @@ _SCOPE_ORDER = {
 
 _URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]*")
 _USERINFO = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*://)([^/?#]*@)")
-# Option names that usually carry a credential: ``--token=...``, ``--api-key ...``.
+# Names that usually carry a credential: ``--token=...``, ``API_KEY=...``, ``X-Api-Key: ...``.
+# ``key`` and ``pat`` count only as a word part (``--key``, ``private_key``, ``apiKey``,
+# ``GITHUB_PAT``), so ``monkey``, ``path`` and ``PATH`` stay readable.
 _SECRET_NAME = re.compile(
-    r"(?i)(token|secret|passw(or)?d|pwd|api[-_]?key|access[-_]?key|auth|credential|bearer|cookie)"
+    r"(?i:token|secret|passw(?:or)?d|passphrase|pwd|api[-_]?key|access[-_]?key|auth|credential"
+    r"|bearer|cookie|private|session)"
+    r"|(?<![A-Za-z])(?i:key|pat)(?i:s)?(?![A-Za-z])"
+    r"|(?:Key|Pat)s?(?![a-z])"
 )
-_OPTION = re.compile(r"^(-{1,2}[A-Za-z0-9][A-Za-z0-9_.-]*)(=)(.*)$", re.DOTALL)
+# One ``NAME=value`` or ``NAME: value`` inside an argument; ``-`` and ``--`` belong to the name.
+_ASSIGN = re.compile(
+    r"(?<![A-Za-z0-9_.\-/@])(?P<name>-{0,2}[A-Za-z0-9_][A-Za-z0-9_.-]*)(?P<sep>[ \t]*[=:][ \t]*)"
+)
+# The same, spanning the whole argument: everything after the separator is the value.
+_WHOLE = re.compile(r"(?P<name>-{0,2}[A-Za-z0-9_][A-Za-z0-9_.-]*)(?P<sep>[ \t]*[=:][ \t]*)")
+# Docker's ``-e NAME=value`` and ``--env=NAME=value``: the value is masked whatever the name.
+_ENV_FLAG = re.compile(r"(?:^|\s)(?:-e|--env)(?:[ \t]+|=)$")
+_ENV_ATTACHED = re.compile(r"-e[A-Za-z_]")
+_ENV_OPTIONS = frozenset({"-e", "--env"})
+# Where an unquoted ``NAME=value`` value ends inside a shell string.
+_SHELL_END = frozenset(" \t\r\n&|;<>()`")
 _BEARER = re.compile(r"(?i)\b(bearer|basic|token)(\s+)\S+")
 
 
@@ -105,26 +124,102 @@ def _mask_url(url: str) -> str:
     return base + ("#" + MASK if sep and fragment else sep)
 
 
+def _secret(name: str, before: str = "") -> bool:
+    """Whether the value after ``name`` (preceded by ``before``) is to be masked."""
+    return bool(_SECRET_NAME.search(name) or _ENV_FLAG.search(before) or _ENV_ATTACHED.match(name))
+
+
+def _value_end(text: str, start: int, sep: str, quote: str | None) -> int:
+    """Where the value starting at ``start`` ends, erring towards the end of ``text``.
+
+    Inside a quoted string (``quote``), the value runs to its closing quote. A value that opens
+    a quote runs to that quote's end. After ``:`` (a header) the value runs to the end of the
+    line or the next quote. After ``=`` it runs to the first unquoted shell separator, so
+    ``set TOKEN=x&& npx srv`` keeps ``&& npx srv``; quoted and escaped parts are skipped whole.
+    """
+    if quote is not None:
+        close = text.find(quote, start)
+        return len(text) if close < 0 else close
+    if start < len(text) and text[start] in "\"'":
+        close = text.find(text[start], start + 1)
+        return len(text) if close < 0 else close + 1
+    if ":" in sep:
+        ends = [i for i in (text.find(c, start) for c in "\"'\r\n") if i >= 0]
+        return min(ends, default=len(text))
+    index = start
+    while index < len(text) and text[index] not in _SHELL_END:
+        char = text[index]
+        if char in "\"'":
+            close = text.find(char, index + 1)
+            index = len(text) if close < 0 else close + 1
+        else:
+            index += 2 if char == "\\" else 1
+    return min(index, len(text))
+
+
+def _mask_assignments(text: str) -> str:
+    """Every credential-looking ``NAME=value`` or ``NAME: value`` in ``text`` masked."""
+    out: list[str] = []
+    pos = scanned = 0
+    quote: str | None = None  # the quote open at ``scanned``, tracked in one pass
+    while (match := _ASSIGN.search(text, pos)) is not None:
+        for char in text[scanned : match.start()]:
+            if quote is None and char in "\"'":
+                quote = char
+            elif char == quote:
+                quote = None
+        scanned = match.start()
+        out.append(text[pos : match.end()])
+        pos = match.end()
+        if _secret(match.group("name"), text[: match.start()]):
+            out.append(MASK)
+            pos = _value_end(text, pos, match.group("sep"), quote)
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def mask_arg(arg: str) -> str:
-    """``arg`` with URL credentials, query values and ``--secret=value`` values masked."""
+    """``arg`` with credentials masked; pattern-based, so it leans towards over-masking.
+
+    Masked: URL user information, query values and fragments; the value after any
+    credential-looking name, with or without dashes, after ``=`` or ``:`` (``--token=x``,
+    ``--password:x``, ``API_KEY=x``, ``X-Api-Key: x``), also inside a longer shell string;
+    ``--env=NAME=value`` and ``-eNAME=value`` whatever the name; and ``Bearer``/``Basic`` tokens.
+    """
     masked = _URL.sub(lambda m: _mask_url(m.group(0)), arg)
-    option = _OPTION.match(masked)
-    if option and _SECRET_NAME.search(option.group(1)):
-        masked = option.group(1) + "=" + MASK
+    whole = _WHOLE.match(masked)
+    if whole and _secret(whole.group("name")):
+        masked = masked[: whole.end()] + MASK
+    else:
+        masked = _mask_assignments(masked)
     return _BEARER.sub(lambda m: m.group(1) + m.group(2) + MASK, masked)
 
 
+def _hides_next(arg: str) -> bool:
+    """Whether ``arg`` is an option or header name whose value is the next argument."""
+    if arg.startswith("-") and "=" not in arg and ":" not in arg:
+        return bool(_SECRET_NAME.search(arg))
+    whole = _WHOLE.fullmatch(arg)
+    return bool(whole and _secret(whole.group("name")))
+
+
 def mask_args(args: Sequence[str]) -> list[str]:
-    """Mask every argument, and the argument after an option that names a credential."""
+    """Mask every argument, plus the argument after a credential option or ``-e``/``--env``.
+
+    ``--token x`` and ``X-Api-Key: x`` (split in two) hide ``x`` whole; after ``-e`` or
+    ``--env``, an argument holding ``=`` (Docker's ``-e NAME=value``) keeps only its name.
+    """
     result: list[str] = []
-    hide_next = False
+    hide_next = env_next = False
     for arg in args:
         if hide_next:
             result.append(MASK)
-            hide_next = False
-            continue
-        result.append(mask_arg(arg))
-        hide_next = arg.startswith("-") and "=" not in arg and bool(_SECRET_NAME.search(arg))
+        elif env_next and "=" in arg:
+            result.append(arg.partition("=")[0] + "=" + MASK)
+        else:
+            result.append(mask_arg(arg))
+        hide_next = not hide_next and _hides_next(arg)
+        env_next = arg in _ENV_OPTIONS
     return result
 
 
@@ -151,7 +246,11 @@ def render_entry(entry: ServerEntry, indent: str = "  ") -> str:
     if entry.env_names:
         lines.append(f"{inner}env: " + ", ".join(f"{escape(n)}={MASK}" for n in entry.env_names))
     if entry.settings:
-        lines.append(f"{inner}settings: {escape(entry.settings)}")
+        settings = {
+            name: value if _plain_setting(value) else _mask_tree(value)
+            for name, value in entry.settings.items()
+        }
+        lines.append(f"{inner}settings: {escape(settings)}")
     return "\n".join(lines)
 
 
@@ -209,23 +308,52 @@ def escape_line(line: str) -> str:
     return "".join(out)
 
 
+# Tables whose values are server entries: ``mcpServers`` (JSON clients, also under a Claude
+# Code project) and Codex's ``mcp_servers``.
+_SERVER_TABLES = frozenset({"mcpServers", "mcp_servers"})
+
+
+def _is_scalar(value: object) -> bool:
+    return value is None or isinstance(value, (str, int, float, bool))
+
+
+def _plain_setting(value: object) -> bool:
+    """A setting value shown as is: a scalar or a list of scalars, nothing nested."""
+    return _is_scalar(value) or (isinstance(value, list) and all(map(_is_scalar, value)))
+
+
+def _mask_entry(entry: dict[str, object]) -> dict[str, object]:
+    """One server entry: ``env`` names only, ``args`` and ``command`` masked, plain settings."""
+    masked: dict[str, object] = {}
+    for name, value in entry.items():
+        if name == "env" and isinstance(value, dict):
+            masked[name] = {variable: MASK for variable in value}
+        elif name == "args" and isinstance(value, list) and all(isinstance(a, str) for a in value):
+            masked[name] = mask_args(value)
+        elif name == "command" and isinstance(value, str):
+            masked[name] = mask_arg(value)
+        elif name in SETTING_KEYS and _plain_setting(value):
+            masked[name] = value
+        else:
+            masked[name] = _mask_tree(value)
+    return masked
+
+
 def _mask_tree(value: object, key: str | None = None) -> object:
     """A plain JSON tree with every value that could hold a secret masked.
 
-    ``env`` values become ``MASK``; ``args`` go through ``mask_args`` and ``command`` through
-    ``mask_arg``; ``SETTING_KEYS`` values are shown as ``discover`` shows them. Every other
-    string (URLs, headers, anything outside a server entry) becomes ``MASK``: a diff's context
-    lines can reach well beyond the entry that changed.
+    Inside a server entry (a value of an ``mcpServers`` or ``mcp_servers`` table), ``env``
+    values become ``MASK``, ``args`` go through ``mask_args``, ``command`` through ``mask_arg``,
+    and ``SETTING_KEYS`` values are shown when they are scalars or lists of scalars. Every other
+    string (URLs, headers, nested settings, anything outside a server entry) becomes ``MASK``:
+    a diff's context lines can reach well beyond the entry that changed.
     """
-    if key == "env" and isinstance(value, dict):
-        return {name: MASK for name in value}
-    if key == "args" and isinstance(value, list) and all(isinstance(a, str) for a in value):
-        return mask_args(value)
-    if key == "command" and isinstance(value, str):
-        return mask_arg(value)
-    if key in SETTING_KEYS:
-        return value
     if isinstance(value, dict):
+        if key in _SERVER_TABLES:
+            return {
+                name: _mask_entry(item) if isinstance(item, dict) else _mask_tree(item)
+                for name, item in value.items()
+            }
         return {name: _mask_tree(item, name) for name, item in value.items()}
     if isinstance(value, list):
         return [_mask_tree(item) for item in value]
@@ -234,8 +362,11 @@ def _mask_tree(value: object, key: str | None = None) -> object:
     return value
 
 
-def _mask_toml_values(node: object) -> None:
-    """``_mask_tree``'s rules applied in place to a ``tomlkit`` tree (layout is kept)."""
+def _mask_toml_values(node: object, *, entry: bool = False) -> None:
+    """``_mask_tree``'s rules applied in place to a ``tomlkit`` tree (layout is kept).
+
+    ``entry`` is true when ``node`` is a server entry, a value of an ``mcp_servers`` table.
+    """
     if isinstance(node, list):  # Array and AoT
         for index, value in enumerate(list(node)):
             if isinstance(value, str):
@@ -247,16 +378,28 @@ def _mask_toml_values(node: object) -> None:
         return
     for name in list(node):
         value = node[name]
-        if name == "env" and isinstance(value, MutableMapping):
+        if entry and name == "env" and isinstance(value, MutableMapping):
             for variable in list(value):
                 value[variable] = MASK
-        elif name == "args" and isinstance(value, list) and all(isinstance(a, str) for a in value):
+        elif (
+            entry
+            and name == "args"
+            and isinstance(value, list)
+            and all(isinstance(a, str) for a in value)
+        ):
             for index, masked in enumerate(mask_args([str(a) for a in value])):
                 value[index] = masked
-        elif name == "command" and isinstance(value, str):
+        elif entry and name == "command" and isinstance(value, str):
             node[name] = mask_arg(str(value))
-        elif name in SETTING_KEYS:
+        elif entry and name in SETTING_KEYS and _plain_setting(value):
             continue
+        elif name in _SERVER_TABLES and isinstance(value, MutableMapping):
+            for server in list(value):
+                item = value[server]
+                if isinstance(item, str):
+                    value[server] = MASK
+                else:
+                    _mask_toml_values(item, entry=isinstance(item, MutableMapping))
         elif isinstance(value, str):
             node[name] = MASK
         else:
