@@ -1,8 +1,8 @@
 # Phase 6 plan: Evaluation (capability H)
 
 > **Status: approved, in progress; revision 2,** 2026-11-30 (P6-00). `APPROVED: PHASE 6.` was
-> given by the owner on 2026-11-30 (approval record at the end); Q17 and Q21 of section 12
-> stay open until answered, and design calls still need the owner's sign-off (AGENTS.md
+> given by the owner on 2026-11-30 (approval record at the end); ADR-0019 was accepted the same day
+> (Q17); Q21 of section 12 stays open until answered, and design calls still need the owner's sign-off (AGENTS.md
 > rule 11). No live agent run happens before the separate go-ahead of P6-05a, and no paid API
 > run, BYOK charge, extra usage, model download, hosted guard or judge, or real service account
 > is used without separate explicit owner permission (section 1, campaign constraint).
@@ -983,7 +983,7 @@ architecture session, "handoff" below; owner answers in the orchestrator convers
 
 - **Q17. Accept ADR-0019 revision 2 (eval outside the package, one session factory, separate
   tracks, required access choice with equal routes, eval-only approvers, outcome and data
-  rules)?** Decided by the owner after reviewing PR #117. My recommendation: **yes.**
+  rules)?** **Decided (owner, 2026-11-30): "accept ADR-0019".**
   Alternative: copy the wiring into `eval/` (risk of measuring a different pipeline).
 - **Q21. (New) Which client, model and access route does the pilot use?** Chosen in the P6-05a
   pilot manifest from the combinations P6-00s finds compatible and isolable. No default route
@@ -1011,6 +1011,7 @@ architecture session, "handoff" below; owner answers in the orchestrator convers
   Proposed until the owner signs it off after reviewing PR #117) and Q21 (the pilot manifest).
 - 2026-11-30: P6-00s merged (#120); its results and the resulting design calls are recorded
   after section 2's open list.
+- 2026-11-30: **ADR-0019 accepted** by the owner ("accept ADR-0019", Q17). P6-00c may start.
 - Not verified, to be settled by the owner-operated checks or the pilot: which client, model and
   route combinations isolate in a real session (spike note 5.3); usage per episode and quota
   behaviour; which guard model

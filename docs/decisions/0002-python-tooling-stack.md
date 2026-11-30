@@ -62,3 +62,11 @@ SDK. A reviewer who sees an unused dependency should refer to this ADR.
 TOML configuration while keeping its comments and layout; the standard `tomllib` still reads
 policies. Recorded in [ADR-0016](0016-onboarding.md). The runtime dependencies are now `mcp`,
 `platformdirs`, `pydantic` and `tomlkit`.
+
+## Note 2026-11-30 (Phase 6, `eval` group)
+
+The separate `eval` dependency group holds `agentdojo==0.1.35` and `matplotlib`, pinned by
+`uv.lock`. It is not in `default-groups`, never a runtime dependency and never in the wheel;
+CI runs without it. The P6-00s spike locked it with the runtime dependencies on Python 3.11,
+3.12 and 3.13 without changing an existing pin. Recorded in
+[ADR-0019](0019-evaluation-harness.md); owner decision Q18 of the Phase 6 plan.
