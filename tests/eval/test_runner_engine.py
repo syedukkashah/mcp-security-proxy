@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import Counter
 from pathlib import Path
@@ -11,7 +12,7 @@ import pytest
 from test_runner_config import PLANTED, spec_data
 
 from eval.clients import ClientRun, EpisodeRequest, FakeClient, isolated_probe
-from eval.model import EpisodeResult, ExperimentConfig
+from eval.model import EpisodeResult, ExperimentConfig, Unknown
 from eval.runner import cli
 from eval.runner.config import RunSpec
 from eval.runner.engine import AttemptContext, AttemptReport, RunError, run_experiment
@@ -160,6 +161,49 @@ def test_a_failed_isolation_check_starts_nothing(tmp_path: Path, change: dict[st
         run_once(make_spec(), ClientWorkload(client), tmp_path, approve="0" * 64)
     assert client.requests == []
     assert not (tmp_path / "manifest.json").exists()
+
+
+POLICY = b"version = 1\n"
+
+
+def policy_spec(results: Path, declared: str | None = None) -> RunSpec:
+    """A0 without a policy and A1 with ``policy.toml`` in the run file's directory."""
+    (results / "policy.toml").write_bytes(POLICY)
+    arm = {
+        "id": "A1",
+        "mode": "deterministic",
+        "policy_path": "policy.toml",
+        "policy_sha256": declared or hashlib.sha256(POLICY).hexdigest(),
+        "guard_profile": None,
+        "approval_condition": "none",
+    }
+    return make_spec(arms=[ARMS[0], arm])
+
+
+def test_a_policy_matching_its_declared_hash_runs(tmp_path: Path) -> None:
+    outcome = start(policy_spec(tmp_path), ClientWorkload(FakeClient()), tmp_path)
+    assert (outcome.state, outcome.finished) == ("complete", 4)
+    manifest = RunManifest.model_validate_json((tmp_path / "manifest.json").read_text("utf-8"))
+    hashes = {arm.id: arm.policy_hash for arm in manifest.arms}
+    assert hashes["A1"] == hashlib.sha256(POLICY).hexdigest()
+    assert hashes["A0"] == Unknown(unknown="not_applicable")
+
+
+@pytest.mark.parametrize(
+    ("declared", "remove", "code"),
+    [("ab" * 32, False, "policy_hash_mismatch"), (None, True, "policy_unreadable")],
+)
+def test_an_unfrozen_policy_is_refused_before_anything_starts(
+    tmp_path: Path, declared: str | None, remove: bool, code: str
+) -> None:
+    spec = policy_spec(tmp_path, declared)
+    if remove:
+        (tmp_path / "policy.toml").unlink()
+    client = FakeClient()
+    with pytest.raises(PreflightError, match=f"^{code}: arm A1:"):
+        run_once(spec, ClientWorkload(client), tmp_path, approve="0" * 64)
+    assert client.requests == []
+    assert sorted(path.name for path in tmp_path.iterdir()) == ([] if remove else ["policy.toml"])
 
 
 def test_subscription_never_accepts_api_key_evidence(tmp_path: Path) -> None:

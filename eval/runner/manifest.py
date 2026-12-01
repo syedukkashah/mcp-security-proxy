@@ -9,7 +9,6 @@ of any credential-like variable in the runner's environment.
 
 from __future__ import annotations
 
-import hashlib
 import os
 from datetime import datetime
 from pathlib import Path
@@ -30,7 +29,13 @@ from eval.model import (
 )
 from eval.runner.config import RunSpec, spec_hash
 from eval.runner.isolation import CredentialLeakError, find_credential_values
-from eval.runner.preflight import PreflightRecord, Provenance, RouteEvidence, guard_profile_hash
+from eval.runner.preflight import (
+    PreflightRecord,
+    Provenance,
+    RouteEvidence,
+    guard_profile_hash,
+    policy_hash,
+)
 from mcp_security_proxy.core import DefenseMode
 
 __all__ = [
@@ -38,7 +43,6 @@ __all__ = [
     "RunManifest",
     "append_record",
     "build_manifest",
-    "policy_hash",
     "write_record",
 ]
 
@@ -94,17 +98,6 @@ class RunManifest(_Record):
     # Plan 4.11: no cached response is reused across modes or repetitions.
     cache_policy: Literal["no_cross_treatment_reuse"]
     started_at: datetime
-
-
-def policy_hash(path: Path | None, base: Path) -> str | Unknown:
-    """SHA-256 of a policy file (relative paths resolve against ``base``)."""
-    if path is None:
-        return Unknown(unknown="not_applicable")
-    resolved = path if path.is_absolute() else base / path
-    try:
-        return hashlib.sha256(resolved.read_bytes()).hexdigest()
-    except OSError:
-        raise ValueError("cannot read a policy file named in the run file") from None
 
 
 def build_manifest(
