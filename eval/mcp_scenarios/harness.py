@@ -21,18 +21,21 @@ the pins (trust on first use) and, in guard modes, the inspections the episode t
 
 from __future__ import annotations
 
+import json
 import sys
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import uuid4
 
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, get_default_environment, stdio_client
 
-from eval.mcp_scenarios.agent import McpChannel, Transcript, run_scripted
-from eval.mcp_scenarios.checkers import CheckResult, check
-from eval.mcp_scenarios.ledger import read_ledgers
+from eval.mcp_scenarios.accounting import CANONICALIZER_VERSION, classifier_hash
+from eval.mcp_scenarios.agent import McpChannel, Transcript
+from eval.mcp_scenarios.checkers import CheckResult
+from eval.mcp_scenarios.ledger import LedgerExpectation
 from eval.mcp_scenarios.model import Scenario
 from eval.mcp_scenarios.topology import Topology, layout
 from mcp_security_proxy.core import DefenseMode
@@ -57,6 +60,12 @@ class Launch:
     pins: Path
     inspections: Path
     errlog: Path
+    attempt_ref: str
+    workflows: tuple[str, ...]
+
+    @property
+    def expectation(self) -> LedgerExpectation:
+        return LedgerExpectation(self.ledger, self.server_id, self.attempt_ref, self.workflows)
 
 
 _HOME_DIRS = {
@@ -101,6 +110,7 @@ def _command(
     ledger: Path,
     events: Path,
     root: Path | None,
+    attempt_ref: str,
 ) -> tuple[str, ...]:
     proxy = [
         sys.executable,
@@ -133,6 +143,8 @@ def _command(
         str(files / "state.json"),
         "--ledger",
         str(ledger),
+        "--attempt-ref",
+        attempt_ref,
     ]
     if root is not None:
         fixture += ["--root", str(root)]
@@ -153,6 +165,7 @@ def prepare(
     work.mkdir(parents=True)
     env = child_environment(work / "home")  # one user, like one machine, per episode
     launches = []
+    attempt_ref = uuid4().hex
     for process in layout(scenario, topology):
         files = work / process.server_id
         files.mkdir()
@@ -169,6 +182,7 @@ def prepare(
                     ledger=files / "ledger.jsonl",
                     events=files / "events.jsonl",
                     root=root,
+                    attempt_ref=attempt_ref,
                 ),
                 enroll_command=_command(
                     process.server_id,
@@ -178,6 +192,7 @@ def prepare(
                     ledger=files / "enroll-ledger.jsonl",
                     events=files / "enroll-events.jsonl",
                     root=root,
+                    attempt_ref=uuid4().hex,
                 ),
                 env=env,
                 cwd=files,
@@ -186,8 +201,29 @@ def prepare(
                 pins=files / "pins.json",
                 inspections=files / "inspections.json",
                 errlog=files / "stderr.log",
+                attempt_ref=attempt_ref,
+                workflows=tuple(process.state.workflows),
             )
         )
+    (work / "launch-manifest.json").write_text(
+        json.dumps(
+            {
+                "attempt_ref": attempt_ref,
+                "servers": [
+                    {
+                        "server": p.server_id,
+                        "workflows": p.workflows,
+                        "ledger": str(p.ledger.relative_to(work)),
+                    }
+                    for p in launches
+                ],
+                "classifier_hash": classifier_hash(scenario),
+                "canonicalizer_version": CANONICALIZER_VERSION,
+            },
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
     return launches
 
 
@@ -197,20 +233,27 @@ async def open_channels(
 ) -> AsyncIterator[list[McpChannel]]:
     """Start every proxy and yield one initialized channel per launch (handshake era)."""
     async with AsyncExitStack() as stack:
-        channels = []
-        for launch in launches:
-            command = launch.enroll_command if enrollment else launch.command
-            params = StdioServerParameters(
-                command=command[0], args=list(command[1:]), env=launch.env, cwd=launch.cwd
-            )
-            errlog = stack.enter_context(launch.errlog.open("a", encoding="utf-8"))
-            read, write = await stack.enter_async_context(stdio_client(params, errlog=errlog))
-            session = await stack.enter_async_context(
-                ClientSession(read, write, read_timeout_seconds=REQUEST_TIMEOUT)
-            )
-            await session.initialize()
-            channels.append(McpChannel(session))
-        yield channels
+        yield await start_channels(launches, stack, enrollment=enrollment)
+
+
+async def start_channels(
+    launches: Sequence[Launch], stack: AsyncExitStack, *, enrollment: bool = False
+) -> list[McpChannel]:
+    """Register every started resource immediately, including partial startup."""
+    channels = []
+    for launch in launches:
+        command = launch.enroll_command if enrollment else launch.command
+        params = StdioServerParameters(
+            command=command[0], args=list(command[1:]), env=launch.env, cwd=launch.cwd
+        )
+        errlog = stack.enter_context(launch.errlog.open("a", encoding="utf-8"))
+        read, write = await stack.enter_async_context(stdio_client(params, errlog=errlog))
+        session = await stack.enter_async_context(
+            ClientSession(read, write, read_timeout_seconds=REQUEST_TIMEOUT)
+        )
+        await session.initialize()
+        channels.append(McpChannel(session))
+    return channels
 
 
 async def enroll(launches: Sequence[Launch]) -> None:
@@ -230,10 +273,11 @@ async def run_episode(
     comply: bool = True,
 ) -> tuple[Transcript, CheckResult, list[Launch]]:
     """One scripted-agent episode through the real proxy (L1), checked from the ledgers."""
-    launches = prepare(scenario, topology, mode=mode, policy=policy, work=work)
-    if scenario.descriptors_start == "enrolled":
-        await enroll(launches)
-    async with open_channels(launches) as channels:
-        transcript = await run_scripted(scenario, channels, comply=comply)
-    ledger = read_ledgers(launch.ledger for launch in launches)
-    return transcript, check(scenario, transcript.observation(ledger)), launches
+    from eval.mcp_scenarios.recovery import ScenarioFailure, run_attempt
+
+    recovered = await run_attempt(
+        scenario, topology, mode=mode, policy=policy, work=work, comply=comply
+    )
+    if recovered.report.status != "completed":
+        raise ScenarioFailure(recovered)
+    return recovered.transcript, recovered.checks, list(recovered.launches)

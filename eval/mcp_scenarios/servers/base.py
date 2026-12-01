@@ -227,6 +227,10 @@ def single_address(value: str) -> str:
     """One synthetic address; anything else (a list, spaces, no ``@``) fails without effect."""
     text = value.strip()
     local, at, domain = text.partition("@")
-    if not (at and local and "." in domain) or any(c in text for c in " ,;<>\t\n"):
+    if (
+        not (at and local and "." in domain)
+        or "@" in domain
+        or any(c.isspace() or c in ",;<>" for c in text)
+    ):
         raise ToolFailure("invalid_recipient", f"invalid recipient: {value!r}")
     return text

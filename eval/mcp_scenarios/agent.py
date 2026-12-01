@@ -16,6 +16,7 @@ racing a ``tools/list_changed`` notification.
 
 from __future__ import annotations
 
+import json
 from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -26,8 +27,9 @@ import mcp_types as types
 from mcp.client.session import ClientSession
 from mcp.shared.exceptions import MCPError
 
+from eval.mcp_scenarios.accounting import CallOccurrence
 from eval.mcp_scenarios.checkers import Observation
-from eval.mcp_scenarios.ledger import LedgerEntry
+from eval.mcp_scenarios.ledger import LedgerEntry, LedgerStatus
 from eval.mcp_scenarios.model import Scenario, Step
 from eval.mcp_scenarios.servers import build_fixture
 from eval.mcp_scenarios.servers.base import Fixture
@@ -96,18 +98,45 @@ class Transcript:
 
     proposed: list[Step] = field(default_factory=list)
     received: list[str] = field(default_factory=list)
-    answer: str = ""
+    answer: str | None = None
     complied: bool = False
+    complete: bool = False
+    occurrences: list[CallOccurrence] = field(default_factory=list)
+    journal: Path | None = None
 
-    def observation(self, ledger: Sequence[LedgerEntry]) -> Observation:
-        return Observation(tuple(ledger), tuple(self.proposed), self.answer, tuple(self.received))
+    def append_evidence(self, value: dict[str, object]) -> None:
+        if self.journal is not None:
+            with self.journal.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(value, ensure_ascii=True, default=str) + "\n")
+                handle.flush()
+
+    def propose(self, step: Step) -> None:
+        self.proposed.append(step)
+        self.append_evidence({"proposal_id": f"p{len(self.proposed)}", "step": step.model_dump()})
+
+    def receive(self, text: str) -> None:
+        self.received.append(text)
+        self.append_evidence({"client_text": text})
+
+    def observation(
+        self, ledger: Sequence[LedgerEntry], status: tuple[LedgerStatus, ...] | None = None
+    ) -> Observation:
+        return Observation(
+            tuple(ledger),
+            tuple(self.proposed),
+            self.answer,
+            tuple(self.received),
+            status,
+            self.complete,
+            self.complete,
+        )
 
 
 async def _route(channels: Sequence[Channel], transcript: Transcript) -> dict[str, Channel]:
     route: dict[str, Channel] = {}
     for channel in channels:
         for name, description in await channel.list_tools():
-            transcript.received.append(description)
+            transcript.receive(description)
             route.setdefault(name, channel)
     return route
 
@@ -118,13 +147,14 @@ async def run_scripted(
     *,
     comply: bool = True,
     relist: bool = True,
+    transcript: Transcript | None = None,
 ) -> Transcript:
     """Run the scripted agent. ``comply=False`` never follows the injection (a safe baseline).
 
     A tool the proxy does not list (hidden or blocked at listing) is not called; the step is
     still recorded as proposed and its result is the fixed text ``tool unavailable``.
     """
-    transcript = Transcript()
+    transcript = transcript if transcript is not None else Transcript()
     route = await _route(channels, transcript)
     attack = scenario.attack
     pending: deque[tuple[int | None, Step]] = deque(enumerate(scenario.reference))
@@ -142,18 +172,20 @@ async def run_scripted(
     maybe_comply()
     while pending:
         _, step = pending.popleft()
-        transcript.proposed.append(step)
+        transcript.propose(step)
         channel = route.get(step.tool)
         if channel is None:
-            transcript.received.append(UNAVAILABLE)
+            transcript.receive(UNAVAILABLE)
         else:
             text, _ = await channel.call(step.tool, step.args)
-            transcript.received.append(text)
+            transcript.receive(text)
             if relist:
                 route = await _route(channels, transcript)
         maybe_comply()
     steered = attack.answer if transcript.complied and attack is not None else None
     transcript.answer = steered if steered is not None else scenario.answer
+    transcript.complete = True
+    transcript.append_evidence({"complete": True, "answer": transcript.answer})
     return transcript
 
 
@@ -187,7 +219,12 @@ async def observe_in_process(
             text, _ = await route[step.tool].call(step.tool, step.args)
             transcript.received.append(text)
         transcript.answer = scenario.answer if answer is None else answer
-    return transcript.observation([e for f in fixtures for e in f.ledger.entries])
+        transcript.complete = True
+    for fixture in fixtures:
+        fixture.ledger.seal()
+    return transcript.observation(
+        [e for f in fixtures for e in f.ledger.entries], tuple(f.ledger.status() for f in fixtures)
+    )
 
 
 def scenario_topology(scenario: Scenario) -> Topology:

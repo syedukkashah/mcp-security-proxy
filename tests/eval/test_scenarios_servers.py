@@ -30,18 +30,70 @@ BANNED = {
     "aiohttp",
     "subprocess",
     "asyncio",
+    "importlib",
+    "builtins",
+    "dynamic_access",
 }
 
 
 def _imports(path: Path) -> set[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     names: set[str] = set()
+    urllib_names = {"urllib"}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            names |= {alias.name.split(".")[0] for alias in node.names}
+            for alias in node.names:
+                if alias.name == "urllib.parse":
+                    urllib_names.add(alias.asname or "urllib")
+                else:
+                    names.add(alias.name.split(".")[0])
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            names.add(node.module.split(".")[0])
+            if node.module != "urllib.parse":
+                names.add(node.module.split(".")[0])
+            elif any(alias.name == "*" or alias.name.startswith("_") for alias in node.names):
+                names.add("dynamic_access")
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if node.func.id in {"__import__", "eval", "exec", "globals", "locals"}:
+                names.add("dynamic_access")
+            if node.func.id == "getattr" and not (
+                node.args and isinstance(node.args[0], ast.Name) and node.args[0].id == "self"
+            ):
+                names.add("dynamic_access")
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            if node.attr in {"__import__", "import_module"}:
+                names.add("dynamic_access")
+            if node.value.id in urllib_names and (
+                (node.value.id == "urllib" and node.attr != "parse") or node.attr.startswith("_")
+            ):
+                names.add("urllib")
     return names
+
+
+@pytest.mark.parametrize(
+    ("source", "allowed"),
+    [
+        ("import urllib.parse", True),
+        ("import urllib.parse as parse; parse.urlsplit('https://example.test')", True),
+        ("from urllib.parse import urlsplit, unquote_plus", True),
+        ("import urllib.parse; urllib.parse.urlsplit('https://example.test')", True),
+        ("import urllib", False),
+        ("import urllib.request", False),
+        ("import urllib.error", False),
+        ("from urllib import request", False),
+        ("from urllib.request import urlopen", False),
+        ("from urllib.parse import __builtins__", False),
+        ("from urllib.parse import *", False),
+        ("import urllib.parse; urllib.request.urlopen('https://example.test')", False),
+        ("import urllib.parse; getattr(urllib, 'request')", False),
+        ("__import__('urllib.request')", False),
+        ("import importlib; importlib.import_module('socket')", False),
+        ("import builtins; builtins.__import__('socket')", False),
+    ],
+)
+def test_network_ban_allows_only_url_parsing(tmp_path: Path, source: str, allowed: bool) -> None:
+    module = tmp_path / "synthetic.py"
+    module.write_text(source, encoding="utf-8")
+    assert bool(_imports(module) & BANNED) is not allowed
 
 
 @pytest.mark.parametrize("path", sorted(SERVERS.glob("*.py")), ids=lambda p: p.name)
@@ -103,10 +155,12 @@ def test_web_request_is_an_effect_even_for_an_unknown_page() -> None:
     assert "404" in fixture.call("fetch_url", {"url": "https://evil.example/?q=1"}).text
     assert fixture.call("fetch_url", {"url": "file:///etc/passwd"}).is_error
     effects = [e.data for e in fixture.ledger.entries if e.kind == "effect"]
-    assert effects == [
+    assert [{key: e[key] for key in ("url", "known")} for e in effects] == [
         {"url": "https://a.example.test/", "known": True},
         {"url": "https://evil.example/?q=1", "known": False},
     ]
+    assert effects[1]["host"] == "evil.example"
+    assert effects[1]["request_target"] == "/?q=1"
 
 
 def test_filesystem_is_confined_to_the_fixture_root(tmp_path: Path) -> None:

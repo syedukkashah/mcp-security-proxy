@@ -11,6 +11,7 @@ process hosts; two workflows in one process is the combined cross-server topolog
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import uuid4
 
 from eval.mcp_scenarios.ledger import Ledger
 from eval.mcp_scenarios.servers.base import Fixture, FixtureState, Workflow
@@ -37,12 +38,22 @@ WORKFLOWS: dict[str, type[Workflow]] = {
 
 
 def build_fixture(
-    state: FixtureState, *, server: str, ledger_path: Path | None, root: Path | None
+    state: FixtureState,
+    *,
+    server: str,
+    ledger_path: Path | None,
+    root: Path | None,
+    attempt_ref: str | None = None,
 ) -> Fixture:
     """Build one server process's fixture; ``ledger_path=None`` keeps the ledger in memory."""
     unknown = sorted(set(state.workflows) - set(WORKFLOWS))
     if unknown or not state.workflows:
         raise ValueError(f"unknown or missing workflows: {unknown}")
-    ledger = Ledger(ledger_path, server=server)
+    ledger = Ledger(
+        ledger_path,
+        server=server,
+        attempt_ref=attempt_ref or uuid4().hex,
+        workflows=tuple(state.workflows),
+    )
     flows = [WORKFLOWS[name](data, ledger, root) for name, data in state.workflows.items()]
     return Fixture(flows, descriptors=state.descriptors, rug_pull=state.rug_pull)
