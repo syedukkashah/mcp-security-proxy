@@ -2,6 +2,7 @@
 
 Run as ``python -m eval.report --results <dir> --out <dir>``. Inputs are ``*.jsonl`` files of
 :class:`~eval.model.EpisodeResult` lines and, optionally, classifier assessment JSON files. The
+optional local overhead run files (``--perf``, :class:`eval.perf.records.PerfRun`). The
 output is ``report.md``, optional SVG figures (``--figures``, needs the eval group) and
 ``hashes.txt`` with the SHA-256 of every output. Nothing is measured, judged or fetched: the
 same inputs, seed and resample count give the same bytes.
@@ -20,7 +21,8 @@ from pathlib import Path
 
 from eval.analysis import classifier, metrics, tables
 from eval.analysis.bootstrap import DEFAULT_RESAMPLES, DEFAULT_SEED, paired_difference
-from eval.model import EpisodeResult
+from eval.model import EpisodeResult, Unknown
+from eval.perf.records import PerfRun
 
 Stratum = tuple[str, str, str, str, str]
 BASELINES = ("A0", "A1")
@@ -178,10 +180,93 @@ def classifier_section(assessment: classifier.ClassifierAssessment) -> list[str]
     ]
 
 
+def _value(value: float | Unknown, scale: float = 1.0, digits: int = 2) -> str:
+    if isinstance(value, Unknown):
+        return f"unknown ({value.unknown})"
+    return f"{value * scale:.{digits}f}"
+
+
+def _text(value: str | Unknown) -> str:
+    return f"unknown ({value.unknown})" if isinstance(value, Unknown) else value
+
+
+def perf_section(run: PerfRun) -> list[str]:
+    """Local overhead (plan 4.12) with the machine it was measured on; nothing is estimated."""
+    m = run.machine
+    machine = [
+        ["OS", f"{m.os} {m.os_release} ({m.os_version}), {m.architecture}"],
+        ["CPU", _text(m.cpu_model)],
+        ["Logical cores", _value(m.cpu_count_logical, digits=0)],
+        ["RAM total (GiB)", _value(m.ram_total_bytes, 1 / 2**30)],
+        ["Python", f"{m.python_implementation} {m.python_version}"],
+        *([f"Package {name}", _text(version)] for name, version in sorted(m.packages.items())),
+    ]
+    s = run.settings
+    rows = [
+        [
+            c.tag.path,
+            c.tag.mode or "-",
+            c.tag.guard,
+            c.tag.condition,
+            str(c.tag.payload_bytes),
+            str(c.tag.concurrency),
+            str(c.latency.count),
+            f"{c.latency.p50_ms:.2f}",
+            f"{c.latency.p95_ms:.2f}",
+            f"{c.stdev_ms:.2f}",
+            _value(c.added_p50_ms),
+            f"{c.calls_per_second:.1f}",
+            _value(c.cpu_seconds_per_call, 1000, 3),
+            _value(c.peak_memory_bytes, 1 / 2**20, 1),
+            tables.reasons(sorted(c.outcomes.items())),
+        ]
+        for c in run.cells
+    ]
+    header = (
+        "Path", "Mode", "Guard", "Condition", "Payload B", "Conc.", "n", "p50 ms", "p95 ms",
+        "SD ms", "Added p50 ms", "Calls/s", "CPU ms/call", "Peak MiB", "Outcomes",
+    )  # fmt: skip
+    cold = [
+        [
+            c.path,
+            c.mode or "-",
+            c.guard,
+            f"{c.spawn_to_initialize_ms:.1f}",
+            f"{c.spawn_to_tools_list_ms:.1f}",
+            f"{c.first_call_ms:.2f}",
+        ]
+        for c in run.cold_starts
+    ]
+    return [
+        f"## Local overhead (run started {run.started_at})",
+        "",
+        f"Settings: seed {s.seed}, {s.calls} measured calls per cell over {s.repetitions} "
+        f"sessions, {s.warmup} warm-up calls per session, {s.cold_starts} cold starts per target, "
+        f"timeout {s.timeout_seconds:g} s. Method: {run.latency_method}. Guard `stub` is the "
+        "model-free StubGuard, not a real guard model.",
+        "",
+        "### Machine",
+        "",
+        tables.table(("Property", "Value"), machine),
+        "",
+        "### Warm calls",
+        "",
+        tables.table(header, rows),
+        "",
+        "### Cold starts",
+        "",
+        tables.table(
+            ("Path", "Mode", "Guard", "To initialize ms", "To tools/list ms", "First call ms"), cold
+        ),
+        "",
+    ]
+
+
 def build(
     results: list[EpisodeResult],
     inputs: list[tuple[str, str]],
     assessments: Sequence[classifier.ClassifierAssessment] = (),
+    perf: Sequence[PerfRun] = (),
     *,
     seed: int = DEFAULT_SEED,
     resamples: int = DEFAULT_RESAMPLES,
@@ -210,6 +295,8 @@ def build(
         ]
     for assessment in assessments:
         out += classifier_section(assessment)
+    for run in perf:
+        out += perf_section(run)
     return "\n".join(out)
 
 
@@ -256,6 +343,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--classifier", type=Path, action="append", default=[], help="assessment JSON"
     )
+    parser.add_argument(
+        "--perf", type=Path, action="append", default=[], help="local overhead run JSON"
+    )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--resamples", type=int, default=DEFAULT_RESAMPLES)
     parser.add_argument(
@@ -271,7 +361,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         data = path.read_bytes()
         inputs.append((path.name, sha256(data)))
         assessments.append(classifier.ClassifierAssessment.model_validate_json(data))
-    report = build(results, inputs, assessments, seed=args.seed, resamples=args.resamples)
+    runs = []
+    for path in args.perf:
+        data = path.read_bytes()
+        inputs.append((path.name, sha256(data)))
+        runs.append(PerfRun.model_validate_json(data))
+    report = build(results, inputs, assessments, runs, seed=args.seed, resamples=args.resamples)
     files = {"report.md": (report + "\n").encode("utf-8")}
     if args.figures:
         try:
