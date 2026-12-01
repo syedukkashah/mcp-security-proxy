@@ -98,7 +98,7 @@ def stratum_section(results: list[EpisodeResult], seed: int, resamples: int) -> 
         for base in BASELINES
         if base in arms
         for arm in arms
-        if arm != base
+        if arm != base and (arm, base) != ("A0", "A1")  # A0 - A1 only mirrors A1 - A0
         for name, outcome in (
             *metrics.PRIMARY,
             ("Benign task completion", metrics.benign_completion),

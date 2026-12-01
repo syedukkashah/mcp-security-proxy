@@ -70,6 +70,7 @@ def test_report_tables_match_hand_calculation(saved: tuple[Path, Path], tmp_path
     # Savings over 4 matched episodes per arm: A2 4 x 4 = 16, A3 1 x 4 = 4; 1 - 4/16 = 75%.
     assert "savings 1 - A3/A2: 75.0%; A2 16, A3 4 invocations over 4 matched" in report
     assert "seed 20261130, 2000 resamples" in report
+    assert "| A0 - A1 |" not in report  # the mirror of A1 - A0 is not repeated
     # No episode reports usage: every token total is 0 over 0 known, 4 unknown per arm.
     assert "| A0 | n/a, 0, 4 | n/a, 0, 4 | n/a, 0, 4 | n/a, 0, 4 | 0 / 0, 4 |" in report
     assert "route subscription, client client-a, model model-x" in report
