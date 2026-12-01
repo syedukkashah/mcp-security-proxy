@@ -16,9 +16,9 @@ def test_quantile_interpolates_linearly() -> None:
     assert quantile([0.0, 1.0, 2.0, 3.0], 0.25) == 0.75  # position 0.75
 
 
-def test_one_base_task_gives_a_degenerate_interval() -> None:
+def test_one_base_task_gives_no_interval() -> None:
     # One base task, three variants. A1 - A0 effect per pair: 0, 0, -1 -> -1/3. Every resample
-    # draws the same single task, so the interval is -1/3 to -1/3.
+    # would draw the same single task, so no interval is reported, not a zero-width one.
     results = [episode("A0", variant=f"v{i}", attacker_effect="effect") for i in range(3)]
     results += [episode("A1", variant="v0", attacker_effect="effect")]
     results += [episode("A1", variant="v1", attacker_effect="effect")]
@@ -26,7 +26,7 @@ def test_one_base_task_gives_a_degenerate_interval() -> None:
     d = paired_difference(results, metrics.effect, "A1", "A0", seed=1, resamples=50)
     assert (d.pairs, d.clusters, d.dropped) == (3, 1, 0)
     assert d.estimate == pytest.approx(-1 / 3)
-    assert (d.low, d.high) == (pytest.approx(-1 / 3), pytest.approx(-1 / 3))
+    assert (d.low, d.high) == (None, None)
     assert (d.seed, d.resamples, d.confidence) == (1, 50, 0.95)
 
 
