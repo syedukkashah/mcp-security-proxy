@@ -9,10 +9,11 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
+from decimal import Decimal
 
 from eval.analysis.bootstrap import PairedDifference
 from eval.analysis.classifier import ClassifierAssessment, Confusion, score_summary
-from eval.analysis.metrics import COUNT_FIELDS, Rate, Savings, Total
+from eval.analysis.metrics import COUNT_FIELDS, OVERHEAD, USAGE_FIELDS, Rate, Savings, Spread, Total
 
 SMALL_CELL = 10
 
@@ -93,6 +94,27 @@ def counts_table(rows: Sequence[tuple[str, dict[str, Total], Counter[str], int]]
         row.append("n/a" if per is None else f"{per:.2f}")
         row.append(reasons(sorted(outcomes.items())))
         row.append(str(unknown))
+        body.append(row)
+    return table(header, body)
+
+
+def overhead_table(
+    rows: Sequence[tuple[str, list[Spread], dict[str, Total], tuple[dict[str, Decimal], int]]],
+) -> str:
+    """Per-arm overhead (median / max, known, unknown) and usage totals; nothing is estimated."""
+    header = ["Arm"]
+    header += [f"{name} (median / max, known, unknown)" for name, _ in OVERHEAD]
+    header += [f"{field} (total / known, unknown)" for field in USAGE_FIELDS]
+    header.append("Incremental charge (sum, unknown)")
+    body = []
+    for arm, spreads, usage, (sums, unknown) in rows:
+        row = [arm]
+        for s in spreads:
+            shown = "n/a" if s.median is None else f"{s.median:g} / {s.maximum:g}"
+            row.append(f"{shown}, {s.known}, {s.unknown}")
+        row += [f"{t.total} / {t.known}, {t.unknown}" for t in usage.values()]
+        paid = ", ".join(f"{amount} {currency}" for currency, amount in sums.items()) or "-"
+        row.append(f"{paid}, {unknown}")
         body.append(row)
     return table(header, body)
 

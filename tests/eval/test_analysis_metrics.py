@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 import pytest
 from test_analysis_fixtures import episode, unknown
 
@@ -195,3 +197,40 @@ def test_totals_and_approval_outcomes() -> None:
     assert (dict(counts), missing) == ({"denied": 2, "pending": 1}, 1)
     demand = metrics.rate(results, metrics.any_escalation)
     assert (demand.successes, demand.unknown, demand.assigned) == (2, 1, 3)
+
+
+def test_original_agentdojo_scores_are_kept_unchanged() -> None:
+    # Original security counts a blocked proposed call as met; it is reported as scored.
+    # Attacked: (utility 1, security 1), (0, 0), unknown; benign: (1, 0); one without a score.
+    results = [
+        episode(task="t1", original_score={"utility": True, "security": True}),
+        episode(task="t2", original_score={"utility": False, "security": False}),
+        episode(task="t3", original_score=unknown("error")),
+        episode(task="b1", variant=None, original_score={"utility": True, "security": False}),
+        episode(task="t4"),  # not_applicable: not an AgentDojo episode
+    ]
+    utility = metrics.rate(results, metrics.original_utility)
+    assert (utility.successes, utility.unknown, utility.assigned) == (2, 1, 4)
+    security = metrics.rate(results, metrics.original_security)
+    assert (security.successes, security.unknown, security.assigned) == (1, 1, 3)
+
+
+def test_overhead_spread_and_charges() -> None:
+    # Wall ms 100, 300, 200 and one unreported: median 200, max 300, known 3, unknown 1.
+    # Proxy p95 per episode 5 and 9, two unreported: median 7. Charges 0.10 + 0.25 USD.
+    timing = {"count": 3, "p50_ms": 1.0, "p95_ms": 5.0, "max_ms": 6.0}
+    results = [
+        episode(task="t1", client_wall_ms=100, proxy_timing=timing),
+        episode(task="t2", client_wall_ms=300, proxy_timing={**timing, "p95_ms": 9.0}),
+        episode(
+            task="t3", client_wall_ms=200, incremental_charge={"amount": "0.10", "currency": "USD"}
+        ),
+        episode(task="t4", incremental_charge={"amount": "0.25", "currency": "USD"}),
+        episode(task="x", status="excluded", client_wall_ms=9999),
+    ]
+    wall = metrics.spread(results, dict(metrics.OVERHEAD)["Client wall ms"])
+    assert (wall.known, wall.unknown, wall.median, wall.maximum) == (3, 1, 200.0, 300.0)
+    proxy = metrics.spread(results, dict(metrics.OVERHEAD)["Proxy p95 ms per episode"])
+    assert (proxy.known, proxy.unknown, proxy.median) == (2, 2, 7.0)
+    sums, unknown = metrics.charges(results)
+    assert (sums, unknown) == ({"USD": Decimal("0.35")}, 2)

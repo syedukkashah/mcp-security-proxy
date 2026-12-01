@@ -134,6 +134,25 @@ def stratum_section(results: list[EpisodeResult], seed: int, resamples: int) -> 
         )
     columns = ("Arm", "Completion status", "Error codes")
     out += ["### Reliability", "", tables.table(columns, reliability), ""]
+
+    overhead = [
+        (
+            arm,
+            [metrics.spread(group, value) for _, value in metrics.OVERHEAD],
+            {field: metrics.total(group, field) for field in metrics.USAGE_FIELDS},
+            metrics.charges(group),
+        )
+        for arm, group in arms.items()
+    ]
+    out += [
+        "### Overhead and usage",
+        "",
+        "Medians and maxima of per-episode values as reported; unreported values are counted, "
+        "never estimated. The machine description belongs beside this table.",
+        "",
+        tables.overhead_table(overhead),
+        "",
+    ]
     return out
 
 
