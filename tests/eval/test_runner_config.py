@@ -121,6 +121,20 @@ def test_byok_authorization_must_match_the_experiment(tmp_path: Path) -> None:
         _load(tmp_path, unverified)
 
 
+def test_an_arm_with_a_policy_must_declare_its_hash(tmp_path: Path) -> None:
+    arm = {
+        "id": "A1",
+        "mode": "deterministic",
+        "policy_path": "p.toml",
+        "guard_profile": None,
+        "approval_condition": "none",
+    }
+    with pytest.raises(ConfigError, match="policy_sha256"):
+        _load(tmp_path, spec_data(arms=[arm]))
+    spec = _load(tmp_path, spec_data(arms=[arm | {"policy_sha256": "ab" * 32}]))
+    assert spec.experiment.arms[0].policy_sha256 == "ab" * 32
+
+
 def test_unreadable_or_invalid_files_are_config_errors(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="cannot read"):
         load_run_spec(tmp_path / "missing.json")
