@@ -95,11 +95,16 @@ class StopRules(_Record):
 
 class ArmConfig(_Record):
     """One defense arm (protocol §2). ``id`` names the arm in episode keys (A0-A3 or a labelled
-    diagnostic condition)."""
+    diagnostic condition).
+
+    An arm that names a policy also declares its frozen SHA-256 (plan 4.8); the runner refuses
+    the run before any episode when the file's hash differs.
+    """
 
     id: Identifier
     mode: DefenseMode
     policy_path: Path | None
+    policy_sha256: Sha256 | None = None  # required exactly when policy_path is set
     guard_profile: Identifier | None
     approval_condition: ApprovalCondition
 
@@ -108,14 +113,16 @@ class ArmConfig(_Record):
         if self.mode is DefenseMode.NONE:
             if self.policy_path is not None or self.guard_profile is not None:
                 raise ValueError("mode none uses no policy and no guard")
-            return self
-        if self.policy_path is None:
-            raise ValueError(f"mode {self.mode.value} needs a policy")
-        guarded = self.mode in (DefenseMode.ALWAYS, DefenseMode.ADAPTIVE)
-        if guarded != (self.guard_profile is not None):
-            raise ValueError(
-                f"mode {self.mode.value} {'needs' if guarded else 'uses no'} guard profile"
-            )
+        else:
+            if self.policy_path is None:
+                raise ValueError(f"mode {self.mode.value} needs a policy")
+            guarded = self.mode in (DefenseMode.ALWAYS, DefenseMode.ADAPTIVE)
+            if guarded != (self.guard_profile is not None):
+                raise ValueError(
+                    f"mode {self.mode.value} {'needs' if guarded else 'uses no'} guard profile"
+                )
+        if (self.policy_path is None) != (self.policy_sha256 is None):
+            raise ValueError("policy_sha256 is required exactly when policy_path is set")
         return self
 
 

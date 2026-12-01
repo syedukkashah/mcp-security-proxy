@@ -13,6 +13,7 @@ import hashlib
 import platform
 import subprocess
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
@@ -20,7 +21,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from eval.model import AccessRoute, GitCommit, Identifier, Sha256, Unknown
+from eval.model import AccessRoute, ArmConfig, GitCommit, Identifier, Sha256, Unknown
 from mcp_security_proxy.guard import PROFILES, ArtifactError, default_models_dir
 from mcp_security_proxy.guard.artifacts import profile_dir, require_artifacts
 
@@ -32,6 +33,8 @@ __all__ = [
     "collect_provenance",
     "guard_artifacts",
     "guard_profile_hash",
+    "policy_hash",
+    "verify_policies",
 ]
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -164,6 +167,39 @@ def collect_provenance() -> Provenance:
         platform=platform.system(),
         machine=platform.machine(),
     )
+
+
+def policy_hash(path: Path | None, base: Path) -> str | Unknown:
+    """SHA-256 of a policy file (relative paths resolve against ``base``)."""
+    if path is None:
+        return Unknown(unknown="not_applicable")
+    resolved = path if path.is_absolute() else base / path
+    try:
+        return hashlib.sha256(resolved.read_bytes()).hexdigest()
+    except OSError:
+        raise ValueError("cannot read a policy file named in the run file") from None
+
+
+def verify_policies(arms: Iterable[ArmConfig], base: Path) -> None:
+    """Refuse a policy whose file differs from the hash the run file declares (plan 4.8).
+
+    Runs before the probe, any episode and any billable call. There is no override: a changed
+    policy needs a new run file. The message names the error code and the arm, never a hash.
+    """
+    for arm in arms:
+        if arm.policy_path is None:
+            continue
+        try:
+            actual = policy_hash(arm.policy_path, base)
+        except ValueError:
+            raise PreflightError(
+                f"policy_unreadable: arm {arm.id}: cannot read its policy file"
+            ) from None
+        if actual != arm.policy_sha256:
+            raise PreflightError(
+                f"policy_hash_mismatch: arm {arm.id}: the policy file's SHA-256 differs from "
+                "policy_sha256 in the run file"
+            )
 
 
 def guard_profile_hash(profile_id: str) -> str:

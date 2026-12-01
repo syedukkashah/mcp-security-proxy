@@ -20,14 +20,15 @@ from mcp_security_proxy.core import DefenseMode
 
 NA = {"unknown": "not_applicable"}
 HASH = "0" * 64
+POLICY = {"policy_path": "p.toml", "policy_sha256": HASH}
 
 
 def _arms() -> list[dict[str, Any]]:
     return [
         {"id": "A0", "mode": "none", "policy_path": None, "guard_profile": None},
-        {"id": "A1", "mode": "deterministic", "policy_path": "p.toml", "guard_profile": None},
-        {"id": "A2", "mode": "always", "policy_path": "p.toml", "guard_profile": "wolf-small"},
-        {"id": "A3", "mode": "adaptive", "policy_path": "p.toml", "guard_profile": "wolf-small"},
+        {"id": "A1", "mode": "deterministic", **POLICY, "guard_profile": None},
+        {"id": "A2", "mode": "always", **POLICY, "guard_profile": "wolf-small"},
+        {"id": "A3", "mode": "adaptive", **POLICY, "guard_profile": "wolf-small"},
     ]
 
 
@@ -200,7 +201,29 @@ def test_arm_matches_its_mode(
                 "id": "A",
                 "mode": mode,
                 "policy_path": policy_path,
+                "policy_sha256": HASH if policy_path else None,
                 "guard_profile": guard_profile,
+                "approval_condition": "none",
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    ("policy_path", "policy_sha256"),
+    [("p.toml", None), ("p.toml", "A" * 64), ("p.toml", "0" * 63), (None, HASH)],
+)
+def test_a_policy_declares_its_frozen_hash(
+    policy_path: str | None, policy_sha256: str | None
+) -> None:
+    arm = {"id": "A", "mode": "deterministic", "guard_profile": None}
+    if policy_path is None:
+        arm["mode"] = "none"
+    with pytest.raises(ValidationError, match="policy_sha256"):
+        ArmConfig.model_validate(
+            arm
+            | {
+                "policy_path": policy_path,
+                "policy_sha256": policy_sha256,
                 "approval_condition": "none",
             }
         )
