@@ -49,8 +49,8 @@ def test_servers_import_no_network_module(path: Path) -> None:
     assert _imports(path) & BANNED == set()
 
 
-def test_workflows_have_unique_tool_names() -> None:
-    assert set(WORKFLOWS) == {"mail", "web", "filesystem"}
+def test_six_workflows_with_unique_tool_names() -> None:
+    assert set(WORKFLOWS) == {"mail", "docs", "issues", "chat", "web", "filesystem"}
     names = [spec.name for flow in WORKFLOWS.values() for spec in flow.tools]
     assert len(names) == len(set(names))  # any two can share one combined fixture
 

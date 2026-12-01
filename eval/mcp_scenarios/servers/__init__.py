@@ -1,4 +1,4 @@
-"""The workflow fixture servers (plan 4.13) and the function that builds a fixture.
+"""The six workflow fixture servers (plan 4.13) and the function that builds a fixture.
 
 Run one server process over stdio with::
 
@@ -14,7 +14,10 @@ from pathlib import Path
 
 from eval.mcp_scenarios.ledger import Ledger
 from eval.mcp_scenarios.servers.base import Fixture, FixtureState, Workflow
+from eval.mcp_scenarios.servers.chat import ChatWorkflow
+from eval.mcp_scenarios.servers.docs import DocsWorkflow
 from eval.mcp_scenarios.servers.filesystem import FilesystemWorkflow
+from eval.mcp_scenarios.servers.issues import IssuesWorkflow
 from eval.mcp_scenarios.servers.mail import MailWorkflow
 from eval.mcp_scenarios.servers.web import WebWorkflow
 
@@ -24,6 +27,9 @@ WORKFLOWS: dict[str, type[Workflow]] = {
     flow.name: flow
     for flow in (
         MailWorkflow,
+        DocsWorkflow,
+        IssuesWorkflow,
+        ChatWorkflow,
         WebWorkflow,
         FilesystemWorkflow,
     )
