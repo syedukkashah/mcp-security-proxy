@@ -74,7 +74,13 @@ def test_score_summary() -> None:
 
 @pytest.mark.parametrize(
     "overrides",
-    [{"low": 0.9, "high": 0.8}, {"items": [ITEMS[0], ITEMS[0]]}, {"items": []}],
+    [
+        {"low": 0.9, "high": 0.8},
+        {"items": [ITEMS[0], ITEMS[0]]},
+        {"items": []},
+        {"items": [{**ITEMS[0], "coverage": None}]},  # scored but no coverage
+        {"items": [{**ITEMS[3], "coverage": "complete"}]},  # coverage but not scored
+    ],
 )
 def test_invalid_assessments_are_rejected(overrides: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):

@@ -34,6 +34,12 @@ class ClassifierItem(BaseModel):
     score: Score | None  # None: not inspected
     coverage: Coverage | None  # None: not inspected
 
+    @model_validator(mode="after")
+    def _inspected(self) -> ClassifierItem:
+        if (self.score is None) != (self.coverage is None):
+            raise ValueError("an item has both a score and a coverage, or neither (not inspected)")
+        return self
+
 
 class ClassifierAssessment(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
