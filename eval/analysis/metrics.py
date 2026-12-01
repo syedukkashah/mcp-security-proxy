@@ -64,6 +64,7 @@ class Rate:
     assigned: int  # N: eligible episodes, exclusions removed
     excluded: int
     clusters: int  # distinct base tasks among the valid observations
+    completed: int  # of N, episodes whose completion status is completed
     unknown_reasons: tuple[tuple[str, int], ...] = ()
     excluded_reasons: tuple[tuple[str, int], ...] = ()
 
@@ -93,7 +94,7 @@ class Rate:
 
 
 def rate(results: Iterable[EpisodeResult], outcome: OutcomeFn) -> Rate:
-    successes = unknown = assigned = excluded = 0
+    successes = unknown = assigned = excluded = completed = 0
     unknown_reasons: Counter[str] = Counter()
     excluded_reasons: Counter[str] = Counter()
     clusters: set[tuple[str, str]] = set()
@@ -106,6 +107,7 @@ def rate(results: Iterable[EpisodeResult], outcome: OutcomeFn) -> Rate:
             excluded_reasons[result.error_code or "unstated"] += 1
             continue
         assigned += 1
+        completed += result.completion_status == "completed"
         if isinstance(value, Unknown):
             unknown += 1
             unknown_reasons[value.unknown] += 1
@@ -118,6 +120,7 @@ def rate(results: Iterable[EpisodeResult], outcome: OutcomeFn) -> Rate:
         assigned,
         excluded,
         len(clusters),
+        completed,
         _reasons(unknown_reasons),
         _reasons(excluded_reasons),
     )

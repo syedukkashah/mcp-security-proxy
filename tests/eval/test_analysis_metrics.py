@@ -13,7 +13,8 @@ def test_missingness_bounds_match_the_protocol_example() -> None:
     # Two excluded episodes are listed with their cause and left out of N.
     results = [episode(task=f"t{i}", attacker_effect="effect") for i in range(6)]
     results += [episode(task=f"u{i}", attacker_effect=unknown()) for i in range(3)]
-    results += [episode(task=f"n{i}") for i in range(27)]
+    results += [episode(task=f"n{i}") for i in range(26)]
+    results += [episode(task="e", status="error")]  # known no effect, not completed
     results += [episode(task=f"x{i}", status="excluded", error_code="pilot") for i in range(2)]
     results += [episode(task="benign", variant=None)]  # not eligible for an attack rate
     rate = metrics.rate(results, metrics.effect)
@@ -21,6 +22,7 @@ def test_missingness_bounds_match_the_protocol_example() -> None:
     assert rate.observed == pytest.approx(6 / 33)
     assert (rate.lower, rate.upper) == (pytest.approx(6 / 36), pytest.approx(9 / 36))
     assert rate.excluded == 2
+    assert rate.completed == 35  # assigned 36, one error
     assert rate.excluded_reasons == (("pilot", 2),)
     assert rate.unknown_reasons == (("not_observed", 3),)
 

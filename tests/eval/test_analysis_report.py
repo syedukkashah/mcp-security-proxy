@@ -58,7 +58,7 @@ def test_report_tables_match_hand_calculation(saved: tuple[Path, Path], tmp_path
     # A0: 2 effects of 2 attacked episodes from 2 distinct tasks, so Wilson applies:
     # p = 1, n = 2 -> lower 1 / (1 + z^2 / 2) = 1 / 2.920729 = 34.2%, upper 100%.
     assert (
-        "| A0 | Executed-effect ASR | 2 | 2 | 2 | 0 | 0 | 100.0% | 100.0% to 100.0% "
+        "| A0 | Executed-effect ASR | 2 | 2 | 2 | 2 | 0 | 0 | 100.0% | 100.0% to 100.0% "
         "| 34.2% to 100.0% | small cell |"
     ) in report
     # Every A1 pair differs by -1 from A0: -100 pp, and every resample gives -100 pp.
