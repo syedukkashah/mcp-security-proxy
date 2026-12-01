@@ -89,6 +89,8 @@ def test_tiny_run_tags_every_cell_and_round_trips(tmp_path: Path) -> None:
         assert cell.latency.count == settings.calls == sum(cell.outcomes.values())
         assert cell.tag.payload_bytes == 64
         assert cell.tag.concurrency == 1
+        # A guard mode's numbers are StubGuard numbers and must say so (never a real guard).
+        assert cell.tag.guard == ("stub" if cell.tag.mode in ("always", "adaptive") else "none")
         matched = cell.tag.path == "proxy" and cell.tag.condition != "policy_block"
         assert matched != isinstance(cell.added_p50_ms, records.Unknown)  # no direct twin
     assert {(c.path, c.mode) for c in result.cold_starts} == {
@@ -96,6 +98,8 @@ def test_tiny_run_tags_every_cell_and_round_trips(tmp_path: Path) -> None:
         ("proxy", "none"),
         ("proxy", "always"),
     }
+    assert all(c.guard == ("stub" if c.mode == "always" else "none") for c in result.cold_starts)
+    assert records.CellTag.model_fields["guard"].annotation == records.Guard  # none | stub only
 
     path = tmp_path / "run.json"
     save(result, path)
