@@ -47,6 +47,7 @@ from eval.runner.preflight import (
     Provenance,
     RouteEvidence,
     guard_artifacts,
+    verify_policies,
 )
 from eval.runner.schedule import CaseSpec, PlannedEpisode, plan_episodes
 
@@ -434,6 +435,7 @@ def run_experiment(
     elif resume:
         raise RunError("nothing to resume in the results directory")
 
+    verify_policies(experiment.arms, base)  # plan 4.8: before the probe and any episode
     sandbox = results / "work" / "preflight"
     sandbox.mkdir(parents=True, exist_ok=True)
     preflight = _preflight(spec, workload.probe(sandbox), provenance, models_dir)
