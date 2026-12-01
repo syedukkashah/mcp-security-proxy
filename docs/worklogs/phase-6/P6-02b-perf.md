@@ -57,3 +57,12 @@ The report section that loads it and prints the machine description is a separat
 - `python -m uv run python -m eval.perf --out <tmp>/perf1.json --calls 4 --warmup 1
   --repetitions 2 --cold-starts 1 --payload-bytes 64,512`: `wrote 36 cells, 5 cold starts`.
 - `scripts/ci_local.py`: not run (orchestrator runs it).
+
+## Stacked follow-up: report section (P6-04 follow-up)
+
+Branch `syedukkashah/p6-04-perf-section` (base `syedukkashah/p6-02b-perf`). `python -m
+eval.report ... --perf <run.json>` (repeatable) validates each run file, lists and hashes it as
+an input, and adds "Local overhead" with the machine table, the warm-call cell table (tags,
+n, p50, p95, SD, added p50, calls/s, CPU ms per call, peak MiB, outcomes) and cold starts.
+Unknown values print as `unknown (<reason>)`. Tests in `tests/eval/test_analysis_report.py`
+(hand-built run file; another schema version is rejected): 8 passed.

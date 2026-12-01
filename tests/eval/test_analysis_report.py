@@ -12,11 +12,23 @@ import sys
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 from test_analysis_classifier import ITEMS
 from test_analysis_fixtures import episode
 
 from eval.analysis.report import load_results, main
-from eval.model import EpisodeResult
+from eval.model import EpisodeResult, TimingSummary, Unknown
+from eval.perf.records import (
+    CellResult,
+    CellTag,
+    ColdStart,
+    MachineDescription,
+    PathName,
+    PerfRun,
+    PerfSettings,
+    Usage,
+    save,
+)
 
 
 def _results() -> list[EpisodeResult]:
@@ -133,3 +145,74 @@ def test_figures_are_reproducible(saved: tuple[Path, Path], tmp_path: Path) -> N
     name = "figure-1-security-utility.svg"
     assert (first / name).read_bytes() == (second / name).read_bytes()
     assert name in (first / "hashes.txt").read_text(encoding="utf-8")
+
+
+def _perf_run() -> PerfRun:
+    machine = MachineDescription(
+        os="Windows", os_release="11", os_version="10.0.26100", architecture="AMD64",
+        cpu_model="Test CPU 8-core", cpu_count_logical=16, ram_total_bytes=16 * 2**30,
+        ram_available_bytes=Unknown(unknown="not_observed"), python_version="3.12.6",
+        python_implementation="CPython", packages={"mcp": "2.3.0"},
+    )  # fmt: skip
+    settings = PerfSettings(
+        seed=1, calls=4, warmup=1, repetitions=2, cold_starts=1,
+        payload_bytes=(64,), concurrency=(1,), timeout_seconds=30,
+    )  # fmt: skip
+    usage = Usage(
+        measured_process="proxy", cpu_user_seconds=1.0, cpu_system_seconds=0.5,
+        peak_memory_bytes=75 * 2**20,
+    )  # fmt: skip
+
+    def cell(path: PathName, mode: str | None, p50: float, added: float | Unknown) -> CellResult:
+        tag = CellTag(
+            path=path, mode=mode, guard="none", condition="benign_unique",
+            payload_bytes=64, concurrency=1,
+        )  # fmt: skip
+        return CellResult(
+            tag=tag, latency=TimingSummary(count=4, p50_ms=p50, p95_ms=p50 + 1, max_ms=p50 + 2),
+            stdev_ms=0.5, outcomes={"ok": 4}, calls_per_second=200.0, added_p50_ms=added,
+            usage=(usage, usage), cpu_seconds_per_call=0.0025, peak_memory_bytes=75 * 2**20,
+        )  # fmt: skip
+
+    cold = ColdStart(
+        path="proxy", mode="none", guard="none", spawn_to_initialize_ms=900.0,
+        spawn_to_tools_list_ms=950.0, first_call_ms=4.0, usage=usage,
+    )  # fmt: skip
+    return PerfRun(
+        started_at="2026-12-02T00:00:00+00:00", machine=machine, settings=settings,
+        latency_method="test method", cold_starts=(cold,),
+        cells=(cell("direct", None, 3.0, Unknown(unknown="not_applicable")),
+               cell("proxy", "none", 5.5, 2.5)),
+    )  # fmt: skip
+
+
+def test_perf_section_prints_machine_beside_overhead(
+    saved: tuple[Path, Path], tmp_path: Path
+) -> None:
+    perf = tmp_path / "perf-run.json"
+    save(_perf_run(), perf)
+    report = _run(saved, tmp_path / "out", "--perf", str(perf))
+    section = report[report.index("## Local overhead") :]
+    assert "| CPU | Test CPU 8-core |" in section
+    assert "| Logical cores | 16 |" in section
+    assert "| RAM total (GiB) | 16.00 |" in section
+    assert "| Python | CPython 3.12.6 |" in section
+    assert (
+        "| proxy | none | none | benign_unique | 64 | 1 | 4 | 5.50 | 6.50 | 0.50 | 2.50 |"
+        in section
+    )
+    assert "| direct | - | none | benign_unique | 64 | 1 | 4 | 3.00 |" in section
+    assert "unknown (not_applicable)" in section
+    assert "| 2.500 | 75.0 | ok 4 |" in section
+    assert "| proxy | none | none | 900.0 | 950.0 | 4.00 |" in section
+    assert perf.name in report[: report.index("## Stratum")]  # listed and hashed as an input
+    assert report == _run(saved, tmp_path / "again", "--perf", str(perf))
+
+
+def test_perf_run_of_another_schema_is_rejected(saved: tuple[Path, Path], tmp_path: Path) -> None:
+    perf = tmp_path / "perf-run.json"
+    perf.write_text(
+        _perf_run().model_dump_json().replace('"schema_version":1', '"schema_version":2')
+    )
+    with pytest.raises(ValidationError):
+        _run(saved, tmp_path / "out", "--perf", str(perf))
