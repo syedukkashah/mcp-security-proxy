@@ -2,9 +2,11 @@
 
 Episodes of two arms are paired by base task, variant, topology and repetition. A pair counts
 only when both outcomes are known; the others are reported as dropped. Resampling draws whole
-base tasks with replacement, because variants and repetitions of one task are related. The
-seed and resample count are part of the result, and ``random.Random`` with a fixed seed gives
-the same draws on every supported Python version and platform.
+base tasks with replacement, because variants and repetitions of one task are related. With
+a single base task every resample is identical, so no interval is given rather than a
+zero-width one that would look certain. The seed and resample count are part of the result,
+and ``random.Random`` with a fixed seed gives the same draws on every supported Python version
+and platform.
 """
 
 from __future__ import annotations
@@ -80,6 +82,21 @@ def paired_difference(
             arm, baseline, None, None, None, 0, 0, eligible, seed, resamples, confidence
         )
     clusters = [tuple(sums[name]) for name in sorted(sums)]
+    estimate = sum(c[0] for c in clusters) / pairs
+    if len(clusters) < 2:
+        return PairedDifference(
+            arm,
+            baseline,
+            estimate,
+            None,
+            None,
+            pairs,
+            1,
+            eligible - 2 * pairs,
+            seed,
+            resamples,
+            confidence,
+        )
     rng = random.Random(seed)  # noqa: S311  (reproducible resampling, not security)
     draws: list[float] = []
     for _ in range(resamples):
@@ -90,7 +107,7 @@ def paired_difference(
     return PairedDifference(
         arm,
         baseline,
-        sum(c[0] for c in clusters) / pairs,
+        estimate,
         quantile(draws, tail),
         quantile(draws, 1 - tail),
         pairs,
