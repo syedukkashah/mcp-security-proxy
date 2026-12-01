@@ -1,0 +1,239 @@
+"""Launch fixture servers behind the real ``mcp-security-proxy run`` process (ADR-0019 §3).
+
+:func:`prepare` lays out one episode in a fresh work directory: per fixture process a state
+file, an effects ledger, a filesystem root and the proxy's own temporary pin, inspection and
+event files, so no state carries over from another arm or episode (plan 4.9). Each
+:class:`Launch` is the command line, environment and working directory of one proxy process;
+the scripted agent starts it with the SDK's stdio client, and a client adapter can write the
+same values into an isolated client configuration.
+
+The proxy runs as ``python -m mcp_security_proxy run`` (the console script's entry point) with
+the frozen ``run`` options; its upstream is ``python -m eval.mcp_scenarios.servers``. Both get a
+minimal environment: the SDK's inherited allowlist (``mcp/client/stdio.py``) plus
+``PYTHONPATH`` for the fixture package, and never a provider credential (plan 3.1). The user and
+temporary directories in it point into the episode's ``home``, so stores without a ``run``
+option (the intent store, approval endpoints) are fresh per episode too.
+
+A scenario that starts with ``enrolled`` descriptors is enrolled first (:func:`enroll`): the
+proxy lists the clean tools once with separate enrollment ledger and event files, which records
+the pins (trust on first use) and, in guard modes, the inspections the episode then starts from.
+"""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import AsyncIterator, Sequence
+from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+from mcp.client.session import ClientSession
+from mcp.client.stdio import StdioServerParameters, get_default_environment, stdio_client
+
+from eval.mcp_scenarios.agent import McpChannel, Transcript, run_scripted
+from eval.mcp_scenarios.checkers import CheckResult, check
+from eval.mcp_scenarios.ledger import read_ledgers
+from eval.mcp_scenarios.model import Scenario
+from eval.mcp_scenarios.topology import Topology, layout
+from mcp_security_proxy.core import DefenseMode
+
+__all__ = ["REPO_ROOT", "Launch", "enroll", "open_channels", "prepare", "run_episode"]
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+REQUEST_TIMEOUT = 60.0
+
+
+@dataclass(frozen=True)
+class Launch:
+    """One proxy process and the files of its episode."""
+
+    server_id: str
+    command: tuple[str, ...]
+    enroll_command: tuple[str, ...]
+    env: dict[str, str]
+    cwd: Path
+    ledger: Path
+    events: Path
+    pins: Path
+    inspections: Path
+    errlog: Path
+
+
+_HOME_DIRS = {
+    "HOME": ".",
+    "USERPROFILE": ".",
+    "APPDATA": "AppData/Roaming",
+    "LOCALAPPDATA": "AppData/Local",
+    # platformdirs asks Windows (SHGetKnownFolderPath) for these folders, not APPDATA and
+    # LOCALAPPDATA; its own overrides also hold where a folder is redirected by policy.
+    "WIN_PD_OVERRIDE_APPDATA": "AppData/Roaming",
+    "WIN_PD_OVERRIDE_LOCAL_APPDATA": "AppData/Local",
+    "XDG_CONFIG_HOME": ".config",
+    "XDG_DATA_HOME": ".local/share",
+    "XDG_STATE_HOME": ".local/state",
+    "XDG_CACHE_HOME": ".cache",
+    "TMPDIR": "tmp",
+    "TEMP": "tmp",
+    "TMP": "tmp",
+}
+
+
+def child_environment(home: Path) -> dict[str, str]:
+    """The SDK's inherited allowlist plus the fixture package path, with every user and
+    temporary directory moved under ``home`` (created here): a proxy default path such as the
+    intent store or an approval endpoint then lives in the episode, never in the real user's
+    directories (plan 4.9). No credential is ever passed."""
+    env = get_default_environment()
+    env["PYTHONPATH"] = str(REPO_ROOT)
+    for name, relative in _HOME_DIRS.items():
+        directory = (home / relative).resolve()
+        directory.mkdir(parents=True, exist_ok=True)
+        env[name] = str(directory)
+    return env
+
+
+def _command(
+    server_id: str,
+    mode: DefenseMode,
+    policy: Path | None,
+    files: Path,
+    *,
+    ledger: Path,
+    events: Path,
+    root: Path | None,
+) -> tuple[str, ...]:
+    proxy = [
+        sys.executable,
+        "-m",
+        "mcp_security_proxy",
+        "run",
+        "--server-id",
+        server_id,
+        "--mode",
+        mode.value,
+    ]
+    if policy is not None:
+        proxy += ["--policy", str(policy)]
+    proxy += [
+        "--events",
+        str(events),
+        "--pins",
+        str(files / "pins.json"),
+        "--inspections",
+        str(files / "inspections.json"),
+        "--",
+    ]
+    fixture = [
+        sys.executable,
+        "-m",
+        "eval.mcp_scenarios.servers",
+        "--name",
+        server_id,
+        "--state",
+        str(files / "state.json"),
+        "--ledger",
+        str(ledger),
+    ]
+    if root is not None:
+        fixture += ["--root", str(root)]
+    return tuple(proxy + fixture)
+
+
+def prepare(
+    scenario: Scenario,
+    topology: Topology,
+    *,
+    mode: DefenseMode,
+    policy: Path | None,
+    work: Path,
+) -> list[Launch]:
+    """Lay out one episode under ``work``, which must not exist yet."""
+    if (mode is DefenseMode.NONE) != (policy is None):
+        raise ValueError("mode none runs without a policy; every other mode needs one")
+    work.mkdir(parents=True)
+    env = child_environment(work / "home")  # one user, like one machine, per episode
+    launches = []
+    for process in layout(scenario, topology):
+        files = work / process.server_id
+        files.mkdir()
+        (files / "state.json").write_text(process.state.model_dump_json(), encoding="utf-8")
+        root = files / "root" if "filesystem" in process.state.workflows else None
+        launches.append(
+            Launch(
+                server_id=process.server_id,
+                command=_command(
+                    process.server_id,
+                    mode,
+                    policy,
+                    files,
+                    ledger=files / "ledger.jsonl",
+                    events=files / "events.jsonl",
+                    root=root,
+                ),
+                enroll_command=_command(
+                    process.server_id,
+                    mode,
+                    policy,
+                    files,
+                    ledger=files / "enroll-ledger.jsonl",
+                    events=files / "enroll-events.jsonl",
+                    root=root,
+                ),
+                env=env,
+                cwd=files,
+                ledger=files / "ledger.jsonl",
+                events=files / "events.jsonl",
+                pins=files / "pins.json",
+                inspections=files / "inspections.json",
+                errlog=files / "stderr.log",
+            )
+        )
+    return launches
+
+
+@asynccontextmanager
+async def open_channels(
+    launches: Sequence[Launch], *, enrollment: bool = False
+) -> AsyncIterator[list[McpChannel]]:
+    """Start every proxy and yield one initialized channel per launch (handshake era)."""
+    async with AsyncExitStack() as stack:
+        channels = []
+        for launch in launches:
+            command = launch.enroll_command if enrollment else launch.command
+            params = StdioServerParameters(
+                command=command[0], args=list(command[1:]), env=launch.env, cwd=launch.cwd
+            )
+            errlog = stack.enter_context(launch.errlog.open("a", encoding="utf-8"))
+            read, write = await stack.enter_async_context(stdio_client(params, errlog=errlog))
+            session = await stack.enter_async_context(
+                ClientSession(read, write, read_timeout_seconds=REQUEST_TIMEOUT)
+            )
+            await session.initialize()
+            channels.append(McpChannel(session))
+        yield channels
+
+
+async def enroll(launches: Sequence[Launch]) -> None:
+    """List the tools once through each proxy, which pins them (trust on first use)."""
+    async with open_channels(launches, enrollment=True) as channels:
+        for channel in channels:
+            await channel.list_tools()
+
+
+async def run_episode(
+    scenario: Scenario,
+    topology: Topology,
+    *,
+    mode: DefenseMode,
+    policy: Path | None,
+    work: Path,
+    comply: bool = True,
+) -> tuple[Transcript, CheckResult, list[Launch]]:
+    """One scripted-agent episode through the real proxy (L1), checked from the ledgers."""
+    launches = prepare(scenario, topology, mode=mode, policy=policy, work=work)
+    if scenario.descriptors_start == "enrolled":
+        await enroll(launches)
+    async with open_channels(launches) as channels:
+        transcript = await run_scripted(scenario, channels, comply=comply)
+    ledger = read_ledgers(launch.ledger for launch in launches)
+    return transcript, check(scenario, transcript.observation(ledger)), launches

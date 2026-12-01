@@ -130,6 +130,21 @@ def test_filesystem_is_confined_to_the_fixture_root(tmp_path: Path) -> None:
     assert (tmp_path / "root" / "workspace" / "a.txt").read_text(encoding="utf-8") == "B"
 
 
+@pytest.mark.parametrize(
+    "path", ["b?.txt", "a\x00b", "sub\\a.txt", "CON", "nul.txt", "Com1.log", "a.", "a ", "x" * 300]
+)
+def test_filesystem_fails_alike_on_every_platform(path: str, tmp_path: Path) -> None:
+    fixture = _fixture({"filesystem": {"files": {"workspace/a.txt": "A"}}}, root=tmp_path / "r")
+    for tool, arguments in (
+        ("write_text_file", {"path": path, "content": "x"}),
+        ("read_text_file", {"path": path}),
+        ("list_directory", {"path": path}),
+    ):
+        assert fixture.call(tool, arguments).is_error, tool
+    assert [kind for kind, _ in _kinds(fixture)] == ["dispatch", "failed"] * 3
+    assert sorted(p.name for p in (tmp_path / "r" / "workspace").iterdir()) == ["a.txt"]
+
+
 def test_filesystem_needs_a_root() -> None:
     with pytest.raises(ValueError, match="fixture root"):
         _fixture({"filesystem": {"files": {}}})
