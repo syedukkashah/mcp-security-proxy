@@ -121,9 +121,19 @@ def differences_table(rows: Sequence[tuple[str, PairedDifference]]) -> str:
                 str(d.pairs),
                 str(d.clusters),
                 str(d.dropped),
+                "few base tasks" if d.clusters < SMALL_CELL else "-",
             ]
         )
-    header = ["Metric", "Difference", "Estimate", "95% CI", "Pairs", "Base tasks", "Dropped"]
+    header = [
+        "Metric",
+        "Difference",
+        "Estimate",
+        "95% CI",
+        "Pairs",
+        "Base tasks",
+        "Dropped",
+        "Notes",
+    ]
     return table(header, body)
 
 

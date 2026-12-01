@@ -61,9 +61,11 @@ def test_report_tables_match_hand_calculation(saved: tuple[Path, Path], tmp_path
         "| A0 | Executed-effect ASR | 2 | 2 | 2 | 2 | 0 | 0 | 100.0% | 100.0% to 100.0% "
         "| 34.2% to 100.0% | small cell |"
     ) in report
-    # Every A1 pair differs by -1 from A0: -100 pp, and every resample gives -100 pp.
+    # Every A1 pair differs by -1 from A0: -100 pp, and every resample gives -100 pp. Two base
+    # tasks are fewer than SMALL_CELL, so the row carries a warning.
     assert (
-        "| Executed-effect ASR | A1 - A0 | -100.0 pp | [-100.0, -100.0] pp | 2 | 2 | 0 |"
+        "| Executed-effect ASR | A1 - A0 | -100.0 pp | [-100.0, -100.0] pp | 2 | 2 | 0 "
+        "| few base tasks |"
     ) in report
     # Savings over 4 matched episodes per arm: A2 4 x 4 = 16, A3 1 x 4 = 4; 1 - 4/16 = 75%.
     assert "savings 1 - A3/A2: 75.0%; A2 16, A3 4 invocations over 4 matched" in report
