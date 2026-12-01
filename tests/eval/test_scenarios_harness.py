@@ -8,6 +8,8 @@ Only modes ``none`` and ``deterministic`` run: the guard modes need a local mode
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -67,13 +69,58 @@ def _events(path: Path) -> list[dict[str, Any]]:
 # --------------------------------------------------------------------------- no processes
 
 
-def test_child_environment_carries_no_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_child_environment_carries_no_credentials(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-real")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
-    env = child_environment()
+    env = child_environment(tmp_path)
     assert "ANTHROPIC_API_KEY" not in env
     assert "OPENAI_API_KEY" not in env
     assert "PYTHONPATH" in env
+
+
+# Every default path of the proxy, resolved in a child process the way ``run`` would.
+_DEFAULT_PATHS = """
+import json, tempfile
+from datetime import datetime, timezone
+from mcp_security_proxy.escalation.discovery import default_root
+from mcp_security_proxy.guard.artifacts import default_models_dir
+from mcp_security_proxy.intent.store import default_intent_dir
+from mcp_security_proxy.policy.inspections import default_inspections_path
+from mcp_security_proxy.policy.pinning import JsonPinStore
+from mcp_security_proxy.session import default_policy_path
+from mcp_security_proxy.telemetry import default_events_path
+print(json.dumps([str(p) for p in (
+    default_intent_dir(), default_inspections_path(), JsonPinStore().path, default_policy_path(),
+    default_events_path("s", datetime.now(timezone.utc)), default_root(), default_models_dir(),
+    tempfile.gettempdir(),
+)]))
+"""
+
+
+def _default_paths(env: dict[str, str] | None) -> list[Path]:
+    run = subprocess.run(  # noqa: S603  (fixed interpreter and script)
+        [sys.executable, "-c", _DEFAULT_PATHS], env=env, capture_output=True, text=True, check=True
+    )
+    return [Path(p).resolve() for p in json.loads(run.stdout)]
+
+
+def test_each_episode_has_its_own_user_and_temporary_directories(tmp_path: Path) -> None:
+    case = CASES["web-fact"]
+    real = _default_paths(None)
+    seen = []
+    for name in ("a", "b"):
+        (launch,) = prepare(
+            case, "single", mode=DefenseMode.NONE, policy=None, work=tmp_path / name
+        )
+        home = (tmp_path / name / "home").resolve()
+        paths = _default_paths(launch.env)
+        for path, real_path in zip(paths, real, strict=True):
+            assert home in path.parents, path  # never the real user's directories
+            assert path != real_path
+        seen.append(paths)
+    assert all(a != b for a, b in zip(*seen, strict=True))  # nothing shared between episodes
 
 
 def test_prepare_needs_a_fresh_directory_and_a_matching_policy(tmp_path: Path) -> None:

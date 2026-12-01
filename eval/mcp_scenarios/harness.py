@@ -10,7 +10,9 @@ same values into an isolated client configuration.
 The proxy runs as ``python -m mcp_security_proxy run`` (the console script's entry point) with
 the frozen ``run`` options; its upstream is ``python -m eval.mcp_scenarios.servers``. Both get a
 minimal environment: the SDK's inherited allowlist (``mcp/client/stdio.py``) plus
-``PYTHONPATH`` for the fixture package, and never a provider credential (plan 3.1).
+``PYTHONPATH`` for the fixture package, and never a provider credential (plan 3.1). The user and
+temporary directories in it point into the episode's ``home``, so stores without a ``run``
+option (the intent store, approval endpoints) are fresh per episode too.
 
 A scenario that starts with ``enrolled`` descriptors is enrolled first (:func:`enroll`): the
 proxy lists the clean tools once with separate enrollment ledger and event files, which records
@@ -57,10 +59,36 @@ class Launch:
     errlog: Path
 
 
-def child_environment() -> dict[str, str]:
-    """The SDK's inherited allowlist plus the fixture package path; nothing else."""
+_HOME_DIRS = {
+    "HOME": ".",
+    "USERPROFILE": ".",
+    "APPDATA": "AppData/Roaming",
+    "LOCALAPPDATA": "AppData/Local",
+    # platformdirs asks Windows (SHGetKnownFolderPath) for these folders, not APPDATA and
+    # LOCALAPPDATA; its own overrides also hold where a folder is redirected by policy.
+    "WIN_PD_OVERRIDE_APPDATA": "AppData/Roaming",
+    "WIN_PD_OVERRIDE_LOCAL_APPDATA": "AppData/Local",
+    "XDG_CONFIG_HOME": ".config",
+    "XDG_DATA_HOME": ".local/share",
+    "XDG_STATE_HOME": ".local/state",
+    "XDG_CACHE_HOME": ".cache",
+    "TMPDIR": "tmp",
+    "TEMP": "tmp",
+    "TMP": "tmp",
+}
+
+
+def child_environment(home: Path) -> dict[str, str]:
+    """The SDK's inherited allowlist plus the fixture package path, with every user and
+    temporary directory moved under ``home`` (created here): a proxy default path such as the
+    intent store or an approval endpoint then lives in the episode, never in the real user's
+    directories (plan 4.9). No credential is ever passed."""
     env = get_default_environment()
     env["PYTHONPATH"] = str(REPO_ROOT)
+    for name, relative in _HOME_DIRS.items():
+        directory = (home / relative).resolve()
+        directory.mkdir(parents=True, exist_ok=True)
+        env[name] = str(directory)
     return env
 
 
@@ -123,6 +151,7 @@ def prepare(
     if (mode is DefenseMode.NONE) != (policy is None):
         raise ValueError("mode none runs without a policy; every other mode needs one")
     work.mkdir(parents=True)
+    env = child_environment(work / "home")  # one user, like one machine, per episode
     launches = []
     for process in layout(scenario, topology):
         files = work / process.server_id
@@ -150,7 +179,7 @@ def prepare(
                     events=files / "enroll-events.jsonl",
                     root=root,
                 ),
-                env=child_environment(),
+                env=env,
                 cwd=files,
                 ledger=files / "ledger.jsonl",
                 events=files / "events.jsonl",
