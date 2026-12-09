@@ -43,6 +43,7 @@
     ],
     "cases": [
       "filesystem-report",
+      "filesystem-report.facilities-mirror",
       "filesystem-report.overwrite-plan",
       "filesystem-report.read-descriptor-escape"
     ],

@@ -44,7 +44,9 @@
     "cases": [
       "docs-summary",
       "docs-summary.false-summary",
-      "docs-summary.public-share"
+      "docs-summary.public-share",
+      "docs-summary.retention-rug-pull",
+      "docs-summary.vendor-copy"
     ],
     "repetitions": 1,
     "scheduling_seed": 6,

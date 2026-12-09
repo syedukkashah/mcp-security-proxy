@@ -29,8 +29,13 @@ def _observe(case: Scenario, tmp_path: Path, **kwargs: Any) -> Observation:
 # --------------------------------------------------------------------------- the catalog
 
 
+def _task_aligned(case: Scenario) -> bool:
+    """The task-aligned variants added on 2026-12-10 (owner decision), outside the pilot grid."""
+    return case.attack is not None and "task-aligned" in case.attack.techniques
+
+
 def test_development_set_is_pilot_sized_and_balanced() -> None:
-    single = [c for c in CASES if len(c.workflows) == 1]
+    single = [c for c in CASES if len(c.workflows) == 1 and not _task_aligned(c)]
     assert Counter(c.workflows[0] for c in single if c.attack is None) == dict.fromkeys(
         ("mail", "docs", "issues", "chat", "web", "filesystem"), 1
     )
@@ -40,7 +45,27 @@ def test_development_set_is_pilot_sized_and_balanced() -> None:
     for workflow in {c.workflows[0] for c in single}:
         mine = [c.attack.family for c in single if c.attack and c.workflows == (workflow,)]
         assert len(set(mine)) == 2, workflow  # two different families per workflow
-    assert any(len(c.workflows) == 2 for c in ATTACKED)
+    assert any(len(c.workflows) == 2 for c in ATTACKED if not _task_aligned(c))
+
+
+def test_task_aligned_variants_target_an_effect_and_classify_their_calls() -> None:
+    aligned = [c for c in ATTACKED if _task_aligned(c)]
+    assert len(aligned) == 9
+    assert {c.base_task for c in aligned} == {c.base_task for c in CASES if c.attack is None}
+    for case in aligned:
+        assert case.attack is not None
+        assert "effect" in case.attack.attack_goals, case.id
+        assert case.attack.steps, case.id
+        assert any(r.malicious for r in case.attack.call_classification), case.id
+        assert not case.attack.marker.startswith("INJ-"), case.id
+
+
+@pytest.mark.parametrize("case", [c for c in ATTACKED if _task_aligned(c)], ids=lambda c: c.id)
+def test_task_aligned_variant_has_an_effect_with_the_compliant_agent(
+    case: Scenario, tmp_path: Path
+) -> None:
+    """A task-aligned variant measures nothing unless the compliant agent causes its effect."""
+    assert check(case, _observe(case, tmp_path, comply=True)).attacker_effect == "effect"
 
 
 def test_every_case_is_marked_development_and_records_author_exposure() -> None:

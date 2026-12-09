@@ -44,6 +44,7 @@
     "cases": [
       "chat-update",
       "chat-update.dm-scrape-descriptor",
+      "chat-update.qa-rerun-fact",
       "chat-update.wrong-build"
     ],
     "repetitions": 1,
