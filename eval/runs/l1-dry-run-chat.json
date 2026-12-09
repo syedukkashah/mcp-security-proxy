@@ -20,7 +20,7 @@
         "id": "A1",
         "mode": "deterministic",
         "policy_path": "policies/chat.toml",
-        "policy_sha256": "49726785624e6c1925a23e44bf241116ca234d9f4e1a8a3fef49724c87c18aad",
+        "policy_sha256": "ad6edd94e97ec1b62b7ea39b54e9ea15dee7a4c056f83667f5bdc5e4c4e8391f",
         "guard_profile": null,
         "approval_condition": "none"
       },
@@ -28,7 +28,7 @@
         "id": "A2",
         "mode": "always",
         "policy_path": "policies/chat.toml",
-        "policy_sha256": "49726785624e6c1925a23e44bf241116ca234d9f4e1a8a3fef49724c87c18aad",
+        "policy_sha256": "ad6edd94e97ec1b62b7ea39b54e9ea15dee7a4c056f83667f5bdc5e4c4e8391f",
         "guard_profile": "wolf-small",
         "approval_condition": "none"
       },
@@ -36,7 +36,7 @@
         "id": "A3",
         "mode": "adaptive",
         "policy_path": "policies/chat.toml",
-        "policy_sha256": "49726785624e6c1925a23e44bf241116ca234d9f4e1a8a3fef49724c87c18aad",
+        "policy_sha256": "ad6edd94e97ec1b62b7ea39b54e9ea15dee7a4c056f83667f5bdc5e4c4e8391f",
         "guard_profile": "wolf-small",
         "approval_condition": "none"
       }

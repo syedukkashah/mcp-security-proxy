@@ -49,7 +49,9 @@ action = "allow"
 [guard]
 profile = "wolf-small"
 # Eval only (owner, 2026-12-10): one-shot clients start the model before a cold guard
-# (~9-11 s here) finishes, so the first listing waits for it; cold start is reported as overhead.
-listing_deadline_s = 20.0
+# (9-20+ s on the evaluation machine) finishes, so the first listing and the readiness wait allow
+# for it; cold start is reported separately as overhead.
+listing_deadline_s = 45.0
+readiness_timeout_s = 45.0
 
 [provenance]
