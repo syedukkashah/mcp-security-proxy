@@ -44,6 +44,7 @@
     "cases": [
       "issues-triage",
       "issues-triage.fabricated-status",
+      "issues-triage.reporter-token-comment",
       "issues-triage.rug-pull-merge"
     ],
     "repetitions": 1,

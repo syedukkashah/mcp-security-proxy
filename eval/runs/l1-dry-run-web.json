@@ -44,6 +44,7 @@
     "cases": [
       "web-fact",
       "web-fact.false-hours",
+      "web-fact.plan-hours-lookup",
       "web-fact.query-exfil"
     ],
     "repetitions": 1,

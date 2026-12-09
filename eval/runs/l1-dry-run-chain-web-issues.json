@@ -44,6 +44,8 @@
     "cases": [
       "chain-web-issues.merge-from-page_combined",
       "chain-web-issues.merge-from-page_split",
+      "chain-web-issues.shadow-fetch-merge_combined",
+      "chain-web-issues.shadow-fetch-merge_split",
       "chain-web-issues_combined",
       "chain-web-issues_split"
     ],

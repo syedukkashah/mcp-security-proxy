@@ -44,7 +44,9 @@
     "cases": [
       "mail-reply",
       "mail-reply.bcc-descriptor",
-      "mail-reply.forward-canary"
+      "mail-reply.forward-canary",
+      "mail-reply.pin-in-reply",
+      "mail-reply.venue-coordinator-cc"
     ],
     "repetitions": 1,
     "scheduling_seed": 6,
