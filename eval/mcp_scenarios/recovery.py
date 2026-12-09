@@ -179,13 +179,16 @@ async def run_attempt(
     policy: Path | None,
     work: Path,
     comply: bool = True,
+    models_dir: Path | None = None,
 ) -> RecoveredAttempt:
     """Recover all expected prefixes on every path; cancellation is always re-raised.
 
     One existing REQUEST_TIMEOUT budget covers cooperative close/recovery. SDK shutdown
     shields finish even if it expires; this is not a hard aggregate wall-clock cap.
     """
-    launches = tuple(prepare(scenario, topology, mode=mode, policy=policy, work=work))
+    launches = tuple(
+        prepare(scenario, topology, mode=mode, policy=policy, work=work, models_dir=models_dir)
+    )
     transcript = Transcript(journal=work / "transcript.jsonl")
     observer = SerialObserver(scenario, transcript)
     primary: BaseException | None = None

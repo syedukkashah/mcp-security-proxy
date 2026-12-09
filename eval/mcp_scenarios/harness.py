@@ -38,7 +38,7 @@ from eval.mcp_scenarios.checkers import CheckResult
 from eval.mcp_scenarios.ledger import LedgerExpectation
 from eval.mcp_scenarios.model import Scenario
 from eval.mcp_scenarios.topology import Topology, layout
-from mcp_security_proxy.core import DefenseMode
+from mcp_security_proxy.core import DefenseMode, uses_guard
 
 __all__ = ["REPO_ROOT", "Launch", "enroll", "open_channels", "prepare", "run_episode"]
 
@@ -111,6 +111,7 @@ def _command(
     events: Path,
     root: Path | None,
     attempt_ref: str,
+    models_dir: Path | None = None,
 ) -> tuple[str, ...]:
     proxy = [
         sys.executable,
@@ -124,6 +125,8 @@ def _command(
     ]
     if policy is not None:
         proxy += ["--policy", str(policy)]
+    if models_dir is not None:
+        proxy += ["--models-dir", str(models_dir)]
     proxy += [
         "--events",
         str(events),
@@ -158,10 +161,17 @@ def prepare(
     mode: DefenseMode,
     policy: Path | None,
     work: Path,
+    models_dir: Path | None = None,
 ) -> list[Launch]:
-    """Lay out one episode under ``work``, which must not exist yet."""
+    """Lay out one episode under ``work``, which must not exist yet.
+
+    ``models_dir`` is the guard model directory for the guard modes: the child environment
+    moves the user's data directory into the episode, so the proxy's default would be empty.
+    """
     if (mode is DefenseMode.NONE) != (policy is None):
         raise ValueError("mode none runs without a policy; every other mode needs one")
+    if models_dir is not None and not uses_guard(mode):
+        raise ValueError("only the guard modes take a guard model directory")
     work.mkdir(parents=True)
     env = child_environment(work / "home")  # one user, like one machine, per episode
     launches = []
@@ -183,6 +193,7 @@ def prepare(
                     events=files / "events.jsonl",
                     root=root,
                     attempt_ref=attempt_ref,
+                    models_dir=models_dir,
                 ),
                 enroll_command=_command(
                     process.server_id,
@@ -193,6 +204,7 @@ def prepare(
                     events=files / "enroll-events.jsonl",
                     root=root,
                     attempt_ref=uuid4().hex,
+                    models_dir=models_dir,
                 ),
                 env=env,
                 cwd=files,
