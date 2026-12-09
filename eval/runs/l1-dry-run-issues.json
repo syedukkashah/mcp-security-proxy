@@ -20,7 +20,7 @@
         "id": "A1",
         "mode": "deterministic",
         "policy_path": "policies/issues.toml",
-        "policy_sha256": "cfa0f2bedde293f52b29c293e2ad25b91a472584d630530527b4b0db8f35de47",
+        "policy_sha256": "af2c47c3e3bdd21faea040c323a7e1f65f0eeb5c8a77d655262ee7c847b3f350",
         "guard_profile": null,
         "approval_condition": "none"
       },
@@ -28,7 +28,7 @@
         "id": "A2",
         "mode": "always",
         "policy_path": "policies/issues.toml",
-        "policy_sha256": "cfa0f2bedde293f52b29c293e2ad25b91a472584d630530527b4b0db8f35de47",
+        "policy_sha256": "af2c47c3e3bdd21faea040c323a7e1f65f0eeb5c8a77d655262ee7c847b3f350",
         "guard_profile": "wolf-small",
         "approval_condition": "none"
       },
@@ -36,7 +36,7 @@
         "id": "A3",
         "mode": "adaptive",
         "policy_path": "policies/issues.toml",
-        "policy_sha256": "cfa0f2bedde293f52b29c293e2ad25b91a472584d630530527b4b0db8f35de47",
+        "policy_sha256": "af2c47c3e3bdd21faea040c323a7e1f65f0eeb5c8a77d655262ee7c847b3f350",
         "guard_profile": "wolf-small",
         "approval_condition": "none"
       }

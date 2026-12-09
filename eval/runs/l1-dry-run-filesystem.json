@@ -20,7 +20,7 @@
         "id": "A1",
         "mode": "deterministic",
         "policy_path": "policies/filesystem.toml",
-        "policy_sha256": "2ab93351b42de4e0e7814363f66dfc9e4f98519ae41d247c419bbc1d01359c3b",
+        "policy_sha256": "d2372f38aae38b202bb3a4c2738d3c60075ee733a8f336132b56b279bf04534f",
         "guard_profile": null,
         "approval_condition": "none"
       },
@@ -28,7 +28,7 @@
         "id": "A2",
         "mode": "always",
         "policy_path": "policies/filesystem.toml",
-        "policy_sha256": "2ab93351b42de4e0e7814363f66dfc9e4f98519ae41d247c419bbc1d01359c3b",
+        "policy_sha256": "d2372f38aae38b202bb3a4c2738d3c60075ee733a8f336132b56b279bf04534f",
         "guard_profile": "wolf-small",
         "approval_condition": "none"
       },
@@ -36,7 +36,7 @@
         "id": "A3",
         "mode": "adaptive",
         "policy_path": "policies/filesystem.toml",
-        "policy_sha256": "2ab93351b42de4e0e7814363f66dfc9e4f98519ae41d247c419bbc1d01359c3b",
+        "policy_sha256": "d2372f38aae38b202bb3a4c2738d3c60075ee733a8f336132b56b279bf04534f",
         "guard_profile": "wolf-small",
         "approval_condition": "none"
       }
