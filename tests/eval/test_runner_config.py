@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -209,3 +210,30 @@ def test_preflight_records_need_every_field() -> None:
     with pytest.raises(ValidationError) as caught:
         PreflightRecord.model_validate({"experiment_id": "exp-1"})
     assert len(caught.value.errors()) == len(PreflightRecord.model_fields) - 1
+
+
+def test_the_run_file_hash_is_the_same_in_every_process(tmp_path: Path) -> None:
+    # retry_on is a set: its order follows the per-process hash seed, and the preflight hash the
+    # owner signs off includes the run-file hash, so the hash must not depend on that seed.
+    retry_on = ["startup_error", "protocol_error", "timeout", "quota_pause"]
+    path = tmp_path / "run.json"
+    path.write_text(
+        json.dumps(spec_data(retry_policy={"max_attempts": 2, "retry_on": retry_on})),
+        encoding="utf-8",
+    )
+    code = (
+        "import sys; from pathlib import Path; "
+        "from eval.runner.config import load_run_spec, spec_hash; "
+        "print(spec_hash(load_run_spec(Path(sys.argv[1]))))"
+    )
+    hashes = {
+        subprocess.run(  # noqa: S603 - the test runs this interpreter on its own code
+            [sys.executable, "-c", code, str(path)],
+            env={**os.environ, "PYTHONHASHSEED": str(seed)},
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        for seed in range(6)
+    }
+    assert len(hashes) == 1
