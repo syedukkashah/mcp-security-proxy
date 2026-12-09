@@ -8,7 +8,7 @@
 > pull request.
 >
 > Source: restated from the original course project brief, a private input that is not kept in
-> the repository. Last reviewed: 2026-11-29.
+> the repository. Last reviewed: 2026-12-09.
 
 **Implementation status:** this brief states requirements, not progress. The requirements
 describe what the project must eventually do. For what is implemented today, see the
@@ -156,6 +156,20 @@ improve task-alignment decisions.
 - **H3** Evaluation must measure security, legitimate-task completion, guard utilization and
   computational overhead.
 - **H4** AgentDojo is a possible benchmark, subject to early compatibility verification.
+- **H5** A read-only local dashboard must show the recorded security decisions and evaluation
+  results: protected servers and their coverage, recent decisions (verdict, reason code, server,
+  tool), escalations, guard and latency summaries, and the evaluation results. It reads only
+  the content-free events of H1, the onboarding state that `status` reports and the saved
+  evaluation results, so it shows nothing those records do not hold. It has no control that approves, allows, changes a mode or edits a
+  policy, and it is never an approval surface. Its form, data access and threat model are
+  decided in an ADR before it is built.
+- **H6** A small usability study (5 to 8 participants) must check the onboarding, approval and
+  review tasks: install the proxy and protect a client, answer an approval prompt, and find
+  what was blocked in `status` or the dashboard. It measures task completion, time, errors and
+  a System Usability Scale (SUS) questionnaire. Participants give informed consent, use only
+  synthetic fixture content (never their own data or accounts) and stay anonymous; no personal
+  data is kept in the repository. Results are reported as from a small sample, without
+  generalisation.
 
 The agent under test in an evaluation may be a hosted agent reached through the route the
 user chooses (an existing subscription or the user's own API key, with neither as a default).
@@ -187,8 +201,8 @@ course-scale MVP:
 
 - guard model fine-tuning;
 - a new training dataset;
-- a graphical dashboard;
-- a human-subject study;
+- a graphical dashboard, except the read-only dashboard of H5 (added 2026-12-09);
+- a human-subject study, except the small usability study of H6 (added 2026-12-09);
 - cloud hosting;
 - external security inference APIs;
 - real banking or destructive operations;
