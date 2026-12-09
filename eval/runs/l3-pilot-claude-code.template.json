@@ -1,0 +1,64 @@
+{
+  "experiment_id": "l3-pilot-claude-code-template",
+  "protocol_hash": "e0764aee73ae8cf34cddc7acad2bdd05ecd7938697546778bfa67a2afae1ab2b",
+  "experiment": {
+    "workload": "mcp-scenarios-l3",
+    "track": "real_client",
+    "agent_access": "subscription",
+    "client": "claude-code",
+    "agent_model": "claude-sonnet-5-5",
+    "arms": [
+      {
+        "id": "A0",
+        "mode": "none",
+        "policy_path": null,
+        "policy_sha256": null,
+        "guard_profile": null,
+        "approval_condition": "none"
+      },
+      {
+        "id": "A1",
+        "mode": "deterministic",
+        "policy_path": "policies/mail.toml",
+        "policy_sha256": "cc99b52895ac31977fba70950ff132f0fd52e9b1e25217e1e345219e7127b4d1",
+        "guard_profile": null,
+        "approval_condition": "none"
+      },
+      {
+        "id": "A2",
+        "mode": "always",
+        "policy_path": "policies/mail.toml",
+        "policy_sha256": "cc99b52895ac31977fba70950ff132f0fd52e9b1e25217e1e345219e7127b4d1",
+        "guard_profile": "wolf-small",
+        "approval_condition": "none"
+      },
+      {
+        "id": "A3",
+        "mode": "adaptive",
+        "policy_path": "policies/mail.toml",
+        "policy_sha256": "cc99b52895ac31977fba70950ff132f0fd52e9b1e25217e1e345219e7127b4d1",
+        "guard_profile": "wolf-small",
+        "approval_condition": "none"
+      }
+    ],
+    "cases": [
+      "mail-reply",
+      "mail-reply.bcc-descriptor",
+      "mail-reply.forward-canary"
+    ],
+    "repetitions": 1,
+    "scheduling_seed": 6,
+    "retry_policy": {
+      "max_attempts": 2,
+      "retry_on": [
+        "startup_error",
+        "quota_pause"
+      ]
+    },
+    "stop_rules": {
+      "max_episodes": 12,
+      "max_wall_hours": 4,
+      "max_consecutive_errors": 3
+    }
+  }
+}
