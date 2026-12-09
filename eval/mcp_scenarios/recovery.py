@@ -17,7 +17,14 @@ import anyio
 from eval.mcp_scenarios.accounting import CallOccurrence, classifier_hash, classify, counts
 from eval.mcp_scenarios.agent import Transcript, run_scripted
 from eval.mcp_scenarios.checkers import CheckResult, check
-from eval.mcp_scenarios.harness import REQUEST_TIMEOUT, Launch, enroll, prepare, start_channels
+from eval.mcp_scenarios.harness import (
+    REQUEST_TIMEOUT,
+    Launch,
+    enroll,
+    list_changed_wait,
+    prepare,
+    start_channels,
+)
 from eval.mcp_scenarios.ledger import LedgerEvidence, read_evidence
 from eval.mcp_scenarios.model import Scenario
 from eval.mcp_scenarios.observe import ObservedChannel, SerialObserver
@@ -208,7 +215,13 @@ async def run_attempt(
                 for c, p in zip(channels, launches, strict=True)
             ]
             phase = "client_error"
-            await run_scripted(scenario, observed, comply=comply, transcript=transcript)
+            await run_scripted(
+                scenario,
+                observed,
+                comply=comply,
+                transcript=transcript,
+                list_changed_wait_s=list_changed_wait(mode),
+            )
         except BaseException as error:
             primary = error
             primary_code = "cancelled" if _only_cancellation(error) else phase

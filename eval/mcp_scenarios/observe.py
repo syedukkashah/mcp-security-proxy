@@ -48,7 +48,7 @@ class ObservedChannel(McpChannel):
         events: Path,
         observer: SerialObserver,
     ) -> None:
-        super().__init__(channel.session)
+        super().__init__(channel.session, channel.watch)
         self.expected = expected
         self.events = events
         self.observer = observer
