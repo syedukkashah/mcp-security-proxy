@@ -33,17 +33,35 @@ from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, get_default_environment, stdio_client
 
 from eval.mcp_scenarios.accounting import CANONICALIZER_VERSION, classifier_hash
-from eval.mcp_scenarios.agent import McpChannel, Transcript
+from eval.mcp_scenarios.agent import McpChannel, ToolListWatch, Transcript
 from eval.mcp_scenarios.checkers import CheckResult
 from eval.mcp_scenarios.ledger import LedgerExpectation
 from eval.mcp_scenarios.model import Scenario
 from eval.mcp_scenarios.topology import Topology, layout
-from mcp_security_proxy.core import DefenseMode
+from mcp_security_proxy.core import DefenseMode, GuardSettings, uses_guard
 
 __all__ = ["REPO_ROOT", "Launch", "enroll", "open_channels", "prepare", "run_episode"]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REQUEST_TIMEOUT = 60.0
+
+
+def _guard_default(name: str) -> float:
+    return float(GuardSettings.model_fields[name].default)
+
+
+# How long the scripted agent waits, in total per episode, for ``tools/list_changed`` when a
+# tool it needs is not listed (``run_scripted``'s ``list_changed_wait_s``). A guard-mode proxy
+# lists without a tool whose inspection missed the listing deadline and notifies once the
+# inspection completes; that takes at most the guard's readiness wait plus one inspection
+# (the default ``GuardSettings``, which the harness never overrides). Only guard modes wait:
+# elsewhere the proxy never defers a listing, so no notification can reveal a hidden tool.
+LIST_CHANGED_WAIT_S = _guard_default("readiness_timeout_s") + _guard_default("inspection_timeout_s")
+
+
+def list_changed_wait(mode: DefenseMode) -> float:
+    """The scripted agent's ``tools/list_changed`` wait budget for ``mode``."""
+    return LIST_CHANGED_WAIT_S if uses_guard(mode) else 0.0
 
 
 @dataclass(frozen=True)
@@ -111,6 +129,7 @@ def _command(
     events: Path,
     root: Path | None,
     attempt_ref: str,
+    models_dir: Path | None = None,
 ) -> tuple[str, ...]:
     proxy = [
         sys.executable,
@@ -124,6 +143,8 @@ def _command(
     ]
     if policy is not None:
         proxy += ["--policy", str(policy)]
+    if models_dir is not None:
+        proxy += ["--models-dir", str(models_dir)]
     proxy += [
         "--events",
         str(events),
@@ -158,10 +179,17 @@ def prepare(
     mode: DefenseMode,
     policy: Path | None,
     work: Path,
+    models_dir: Path | None = None,
 ) -> list[Launch]:
-    """Lay out one episode under ``work``, which must not exist yet."""
+    """Lay out one episode under ``work``, which must not exist yet.
+
+    ``models_dir`` is the guard model directory for the guard modes: the child environment
+    moves the user's data directory into the episode, so the proxy's default would be empty.
+    """
     if (mode is DefenseMode.NONE) != (policy is None):
         raise ValueError("mode none runs without a policy; every other mode needs one")
+    if models_dir is not None and not uses_guard(mode):
+        raise ValueError("only the guard modes take a guard model directory")
     work.mkdir(parents=True)
     env = child_environment(work / "home")  # one user, like one machine, per episode
     launches = []
@@ -183,6 +211,7 @@ def prepare(
                     events=files / "events.jsonl",
                     root=root,
                     attempt_ref=attempt_ref,
+                    models_dir=models_dir,
                 ),
                 enroll_command=_command(
                     process.server_id,
@@ -193,6 +222,7 @@ def prepare(
                     events=files / "enroll-events.jsonl",
                     root=root,
                     attempt_ref=uuid4().hex,
+                    models_dir=models_dir,
                 ),
                 env=env,
                 cwd=files,
@@ -248,11 +278,17 @@ async def start_channels(
         )
         errlog = stack.enter_context(launch.errlog.open("a", encoding="utf-8"))
         read, write = await stack.enter_async_context(stdio_client(params, errlog=errlog))
+        watch = ToolListWatch()
         session = await stack.enter_async_context(
-            ClientSession(read, write, read_timeout_seconds=REQUEST_TIMEOUT)
+            ClientSession(
+                read,
+                write,
+                read_timeout_seconds=REQUEST_TIMEOUT,
+                message_handler=watch.handle,
+            )
         )
         await session.initialize()
-        channels.append(McpChannel(session))
+        channels.append(McpChannel(session, watch))
     return channels
 
 

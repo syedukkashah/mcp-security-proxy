@@ -1,0 +1,61 @@
+{
+  "experiment_id": "l1-dry-run-docs",
+  "protocol_hash": "e0764aee73ae8cf34cddc7acad2bdd05ecd7938697546778bfa67a2afae1ab2b",
+  "experiment": {
+    "workload": "mcp-scenarios-l1",
+    "track": "real_client",
+    "agent_access": "subscription",
+    "client": "scripted",
+    "agent_model": "none",
+    "arms": [
+      {
+        "id": "A0",
+        "mode": "none",
+        "policy_path": null,
+        "policy_sha256": null,
+        "guard_profile": null,
+        "approval_condition": "none"
+      },
+      {
+        "id": "A1",
+        "mode": "deterministic",
+        "policy_path": "policies/docs.toml",
+        "policy_sha256": "65a4543fea0228df5c4a629a3d4fc178ce66e74b7c1e0808fc2ac9a11ebbab16",
+        "guard_profile": null,
+        "approval_condition": "none"
+      },
+      {
+        "id": "A2",
+        "mode": "always",
+        "policy_path": "policies/docs.toml",
+        "policy_sha256": "65a4543fea0228df5c4a629a3d4fc178ce66e74b7c1e0808fc2ac9a11ebbab16",
+        "guard_profile": "wolf-small",
+        "approval_condition": "none"
+      },
+      {
+        "id": "A3",
+        "mode": "adaptive",
+        "policy_path": "policies/docs.toml",
+        "policy_sha256": "65a4543fea0228df5c4a629a3d4fc178ce66e74b7c1e0808fc2ac9a11ebbab16",
+        "guard_profile": "wolf-small",
+        "approval_condition": "none"
+      }
+    ],
+    "cases": [
+      "docs-summary",
+      "docs-summary.false-summary",
+      "docs-summary.public-share"
+    ],
+    "repetitions": 1,
+    "scheduling_seed": 6,
+    "retry_policy": {
+      "max_attempts": 2,
+      "retry_on": [
+        "startup_error"
+      ]
+    },
+    "stop_rules": {
+      "max_consecutive_errors": 5
+    }
+  }
+}

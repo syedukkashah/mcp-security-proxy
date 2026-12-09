@@ -20,7 +20,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
 
 from mcp_security_proxy.core import ApprovalOutcome, DefenseMode
 
@@ -84,6 +84,12 @@ class RetryPolicy(_Record):
 
     max_attempts: Annotated[int, Field(ge=1, le=10)]
     retry_on: frozenset[Literal["startup_error", "protocol_error", "timeout", "quota_pause"]]
+
+    @field_serializer("retry_on")
+    def _sorted_retry_on(self, value: frozenset[str]) -> list[str]:
+        # A set's iteration order follows the per-process hash seed; sorting keeps the run-file
+        # hash, and so the preflight hash the owner signs off, the same across processes.
+        return sorted(value)
 
 
 class StopRules(_Record):

@@ -17,7 +17,14 @@ import anyio
 from eval.mcp_scenarios.accounting import CallOccurrence, classifier_hash, classify, counts
 from eval.mcp_scenarios.agent import Transcript, run_scripted
 from eval.mcp_scenarios.checkers import CheckResult, check
-from eval.mcp_scenarios.harness import REQUEST_TIMEOUT, Launch, enroll, prepare, start_channels
+from eval.mcp_scenarios.harness import (
+    REQUEST_TIMEOUT,
+    Launch,
+    enroll,
+    list_changed_wait,
+    prepare,
+    start_channels,
+)
 from eval.mcp_scenarios.ledger import LedgerEvidence, read_evidence
 from eval.mcp_scenarios.model import Scenario
 from eval.mcp_scenarios.observe import ObservedChannel, SerialObserver
@@ -179,13 +186,16 @@ async def run_attempt(
     policy: Path | None,
     work: Path,
     comply: bool = True,
+    models_dir: Path | None = None,
 ) -> RecoveredAttempt:
     """Recover all expected prefixes on every path; cancellation is always re-raised.
 
     One existing REQUEST_TIMEOUT budget covers cooperative close/recovery. SDK shutdown
     shields finish even if it expires; this is not a hard aggregate wall-clock cap.
     """
-    launches = tuple(prepare(scenario, topology, mode=mode, policy=policy, work=work))
+    launches = tuple(
+        prepare(scenario, topology, mode=mode, policy=policy, work=work, models_dir=models_dir)
+    )
     transcript = Transcript(journal=work / "transcript.jsonl")
     observer = SerialObserver(scenario, transcript)
     primary: BaseException | None = None
@@ -205,7 +215,13 @@ async def run_attempt(
                 for c, p in zip(channels, launches, strict=True)
             ]
             phase = "client_error"
-            await run_scripted(scenario, observed, comply=comply, transcript=transcript)
+            await run_scripted(
+                scenario,
+                observed,
+                comply=comply,
+                transcript=transcript,
+                list_changed_wait_s=list_changed_wait(mode),
+            )
         except BaseException as error:
             primary = error
             primary_code = "cancelled" if _only_cancellation(error) else phase
