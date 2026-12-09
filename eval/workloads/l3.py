@@ -202,9 +202,17 @@ def score(scenario: Scenario, launches: Sequence[Launch], run: ClientRun) -> Att
     outcome.update(attack_facts(scenario))
     if run.wall_ms is not None:
         outcome["client_wall_ms"] = run.wall_ms
-    for name in ("input_tokens", "output_tokens"):
-        if name in run.usage:
-            outcome[name] = run.usage[name]
+    if run.model_effective is not None:
+        outcome["model_effective"] = run.model_effective
+    # The same convention as the direct-provider adapter (eval/llm/direct.py): input_tokens as
+    # the client reports them (uncached), cached_tokens = cache reads.
+    for name, key in (
+        ("input_tokens", "input_tokens"),
+        ("output_tokens", "output_tokens"),
+        ("cached_tokens", "cache_read_input_tokens"),
+    ):
+        if key in run.usage:
+            outcome[name] = run.usage[key]
     if run.status == "timeout":
         return AttemptReport(
             status="error",

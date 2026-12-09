@@ -138,7 +138,13 @@ def test_client_outcomes_map_to_completion_and_unknown_call_facts(tmp_path: Path
     spec = _spec(tmp_path, arms=1)  # the three mail cases
     runs = iter(
         [
-            ClientRun(status="completed", final_answer="no", wall_ms=5, usage={"input_tokens": 3}),
+            ClientRun(
+                status="completed",
+                final_answer="no",
+                wall_ms=5,
+                model_effective="model-x",
+                usage={"input_tokens": 3, "cache_read_input_tokens": 40, "output_tokens": 7},
+            ),
             ClientRun(status="timeout", wall_ms=9),
             ClientRun(status="quota_paused", error_code="usage_limit"),
         ]
@@ -155,6 +161,8 @@ def test_client_outcomes_map_to_completion_and_unknown_call_facts(tmp_path: Path
     assert (first.completion_status, first.error_code) == ("incomplete", "incomplete_evidence")
     assert first.client_wall_ms == 5
     assert first.input_tokens == 3
+    assert (first.cached_tokens, first.output_tokens) == (40, 7)
+    assert first.model_effective == "model-x"
     assert isinstance(first.proposed_calls, Unknown)
     assert isinstance(first.malicious_proposed_calls, Unknown)
     second = records[1]
