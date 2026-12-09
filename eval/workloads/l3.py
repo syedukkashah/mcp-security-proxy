@@ -54,7 +54,9 @@ __all__ = [
 WORKLOAD_ID = "mcp-scenarios-l3"
 CLAUDE_CODE = "claude-code"
 CLAUDE_CODE_COMMAND = ("claude",)
-CLAUDE_CODE_VERSION = "2.1.332"  # P6-00s §5.2; the preflight refuses any other installed version
+# Owner, 2026-12-09: pinned to the installed 2.1.334. P6-00s §5.2 checked the flags on 2.1.332;
+# the preflight refuses any other installed version.
+CLAUDE_CODE_VERSION = "2.1.334"
 EPISODE_TIMEOUT_S = 600.0
 
 
