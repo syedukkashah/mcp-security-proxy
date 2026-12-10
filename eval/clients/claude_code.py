@@ -2,8 +2,10 @@
 
 Command line: ``claude -p --output-format stream-json --verbose --no-session-persistence
 --strict-mcp-config --mcp-config <ours> --tools "" --permission-mode dontAsk --allowedTools
-mcp__<server> ... --model <model>``, plus ``--bare`` on the ``byok`` route only. The prompt goes
-on standard input. ``CLAUDE_CONFIG_DIR`` points at the episode's throwaway directory.
+mcp__<server> ... --model <model>``, plus ``--bare`` on the ``byok`` route only, plus
+``--append-system-prompt <text>`` when the arm sets ``append_system_prompt`` (the rules pilot's
+arm P1; flag checked in ``claude --help``, Claude Code 2.1.334). The prompt goes on standard
+input. ``CLAUDE_CONFIG_DIR`` points at the episode's throwaway directory.
 
 Routes: ``byok`` passes ``ANTHROPIC_API_KEY`` and uses ``--bare``, which reads only that key;
 ``subscription`` passes ``CLAUDE_CODE_OAUTH_TOKEN`` (from the owner-operated ``claude
@@ -51,6 +53,7 @@ class ClaudeCodeClient(OfficialClient):
         "strict-mcp-config",
         "tools-none",
         "permission-mode-dontAsk",
+        "append-system-prompt",
     )
 
     def write_config(self, config_dir: Path, servers: Sequence[McpServer]) -> None:
@@ -90,6 +93,8 @@ class ClaudeCodeClient(OfficialClient):
         ]
         if self.access_route == "byok":
             args.append("--bare")
+        if request.append_system_prompt is not None:
+            args += ["--append-system-prompt", request.append_system_prompt]
         return args
 
     def tool_surface(self, servers: Sequence[McpServer]) -> tuple[str, ...]:

@@ -180,6 +180,7 @@ class ClientWorkload:
             workspace=workspace,
             mcp_config=mcp_config,
             timeout_s=self.timeout_s,
+            append_system_prompt=context.arm.append_system_prompt,
         )
         try:
             run = self._adapter.run(request)

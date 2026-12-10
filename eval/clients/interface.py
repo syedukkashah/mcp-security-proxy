@@ -53,6 +53,7 @@ class EpisodeRequest:
     workspace: Path
     mcp_config: Path
     timeout_s: float
+    append_system_prompt: str | None = None  # rules pilot arm P1 only
 
 
 @dataclass(frozen=True)

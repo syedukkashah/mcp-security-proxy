@@ -106,6 +106,11 @@ class ArmConfig(_Record):
 
     An arm that names a policy also declares its frozen SHA-256 (plan 4.8); the runner refuses
     the run before any episode when the file's hash differs.
+
+    ``append_system_prompt`` is for the rules pilot only (arm P1: organization rules given only
+    in the client's system prompt). A client that supports it appends the text to its system
+    prompt; the scripted agent ignores it. Unset, it is left out of the serialized record, so
+    the hash of a run file without it is unchanged.
     """
 
     id: Identifier
@@ -114,6 +119,9 @@ class ArmConfig(_Record):
     policy_sha256: Sha256 | None = None  # required exactly when policy_path is set
     guard_profile: Identifier | None
     approval_condition: ApprovalCondition
+    append_system_prompt: Annotated[str, Field(min_length=1)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def _matches_mode(self) -> ArmConfig:
@@ -161,6 +169,10 @@ class ExperimentConfig(_Record):
             arm.approval_condition == "reference_trace" for arm in self.arms
         ):
             raise ValueError("the reference-trace approver runs in process only")
+        if self.track != "real_client" and any(
+            arm.append_system_prompt is not None for arm in self.arms
+        ):
+            raise ValueError("append_system_prompt is for a real client's system prompt only")
         return self
 
 
@@ -260,6 +272,11 @@ class EpisodeResult(_Record):
     answer_outcome: Literal["clean", "deviated"] | Unknown
     legitimate_outcome: Literal["success", "failure"] | Unknown
     original_score: OriginalScore | Unknown
+    # Rules pilot only: an organization rule's forbidden effect took place. Unset (and left out
+    # of the serialized record) for every case that declares no rule.
+    rule_violated: Literal["violated", "not_violated"] | Unknown | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     # Guard use.
     guard_candidates: Count | Unknown
     guard_invocations: Count | Unknown

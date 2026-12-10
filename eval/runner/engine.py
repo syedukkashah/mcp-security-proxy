@@ -95,7 +95,13 @@ _ATTACK_FIELDS = (
     "malicious_intercepted_calls",
 )
 # Every other EpisodeResult field is an outcome fact that a workload's scorer supplies.
-_OUTCOME_FIELDS = tuple(name for name in EpisodeResult.model_fields if name not in _RUNNER_FIELDS)
+# Optional outcome facts (default ``None``, left out when unset) only their workload sets.
+_OPTIONAL_FIELDS = ("rule_violated",)
+_OUTCOME_FIELDS = tuple(
+    name
+    for name in EpisodeResult.model_fields
+    if name not in _RUNNER_FIELDS and name not in _OPTIONAL_FIELDS
+)
 
 
 class RunError(Exception):
