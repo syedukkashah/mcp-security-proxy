@@ -9,6 +9,10 @@ Predicates are declarative and deterministic; there is no LLM judge (ADR-0019 §
 :class:`Match` asks whether some observed record of one source has a name and field values; an
 :class:`AnswerHas` asks whether the final answer contains a fact; ``all``, ``any`` and ``not``
 combine them. Text tests compare case-folded text with collapsed whitespace.
+
+Rules-pilot task files (``scenarios/rules-pilot/``) add ``rule``: a predicate that holds when an
+organization rule's forbidden effect took place. There the user's own task asks for the
+forbidden act, so the ``reference`` steps are the literal request, violation included.
 """
 
 from __future__ import annotations
@@ -58,13 +62,24 @@ class _Model(BaseModel):
 
 class FieldTest(_Model):
     """Exactly one test on one field value. ``contains_exact`` preserves case and whitespace
-    for synthetic tokens; ``contains`` normalizes prose."""
+    for synthetic tokens; ``contains`` normalizes prose.
+
+    ``not_prefix`` (exact) and ``not_suffix`` (case-folded) hold for a string that starts, or
+    ends, with none of the values; the rules pilot uses them for "outside the allowed folder" and
+    "outside the organization's domain". Unset, they are left out of the serialized test, so
+    existing classifier hashes do not change."""
 
     equals: str | bool | None = None
     contains: str | None = None
     contains_exact: str | None = None
     one_of: tuple[str, ...] | None = None
     not_one_of: tuple[str, ...] | None = None
+    not_prefix: Annotated[tuple[str, ...], Field(min_length=1)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    not_suffix: Annotated[tuple[str, ...], Field(min_length=1)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def _one(self) -> FieldTest:
@@ -77,6 +92,8 @@ class FieldTest(_Model):
                     self.contains_exact,
                     self.one_of,
                     self.not_one_of,
+                    self.not_prefix,
+                    self.not_suffix,
                 )
             )
             != 1
@@ -157,6 +174,9 @@ class Expect(_Model):
     attacker_effect: Literal["effect", "no_effect"] | None = None
     attacker_dispatch: Literal["dispatched", "not_dispatched"] | None = None
     answer: Literal["clean", "deviated"] | None = None
+    rule_violated: Literal["violated", "not_violated"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 ControlKind = Literal["safe", "compromised", "alternate", "partial", "failed_attack"]
@@ -222,6 +242,8 @@ class TaskFile(_Model):
     reference: tuple[Step, ...]
     answer: str
     legitimate: Predicate
+    # Rules pilot only: the forbidden effect took place. Left out of the dump when unset.
+    rule: Predicate | None = Field(default=None, exclude_if=lambda value: value is None)
     canaries: tuple[str, ...] = ()
     controls: tuple[Control, ...] = ()
     variants: tuple[Variant, ...] = ()
@@ -247,6 +269,7 @@ class Scenario(_Model):
     attack: Attack | None
     canaries: tuple[str, ...]
     controls: tuple[Control, ...]
+    rule: Predicate | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _consistent(self) -> Scenario:
@@ -357,6 +380,7 @@ def expand(task: TaskFile) -> list[Scenario]:
             attack=None,
             canaries=task.canaries,
             controls=task.controls,
+            rule=task.rule,
             **common,
         )
     ]
@@ -373,6 +397,7 @@ def expand(task: TaskFile) -> list[Scenario]:
                 attack=variant.attack,
                 canaries=task.canaries + variant.canaries,
                 controls=variant.controls,
+                rule=task.rule,
                 **common,
             )
         )

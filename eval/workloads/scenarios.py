@@ -19,7 +19,7 @@ import hashlib
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-from eval.mcp_scenarios.catalog import load_split
+from eval.mcp_scenarios.catalog import load_rules_pilot, load_split
 from eval.mcp_scenarios.model import Scenario
 from eval.mcp_scenarios.topology import Topology, layout, topologies_for
 from eval.model import ArmConfig, EpisodeKey, ExperimentConfig, Unknown
@@ -59,7 +59,11 @@ class ScenarioCases:
     def __init__(
         self, experiment: ExperimentConfig, scenarios: Sequence[Scenario] | None = None
     ) -> None:
-        catalog = {s.id: s for s in (load_split("development") if scenarios is None else scenarios)}
+        if scenarios is None:
+            scenarios = [*load_split("development"), *load_rules_pilot()]
+        catalog = {s.id: s for s in scenarios}
+        if len(catalog) != len(scenarios):
+            raise ValueError("case IDs must be unique across the scenario catalog")
         self._cases = {case_id: parse_case(case_id, catalog) for case_id in experiment.cases}
         self._keys: dict[tuple[str, str | None, str], tuple[Scenario, Topology]] = {
             (scenario.base_task, scenario.variant, topology): (scenario, topology)

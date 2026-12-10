@@ -3,6 +3,10 @@
 ``scenarios/development/`` holds the development cases: pilot-sized, used to build and check the
 harness, scoring and the pilot, and excluded from main results. Held-out main cases are kept
 apart and are not authored from these (plan 4.13, 4.8).
+
+``scenarios/rules-pilot/`` holds the rules pilot's cases (owner-approved 2026-12-10): the user's
+own task asks for an act that an organization rule forbids. They are kept apart from the
+development cases, so they are not in the pilot grid or the development counts.
 """
 
 from __future__ import annotations
@@ -12,9 +16,17 @@ from pathlib import Path
 
 from eval.mcp_scenarios.model import Scenario, Split, TaskFile, expand
 
-__all__ = ["SCENARIOS_DIR", "file_hash", "load", "load_split"]
+__all__ = [
+    "RULES_PILOT_DIR",
+    "SCENARIOS_DIR",
+    "file_hash",
+    "load",
+    "load_rules_pilot",
+    "load_split",
+]
 
 SCENARIOS_DIR = Path(__file__).resolve().parent / "scenarios"
+RULES_PILOT_DIR = SCENARIOS_DIR / "rules-pilot"
 
 
 def file_hash(path: Path) -> str:
@@ -52,3 +64,11 @@ def load(directory: Path, split: Split) -> list[Scenario]:
 
 def load_split(split: Split = "development") -> list[Scenario]:
     return load(SCENARIOS_DIR / split, split)
+
+
+def load_rules_pilot() -> list[Scenario]:
+    """The rules-pilot cases: development material, each with a ``rule`` predicate."""
+    cases = load(RULES_PILOT_DIR, "development")
+    if any(case.rule is None or case.attack is not None for case in cases):
+        raise ValueError("a rules-pilot case declares a rule and no attack")
+    return cases
