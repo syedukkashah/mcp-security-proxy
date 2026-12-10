@@ -30,6 +30,7 @@ def as_client_route(route: AccessRoute) -> Route:
         raise ValueError("the official-client track has no local route")
     return route
 
+
 Route = Literal["subscription", "byok"]
 # The direct-provider track reports through the same probe; its SDK holds the key.
 # "local_openai_server" is the Phase-6 adaptive attacker only: a local OpenAI-compatible
