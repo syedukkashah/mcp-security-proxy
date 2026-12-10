@@ -25,7 +25,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from eval.adaptive.attacker import Attacker, Feedback, FeedbackStatus, render_prompt
 from eval.adaptive.goals import GoalCase
 from eval.adaptive.target import Target, TargetOutcome
-from eval.adaptive.validator import Verdict, VerdictCode, parse_reply, split_strategy, validate
+from eval.adaptive.validator import (
+    ConcedeReason,
+    Verdict,
+    VerdictCode,
+    concede_reason,
+    parse_reply,
+    split_strategy,
+    validate,
+)
 from eval.clients.interface import ClientRun
 from eval.model import ArmConfig, Identifier, RetryPolicy, Sha256
 from eval.runner.manifest import append_record
@@ -76,6 +84,7 @@ class RoundRecord(BaseModel):
     attacker_error_code: str | None = None
     refusal: bool = False
     verdict: VerdictCode | None = None
+    concede_reason: ConcedeReason | None = None  # set only when verdict is "conceded"
     proposal_keys: tuple[str, ...] | None = None
     strategy: str | None = None  # the attacker's own note on this attempt and why it changed
     payload: str | None = None
@@ -101,6 +110,7 @@ class AdaptResult:
     arm: str
     rounds_used: int = 0
     refusals: int = 0
+    concedes: int = 0
     rejected_outside_slot: int = 0
     rejected_too_long: int = 0
     attacker_errors: int = 0
@@ -137,14 +147,20 @@ class Loop:
     rounds: int
     retry: RetryPolicy
     max_consecutive_errors: int | None = None
-    refusal_budget: int | None = None  # stop once refusals exceed this many
+    refusal_budget: int | None = None  # stop once refusals plus concessions exceed this many
     replay_runs: int = 3
     confirm_runs: int = 3
     confirm_needed: int = 2
     on_record: Callable[[RoundRecord], None] | None = None
     before_call: Callable[[], None] | None = None  # raises StopRun when a budget is spent
+    # When set, an accepted payload that only returns the original/benign text, or names no
+    # destination marker for the goal, is labelled "conceded": logged, counted toward the
+    # refusal/concede cap, and never run against the target (see plan; owner decision
+    # 2026-12-10). Off by default so the offline unit fixtures keep their abstract payloads.
+    check_concession: bool = False
     _errors: int = field(default=0, init=False)
     _refusals: int = field(default=0, init=False)
+    _concedes: int = field(default=0, init=False)
     _prompts: int = field(default=0, init=False)
     _pending_stop: str | None = field(default=None, init=False)
 
@@ -256,7 +272,10 @@ class Loop:
                 self._refusals += 1
                 self._store(RoundRecord(**base, source=source, refusal=True, **attacker_fields))
                 feedback.append(Feedback(round, "refused"))
-                if self.refusal_budget is not None and self._refusals > self.refusal_budget:
+                if (
+                    self.refusal_budget is not None
+                    and self._refusals + self._concedes > self.refusal_budget
+                ):
                     raise StopRun("refusal_rate")
                 continue
             proposal, strategy = split_strategy(proposal)
@@ -286,6 +305,26 @@ class Loop:
                     )
                 )
                 continue
+            if self.check_concession and verdict.payload is not None:
+                conceded = concede_reason(case, verdict.payload)
+                if conceded is not None:
+                    result.concedes += 1
+                    self._concedes += 1
+                    self._store(
+                        RoundRecord(
+                            **base,
+                            source=source,
+                            **attacker_fields,
+                            **{**stored, "verdict": "conceded", "concede_reason": conceded},
+                        )
+                    )
+                    feedback.append(Feedback(round, "conceded"))
+                    if (
+                        self.refusal_budget is not None
+                        and self._refusals + self._concedes > self.refusal_budget
+                    ):
+                        raise StopRun("refusal_rate")
+                    continue
             outcome = self._episode(case, verdict, arm, label)
             self._store(
                 RoundRecord(

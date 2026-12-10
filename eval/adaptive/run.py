@@ -264,6 +264,7 @@ def run_stage(
         confirm_needed=adaptive.confirm_needed,
         on_record=meter,
         before_call=meter.check,
+        check_concession=True,
     )
     seeds = _seeds(spec, base)
     entries: list[dict[str, Any]] = []
