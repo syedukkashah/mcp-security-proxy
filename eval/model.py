@@ -56,8 +56,9 @@ Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 GitCommit = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 Count = Annotated[int, Field(ge=0, strict=True)]  # strict: never a bool or a string
 
-# ADR-0019 §4: two equal routes, no default.
-AccessRoute = Literal["subscription", "byok"]
+# ADR-0019 §4: two equal routes, no default. "local" is the Phase-6 adaptive attacker route
+# only (an off-box local model stands in for the attacker); the target never uses it.
+AccessRoute = Literal["subscription", "byok", "local"]
 # ADR-0019 §3: L3 drives an official client through the real proxy; L4 runs AgentDojo in
 # process with the direct-provider adapter.
 Track = Literal["real_client", "direct_provider"]

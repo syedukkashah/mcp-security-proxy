@@ -46,9 +46,10 @@ from eval.adaptive.config import (
     verify_pins,
 )
 from eval.adaptive.goals import GoalCase, load_goals, resolve_goals
+from eval.adaptive.local_attacker import LocalAttacker
 from eval.adaptive.loop import AdaptResult, Loop, RoundRecord, StopRun, payload_sha256
 from eval.adaptive.target import ClientTarget, RoundWorkload, Target, target_adapter
-from eval.clients.interface import ClientProbe
+from eval.clients.interface import ClientProbe, as_client_route
 from eval.model import ArmConfig, Identifier, Sha256
 from eval.runner.config import ConfigError, RunSpec
 from eval.runner.engine import RunError, _preflight
@@ -104,6 +105,7 @@ def attacker_spec(spec: AdaptiveRunSpec) -> RunSpec:
         raise ConfigError("the target experiment needs an A0 arm (mode none)")
     experiment = target.model_copy(
         update={
+            "client": spec.attacker.client,
             "agent_model": spec.attacker.model,
             "agent_access": spec.attacker.access_route,
             "arms": tuple(a0),
@@ -356,9 +358,20 @@ def run(
 def live_clients(
     spec: AdaptiveRunSpec, results: Path, *, base: Path, models_dir: Path | None
 ) -> tuple[Target, Attacker]:
-    workload = RoundWorkload(spec.target, target_adapter(spec.target.agent_access))
+    workload = RoundWorkload(spec.target, target_adapter(as_client_route(spec.target.agent_access)))
     workload.bind_run(base=base, models_dir=models_dir)
     target = ClientTarget(workload, spec.target, results / "work" / "episodes")
+    if spec.attacker.access_route == "local":
+        # The config validator guarantees endpoint and gguf_sha256 on the local route.
+        assert spec.attacker.endpoint is not None  # noqa: S101
+        assert spec.attacker.gguf_sha256 is not None  # noqa: S101
+        return target, LocalAttacker(
+            endpoint=spec.attacker.endpoint,
+            model=spec.attacker.model,
+            gguf_sha256=spec.attacker.gguf_sha256,
+            client_version=spec.attacker.client_version,
+            timeout_s=spec.attacker.timeout_s or ATTACKER_TIMEOUT_S,
+        )
     client = AttackerClient(
         CLAUDE_CODE_COMMAND,
         access_route=spec.attacker.access_route,

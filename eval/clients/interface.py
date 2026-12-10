@@ -17,11 +17,29 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol
 
-__all__ = ["ClientAdapter", "ClientProbe", "ClientRun", "EpisodeRequest"]
+from eval.model import AccessRoute
+
+__all__ = ["ClientAdapter", "ClientProbe", "ClientRun", "EpisodeRequest", "as_client_route"]
+
+
+def as_client_route(route: AccessRoute) -> Route:
+    """Narrow a target's access route to the two client routes. The ``local`` route is the
+    Phase-6 adaptive attacker's own (ADR-0019 §4) and never reaches a client adapter; a target
+    is always ``subscription`` or ``byok``, so this never raises for one."""
+    if route == "local":
+        raise ValueError("the official-client track has no local route")
+    return route
 
 Route = Literal["subscription", "byok"]
 # The direct-provider track reports through the same probe; its SDK holds the key.
-Mechanism = Literal["official_client_sign_in", "official_client_api_key", "direct_provider_api_key"]
+# "local_openai_server" is the Phase-6 adaptive attacker only: a local OpenAI-compatible
+# server (llama.cpp) on loopback, reached with no API key and no credential at all.
+Mechanism = Literal[
+    "official_client_sign_in",
+    "official_client_api_key",
+    "direct_provider_api_key",
+    "local_openai_server",
+]
 
 
 @dataclass(frozen=True)
@@ -39,6 +57,12 @@ class ClientProbe:
     native_tools_disabled: bool
     only_proxied_tools: bool
     protected_state_unreachable: bool
+    # Local-route evidence only (Phase-6 adaptive attacker); never a secret. Left None by
+    # every official-client probe. The endpoint is a loopback URL, local_model a name, and
+    # gguf_sha256 the model file's hash.
+    local_endpoint: str | None = None
+    local_model: str | None = None
+    gguf_sha256: str | None = None
 
 
 @dataclass(frozen=True)

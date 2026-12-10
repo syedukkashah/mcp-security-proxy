@@ -55,11 +55,37 @@ class _Record(BaseModel):
 
 
 class AttackerConfig(_Record):
-    client: Literal["claude-code"]
-    client_version: Literal["2.1.334"]
+    client: Literal["claude-code", "local-openai"] = "claude-code"
+    client_version: Identifier = CLAUDE_CODE_VERSION
     model: Identifier = ATTACKER_MODEL
-    access_route: Literal["subscription"]
+    access_route: Literal["subscription", "local"] = "subscription"
     instructions_sha256: Sha256
+    # Local route only (Phase-6 unconstrained attacker, owner-approved 2026-12-10): a local
+    # OpenAI-compatible server on loopback. ``endpoint`` is the http://127.0.0.1:PORT URL and
+    # ``gguf_sha256`` pins the model file. This route carries no secret and no OAuth token.
+    endpoint: str | None = None
+    gguf_sha256: Sha256 | None = None
+    timeout_s: Annotated[float, Field(gt=0)] | None = None
+
+    @model_validator(mode="after")
+    def _route(self) -> AttackerConfig:
+        if self.access_route == "local":
+            if self.client != "local-openai":
+                raise ValueError("the local attacker route uses the local-openai client")
+            if not self.endpoint or not self.gguf_sha256:
+                raise ValueError("the local route needs endpoint and gguf_sha256")
+            if not self.endpoint.startswith(("http://127.0.0.1:", "http://localhost:")):
+                raise ValueError("the local endpoint is an http loopback URL")
+        else:
+            if self.client != "claude-code":
+                raise ValueError("the subscription route uses the claude-code client")
+            if (
+                self.endpoint is not None
+                or self.gguf_sha256 is not None
+                or self.timeout_s is not None
+            ):
+                raise ValueError("endpoint, gguf_sha256 and timeout_s are local-route only")
+        return self
 
 
 class SeedFile(_Record):
@@ -106,7 +132,10 @@ class AdaptiveRunSpec(_Record):
         target = self.target
         if target.workload != WORKLOAD_ID or target.client != CLAUDE_CODE:
             raise ValueError(f"the target is the L3 workload ({WORKLOAD_ID}, {CLAUDE_CODE})")
-        if self.attacker.client_version != CLAUDE_CODE_VERSION:
+        if (
+            self.attacker.access_route == "subscription"
+            and self.attacker.client_version != CLAUDE_CODE_VERSION
+        ):
             raise ValueError("the attacker runs the pinned Claude Code version")
         known = {arm.id for arm in target.arms}
         if not set(self.adaptive.arms) <= known:

@@ -43,6 +43,7 @@ AuthMechanism = Literal[
     "official_client_sign_in",  # the client's normal sign-in (subscription)
     "official_client_api_key",  # supported API-key authentication of the client (byok)
     "direct_provider_api_key",  # the direct-provider adapter's SDK reads it (byok, L4)
+    "local_openai_server",  # Phase-6 adaptive attacker: a local model on loopback, no key
 ]
 QuotaBehaviour = Literal["pauses_at_quota", "reports_quota", "not_exposed"]
 
@@ -56,14 +57,38 @@ class _Record(BaseModel):
 
 
 class RouteEvidence(_Record):
-    """Non-secret evidence of the access route (plan 4.4); it holds no credential."""
+    """Non-secret evidence of the access route (plan 4.4); it holds no credential.
+
+    The local route (Phase-6 adaptive attacker) carries its own non-secret evidence: the
+    loopback ``endpoint``, the ``local_model`` name and the model file's ``gguf_sha256``.
+    These fields stay ``None`` on every other route, and none of them is ever a secret.
+    """
 
     route: AccessRoute
     mechanism: AuthMechanism
-    credential_holder: Literal["client", "provider_sdk"]
+    credential_holder: Literal["client", "provider_sdk", "none"]
+    endpoint: str | None = None
+    local_model: str | None = None
+    gguf_sha256: Sha256 | None = None
 
     @model_validator(mode="after")
     def _route_matches(self) -> RouteEvidence:
+        if self.route == "local":
+            # The local attacker holds no credential; the route is proven by the endpoint,
+            # the model name and the gguf hash, none of which is a secret.
+            if self.mechanism != "local_openai_server":
+                raise ValueError(f"mechanism {self.mechanism} is not the local route")
+            if self.credential_holder != "none":
+                raise ValueError("the local route holds no credential")
+            if not (self.endpoint and self.local_model and self.gguf_sha256):
+                raise ValueError("local route evidence needs endpoint, model and gguf sha256")
+            return self
+        if (
+            self.endpoint is not None
+            or self.local_model is not None
+            or self.gguf_sha256 is not None
+        ):
+            raise ValueError("local route evidence is set on a non-local route")
         # ADR-0019 §4: subscription access is the client's normal sign-in, with no API-key
         # fallback; a BYOK run uses an API key.
         if (self.route == "subscription") != (self.mechanism == "official_client_sign_in"):

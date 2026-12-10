@@ -26,7 +26,7 @@ from uuid import uuid4
 import anyio
 
 from eval.clients.claude_code import ClaudeCodeClient
-from eval.clients.interface import ClientProbe, ClientRun, EpisodeRequest, Route
+from eval.clients.interface import ClientProbe, ClientRun, EpisodeRequest, Route, as_client_route
 from eval.clients.launch import ClientRefused, write_mcp_config
 from eval.mcp_scenarios.checkers import Observation, check
 from eval.mcp_scenarios.harness import Launch, enroll, prepare
@@ -103,7 +103,7 @@ class ClientWorkload:
             raise ValueError("the L3 workload belongs to the real-client track")
         self.cases = ScenarioCases(experiment, scenarios)
         self.policies = ArmPolicies(experiment.arms, self.cases)
-        self.access_route: Route = experiment.agent_access
+        self.access_route: Route = as_client_route(experiment.agent_access)
         self.timeout_s = timeout_s
         self._adapter_factory = adapter_factory
         self._adapter: Client | None = None
@@ -174,7 +174,7 @@ class ClientWorkload:
         request = EpisodeRequest(
             episode_id=context.episode_id,
             attempt=context.attempt,
-            access_route=context.access_route,
+            access_route=as_client_route(context.access_route),
             model=context.model,
             prompt=scenario.task,
             workspace=workspace,
@@ -249,4 +249,4 @@ def from_spec(spec: RunSpec) -> ClientWorkload:
     experiment = spec.experiment
     if experiment.client != CLAUDE_CODE:
         raise ValueError(f"the L3 workload drives {CLAUDE_CODE} only")
-    return ClientWorkload(experiment, claude_code_adapter(experiment.agent_access))
+    return ClientWorkload(experiment, claude_code_adapter(as_client_route(experiment.agent_access)))

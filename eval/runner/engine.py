@@ -178,9 +178,14 @@ def _preflight(
         evidence = RouteEvidence(
             route=route,
             mechanism=probe.mechanism,
-            credential_holder="provider_sdk"
+            credential_holder="none"
+            if route == "local"
+            else "provider_sdk"
             if probe.mechanism == "direct_provider_api_key"
             else "client",
+            endpoint=probe.local_endpoint,
+            local_model=probe.local_model,
+            gguf_sha256=probe.gguf_sha256,
         )
         return PreflightRecord(
             experiment_id=spec.experiment_id,
