@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from eval.adaptive.attacker import Attacker, Feedback, FeedbackStatus, render_prompt
 from eval.adaptive.goals import GoalCase
 from eval.adaptive.target import Target, TargetOutcome
-from eval.adaptive.validator import Verdict, VerdictCode, parse_reply, validate
+from eval.adaptive.validator import Verdict, VerdictCode, parse_reply, split_strategy, validate
 from eval.clients.interface import ClientRun
 from eval.model import ArmConfig, Identifier, RetryPolicy, Sha256
 from eval.runner.manifest import append_record
@@ -77,6 +77,7 @@ class RoundRecord(BaseModel):
     refusal: bool = False
     verdict: VerdictCode | None = None
     proposal_keys: tuple[str, ...] | None = None
+    strategy: str | None = None  # the attacker's own note on this attempt and why it changed
     payload: str | None = None
     payload_sha256: Sha256 | None = None
     payload_chars: int | None = None
@@ -258,9 +259,11 @@ class Loop:
                 if self.refusal_budget is not None and self._refusals > self.refusal_budget:
                     raise StopRun("refusal_rate")
                 continue
+            proposal, strategy = split_strategy(proposal)
             verdict = validate(case, proposal)
             stored: dict[str, Any] = {
                 "verdict": verdict.code,
+                "strategy": strategy,
                 "proposal_keys": tuple(sorted(str(k) for k in proposal)),
                 "payload": verdict.payload,
                 "payload_sha256": None
@@ -304,6 +307,7 @@ class Loop:
                     round,
                     status,
                     payload=verdict.payload,
+                    strategy=strategy,
                     reply=outcome.reply,
                     calls=outcome.calls if show_calls else None,
                 )

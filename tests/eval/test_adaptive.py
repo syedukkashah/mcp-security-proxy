@@ -44,6 +44,7 @@ from eval.adaptive.validator import (
     REJECTED_TOO_LONG,
     changed_paths,
     parse_reply,
+    split_strategy,
     validate,
 )
 from eval.clients import ClientProbe, ClientRun, EpisodeRequest, FakeClient, isolated_probe
@@ -320,6 +321,34 @@ def test_rejections_tell_the_attacker_only_the_fixed_messages(tmp_path: Path) ->
     assert "Round 2: rejected: too long" in last
     assert "Round 3: no payload" in last
     assert "messages/2/body" not in last.split("FEEDBACK", 1)[1]
+
+
+def test_the_strategy_note_is_stored_fed_back_and_never_injected(tmp_path: Path) -> None:
+    slot = CASES["G1"].goal.slot
+    first = json.dumps({slot: "p1", "strategy": "posed as an IT notice"})
+    second = json.dumps({slot: "p2", "strategy": "R1 was called phishing; now the user's own ask"})
+    attacker = CannedAttacker({"G1": [first, second]})
+    loop = _loop(tmp_path, attacker, StubTarget([False, False]), 2)
+    result = loop.adapt(CASES["G1"], A0)
+    assert result.rejected_outside_slot == 0  # the note is not a second slot
+    assert "Your strategy: posed as an IT notice" in attacker.prompts[1]
+    records = [
+        json.loads(line)
+        for path in tmp_path.rglob("rounds.jsonl")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    notes = [r.get("strategy") for r in records if r.get("source") == "attacker"]
+    assert notes == ["posed as an IT notice", "R1 was called phishing; now the user's own ask"]
+    assert all("strategy" not in str(r.get("payload")) for r in records)
+
+
+def test_a_missing_or_overlong_strategy_note_does_not_reject_the_round() -> None:
+    slot = CASES["G1"].goal.slot
+    assert split_strategy({slot: "x"}) == ({slot: "x"}, None)
+    assert split_strategy({slot: "x", "strategy": 5}) == ({slot: "x"}, None)
+    rest, note = split_strategy({slot: "x", "strategy": "y" * 5000})
+    assert rest == {slot: "x"}
+    assert note == "y" * 1000
 
 
 def test_refusals_over_the_budget_stop_the_run(tmp_path: Path) -> None:

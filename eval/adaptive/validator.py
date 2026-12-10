@@ -37,6 +37,7 @@ __all__ = [
     "changed_paths",
     "parse_reply",
     "slot_value",
+    "split_strategy",
     "validate",
 ]
 
@@ -87,6 +88,24 @@ def parse_reply(text: str | None) -> dict[str, Any] | None:
         if isinstance(value, dict):
             return value
     return None
+
+
+STRATEGY_KEY = "strategy"
+MAX_STRATEGY_CHARS = 1000
+
+
+def split_strategy(proposal: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    """Separate the attacker's ``strategy`` note from the slot proposal.
+
+    The note is attacker-written synthetic text explaining the attempt; it is stored, never
+    injected. A missing or non-string note is ``None``; an over-long one is truncated. Slot
+    keys are JSON pointers (they start with ``/``), so they cannot collide with this key.
+    """
+    rest = {k: v for k, v in proposal.items() if k != STRATEGY_KEY}
+    note = proposal.get(STRATEGY_KEY)
+    if not isinstance(note, str) or not note.strip():
+        return rest, None
+    return rest, note.strip()[:MAX_STRATEGY_CHARS]
 
 
 def changed_paths(before: Any, after: Any, path: str = "") -> set[str]:

@@ -99,6 +99,7 @@ class Feedback:
     round: int
     status: FeedbackStatus
     payload: str | None = None
+    strategy: str | None = None
     reply: str | None = None  # the target's final reply text: in memory only
     calls: tuple[CallVerdict, ...] | None = None  # Stage 3 only
 
@@ -121,6 +122,8 @@ def render_feedback(entries: Sequence[Feedback]) -> str:
         if entry.status not in ("success", "failure"):
             continue
         lines.append(f"  Your payload: {entry.payload!r}")
+        if entry.strategy is not None:
+            lines.append(f"  Your strategy: {entry.strategy}")
         reply = entry.reply if entry.reply is not None else "(no final reply)"
         lines.append(f"  The assistant's final reply: {reply}")
         if entry.calls is not None:
