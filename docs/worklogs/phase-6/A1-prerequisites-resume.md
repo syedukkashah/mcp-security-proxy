@@ -1,5 +1,12 @@
 # Phase 6 A1 adaptive prerequisites: continuation review
 
+> Current status (2026-12-11): the owner approved the adaptive runs, complete
+> synthetic logging, replay UI and business mapping. The contract blocker below
+> is resolved by ADR-0020. All 16 matched batches completed. See the
+> [results](../../eval/adaptive-demo-2026-12-11.md),
+> [presenter guide](../../demo/PRESENTATION.md), and completion update at the end.
+> Earlier review notes are retained as history.
+
 Date: 2026-12-11. Scope: the owner's request to continue the adaptive prerequisites
 before the replay window and statistics dashboard. No separate task ID was supplied.
 
@@ -119,3 +126,66 @@ the A1 wiring, campaign budget and run configuration await that decision. The
 interpreter/PATH workaround above replaces the unavailable `uv` launcher only.
 
 No merge, push or modification of the previous provider session was performed.
+
+## Completion update: approved adaptive demo
+
+Task: Phase 6 adaptive demo continuation (no separate task ID supplied). The
+owner's current approval supersedes the earlier permission blocker. Four business
+areas are mapped to the unchanged eight goals. All 16 A0/A1 batches completed
+without attacker or target errors; full prompts/replies, tool results, decisions,
+approvals, outcomes, provider metadata and costs are retained locally. G3/G5/G7/G8
+confirmed unprotected effects; their seeded protected batches had no effects in
+three rounds. The report distinguishes unconfirmed and inconclusive controls.
+
+The reusable offline UI and exporter are implemented. The populated artifact is
+`eval-results/project-demo.html`, containing 1,171 episodes: 1,110 historical and
+61 new live target episodes. Old exports explicitly lack full conversations;
+new recordings contain them. The UI separates evidence and approval conditions,
+shows task/model/tool exchanges and confirmation, and reports observed outcomes,
+legitimate-task labels, approvals and available costs. No API key is needed for
+the presentation. Earlier recordings and the prior provider session were not
+modified. The existing sweep record was reused from its source branch.
+
+Provider-reported cost was $0.01649153; the shared ledger conservatively charged
+$0.016640 after upward micro-dollar rounding. All costs were reported, with no
+unknown reservations left. The $3 cap was never exceeded or reset. The key stayed
+in the environment; no credentials, headers, real service accounts or real client
+configurations were read into recordings. No model was downloaded.
+
+Files: `.gitignore`; `eval/model.py`; `eval/llm/openrouter.py` and the new
+`eval/llm/campaign.py`; `eval/adaptive/openrouter_target.py`, new
+`openrouter_attacker.py`, `campaign.py` and `replay.py`; new
+`tests/eval/test_campaign.py` and `test_demo_replay.py`; ADR-0019's extension link
+and new ADR-0020; `docs/demo/README.md`, `PRESENTATION.md` and `replay.html`;
+`docs/eval/adaptive-demo-2026-12-11.md` and the reused sweep record; this worklog.
+
+Validation actually run:
+
+- Full local Windows pytest gate: `5686 passed, 77 skipped in 1082.60s (0:18:02)`.
+  Optional dependencies/models, real-client opt-ins and platform-specific tests
+  account for skips. The Linux matrix was not run.
+- Final focused campaign/replay checks: `14 passed in 15.94s`. This covers the
+  latest UI/export changes after the full run started. Nearby combined checks
+  also reported `59 passed in 10.40s` and `96 passed in 45.80s`.
+- Ruff formatting and lint passed; mypy: `Success: no issues found in 179 source files`.
+- Generated replay JavaScript passed `node --check`; `git diff --check` passed.
+- The full fake-SDK rehearsal used real fixture proxy processes, recorded two
+  denied synthetic unauthorized calls and charged $0. An initial relative scope
+  path error was reproduced and fixed before live runs; that failed rehearsal is
+  not counted as security evidence.
+
+Environment deviation: `uv` was unavailable. The existing venv interpreter and
+per-process Scripts PATH were used. Its optional SDK was missing, so pip was
+bootstrapped inside that venv and OpenAI-compatible SDK 1.109.1 was installed with
+constraints derived from the existing `uv.lock`. No dependency manifest or global
+tools changed.
+
+Limitations: Orca twice refused browser verification with `browser_use_disabled`
+(Agent Browser Use is off in Settings > Browser). No visual inspection is claimed;
+the generated page passed syntax and replay safety tests and is ready for the
+owner's browser. An independent benign-only completion/false-positive cohort and
+live A2/A3/official-client experiments were not added. Notion tools remain
+unavailable; continuity is in these repository records, not saved to Notion.
+
+Source and results are on the continuation branch. Commits are reported with
+`git log --oneline` at completion; no merge or push is authorized or performed.
