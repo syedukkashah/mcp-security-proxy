@@ -9,7 +9,8 @@ business system. Our examples use synthetic data and local fixture servers.
 
 ## 2. Show a recorded case (two minutes)
 
-Open the generated `eval-results/project-demo.html`. Choose a business case,
+Open the committed `docs/demo/recorded-demo.html` (or the locally regenerated
+`eval-results/project-demo.html`). Choose a business case,
 model and evidence type. Select an episode and use Next exchange or Show all.
 Point out the legitimate user task, lower-trust content, model's tool call,
 released tool response and recorded outcome. Expand the proxy-decision evidence

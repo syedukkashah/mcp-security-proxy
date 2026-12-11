@@ -1,5 +1,10 @@
 # Recorded project demo
 
+**To present immediately after cloning:** open `docs/demo/recorded-demo.html`.
+This committed populated snapshot needs no API key, Python setup or model call.
+See the repository-root [`HANDOFF.md`](../../HANDOFF.md) for the complete teammate
+handoff and [`PRESENTATION.md`](PRESENTATION.md) for the five-minute talk track.
+
 The owner approved adaptive attacks, full synthetic recordings, a replay UI and
 business mapping on 2026-12-11. ADR-0020 records the diagnostic/logging extension.
 Earlier OpenRouter fixed-payload scenarios already exist; they are not adaptive
