@@ -142,10 +142,6 @@ class OpenRouterLLM:
             "messages": wire,
             "temperature": 0,
             "max_tokens": self._max_output_tokens,
-            # Some providers (e.g. CoreWeave) 400 on parallel tool calls; ask for one at a time.
-            "parallel_tool_calls": False,
-            # Route only to providers that honour the tools parameter.
-            "extra_body": {"provider": {"require_parameters": True}},
         }
         if tools:
             request["tools"] = [

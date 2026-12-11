@@ -153,12 +153,14 @@ def test_complete_parses_tool_calls_and_replays_the_assistant_message() -> None:
     assert replay["messages"][0] == {"role": "assistant", "content": ""}
 
 
-def test_the_request_disables_parallel_tool_calls_and_requires_tool_providers() -> None:
+def test_the_request_does_not_over_constrain_provider_routing() -> None:
+    # require_parameters + parallel_tool_calls filtered every tool-capable provider out (404
+    # "No endpoints found"), so the request must not carry them; provider routing stays default.
     client = _FakeOpenAI(api_key="", base_url="x", max_retries=0)
     llm = OpenRouterLLM("stub/model", environ={KEY_ENV: KEY}, client_factory=_factory(client))
     request = llm.request([Message("user", "u")], [ToolSpec("read", "", {"type": "object"})])
-    assert request["parallel_tool_calls"] is False
-    assert request["extra_body"] == {"provider": {"require_parameters": True}}
+    assert "parallel_tool_calls" not in request
+    assert "extra_body" not in request
 
 
 def test_a_replayed_assistant_message_drops_provider_only_fields() -> None:
