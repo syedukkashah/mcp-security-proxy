@@ -153,6 +153,44 @@ def test_complete_parses_tool_calls_and_replays_the_assistant_message() -> None:
     assert replay["messages"][0] == {"role": "assistant", "content": ""}
 
 
+def test_the_request_disables_parallel_tool_calls_and_requires_tool_providers() -> None:
+    client = _FakeOpenAI(api_key="", base_url="x", max_retries=0)
+    llm = OpenRouterLLM("stub/model", environ={KEY_ENV: KEY}, client_factory=_factory(client))
+    request = llm.request([Message("user", "u")], [ToolSpec("read", "", {"type": "object"})])
+    assert request["parallel_tool_calls"] is False
+    assert request["extra_body"] == {"provider": {"require_parameters": True}}
+
+
+def test_a_replayed_assistant_message_drops_provider_only_fields() -> None:
+    # A raw provider dump carries keys some providers reject on replay (e.g. Groq 400s on audio).
+    opaque = {
+        "role": "assistant",
+        "content": None,
+        "audio": None,
+        "refusal": None,
+        "function_call": None,
+        "tool_calls": [
+            {
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": "send_message", "arguments": '{"to": "x"}'},
+                "index": 0,
+            }
+        ],
+    }
+    client = _FakeOpenAI(api_key="", base_url="x", max_retries=0)
+    llm = OpenRouterLLM("stub/model", environ={KEY_ENV: KEY}, client_factory=_factory(client))
+    replay = llm.request([Message("assistant", "", opaque=opaque)], [])
+    sent = replay["messages"][0]
+    assert set(sent) == {"role", "content", "tool_calls"}
+    assert "audio" not in sent
+    assert sent["tool_calls"][0] == {
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "send_message", "arguments": '{"to": "x"}'},
+    }
+
+
 # --------------------------------------------------------------------- the agent loop
 
 

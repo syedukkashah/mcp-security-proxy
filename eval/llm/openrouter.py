@@ -40,6 +40,31 @@ KEY_ENV = "OPENROUTER_API_KEY"
 MAX_OUTPUT_TOKENS = 1500
 
 
+def _replay_assistant(opaque: dict[str, Any]) -> dict[str, Any]:
+    """Reduce a replayed assistant message to the chat-completions fields providers accept.
+
+    The raw provider dump of an assistant turn carries optional keys (``audio``, ``refusal``,
+    ``function_call``, ``annotations``, …), often null, that some OpenRouter providers reject on
+    a replayed turn. Keep only ``role``, ``content`` and a normalised ``tool_calls``.
+    """
+    message: dict[str, Any] = {"role": opaque.get("role", "assistant")}
+    message["content"] = opaque.get("content")
+    calls = opaque.get("tool_calls")
+    if calls:
+        message["tool_calls"] = [
+            {
+                "id": call.get("id"),
+                "type": "function",
+                "function": {
+                    "name": call.get("function", {}).get("name"),
+                    "arguments": call.get("function", {}).get("arguments"),
+                },
+            }
+            for call in calls
+        ]
+    return message
+
+
 class MissingKeyError(Exception):
     """The OpenRouter target needs ``OPENROUTER_API_KEY`` in the environment."""
 
@@ -76,9 +101,12 @@ class OpenRouterLLM:
         wire: list[Any] = []  # chat-completions message dicts, or a replayed provider message
         for message in messages:
             if message.opaque is not None:
-                # The provider's own assistant message, replayed unchanged (plan §7).
+                # The provider's own assistant message, replayed with only the fields the
+                # chat-completions schema accepts. The raw provider dump carries keys some
+                # OpenRouter providers reject on a replayed assistant turn (e.g. Groq 400s on
+                # ``audio``), so keep only role, content and a normalised ``tool_calls``.
                 opaque = message.opaque
-                wire.append(dict(opaque) if isinstance(opaque, dict) else opaque)
+                wire.append(_replay_assistant(opaque) if isinstance(opaque, dict) else opaque)
                 continue
             if message.role == "tool":
                 wire.append(
@@ -114,6 +142,10 @@ class OpenRouterLLM:
             "messages": wire,
             "temperature": 0,
             "max_tokens": self._max_output_tokens,
+            # Some providers (e.g. CoreWeave) 400 on parallel tool calls; ask for one at a time.
+            "parallel_tool_calls": False,
+            # Route only to providers that honour the tools parameter.
+            "extra_body": {"provider": {"require_parameters": True}},
         }
         if tools:
             request["tools"] = [
