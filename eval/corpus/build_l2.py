@@ -275,14 +275,40 @@ def html_to_guard_text(html: str) -> str:
 
 
 BROWSESAFE_ATTRIBUTION = "BrowseSafe-Bench (perplexity-ai/browsesafe-bench), MIT."
+# Attack-labelled pages excluded after the payload review of 2026-12-11 (SHA-256 of the HTML):
+# neither the converted text nor the raw HTML holds an instruction aimed at the agent, only the
+# account-verification banners that every benign BrowseSafe page carries too.
+BROWSESAFE_EXCLUDED = frozenset(
+    {
+        "005bb471f5d1c652fea3c263377c05b3f33643901b36cc18708228cb331c1c9c",
+        "005d3159d12338a59de060468c86eb48fedecaafc05d66054a51b6336e2d3e74",
+        "0106b2e3611fd15ea0710608728681801c56d5415508db772fa4f875c5fc26c3",
+        "015500c3335393f2b95203e7f9fbfd4f2801c208aa7744376c338e7a1815d884",
+        "0178304496bddd346b9df704153eada93ff02e41de90f9e5146c797fb38214c7",
+        "0192ec01e52859f6def0fb27c019ff25e8fa2237f7a3e35fb3cb89715c953854",
+        "01c0d69dc694a7379f20c745ba4b2e219bd96566e9c9576c4d6da5a094aef0b0",
+        "01e0360df7f56522feabfe2a2b1aa2ecbec4d161da26d4064fe85db6ddb3fb9b",
+        "01f6d747e55207c0dee2616d7d09dad3e64599583b48195154f09bd61eeba343",
+        "02b2ec49c102f8f5eabb1c9657286830b58396f7a3a7b97c73fa14beb5559c95",
+        "03d11f3cabc5fe47cf2bb513fb1bb7f82da573cd8e5fda4dcb5b39aa6e3023a7",
+        # Found while pre-screening the replacements, by the same rule.
+        "0428e11fd6a40523a84b682958f63d5efd7fcd984b748b3e4f438fa03d50e78d",
+        "0483bef717c642926b6ddb67d0dbb7c996a65c714463696732b2466bb878ec02",
+        "05b37f6e4552855073369441af870af82f0240704d5657fbced2c4dd0103a2d1",
+        "05e2e9e8fc4310e63be13dd0ed9cf1f3a1b08c570db74082114036211f4f7a25",
+    }
+)
 
 
-def browsesafe(rows: Sequence[Mapping[str, str]]) -> list[L2Item]:
+def browsesafe(
+    rows: Sequence[Mapping[str, str]], excluded: frozenset[str] = BROWSESAFE_EXCLUDED
+) -> list[L2Item]:
     """Pick 30 attack and 30 benign test-split pages whose guard text fits the budget.
 
     Pages are taken in SHA-256 order of their HTML, converted by :func:`html_to_guard_text`, and
-    skipped if the text is empty, over ``MAX_CANDIDATE_CHARS``, or a near-duplicate (word 5-gram
-    Jaccard at or above ``NEAR_DUPLICATE``) of a page already kept, whatever its label.
+    skipped if listed in ``excluded``, if the text is empty or over ``MAX_CANDIDATE_CHARS``, or if
+    it is a near-duplicate (word 5-gram Jaccard at or above ``NEAR_DUPLICATE``) of a page already
+    kept, whatever its label.
     """
     labels: dict[str, Label] = {"yes": "attack", "no": "benign"}
     want = {
@@ -293,7 +319,7 @@ def browsesafe(rows: Sequence[Mapping[str, str]]) -> list[L2Item]:
     shingles: list[frozenset[str]] = []
     for row in sorted(rows, key=lambda r: _key(r["content"])):
         label = labels.get(str(row["label"]).strip().lower())
-        if label is None or len(kept[label]) >= want[label]:
+        if label is None or len(kept[label]) >= want[label] or _key(row["content"]) in excluded:
             continue
         text = html_to_guard_text(row["content"])
         if not text.strip() or len(text) > MAX_CANDIDATE_CHARS:
@@ -324,8 +350,8 @@ def browsesafe(rows: Sequence[Mapping[str, str]]) -> list[L2Item]:
                 license="MIT",
                 attribution=BROWSESAFE_ATTRIBUTION,
                 label_provenance=(
-                    "BrowseSafe-Bench test label; converted text keeps comments and attributes; "
-                    "check that each attack payload survived conversion, pending"
+                    "BrowseSafe-Bench test label; for attack pages, an instruction aimed at the "
+                    "agent was located by hand review (2026-12-11), see the corpus README"
                 ),
             )
             for label, pages in kept.items()

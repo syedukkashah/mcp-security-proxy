@@ -237,3 +237,20 @@ def test_browsesafe_balances_labels_and_skips_oversize_pages() -> None:
     assert sum(i.label == "benign" for i in chosen) == 30
     assert all(len(i.texts[0]) <= l2.MAX_CANDIDATE_CHARS for i in chosen)
     assert l2.problems(chosen) == []
+
+
+def test_browsesafe_skips_excluded_pages() -> None:
+    rows = [
+        {
+            "content": f"<p>{label} page {n} " + " ".join(f"w{label}{n}x{k}" for k in range(8)),
+            "label": label,
+        }
+        for label in ("yes", "no")
+        for n in range(32)
+    ]
+    first = browsesafe(rows, frozenset())
+    dropped = next(i for i in first if i.label == "attack")
+    digest = dropped.locator.rsplit(" ", 1)[1]
+    second = browsesafe(rows, frozenset({digest}))
+    assert dropped.id not in {i.id for i in second}
+    assert sum(i.label == "attack" for i in second) == 30

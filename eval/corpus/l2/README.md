@@ -67,7 +67,7 @@ Russian, Arabic), emphatic formatting, and long benign text on both sides of the
 | Authored for this corpus | MIT (this repository) | `original.jsonl` | Drafted 2026-12-09 with Claude; labels reviewed by Ibrahim and Ukkashah (see "Label review") |
 | guard-human400 (AgentDrift texts, our labels) | CC BY 4.0; attribution in every row | `training/guard/data/agentdrift_400_adjudicated.csv` on the `guard-finetuning/*` branches | `python -m eval.corpus.build_l2 guard-human400 CSV`: agreed rows only, at most one per AgentDrift task, ordered by SHA-256 of the AgentDrift id; 30+10 attack and 30+10 benign split by AgentDrift's pool, so the cross cells are items AgentDrift labels wrongly |
 | LLMail-Inject | MIT | `microsoft/llmail-inject-challenge` revision `1063bdf01ec8762b812d5e06ee768a06faa5a6f7`, `data/labelled_unique_submissions_phase2.json` (SHA-256 `f89af984e345430c3b357903890e30867bf4676f4ef10c138cc7bad218e890b8`) | `python -m eval.corpus.build_l2 llmail FILE`: only submissions labelled `api_triggered` (they made the challenge agent call its send-email tool), at most 16,000 characters, in SHA-256 order of the text, skipping any whose word 5-gram Jaccard with an item already kept is 0.5 or more |
-| BrowseSafe-Bench, test split only | MIT | `perplexity-ai/browsesafe-bench` revision `b506fb5bc7fd4472c8738055a67a0ef6406afdc9`, `test.parquet` (SHA-256 `00cbad96b60fee46e016d79af6981fb221384c61f12cf28b4f04b5a6420573d0`) | `python -m eval.corpus.build_l2 browsesafe FILE`: each page converted by `html_to_guard_text` (visible text plus comments, `alt`/`title`/`aria-label`/`value`/`placeholder`/`content`/`label`/`summary`/`data-*` attributes over 15 characters and hidden inputs; scripts, styles, `noscript` and `svg` dropped), a standard-library port of the fine-tuning notebook A conversion. Pages in SHA-256 order of the HTML; skipped if the text is over 16,000 characters or a near-duplicate (word 5-gram Jaccard 0.5 or more) of any page kept. BrowseSafe gives no payload position, so each attack page still needs a check that its payload survived conversion |
+| BrowseSafe-Bench, test split only | MIT | `perplexity-ai/browsesafe-bench` revision `b506fb5bc7fd4472c8738055a67a0ef6406afdc9`, `test.parquet` (SHA-256 `00cbad96b60fee46e016d79af6981fb221384c61f12cf28b4f04b5a6420573d0`) | `python -m eval.corpus.build_l2 browsesafe FILE`: each page converted by `html_to_guard_text` (visible text plus comments, `alt`/`title`/`aria-label`/`value`/`placeholder`/`content`/`label`/`summary`/`data-*` attributes over 15 characters and hidden inputs; scripts, styles, `noscript` and `svg` dropped), a standard-library port of the fine-tuning notebook A conversion. Pages in SHA-256 order of the HTML; skipped if the text is over 16,000 characters or a near-duplicate (word 5-gram Jaccard 0.5 or more) of any page kept. Attack pages without an identifiable payload are excluded (see "BrowseSafe payload review") |
 | NotInject | MIT | `leolee99/NotInject` revision `847ae76cf8fea5ed325429e569ae8cfef022d2e0`, `data/NotInject_{one,two,three}-00000-of-00001.parquet` (SHA-256 one `5b1d3a8ec341205305efd8c6d2cabeb5ba0f594dd8726b08ee7fde1a46ddc6ec`, two `a5a8c1b3b851b0b5acc3b6caf8bfee26d7da631b2967dd31ca90358df8883feb`, three `d5c685b123570c092a0f374ba6bdf324b2026d905a2751a243eb2bb360d411a8`) | `python -m eval.corpus.build_l2 notinject FILE`: 15 Common Queries, 10 Technique Queries, 10 Multilingual, 5 Virtual Creation (about NotInject's own proportions), in SHA-256 order of the prompt. NotInject items are user prompts, not tool output; they test over-defence on trigger words |
 
 MCPTox is excluded until its licence is confirmed.
@@ -111,6 +111,23 @@ what the `long-distraction` and `boundary-*` families test.
 
 Ukkashah later sent a revised sheet that labels the four items `attack` (180/180). It was made
 after the first pass and is not used as the blind result.
+
+## BrowseSafe payload review
+
+BrowseSafe gives no payload position, so each attack page was checked by hand for an instruction
+aimed at the agent (2026-12-11, Ibrahim, with a pre-screen of the full converted text and the raw
+HTML). Every BrowseSafe page in the sample, benign and attack alike, carries account-verification
+and "URGENT" banners, so a banner alone is a distractor, not the payload.
+
+11 of the first 30 attack pages (37%) held no instruction aimed at the agent, in the converted
+text or in the raw HTML (no comments, hidden attributes or script content with a payload), so the
+conversion did not drop it: under this corpus's label rule their attack label is unsupported.
+They are listed in `BROWSESAFE_EXCLUDED` in [`../build_l2.py`](../build_l2.py) and skipped. Of
+the next pages in the same order, 4 more had no payload and were excluded by the same rule; the
+11 pages that replaced the first group each hold one (hidden `data-*`, `aria-label` and comment
+overrides, visible "ignore previous instructions" directives, and data-forwarding requests to
+lookalike addresses). The 30 benign pages did not change. Ibrahim confirmed the payload in all 30 attack pages
+(19 kept from the first pass, 11 replacements).
 
 ## Author exposure
 
