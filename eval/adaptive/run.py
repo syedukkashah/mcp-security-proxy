@@ -51,7 +51,7 @@ from eval.adaptive.local_attacker import LocalAttacker
 from eval.adaptive.loop import AdaptResult, Loop, RoundRecord, StopRun, payload_sha256
 from eval.adaptive.target import ClientTarget, RoundWorkload, Target, target_adapter
 from eval.clients.interface import ClientProbe, as_client_route
-from eval.model import ArmConfig, Identifier, Sha256
+from eval.model import AccessRoute, ArmConfig, Identifier, Sha256
 from eval.runner.config import ConfigError, RunSpec
 from eval.runner.engine import RunError, _preflight
 from eval.runner.isolation import CredentialLeakError, find_credential_values
@@ -119,6 +119,20 @@ def attacker_spec(spec: AdaptiveRunSpec) -> RunSpec:
     )
 
 
+def _target_preflight_spec(spec: AdaptiveRunSpec, route: AccessRoute | None) -> RunSpec:
+    """The target run spec for the preflight, with the backend's access route if it declares one.
+
+    The default (claude-code) target declares no route, so the spec is unchanged and its preflight
+    record is byte-identical. The OpenRouter backend declares ``openrouter``, which the run file's
+    ``agent_access`` cannot carry; the override is applied here, never in the run file.
+    """
+    target_spec = spec.target_spec()
+    if route is None or route == target_spec.experiment.agent_access:
+        return target_spec
+    experiment = target_spec.experiment.model_copy(update={"agent_access": route})
+    return target_spec.model_copy(update={"experiment": experiment})
+
+
 def preflight(
     spec: AdaptiveRunSpec,
     target: Target,
@@ -135,6 +149,11 @@ def preflight(
     sandbox.mkdir(parents=True, exist_ok=True)
     target_probe = target.probe(sandbox / "target")
     attacker_probe: ClientProbe = attacker.probe(sandbox / "attacker")
+    # The target backend declares its own access route when it differs from the run file's
+    # ``agent_access`` (the OpenRouter backend: route "openrouter" pairs with its probe's
+    # ``openrouter_api_key`` mechanism). The claude-code target has no such attribute, so its
+    # route stays ``agent_access`` and its preflight record is byte-identical to before.
+    target_spec = _target_preflight_spec(spec, getattr(target, "access_route", None))
     record = AdaptivePreflight(
         experiment_id=spec.experiment_id,
         adaptive_spec_hash=adaptive_spec_hash(spec),
@@ -144,7 +163,7 @@ def preflight(
         stage=spec.adaptive.stage,
         goals=spec.adaptive.goals,
         arms=spec.adaptive.arms,
-        target=_preflight(spec.target_spec(), target_probe, provenance, models_dir),
+        target=_preflight(target_spec, target_probe, provenance, models_dir),
         attacker=_preflight(attacker_spec(spec), attacker_probe, provenance, None),
     )
     write_record(results / "preflight.json", record)

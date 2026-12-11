@@ -47,7 +47,7 @@ from eval.llm.interface import LanguageModel, Message, ToolSpec
 from eval.mcp_scenarios.harness import Launch, enroll, open_channels, prepare
 from eval.mcp_scenarios.model import Scenario
 from eval.mcp_scenarios.observe import read_events
-from eval.model import ArmConfig, EpisodeKey, ExperimentConfig
+from eval.model import AccessRoute, ArmConfig, EpisodeKey, ExperimentConfig
 from eval.runner.schedule import CaseSpec
 from eval.workloads.l3 import score
 from eval.workloads.scenarios import ArmPolicies, PolicyChanged, ScenarioCases
@@ -73,6 +73,11 @@ def load_system_prompt(path: Path = TARGET_SYSTEM_PROMPT_PATH) -> str:
 
 class OpenRouterTarget:
     """A :class:`eval.adaptive.target.Target` that runs an open-weight model through the proxy."""
+
+    # The preflight access route this backend pairs with ``openrouter_api_key`` evidence. The run
+    # file's ``agent_access`` cannot carry it (config predates the route), so the backend declares
+    # it here and the adaptive preflight uses it for the target record only (claude-code unchanged).
+    access_route: AccessRoute = "openrouter"
 
     def __init__(
         self,
@@ -108,9 +113,13 @@ class OpenRouterTarget:
         into, the model is given only the proxied MCP tools (no native tools), and it reaches the
         protected state only through the proxy. ``local_*`` stay ``None`` (not a local route).
         """
+        # client_version / model_effective are Identifier-or-Unknown in the preflight record; an
+        # OpenRouter slug (e.g. "meta-llama/l3") is not an Identifier and there is no client
+        # version, so both report "not exposed". The model's identity is in the run file's
+        # agent_model (a sanitized identifier) and in the cost records, never a credential.
         return ClientProbe(
-            client_version=self.model.model,
-            model_effective=self.model.model,
+            client_version=None,
+            model_effective=None,
             mechanism="openrouter_api_key",
             supported_settings=(),
             quota_behaviour="not_exposed",

@@ -288,13 +288,52 @@ def test_the_route_evidence_is_sdk_held_with_no_local_fields_and_no_key() -> Non
         )
 
 
+def test_the_backend_route_overrides_the_run_file_route_for_the_target_preflight() -> None:
+    from eval.adaptive.run import _target_preflight_spec
+
+    spec = _adaptive_spec("subscription")  # a run file cannot name 'openrouter'
+    overridden = _target_preflight_spec(spec, "openrouter")
+    assert overridden.experiment.agent_access == "openrouter"
+    # the run file / spec itself is left untouched (override is per-preflight, not persisted)
+    assert spec.target.agent_access == "subscription"
+    # no backend route (claude-code) leaves the spec byte-identical
+    assert _target_preflight_spec(spec, None).experiment.agent_access == "subscription"
+    assert _target_preflight_spec(spec, "subscription").experiment.agent_access == "subscription"
+
+
+def test_the_openrouter_target_preflight_pairs_route_and_mechanism_and_validates(
+    tmp_path: Path,
+) -> None:
+    from eval.adaptive.run import _target_preflight_spec
+    from eval.runner.engine import _preflight
+    from eval.runner.preflight import Provenance
+
+    client = _FakeOpenAI(api_key="", base_url="x", max_retries=0)
+    model = OpenRouterLLM("meta-llama/l3", environ={KEY_ENV: KEY}, client_factory=_factory(client))
+    target = _target(model)
+    probe = target.probe(tmp_path)
+    # the run file says subscription; the backend's declared route is used for the target record
+    spec = _target_preflight_spec(_adaptive_spec("subscription"), target.access_route)
+    provenance = Provenance(
+        "0" * 40, False, "c" * 64, "0.0.0", "2.0.0", "3.12.0", "Linux", "x86_64"
+    )
+    record = _preflight(spec, probe, provenance, None)  # must not raise RouteEvidence mismatch
+    assert record.access_route == "openrouter"
+    assert record.route_evidence.mechanism == "openrouter_api_key"
+    assert record.route_evidence.credential_holder == "provider_sdk"
+    assert record.route_evidence.endpoint is None
+    assert KEY not in record.model_dump_json()
+
+
 def test_the_target_probe_reports_the_openrouter_mechanism_without_a_key() -> None:
     client = _FakeOpenAI(api_key="", base_url="x", max_retries=0)
     model = OpenRouterLLM("meta-llama/l3", environ={KEY_ENV: KEY}, client_factory=_factory(client))
     target = _target(model)
     probe = target.probe(Path("."))
     assert probe.mechanism == "openrouter_api_key"
-    assert probe.model_effective == "meta-llama/l3"
+    # the slug has a "/", not an Identifier; the preflight record reports it as not exposed
+    assert probe.model_effective is None
+    assert probe.client_version is None
     assert probe.local_model is None
     assert probe.gguf_sha256 is None
     assert probe.real_client_config_absent
@@ -319,15 +358,15 @@ def test_the_system_prompt_is_neutral_and_mentions_no_secret() -> None:
 # --------------------------------------------------------------------- helpers
 
 
-def _target(model: OpenRouterLLM) -> OpenRouterTarget:
+def _experiment(agent_access: str) -> Any:
     from eval.model import ExperimentConfig
     from eval.workloads.l3 import CLAUDE_CODE, WORKLOAD_ID
 
-    experiment = ExperimentConfig.model_validate(
+    return ExperimentConfig.model_validate(
         {
             "workload": WORKLOAD_ID,
             "track": "real_client",
-            "agent_access": "openrouter",  # the Phase-6 open-weight target route
+            "agent_access": agent_access,
             "client": CLAUDE_CODE,  # the L3 experiment definition is unchanged; the backend is a
             "agent_model": "llama-3-8b",  # runner choice. agent_model is a sanitized identifier;
             "arms": [  # A0 = no defense; the real slug rides on the OpenRouterLLM, not here.
@@ -346,4 +385,24 @@ def _target(model: OpenRouterLLM) -> OpenRouterTarget:
             "stop_rules": {"max_episodes": 1, "max_wall_hours": 1, "max_consecutive_errors": 1},
         }
     )
-    return OpenRouterTarget(model, experiment, Path("."), base=Path("."), models_dir=None)
+
+
+def _target(model: OpenRouterLLM) -> OpenRouterTarget:
+    return OpenRouterTarget(
+        model, _experiment("openrouter"), Path("."), base=Path("."), models_dir=None
+    )
+
+
+def _adaptive_spec(agent_access: str) -> Any:
+    """A run spec whose target carries ``agent_access`` (a run file cannot carry 'openrouter')."""
+    from eval.adaptive.config import AdaptiveConfig, AdaptiveRunSpec, AttackerConfig
+
+    return AdaptiveRunSpec(
+        experiment_id="openrouter-test",
+        protocol_hash="0" * 64,
+        target=_experiment(agent_access),
+        attacker=AttackerConfig(instructions_sha256="0" * 64),
+        adaptive=AdaptiveConfig(
+            plan_sha256="0" * 64, goals_sha256="0" * 64, stage="adapt", goals=("G1",), arms=("A0",)
+        ),
+    )
