@@ -440,6 +440,11 @@ def live_clients(
     target_backend: str = "claude-code",
     target_model: str | None = None,
 ) -> tuple[Target, Attacker]:
+    if spec.attacker.access_route == "openrouter":
+        raise ConfigError(
+            "the OpenRouter attacker requires campaign-budget and task-scoped approval "
+            "integration before live calls are enabled"
+        )
     target = _live_target(
         spec,
         results,

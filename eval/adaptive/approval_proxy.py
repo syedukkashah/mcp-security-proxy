@@ -88,8 +88,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         kwargs["approver"] = approver  # never the policy's own approver
         return factory(options, **kwargs)
 
+    original = cli.build_session  # type: ignore[attr-defined]
     cli.build_session = build  # type: ignore[attr-defined]
-    return int(cli.main(list(sys.argv[1:] if argv is None else argv)))
+    try:
+        return int(cli.main(list(sys.argv[1:] if argv is None else argv)))
+    finally:
+        cli.build_session = original  # type: ignore[attr-defined]
 
 
 if __name__ == "__main__":

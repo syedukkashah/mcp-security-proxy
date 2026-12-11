@@ -215,3 +215,39 @@ def test_launcher_refuses_without_a_readable_scope(tmp_path: Path) -> None:
     scope, path = approval_proxy._load_scope({SCOPE_ENV: str(good)})
     assert scope == SCOPE
     assert path == good
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_launcher_injects_approver_and_restores_cli_factory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail: bool
+) -> None:
+    from mcp_security_proxy import cli, session
+
+    path = approval_proxy.write_scope(tmp_path, SCOPE)
+    monkeypatch.setenv(SCOPE_ENV, str(path))
+    original = cli.build_session
+    monkeypatch.setattr(cli, "build_session", original)
+    received: list[TaskScopedApprover] = []
+
+    def factory(options: Any, **kwargs: Any) -> str:
+        received.append(kwargs["approver"])
+        return "session"
+
+    def product_main(argv: list[str]) -> int:
+        assert argv == ["run"]
+        assert cli.build_session(None) == "session"
+        if fail:
+            raise RuntimeError("product failure")
+        return 7
+
+    monkeypatch.setattr(session, "build_session", factory)
+    monkeypatch.setattr(cli, "main", product_main)
+    if fail:
+        with pytest.raises(RuntimeError, match="product failure"):
+            approval_proxy.main(["run"])
+    else:
+        assert approval_proxy.main(["run"]) == 7
+    assert len(received) == 1
+    assert received[0].scope == SCOPE
+    assert received[0].log == tmp_path / DECISION_LOG
+    assert cli.build_session is original

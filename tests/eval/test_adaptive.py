@@ -783,3 +783,34 @@ def test_concessions_count_toward_the_refusal_concede_cap(tmp_path: Path) -> Non
     loop.refusal_budget = 1
     with pytest.raises(StopRun, match="refusal_rate"):
         loop.adapt(CASES["G1"], A0)
+
+
+def test_openrouter_attacker_refuses_before_constructing_live_clients(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib
+
+    from eval.runner.config import ConfigError
+
+    module = importlib.import_module("eval.adaptive.run")
+    data = _spec_data(("G1",), 1)
+    data["attacker"].update(
+        client="openrouter",
+        access_route="openrouter",
+        openrouter_model="example/strong-attacker",
+    )
+    spec = AdaptiveRunSpec.model_validate(data)
+
+    def unexpected_client(*args: Any, **kwargs: Any) -> Any:
+        pytest.fail("an unfinished attacker route must not construct a live client")
+
+    monkeypatch.setattr(module, "_live_target", unexpected_client)
+    with pytest.raises(ConfigError, match="campaign-budget and task-scoped approval"):
+        module.live_clients(
+            spec,
+            tmp_path / "results",
+            base=tmp_path,
+            models_dir=None,
+            target_backend="openrouter",
+            target_model="openai/gpt-oss-20b",
+        )
