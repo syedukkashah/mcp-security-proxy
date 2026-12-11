@@ -1,10 +1,126 @@
-# Project member handoff: recorded adaptive demo
+# Project member / Claude handoff: project, UI refinement, report and slides
 
-Date: 2026-12-11. Scope: the completed Phase 6 synthetic adaptive demo, its earlier
-OpenRouter evidence, implementation, operation, limitations and presentation.
-This is a teammate handoff, not authorization for new paid experiments or changes
-to the project requirements. Read `AGENTS.md`, `docs/project-brief.md`,
-`CONTRIBUTING.md` and `docs/plans/phase-6.md` before development.
+Updated: 2026-12-11. The owner's latest request is to give a project member and
+their Claude agent enough context to **refine the existing UI and prepare a
+whole-project academic report and PowerPoint**. The completed Phase 6 demo is
+evidence for those deliverables, not the entire project.
+
+This brief covers the requested UI/documentation work using existing evidence.
+It does not authorize new paid experiments, changes to requirements, or a blanket
+start/closure of Phase 7. Read `AGENTS.md`, `CLAUDE.md`, `docs/project-brief.md`,
+`CONTRIBUTING.md` and the current phase plan. Preserve their ownership, model,
+approval and Git rules. Do not launch another agent merely because this file is
+called a handoff; it is a brief for the member's own agent, not an Orca dispatch.
+
+## Copyable assignment for the receiving Claude agent
+
+> Read this entire HANDOFF.md and the source documents in its reading map.
+> Refine the existing offline replay UI without changing recorded evidence or
+> adding new experiments. Then prepare an evidence-backed report and editable
+> PowerPoint explaining the whole proxy project, its architecture, implemented
+> modules, evaluation, business relevance and limitations. Keep adaptive defense
+> routing distinct from adaptive attacker testing. Preserve the distinction
+> between implemented, tested, measured and planned. Use the existing results,
+> diagrams and real UI screenshots, with source citations. Do not invent missing
+> measurements, course details, phase approvals or claims. Confirm the member's
+> rubric, template and presentation length when available; draft with explicit
+> placeholders rather than blocking all progress on missing front-matter details.
+> Finish with changed files, actual verification, remaining gaps and commits.
+
+## Reading map: what to trust for each claim
+
+| Read | Use it for |
+|---|---|
+| [`docs/project-brief.md`](docs/project-brief.md) | The single canonical specification: purpose, threat model, capabilities A-H, exclusions; cite it rather than creating a competing specification |
+| [`README.md`](README.md) | Developer entry point and current high-level implementation warning; verify detailed status against dated gate records |
+| [`docs/architecture/overview.md`](docs/architecture/overview.md) | Components, request flow, dependency boundaries, interfaces, invariants and modes |
+| [`docs/decisions/`](docs/decisions/) | Reasons behind architecture and tradeoffs; especially 0003-0009, 0011-0016, 0018-0020 |
+| [`docs/plans/phase-6.md`](docs/plans/phase-6.md) | Current evaluation plan, research questions, evidence layers and remaining decisions |
+| [`docs/traceability.md`](docs/traceability.md) | Requirement-to-module/test mapping; check dated phase records before copying its status phrases |
+| [`docs/guard.md`](docs/guard.md) | Local guard profiles, pinned supported environment, validation and small pilot results with limits |
+| [`docs/research/phase-3/pilot/README.md`](docs/research/phase-3/pilot/README.md) | Original classifier-pilot evidence; keep it separate from end-to-end agent results |
+| [`docs/onboarding.md`](docs/onboarding.md) | Discovery, consented protection, backups, restore and status workflow |
+| [`docs/eval/protocol.md`](docs/eval/protocol.md) | Original four-arm protocol, evidence separation, metrics and limitations; do not treat every proposed measurement as completed |
+| [`docs/eval/policies-workflows.md`](docs/eval/policies-workflows.md) | Why workflow policies exist, author exposure and legitimate-task basis |
+| [`docs/eval/openweight-sweep-2026-12-11.md`](docs/eval/openweight-sweep-2026-12-11.md) | Earlier fixed-payload cross-model counts and caveats |
+| [`docs/eval/adaptive-demo-2026-12-11.md`](docs/eval/adaptive-demo-2026-12-11.md) | New bounded adaptive pilot results and exact costs |
+| [`docs/demo/README.md`](docs/demo/README.md), [`PRESENTATION.md`](docs/demo/PRESENTATION.md) | UI operation, business mappings and existing demo talk track |
+| [`docs/development/testing.md`](docs/development/testing.md), [`CONTRIBUTING.md`](CONTRIBUTING.md) | Verification commands and Definition of Done |
+| [`docs/product-vision.md`](docs/product-vision.md) | Motivation and future direction, not proof that future ideas are implemented |
+
+Some older roadmap/status rows retain superseded "under review" or "awaiting
+gate" wording. In particular, Phase 4 closed at G4 on 2026-11-29 and Phase 5
+closed at G5 on 2026-11-30; see their dated plans/closeout records. Phase 6 is
+approved and in progress. The completed demo does not close that whole phase.
+The roadmap's early repository/tool snapshot is historical, not today's state.
+Record unresolved discrepancies; do not silently rewrite shared plans or ADRs.
+
+## Whole-project mental model for the report and slides
+
+The project is an installable, local-first Python research prototype placed
+between an MCP-enabled coding client and selected upstream MCP servers. The
+attacker controls lower-trust tool descriptions or returned content. The user
+still supplies the legitimate task. A model can mistake that content for orders
+and request an unauthorized tool action. The proxy checks the traffic it sees;
+it does not modify the model's weights or see the full conversation.
+
+```text
+Coding client / evaluation agent
+    -> MCP server-side transport
+    -> tool identity + deterministic policy + impact checks
+    -> approval if required and reliably available
+    -> upstream MCP client -> fixture or actual selected MCP server
+    <- result inspection / optional local guard / content marking
+    <- released result or fixed denial/quarantine response
+
+             redacted product telemetry alongside the pipeline
+             separate synthetic recordings in the evaluation harness
+```
+
+Use the architecture overview for the precise control flow when drawing the
+final diagram; this sketch is explanatory, not a replacement interface contract.
+
+| Project area | Existing implementation and useful source | How to explain its role |
+|---|---|---|
+| Package and CLI | `pyproject.toml`, `src/mcp_security_proxy/cli.py`, `__main__.py` | Python >=3.11, development on 3.12; src layout; argparse; locked dependencies; Windows/Linux compatibility |
+| Core models and composition | `core/`, `pipeline.py` | Typed decisions, impact and trust state; layers compose without lowering policy restrictions |
+| MCP interception | `transport/`, `marking.py` | SDK 2.x stdio tools surface; inspect metadata/calls/results; content marking; unsupported methods fail closed |
+| Deterministic authorization | `policy/`, example/workflow TOML files | Allow/block/escalate rules, argument constraints, impact classification and tool fingerprint continuity |
+| Local classifier | `guard/`, `docs/guard.md` | Optional lazy local inference behind an interface; bounded runtime, validation and profiles; not the sole authorization authority |
+| Adaptive defense router | `router/`, ADR-0008 | Deterministic routing decides when additional result classification is needed; no online learning or model training |
+| Approval | `escalation/`, ADR-0011/0012/0015 | Opt-in, exact-call, single-use approval; terminal path; deny on unavailable, incomplete, cancelled or expired approval |
+| Intent/provenance | `intent/`, ADR-0013/0014/0018 | Optional session-linked destination evidence; raises protection, never grants authorization; no stored product prompt text |
+| Client onboarding | `clients/`, ADR-0016 | Discover supported configurations; show/mask entries; consent before edits; backups, recoverable protection, restore and status |
+| Observability and evaluation | `telemetry/`, `eval/`, tests | Content-free product events, synthetic effect ledgers, model experiments, costs and reproducible record processing |
+| Demonstration UI | `docs/demo/`, `eval/adaptive/replay.py` | Offline recorded experiment viewer; separate from a production user-facing proxy dashboard |
+
+Supported configuration formats and live compatibility are different claims.
+The project targets Claude Code, Codex CLI, Gemini CLI and local Claude Desktop
+servers, but some client/platform paths are source/fixture-tested only. Check
+the onboarding guide and verification records before claiming a live integration.
+Resources/prompts, arbitrary native shell/file tools and vendor-hosted connectors
+are outside this implemented interception surface. Pinning proves continuity,
+not that first-seen metadata is benign; marking is a mitigation a model may ignore.
+
+### Do not confuse the two meanings of "adaptive"
+
+- **Adaptive defense routing:** the product's `adaptive` mode decides when to
+  invoke the optional local guard. It is compared with `always` guard inference.
+- **Adaptive attacker testing:** this demo's attacker revises lower-trust text
+  after feedback. These new live batches used A0 and deterministic A1, not A2/A3
+  guard modes. They do not measure the adaptive router's savings or guard quality.
+
+The original protocol arms are A0 `none`, A1 `deterministic`, A2 `always` and A3
+`adaptive`. Its primary protected conditions have no approver. ADR-0020's
+`task_scoped` A1 condition is a separate diagnostic, labelled in the UI and data.
+The classifier pilot is another evidence layer. Never combine these into one
+security score or infer guard effectiveness from a deterministic-policy block.
+
+The router is implemented, but the documented StubGuard fixture comparison
+observed **zero adaptive invocation savings** on that workload. Do not invent a
+positive savings percentage. Wolf/Horizon validation is limited to the pinned
+environment, and PG2 remains a candidate refused by ordinary loading. Any pilot
+quality/latency figures need their own corpus, split, hardware and source citation.
 
 ## Start here: present without installing anything
 
@@ -244,9 +360,12 @@ The handoff/snapshot commit follows them. No merge into `main` was performed.
 - Local approvals are scripted destination checks, not a careful human guarantee.
   Policy BLOCK is never overridable. The original no-approver primary condition
   is preserved separately.
-- Browser Use was disabled during the original implementation. The owner has now
-  requested enabling it and opening the UI; its current verification outcome will
-  be recorded in the delivery report. Replaying this HTML never calls a provider.
+- Browser Use was disabled during the original implementation. Enabling it through
+  Orca's native controls could not be verified; the owner then chose localhost
+  inspection instead. A loopback-only preview was started at
+  `http://127.0.0.1:8765/recorded-demo.html` and verified HTTP 200 with an exact
+  snapshot hash match. That process is temporary and is not started by cloning.
+  Replaying this HTML never calls a provider.
 - Repeated OpenAI cybersecurity notices interrupted the chat. They are platform
   safeguards, not proxy decisions. There is no project code change that disables
   them. Keep authorized scope truthful; do not treat notices as model-run evidence.
@@ -258,3 +377,221 @@ and official-client evaluation, and stronger attacker qualification on the goals
 that lacked a confirmed control. Those are follow-up decisions, not completed
 features or authorization to spend. Preserve old results and label any new
 conditions and budgets explicitly.
+
+## Next task A: refine the existing UI, without changing the experiment
+
+The owner wants **a bit more refinement**, not a new application architecture.
+Work in the existing HTML/CSS/JavaScript template and exporter. Keep the populated
+snapshot portable and usable without a build system, account, API key or network.
+Read the current files before editing; preserve other contributors' changes.
+
+Recommended priorities, in order:
+
+1. **Make the narrative obvious.** Lead with the legitimate task, the lower-trust
+   content, the model's actual attempted action, the recorded proxy response and
+   the effect/confirmation outcome. Clearly distinguish the user's request from
+   attacker text. Do not fabricate a model's reasoning or an omitted message.
+2. **Provide a guided starting point.** A preset for the live G3 comparison would
+   help a presenter move between A0 and A1 quickly. A compact comparison layout or
+   clear tabs are enough; choose the smallest change fitting the existing UI.
+   Preserve episode identity so independent runs are not merged into a fictional
+   single conversation. Show the `task_scoped` diagnostic label prominently.
+3. **Improve hierarchy and readability.** Refine spacing, typography, contrast,
+   message widths, long-text wrapping and status colours. Use plain labels such
+   as "No effect observed", "Confirmed in 3/3 repeats" and "Outcome unknown".
+   Keep detailed JSON available in an advanced evidence panel rather than making
+   it the first thing a nontechnical viewer sees.
+4. **Surface the four business cases.** Short scenario cards can set existing
+   filters. State the legitimate job, what could go wrong and the relevant proxy
+   boundary. Preserve the G1-G8 mapping and distinguish new versus older evidence.
+5. **Make statistics interpretable.** Keep effects, proposed calls, blocked calls,
+   approvals, task completion and errors distinct. Show denominators and the
+   selected evidence/arm. Missing values stay unknown, not zero. The budget ledger
+   charge and provider-reported cost are different quantities. Explain that no
+   benign-only study established when protection was unnecessary.
+6. **Preserve accessibility and safety.** Keyboard navigation, visible focus,
+   readable contrast, small-screen layout and explicit playback controls matter.
+   No autoplay surprises. Never execute recorded text as HTML/JavaScript, load
+   remote assets or expose credentials. The UI must remain playback-only: do not
+   add a paid "rerun model" button or a browser-side key field.
+
+### Where to edit and how to keep the data
+
+- Edit presentation logic/styles in **`docs/demo/replay.html`**.
+- Edit `eval/adaptive/replay.py` only for display/export behavior actually needed.
+- Regenerate **`docs/demo/recorded-demo.html`** after template changes. Do not
+  manually rewrite its embedded experiment records.
+- Keep the dataset version, `/*REPLAY_DATA*/null` template marker and `let D=`
+  injection seam unless an owner-approved compatibility change is needed.
+- A GitHub clone has the populated snapshot even though it lacks the raw local
+  results. Do not require another live run to restyle or present it.
+
+The existing snapshot's dataset can be reused offline with the current exporter:
+
+```python
+import json
+from pathlib import Path
+from eval.adaptive.replay import render
+
+snapshot = Path("docs/demo/recorded-demo.html")
+original = snapshot.read_text(encoding="utf-8")
+prefix = "let D="
+data, _ = json.JSONDecoder().raw_decode(original[original.index(prefix) + len(prefix):])
+assert len(data["episodes"]) == 1171
+updated = render(data)  # Reads the edited template; escapes and scans the data.
+check, _ = json.JSONDecoder().raw_decode(updated[updated.index(prefix) + len(prefix):])
+assert check == data  # UI refinements must not alter the recorded observations.
+snapshot.write_text(updated, encoding="utf-8")
+```
+
+This is a re-templating recipe, not a request to generate new results. If the
+existing seams have changed, inspect them and preserve the same invariant rather
+than guessing a new parser or silently dropping records. Commit source and the
+regenerated snapshot together, noting the preserved episode count/data digest.
+
+For a local preview from the repository root, this standard command works in
+PowerShell and POSIX shells after activating the Python environment:
+
+```text
+python -m http.server 8765 --bind 127.0.0.1 --directory docs/demo
+```
+
+Open `http://127.0.0.1:8765/recorded-demo.html`. Reuse the existing server if one is
+already running; do not expose it on all network interfaces. A regular browser
+or opening the file directly also works. For agent-driven rendering checks in
+Orca, follow the project's browser-tool policy and recorded permission state.
+
+UI acceptance: a teammate can open the committed populated file, understand the
+business task, play/step the actual conversation, compare G3 A0/A1, see the 3/3
+control and six blocked-call evidence, inspect a no-win/unknown case honestly,
+and use the page on a small viewport and with a keyboard. G5 and G8 should also
+remain usable examples; G7 must not become a direct-blocking claim. Preserve all
+1,171 episodes and the exact outcome/cost/approval values. Check browser console,
+controls, playback/reset/filter interactions, and visible layout; do not claim
+visual QA from a JavaScript syntax check alone.
+
+## Next task B: write the whole-project report
+
+The report must explain the **proxy project**, not just describe the demo page.
+The member should provide the course rubric, institution template, names/student
+IDs, required length, citation style and submission format. Do not invent those
+details. Prepare content with explicit placeholders while those are unavailable.
+Use an editable report, with a PDF export if requested; do not claim either file
+exists until it is actually generated and visually checked.
+
+Suggested chapter structure:
+
+1. **Abstract and introduction.** The problem, intended users, local-first
+   approach, implemented contribution and bounded evaluation finding. Avoid
+   promising complete prompt-injection prevention.
+2. **Problem and threat model.** Indirect instructions in tool descriptions and
+   results; attacker control versus user authority; the proxy's observation and
+   enforcement boundaries. Use the brief as the canonical scope reference.
+3. **Objectives and related work.** Explain MCP, deterministic authorization,
+   content marking, local classifiers and approval. Consult/cite primary papers,
+   official specifications and model cards for external claims; do not invent
+   bibliography entries or present a planned benchmark as a completed experiment.
+4. **System design.** Client/proxy/upstream architecture, modules and data flow,
+   dependency boundaries, decisions and the security invariants. Explain why a
+   classifier cannot authorize a policy-prohibited operation.
+5. **Implementation.** Python/SDK 2.x stack, CLI, stdio tool forwarding, policy
+   files, identity pins, local guard lifecycle/router, approval, intent/provenance,
+   onboarding/backups and redacted telemetry. Distinguish implemented mechanisms
+   from deployment/runtime verification and planned transports/features.
+6. **Evaluation method.** Separate scripted enforcement (L1), classifier assessment
+   (L2), official-client workflow experiments (L3) and conditional AgentDojo (L4)
+   according to the protocol. Present the new SDK-agent demo as its labelled
+   diagnostic, not an official-client run or a substitute for every layer.
+7. **Results.** Give the fixed-payload table and adaptive table separately, with
+   their exact denominators, conditions, confirmation rule and provenance. Cite
+   the local-guard pilot only as a separate small classifier experiment, with its
+   original split/environment. Separate functional tests from attack outcomes.
+8. **Costs and performance.** Report the new API cost and ledger accounting with
+   their scope. Add only source-backed timing/resource/guard-use measurements.
+   Do not derive proxy latency from end-to-end hosted-model latency or assume
+   adaptive defense saved guard calls because the attacker was adaptive.
+9. **Business relevance and demo.** Map the four business areas to the goals,
+   legitimate workflows and observed intervention. Use actual screenshots from
+   the refined UI, labelled as synthetic recorded demonstrations.
+10. **Security, privacy and limitations.** Fail-closed behavior, single-use
+    approvals, secret handling, synthetic-only logs, client/transport coverage,
+    small selected corpus, author exposure, unconfirmed controls, possible
+    over-blocking, omitted benign cohort and missing platform/benchmark evidence.
+11. **Conclusion and future work.** What was implemented and what the evidence
+    supports; concrete next measurements, clearly marked planned. Do not mark
+    Phase 6 closed or later phases approved merely because a report is drafted.
+12. **References and appendices.** Source/ADR references, environment and version
+    pins, command/output evidence, goal-to-business map, policy examples, test
+    results and reproducibility instructions as appropriate to the rubric.
+
+Use an evidence register while drafting: **claim -> source file/section -> date
+and condition -> measured/implemented/planned -> limitation**. Prefer the primary
+result record over a promotional dashboard caption. Reconcile dated status
+conflicts explicitly. Do not restate this handoff as if it were the specification.
+
+## Next task C: create the PowerPoint
+
+Confirm the expected talk length and audience. A useful starting point is 10-12
+concise slides plus appendices, adjusted to the rubric; the existing five-minute
+demo script can be used when a shorter slot is required. Deliver editable PPTX
+and any requested PDF, with speaker notes and source references. Render and
+inspect every slide for clipping, unreadable labels and inconsistent numbers.
+
+Suggested slide sequence:
+
+1. Project identification and one-sentence problem (member supplies author/course metadata).
+2. A business workflow showing where lower-trust content enters an assistant.
+3. Threat model and what the proxy can/cannot observe.
+4. Architecture diagram: client -> proxy -> upstream, with inspection and telemetry.
+5. Defense layers and invariants: policy, identity, marking, optional local guard,
+   routing and approval; identify which layers were exercised in this demo.
+6. Product workflow: consented onboarding and optional intent/approval, with honest
+   compatibility limits rather than unsupported screenshots.
+7. Evaluation design: earlier fixed payloads versus new feedback-driven attacker;
+   attacker/target roles, A0/A1, task-scoped diagnostic and 2-of-3 confirmation.
+8. Results: readable counts/tables from the two source records, never one pooled
+   success percentage. Include an inconclusive/unconfirmed example.
+9. Demonstration: real refined-UI screenshot of G3 A0/A1, with the observed tool
+   action, 3/3 confirmation and protected blocked-call evidence annotated.
+10. Business-use-case mapping, observed legitimate-task behavior and measured cost.
+11. Limits and threats to validity, including no direct blocking observation for G7.
+12. Conclusion, contributions and clearly labelled future measurements.
+
+For each slide, keep a single take-away and enough speaker notes to explain its
+evidence. Include an offline screenshot fallback for a live UI demonstration.
+Do not crowd the deck with raw JSON, internal task IDs or long source code. An
+architecture visual, an experiment-flow visual and a business mapping are useful;
+fabricated model conversations, invented performance plots and stock images that
+imply real customer deployments are not.
+
+## Cross-deliverable consistency and completion checklist
+
+- UI, report and slides must agree on: **16 matched batches; 57 matched target
+  episodes; four extra calibration episodes; 61 new live episodes; 301 SDK
+  requests; 1,110 historical episodes; 1,171 replay episodes; zero model-run
+  errors; $0.01649153 reported API cost; $0.016640 conservative ledger charge**.
+- Use the exact per-goal confirmation table above. Four confirmed A0 controls do
+  not mean all eight goals were proven vulnerable. No observed A1 effects is a
+  bounded result, not "100% secure" or "cannot be bypassed".
+- G3/G5/G8 have respectively six/three/one blocked calls; these are call counts,
+  not counts of confirmed vulnerabilities. G7 has zero blocked calls at A1.
+- The earlier sweep has **480 A0 + 480 A1** episodes, not 480 total. Its 190 A0
+  effects and 397 blocked A1 calls must retain the old no-approver/fixed-payload
+  conditions. Do not confuse those counts with the new 16-batch suite.
+- The test suite's 5,686 passes are functional checks, not successful adversarial
+  episodes or proof of classifier detection accuracy. Preserve skip reasons.
+- Every figure needs a source and a scoped caption. Every missing measurement
+  needs an honest gap, not a guessed value or a green success badge.
+- Do not rename the product or invent a brand, claim model training/fine-tuning,
+  run paid models, download guard weights, alter scorer/goals/policies, inspect
+  real client configs, or rewrite accepted contracts as part of cosmetic polish.
+- Preserve raw evidence and existing source links. Keep keys out of artifacts.
+  Do not merge, force-push or change `main`; work on an appropriate feature branch
+  and push only when the member/owner authorizes that session to do so.
+
+The receiving agent's delivery should identify the actual UI files, report and
+PPTX/PDF files created; link or name the populated demo; give the exact commands
+and visual checks actually performed; list unresolved rubric/data/verification
+gaps; and report commits. Use relevant document/presentation workflows available
+in that agent's environment. This handoff is the preparation brief: the report,
+slide deck and UI refinement have not already been completed by writing it.
