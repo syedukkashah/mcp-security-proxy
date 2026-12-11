@@ -13,6 +13,10 @@
 
 ## Context
 
+The approval diagnostic decision is extended by
+[ADR-0020](0020-adaptive-demo-diagnostics.md) for the owner-approved recorded
+adaptive demo. The original primary condition and existing records are preserved.
+
 Capability H asks for a reproducible comparison of four defense modes (`none`, `deterministic`,
 `always`, `adaptive`) on security, legitimate-task completion, guard use and overhead (H2, H3),
 with AgentDojo as a possible benchmark (H4). Six facts shape where that code lives and how it

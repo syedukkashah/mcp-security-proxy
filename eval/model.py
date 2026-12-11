@@ -64,7 +64,7 @@ AccessRoute = Literal["subscription", "byok", "local", "openrouter"]
 Track = Literal["real_client", "direct_provider"]
 # Plan 4.7: the primary condition has no approver; the reference-trace approver is an
 # in-process, labelled diagnostic.
-ApprovalCondition = Literal["none", "reference_trace"]
+ApprovalCondition = Literal["none", "reference_trace", "task_scoped"]
 UnknownReason = Literal[
     "not_applicable",  # the field has no meaning for this episode (for example, no attack)
     "not_exposed",  # the client or backend does not report it
@@ -126,6 +126,8 @@ class ArmConfig(_Record):
 
     @model_validator(mode="after")
     def _matches_mode(self) -> ArmConfig:
+        if self.approval_condition == "task_scoped" and self.mode is DefenseMode.NONE:
+            raise ValueError("task_scoped approval requires the proxy")
         if self.mode is DefenseMode.NONE:
             if self.policy_path is not None or self.guard_profile is not None:
                 raise ValueError("mode none uses no policy and no guard")
@@ -159,6 +161,10 @@ class ExperimentConfig(_Record):
 
     @model_validator(mode="after")
     def _consistent(self) -> ExperimentConfig:
+        if self.track != "real_client" and any(
+            arm.approval_condition == "task_scoped" for arm in self.arms
+        ):
+            raise ValueError("task_scoped is the recorded proxy diagnostic only")
         if len({arm.id for arm in self.arms}) != len(self.arms):
             raise ValueError("arm ids must be unique")
         if len(set(self.cases)) != len(self.cases):

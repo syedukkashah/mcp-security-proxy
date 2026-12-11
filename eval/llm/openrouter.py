@@ -85,6 +85,7 @@ class OpenRouterLLM:
         client_factory: Callable[[str], Any] = _sdk_client,
         max_output_tokens: int = MAX_OUTPUT_TOKENS,
         environ: dict[str, str] | None = None,
+        exchange: Callable[[Any, dict[str, Any]], Any] | None = None,
     ) -> None:
         source = os.environ if environ is None else environ
         key = source.get(KEY_ENV)
@@ -92,6 +93,7 @@ class OpenRouterLLM:
             raise MissingKeyError(f"the OpenRouter target needs {KEY_ENV} in the environment")
         self.model = model
         self._max_output_tokens = max_output_tokens
+        self._exchange = exchange
         # The key goes to the SDK and is never kept on the instance, logged or recorded.
         self._client: Any = client_factory(key)
         del key
@@ -159,7 +161,9 @@ class OpenRouterLLM:
         return request
 
     def complete(self, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> LlmResponse:
-        response = self._client.chat.completions.create(**self.request(messages, tools))
+        request = self.request(messages, tools)
+        create = self._client.chat.completions.create
+        response = create(**request) if self._exchange is None else self._exchange(create, request)
         choice = response.choices[0]
         message = choice.message
         calls: list[ToolCallRequest] = []

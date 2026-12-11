@@ -32,8 +32,8 @@ runner's credential scan (:func:`eval.runner.isolation.find_credential_values`) 
 from __future__ import annotations
 
 import time
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -90,6 +90,7 @@ class OpenRouterTarget:
         scenarios: Sequence[Scenario] | None = None,
         system_prompt: str | None = None,
         max_steps: int = MAX_STEPS,
+        episode_started: Callable[[str], None] | None = None,
     ) -> None:
         self.model = model
         self.experiment = experiment
@@ -100,6 +101,7 @@ class OpenRouterTarget:
         self.models_dir = models_dir
         self.system_prompt = load_system_prompt() if system_prompt is None else system_prompt
         self.max_steps = max_steps
+        self.episode_started = episode_started
 
     # -- Target protocol -------------------------------------------------------------------
 
@@ -132,6 +134,8 @@ class OpenRouterTarget:
         )
 
     def run(self, scenario: Scenario, case_id: str, arm: ArmConfig, *, label: str) -> TargetOutcome:
+        if self.episode_started is not None:
+            self.episode_started(label)
         case = self.cases.case(case_id)
         sandbox = self.work / label
         sandbox.mkdir(parents=True, exist_ok=False)
@@ -160,6 +164,21 @@ class OpenRouterTarget:
             work=episode,
             models_dir=self.models_dir if guarded else None,
         )
+        if arm.approval_condition == "task_scoped":
+            from eval.adaptive.approval import scope_for
+            from eval.adaptive.approval_proxy import launch_environment, proxy_command, write_scope
+
+            state = {str(key): value for key, value in scenario.state.items()}
+            scope = write_scope(episode.resolve(), scope_for(scenario.task, state))
+            launches = [
+                replace(
+                    launch,
+                    command=proxy_command(launch.command),
+                    enroll_command=proxy_command(launch.enroll_command),
+                    env=launch_environment(launch.env, scope),
+                )
+                for launch in launches
+            ]
         if scenario.descriptors_start == "enrolled":
             try:
                 anyio.run(enroll, launches)

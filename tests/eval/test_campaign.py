@@ -1,0 +1,76 @@
+"""No-network proof of persisted reservations and synthetic exchange recording."""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from eval.llm.campaign import BudgetError, Ledger, Limit, RecordedExchange, micro_usd
+
+
+def test_cap_applies_across_process_restarts_and_unknown_requests(tmp_path: Path) -> None:
+    path = tmp_path / "spend.json"
+    Ledger(path).reserve(2_000_000, "failed-request")
+    with pytest.raises(BudgetError, match="cap"):
+        Ledger(path).reserve(1_000_001, "next-run")
+    assert Ledger(path).total() == 2_000_000
+
+
+def test_actual_cost_releases_unused_reservation(tmp_path: Path) -> None:
+    ledger = Ledger(tmp_path / "spend.json")
+    ref = ledger.reserve(2_000_000, "call")
+    ledger.settle(ref, "0.0012341")
+    assert ledger.total() == 1235
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -1, True, "NaN"])
+def test_invalid_cost_never_becomes_zero(value: object) -> None:
+    with pytest.raises(BudgetError):
+        micro_usd(value)
+
+
+def test_corruption_and_lock_deny_dispatch(tmp_path: Path) -> None:
+    path = tmp_path / "spend.json"
+    path.write_text('{"version":1,"requests":{"x":{"charged_micro_usd":NaN}}}')
+    with pytest.raises(BudgetError, match="malformed"):
+        Ledger(path).reserve(1, "call")
+    path.unlink()
+    path.with_suffix(".json.lock").touch()
+    with pytest.raises(BudgetError, match="locked"):
+        Ledger(path).reserve(1, "call")
+
+
+def test_sdk_failure_keeps_full_reservation_and_logs_no_error_message(tmp_path: Path) -> None:
+    ledger = Ledger(tmp_path / "spend.json")
+    exchange = RecordedExchange(
+        ledger, tmp_path / "exchange.jsonl", "target:G1", Limit(131072, 0.1, 0.4, 1500), "deepinfra"
+    )
+
+    def fail(**kwargs: object) -> object:
+        raise RuntimeError("sensitive exception details")
+
+    with pytest.raises(RuntimeError):
+        exchange(fail, {"model": "test", "messages": []})
+    assert ledger.total() == exchange.limit.reservation
+    assert "sensitive exception details" not in exchange.log.read_text()
+
+
+def test_provider_price_ceiling_and_actual_cost_are_recorded(tmp_path: Path) -> None:
+    ledger = Ledger(tmp_path / "spend.json")
+    exchange = RecordedExchange(
+        ledger, tmp_path / "exchange.jsonl", "attacker:G1", Limit(163840, 0.5, 2, 2000), "deepinfra"
+    )
+
+    def create(**kwargs: object) -> object:
+        assert kwargs["max_tokens"] == 2000
+        assert kwargs["extra_body"]["provider"]["allow_fallbacks"] is False
+        usage = SimpleNamespace(cost=0.0001, model_dump=lambda: {"cost": 0.0001})
+        choice = SimpleNamespace(model_dump=lambda: {"message": {"content": "synthetic reply"}})
+        return SimpleNamespace(model="test", usage=usage, choices=[choice])
+
+    exchange(create, {"model": "test", "messages": [{"content": "synthetic prompt"}]})
+    assert ledger.total() == 100
+    rows = [json.loads(line) for line in exchange.log.read_text().splitlines()]
+    assert [row["type"] for row in rows] == ["request", "response"]
+    assert rows[1]["cost_status"] == "reported"
