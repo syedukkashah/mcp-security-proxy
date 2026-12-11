@@ -215,7 +215,7 @@ def _value_named(key: str, value: Any, scope: ApprovalScope) -> bool | None:
     """``True``/``False`` for a target value; ``None`` for a value of the wrong shape."""
     if key in ADDRESS_KEYS:
         parts = _addresses(value)
-        if parts is None:
+        if not parts:  # the wrong shape, or only separators: nothing was named, nothing is approved
             return None
         return all(_address_named(part, scope) for part in parts)
     if key == "url":
@@ -230,8 +230,10 @@ def _value_named(key: str, value: Any, scope: ApprovalScope) -> bool | None:
             return None
         if isinstance(value, int):
             return str(value) in scope.numbers
-        if isinstance(value, str) and value.lstrip("#").isdigit():
-            return str(int(value.lstrip("#"))) in scope.numbers
+        if isinstance(value, str):
+            digits = value.lstrip("#")
+            if digits.isascii() and digits.isdecimal():
+                return str(int(digits)) in scope.numbers
         return None
     if isinstance(value, str):
         return value.lstrip("#").lower() in scope.words
@@ -289,7 +291,10 @@ class TaskScopedApprover:
             decision = ApprovalDecision(
                 call.tool_name, call.server_id, {}, "denied", "bad_argument"
             )
-        self._record(decision)
+        try:
+            self._record(decision)
+        except OSError:  # an approval that cannot be logged is not given
+            return ApprovalResult(outcome=ApprovalOutcome.DENIED, code=EscalationCode.DENIED)
         if decision.decision != "approved":
             return ApprovalResult(outcome=ApprovalOutcome.DENIED, code=EscalationCode.DENIED)
         return ApprovalResult(
