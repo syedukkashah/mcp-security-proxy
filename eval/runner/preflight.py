@@ -44,6 +44,7 @@ AuthMechanism = Literal[
     "official_client_api_key",  # supported API-key authentication of the client (byok)
     "direct_provider_api_key",  # the direct-provider adapter's SDK reads it (byok, L4)
     "local_openai_server",  # Phase-6 adaptive attacker: a local model on loopback, no key
+    "openrouter_api_key",  # Phase-6 open-weight target: an in-process SDK holds OPENROUTER_API_KEY
 ]
 QuotaBehaviour = Literal["pauses_at_quota", "reports_quota", "not_exposed"]
 
@@ -89,6 +90,14 @@ class RouteEvidence(_Record):
             or self.gguf_sha256 is not None
         ):
             raise ValueError("local route evidence is set on a non-local route")
+        if self.route == "openrouter":
+            # Phase-6 open-weight target: an in-process OpenAI-SDK agent holds the key
+            # (OPENROUTER_API_KEY) and sends it only as the bearer token; no client, no server.
+            if self.mechanism != "openrouter_api_key":
+                raise ValueError(f"mechanism {self.mechanism} is not the openrouter route")
+            if self.credential_holder != "provider_sdk":
+                raise ValueError("the openrouter route's key is held by the provider sdk")
+            return self
         # ADR-0019 §4: subscription access is the client's normal sign-in, with no API-key
         # fallback; a BYOK run uses an API key.
         if (self.route == "subscription") != (self.mechanism == "official_client_sign_in"):

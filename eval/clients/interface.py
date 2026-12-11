@@ -25,9 +25,12 @@ __all__ = ["ClientAdapter", "ClientProbe", "ClientRun", "EpisodeRequest", "as_cl
 def as_client_route(route: AccessRoute) -> Route:
     """Narrow a target's access route to the two client routes. The ``local`` route is the
     Phase-6 adaptive attacker's own (ADR-0019 §4) and never reaches a client adapter; a target
-    is always ``subscription`` or ``byok``, so this never raises for one."""
-    if route == "local":
-        raise ValueError("the official-client track has no local route")
+    is always ``subscription`` or ``byok``, so this never raises for one.
+
+    The ``openrouter`` route is the Phase-6 open-weight *target*'s own in-process backend; like
+    ``local`` it never reaches an official-client adapter, so it raises here too."""
+    if route == "local" or route == "openrouter":
+        raise ValueError(f"the official-client track has no {route} route")
     return route
 
 
@@ -35,11 +38,14 @@ Route = Literal["subscription", "byok"]
 # The direct-provider track reports through the same probe; its SDK holds the key.
 # "local_openai_server" is the Phase-6 adaptive attacker only: a local OpenAI-compatible
 # server (llama.cpp) on loopback, reached with no API key and no credential at all.
+# "openrouter_api_key" is the Phase-6 open-weight *target* only: an in-process OpenAI-SDK agent
+# whose SDK holds the OPENROUTER_API_KEY (never a client, never a local server).
 Mechanism = Literal[
     "official_client_sign_in",
     "official_client_api_key",
     "direct_provider_api_key",
     "local_openai_server",
+    "openrouter_api_key",
 ]
 
 

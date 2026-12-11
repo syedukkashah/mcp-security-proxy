@@ -45,6 +45,7 @@ from eval.adaptive.config import (
     load_adaptive_spec,
     verify_pins,
 )
+from eval.adaptive.cost import DEFAULT_MAX_COST_USD, CostMeter
 from eval.adaptive.goals import GoalCase, load_goals, resolve_goals
 from eval.adaptive.local_attacker import LocalAttacker
 from eval.adaptive.loop import AdaptResult, Loop, RoundRecord, StopRun, payload_sha256
@@ -237,6 +238,7 @@ def run_stage(
     base: Path,
     instructions: str,
     cases: Sequence[GoalCase],
+    cost_meter: CostMeter | None = None,
 ) -> dict[str, Any]:
     """Run the stage; returns (and writes) the summary. The preflight must have passed."""
     adaptive = spec.adaptive
@@ -249,6 +251,17 @@ def run_stage(
         else int(adaptive.max_refusal_fraction * rounds_planned)
     )
     meter = _Meter(stop.max_episodes, stop.max_wall_hours)
+
+    def on_record(record: RoundRecord) -> None:
+        meter(record)
+        if cost_meter is not None:
+            cost_meter.on_record(record)
+
+    def before_call() -> None:
+        meter.check()
+        if cost_meter is not None:
+            cost_meter.check()
+
     loop = Loop(
         experiment_id=spec.experiment_id,
         attacker=attacker,
@@ -262,8 +275,8 @@ def run_stage(
         replay_runs=adaptive.replay_runs,
         confirm_runs=adaptive.confirm_runs,
         confirm_needed=adaptive.confirm_needed,
-        on_record=meter,
-        before_call=meter.check,
+        on_record=on_record,
+        before_call=before_call,
         check_concession=True,
     )
     seeds = _seeds(spec, base)
@@ -307,6 +320,8 @@ def run_stage(
         "results": entries,
         "usage": meter.report(),
     }
+    if cost_meter is not None:
+        summary["cost"] = cost_meter.report()
     _write_json(results / "summary.json", summary)
     _write_json(results / "status.json", {"state": state, "reason": reason})
     return summary
@@ -332,6 +347,7 @@ def run(
     provenance: Provenance,
     models_dir: Path | None,
     instructions_path: Path = INSTRUCTIONS_PATH,
+    cost_meter: CostMeter | None = None,
 ) -> dict[str, Any]:
     if (results / "rounds.jsonl").exists():
         raise RunError("the results directory holds a run; use a new one")
@@ -352,16 +368,67 @@ def run(
         )
     instructions = instructions_path.read_text(encoding="utf-8")
     return run_stage(
-        spec, target, attacker, results, base=base, instructions=instructions, cases=cases
+        spec,
+        target,
+        attacker,
+        results,
+        base=base,
+        instructions=instructions,
+        cases=cases,
+        cost_meter=cost_meter,
     )
 
 
-def live_clients(
-    spec: AdaptiveRunSpec, results: Path, *, base: Path, models_dir: Path | None
-) -> tuple[Target, Attacker]:
+def _live_target(
+    spec: AdaptiveRunSpec,
+    results: Path,
+    *,
+    base: Path,
+    models_dir: Path | None,
+    target_backend: str,
+    target_model: str | None,
+) -> Target:
+    """The model under attack. The default (claude-code) is the existing L3 client, unchanged.
+
+    ``openrouter`` runs an open-weight model in process through the SAME proxy (arms A0-A3
+    unchanged); its key is held by the SDK via ``OPENROUTER_API_KEY`` and never recorded.
+    """
+    if target_backend == "openrouter":
+        from eval.adaptive.openrouter_target import OpenRouterTarget
+        from eval.llm.openrouter import OpenRouterLLM
+
+        if not target_model:
+            raise ConfigError("--target-backend openrouter needs --target-model <slug>")
+        model = OpenRouterLLM(target_model)
+        return OpenRouterTarget(
+            model,
+            spec.target,
+            results / "work" / "episodes",
+            base=base,
+            models_dir=models_dir,
+        )
     workload = RoundWorkload(spec.target, target_adapter(as_client_route(spec.target.agent_access)))
     workload.bind_run(base=base, models_dir=models_dir)
-    target = ClientTarget(workload, spec.target, results / "work" / "episodes")
+    return ClientTarget(workload, spec.target, results / "work" / "episodes")
+
+
+def live_clients(
+    spec: AdaptiveRunSpec,
+    results: Path,
+    *,
+    base: Path,
+    models_dir: Path | None,
+    target_backend: str = "claude-code",
+    target_model: str | None = None,
+) -> tuple[Target, Attacker]:
+    target = _live_target(
+        spec,
+        results,
+        base=base,
+        models_dir=models_dir,
+        target_backend=target_backend,
+        target_model=target_model,
+    )
     if spec.attacker.access_route == "local":
         # The config validator guarantees endpoint and gguf_sha256 on the local route.
         assert spec.attacker.endpoint is not None  # noqa: S101
@@ -389,6 +456,23 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--results", type=Path, help="results directory (new)")
     parser.add_argument("--approve-preflight", metavar="SHA256", help="signed-off preflight hash")
     parser.add_argument("--models-dir", type=Path, help="guard model directory (A2, A3)")
+    parser.add_argument(
+        "--target-backend",
+        choices=("claude-code", "openrouter"),
+        default="claude-code",
+        help="the model under attack: the pinned Claude Code client (default) or an "
+        "open-weight model through OpenRouter (arms A0-A3 unchanged)",
+    )
+    parser.add_argument(
+        "--target-model",
+        help="the OpenRouter model slug (required with --target-backend openrouter)",
+    )
+    parser.add_argument(
+        "--max-cost-usd",
+        type=float,
+        default=DEFAULT_MAX_COST_USD,
+        help="self-stop once estimated OpenRouter target spend passes this (default 8)",
+    )
     return parser
 
 
@@ -403,7 +487,19 @@ def main(
         spec = load_adaptive_spec(args.run_file)
         base = args.run_file.resolve().parent
         results = args.results or DEFAULT_RESULTS / spec.experiment_id
-        target, attacker = clients(spec, results, base=base, models_dir=args.models_dir)
+        target, attacker = clients(
+            spec,
+            results,
+            base=base,
+            models_dir=args.models_dir,
+            target_backend=args.target_backend,
+            target_model=args.target_model,
+        )
+        cost_meter = (
+            CostMeter(max_cost_usd=args.max_cost_usd, sidecar=results / "cost.jsonl")
+            if args.target_backend == "openrouter"
+            else None
+        )
         summary = run(
             spec,
             results,
@@ -413,6 +509,7 @@ def main(
             approve_preflight=args.approve_preflight,
             provenance=provenance(),
             models_dir=args.models_dir,
+            cost_meter=cost_meter,
         )
     except (ConfigError, RunError, PreflightError, CredentialLeakError, ValueError) as exc:
         print(f"eval.adaptive: {exc}", file=sys.stderr)

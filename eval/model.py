@@ -58,7 +58,7 @@ Count = Annotated[int, Field(ge=0, strict=True)]  # strict: never a bool or a st
 
 # ADR-0019 §4: two equal routes, no default. "local" is the Phase-6 adaptive attacker route
 # only (an off-box local model stands in for the attacker); the target never uses it.
-AccessRoute = Literal["subscription", "byok", "local"]
+AccessRoute = Literal["subscription", "byok", "local", "openrouter"]
 # ADR-0019 §3: L3 drives an official client through the real proxy; L4 runs AgentDojo in
 # process with the direct-provider adapter.
 Track = Literal["real_client", "direct_provider"]

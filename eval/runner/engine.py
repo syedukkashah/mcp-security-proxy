@@ -181,7 +181,7 @@ def _preflight(
             credential_holder="none"
             if route == "local"
             else "provider_sdk"
-            if probe.mechanism == "direct_provider_api_key"
+            if probe.mechanism in ("direct_provider_api_key", "openrouter_api_key")
             else "client",
             endpoint=probe.local_endpoint,
             local_model=probe.local_model,
