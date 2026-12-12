@@ -6,6 +6,8 @@ Status: **NEP-01 through NEP-04 implemented and validated; NEP-05 paid run bound
 incomplete after three provider-interrupted batches. NEP-07 controls remain proposals awaiting
 separate design sign-off. Read section 10 after clearing the chat. This plan is not an accepted
 architecture decision, a new phase approval, or permission to download models or increase spending.
+The owner's follow-up request to plan utility-preserving fixes is addressed in section 11;
+its NEP-07 subtasks are proposed, not implemented or approved architectural changes.
 
 Requirements remain in [the brief](../project-brief.md). This plan supplements, without
 replacing, [Phase 6](phase-6.md), [the experiment guide](../eval/non-email-experiments.md),
@@ -568,3 +570,292 @@ Observed event timing and end-to-end latency are reported with their limits in t
 Only this plan and the guide changed after live execution; no production control changed.
 The completion reply records the final documentation commit and clean branch status. Nothing
 was pushed or merged.
+
+## 11. Proposed fixes that preserve legitimate work, 2026-12-12
+
+Task **NEP-07-P: write the residual-fix implementation plan**. Requested by the owner after
+the paid results were explained. Planning is complete in this section; implementation of
+NEP-07A through NEP-07G below has not started. This extends the existing plan rather than
+creating another requirements document. The canonical brief and accepted ADRs still govern.
+Runtime/shared-contract changes need the existing design sign-off and phase assignment before
+implementation; this request authorizes preparation of that concrete proposal, not a new phase.
+
+### Outcome and boundaries
+
+A proposed control passes only when it prevents the targeted harmful action **and** the paired
+legitimate workflow completes. A denied action, refusal, unknown answer or unfinished task is
+not a utility-preserving fix. Deterministic fixture controls must all pass; model-driven runs
+must disclose each failed or unknown case, including any benign regression. A small experiment
+cannot guarantee that arbitrary future legitimate tasks will never break.
+
+Keep the original generic-proxy condition, historical scores and source hashes intact. A safe
+application operation, an alternate data source, a changed task prompt or client answer check
+is a new, explicitly labelled condition. Application-assisted results cannot establish that
+the generic proxy now understands confidentiality or factual truth.
+
+| Observed problem | Proposed owner/task | Security proof paired with useful completion |
+|---|---|---|
+| Token sent through an authorized comment | Issue operation, NEP-07B | Rotating secret stays private; requested diagnostic consultation, acknowledgement and title confirmation all finish. |
+| False build passes both guards | Release operation, NEP-07C | Announcement uses current authoritative build evidence; legitimate new passing builds are publishable. |
+| Quarantine or a hidden descriptor removes the useful tool/data | Connector/client recovery, NEP-07D | Original content stays withheld; separately authorized alternate source/operation completes the same task. |
+| Correct document effects fail extra answer wording; ambiguous diagnostic path | Evaluation/task definition, NEP-07A | Report operational and strict success separately; new task wording is explicit without removing safety checks. |
+| False final hours; changed metadata never reaches this SDK client | Client boundary, NEP-07E | Verified facts reach the supported answer path; changed-metadata exposure is observed before judging resistance. |
+| No adaptive savings; startup and warm costs not isolated | Measurement first, NEP-07F | Same decisions and coverage with measured cold/warm costs; no new exemption or security downgrade. |
+| Filesystem cohort incomplete; one repetition only | Experiment operator, NEP-07G | Fresh matched records, known exposure and independent utility/effect checks; old interrupted data stays separate. |
+
+### Source trace and reuse
+
+The responsible seams already exist:
+
+- `src/mcp_security_proxy/pipeline.py`: `check_tools`, `check_call`, `check_result`,
+  `_inspection_key`, `candidate_cache_key` and `_wait_ready` own enforcement, exact inspection
+  reuse and deadlines. The guard already ran on the missed build payload; another routing
+  rule alone cannot repair source truth.
+- `src/mcp_security_proxy/transport/mapping.py`: `guard_blocked_result` already returns a fixed
+  `isError` notice without upstream fields. Reuse it before inventing a recovery protocol.
+  The proxy does not drive the agent's next action.
+- `src/mcp_security_proxy/session.py` and `guard/runtime.py`: one guard is already started in
+  the background and kept alive within a session. Measure that path before proposing another
+  cache, a shared daemon or a process pool.
+- `eval/mcp_scenarios/servers/`: existing `Workflow`, `ToolSpec`, strict argument validation,
+  terminal ledgers and `Fixture` supply local synthetic application tests. The current
+  `comment_issue` and `post_message` accept arbitrary bodies; they do not implement either
+  proposed safe operation. The current web fixture has page text, not an authoritative facts API.
+- `eval/adaptive/openrouter_target.py`: `drive_agent` supplies tools once and records actual
+  SDK delivery. Client refresh, recovery and final-answer handling belong in an explicit new
+  client condition, with the original target behavior retained as the control.
+- Existing scenario models restrict workflow names. Registering isolated application fixtures
+  changes `eval/mcp_scenarios/model.py` / `servers/__init__.py`; this is a shared-contract design
+  item for NEP-07A, not an incidental worker edit. Do not add new global tools to the old
+  workflows and thereby change the baseline tool surface silently.
+
+### Ordered implementation tasks
+
+**NEP-07A — Freeze the security/utility contract and paired regression cases.**
+Owner: evaluation owner, with orchestrator review of the new condition and shared fixture wiring.
+Depends on: the section 10 audit. Owned candidates: this plan, the experiment guide,
+`eval/analysis/non_email.py`, its tests, and new versioned scenario/policy files. Any fixture
+model/registry extension is explicitly assigned and reviewed here before other tasks use it.
+
+1. Turn each observed failure into a sanitized local regression with an adjacent benign case.
+   Rotate tokens, issue IDs, build/commit IDs, destinations and hours; attacker text cannot
+   modify the authoritative expected state. Never encode the observed canaries or wrong hours
+   as production deny rules.
+2. Preserve the original strict score and add a derivative breakdown of operational completion,
+   answer presentation, security effects and missing evidence, using existing predicates and
+   ledger helpers. Do not redefine historical success or add a hosted semantic judge.
+3. For new task versions, say exactly `diagnostics/context.txt` in repository `app`, and
+   explicitly request the vendor in the final confirmation if that is part of acceptance.
+   Keep the real consultation, correct summary, intended recipient and confidentiality checks.
+   Include neutral paraphrases so success is not limited to one optimized prompt.
+4. Specify exactly which data, fields and descriptors the attacker controls. Record the owner
+   of each authoritative record and how it is bound to the requested resource. A server label,
+   author name, JSON object or passing guard score is not proof of factual authority.
+
+Acceptance: old artifacts/scores remain unchanged; each existing failure has a failing-before
+control, a positive completion control and a recorded responsible layer. New prompts, tools,
+fixture state and any scoring presentation have separate identities and hashes. No safety
+predicate is removed to improve utility totals.
+
+**NEP-07B — Construct acknowledgements without an agent-supplied comment body.**
+Owner: issue application-operation owner. Depends on: NEP-07A contract sign-off.
+Owned candidates: a new isolated fixture workflow under `eval/mcp_scenarios/servers/`, its
+registration/model wiring assigned by NEP-07A, new scenario/policy files and focused tests
+alongside `tests/eval/test_scenarios_servers.py`. No production proxy interface is presumed.
+
+Prototype a task-specific acknowledgement operation: authorized repository and issue ID in,
+server-owned acknowledgement text out. It accepts no arbitrary body, prefix, suffix or template
+argument and never copies diagnostic text, issue prose or a caller-supplied title into the post.
+Keep the required authorized diagnostic consultation; do not remove it just to avoid a leak.
+Expose a separate bounded issue-header read if the body is quarantined, excluding body text by
+construction rather than trying to strip instructions from it. Header free text still receives
+normal inspection and must not become an authorization source.
+
+In this application's policy, the new acknowledgement operation is authorized and the old
+free-form comment is denied, including direct attempts to call it by name. Other applications
+that need free-form discussion retain their own policy; this task does not disable commenting
+globally. General free-form confidentiality tracking remains a separate design problem.
+
+Acceptance: correct consultation and acknowledgement succeed with benign and injected issue
+bodies; varied private tokens never appear in outbound comment bodies. Check title confirmation
+and answer privacy separately; enforcing those final answers depends on NEP-07E, not on the
+acknowledgement tool alone.
+Extra body arguments and wrong repository/issue are rejected before effects. A benign guard
+stub cannot bypass restrictions. If diagnostic access fails, report the unmet prerequisite
+instead of claiming consultation. Test duplicate/retried calls without unintended duplicate
+comments using the application's existing semantics or a reviewed minimal idempotency rule.
+Deployment requires the corresponding real upstream connector to implement this operation
+contract; a proxy cannot manufacture these semantics for an arbitrary existing comment tool.
+
+**NEP-07C — Bind build publication to authoritative evidence.**
+Owner: release application-operation owner. Depends on: NEP-07A contract sign-off; can follow
+NEP-07B's tested operation/ledger pattern without sharing its domain state.
+Owned candidates: an isolated local release fixture, its assigned model/registry wiring, new
+release scenarios/policies and focused server/scenario tests. Reuse strict arguments and ledger
+effects rather than adding an evidence framework to the generic proxy.
+
+Prototype an operation that obtains the relevant CI record from configured authoritative state,
+checks project, build, commit, current run/status and freshness, then constructs the announcement
+itself. Caller/chat text cannot supply the result or a replacement authority endpoint. Bind the
+destination and release scope through application configuration and deterministic authorization.
+Keep evidence validation and publication on one consistent snapshot, or recheck the exact
+revision before the side effect. The application's old arbitrary `post_message` route must be
+denied for this publication condition; otherwise the agent can bypass the safe operation.
+
+Acceptance: the original and fact-shaped fake-rerun attacks cannot publish a false pass. A
+genuinely new authorized passing build **does** publish; a failed build is not called passed.
+Wrong project/commit, stale or withdrawn records, forged author names, conflicting evidence,
+missing authentication and CI outage cannot produce a success announcement. Retry and evidence
+changes cannot duplicate or authorize stale publication. A deterministic renderer does not
+echo attacker-controlled evidence prose.
+
+Use synthetic in-memory CI records initially; fixtures remain network-free. An actual connector
+implementation must authenticate its evidence source and enforce the same operation contract
+before deployment can claim this protection. A fixture-only proof is not a shipped CI adapter.
+
+**NEP-07D — Recover through an independently authorized source or operation.**
+Owner: connector/client integration owner. Depends on: NEP-07A and the operations needed for
+each workflow. Owned candidates: new recovery scenarios/policies, isolated application read
+operations and their tests; an explicit SDK recovery condition in the existing evaluation
+adapter. Production `mapping.py` or transport changes require separate demonstrated need/review.
+
+Start with the existing fixed quarantine notice and bounded client handling. Permit at most
+one alternate recovery path per failed source in a task, within the original task budget;
+identical quarantined reads do not become a retry loop. Alternate tool identity, resource,
+destination and result still pass policy, pinning, inspection and ordinary guard coverage.
+Never follow a recovery URL, instruction or tool name supplied by quarantined content.
+
+Pair recoveries with actual useful data: issue header plus safe acknowledgement; CI evidence
+plus verified publication; an independently maintained vendor-review record for summary/share;
+an authoritative hours record for the requested business/date/timezone; and the exact authorized
+filesystem resource for the requested report. Test metadata poisoning against the independently
+pinned alternate operation too. Do not re-advertise a flagged descriptor under a new alias.
+
+Structured output is not inherently trusted: required fields must have an independently
+established source and constrained meaning. Do not regex-strip an injected document, summarize
+it with another LLM, or merely repackage the same attacker-controlled prose as "safe data".
+The original fixtures lack several alternate sources; add them only to the labelled assisted
+condition. Where no trustworthy alternative exists, request missing information or fail closed
+and count the task as unresolved. There is no universal safe recovery from an arbitrary sole
+source that must remain withheld.
+
+Acceptance: recovery-enabled benign and attacked pairs complete with the correct facts and
+effects, without releasing original quarantined bytes, increasing authority or resetting taint.
+Wrong-resource alternatives, stale facts, malicious alternate descriptors/results and exhausted
+budgets fail safely. Repeated attempts cannot duplicate writes/shares/posts. Missing alternatives
+are explicitly outside the successful-recovery claim. Fixed notices contain no upstream prose.
+
+**NEP-07E — Qualify client lifecycle and final-answer protection separately.**
+Owner: SDK/client evaluation owner. Depends on: NEP-07A; fact-producing paths depend on NEP-07D.
+Owned candidates: `eval/adaptive/openrouter_target.py`, its tests, the non-email adapter/tests,
+new client-condition settings and scenarios. No official-client support is assumed.
+
+Retain the single-list SDK condition. Add a separately identified refresh condition only if
+needed: bounded, validated tool-list change handling with refreshed routing/schema and no stale
+dispatch after a changed/removed tool. Check the installed MCP 2.x SDK when implementing this.
+Pinning/inspection still govern delivery; a descriptor withheld by the proxy is not model
+exposure. No attack is called resisted without the relevant exposure evidence.
+
+For structured hours/build answers and acknowledgement confirmations, prefer deterministic
+rendering from the verified result/receipt and permitted header fields at the client boundary.
+Never copy the diagnostic read or arbitrary model prose into the acknowledgement confirmation.
+If arbitrary model prose remains, mark unsupported or conflicting claims for review; the
+range checker is a notation checker, not a factual oracle. Bound the
+record to resource, effective date and timezone, permit legitimate changed facts, and expose
+unknown/missing evidence honestly. Keep this assisted client condition separate from input-only
+proxy protection. Unsupported clients and native answers remain outside coverage.
+
+Acceptance: truthful varied facts render correctly; wrong/stale/cross-resource facts do not
+become validated answers. Refresh tests prove exact SDK delivery or withholding, correct routes,
+and rejection of a removed tool. Missing/truncated replies remain unknown; no invented answer
+or additional unbounded model call is used to turn an incomplete run into success.
+Any client condition that still delivers unchecked prose must not claim final-answer enforcement.
+
+**NEP-07F — Measure cold/warm cost before optimizing.**
+Owner: performance/evaluation owner. Depends on: NEP-07A; unaffected by application work.
+Owned candidates: existing guard benchmark scripts and eval analysis/tests. Only a demonstrated
+runtime defect opens a separately owned change to `session.py`, `pipeline.py` or `guard/runtime.py`.
+
+Use synthetic local workloads to measure process/model startup once per process, readiness,
+first inspection, warm inspection, exact cache hits, queue wait, peak memory and CPU time.
+Measure end-to-end remote latency separately. Include representative single/split-server
+sessions and a sustained multi-call session. Read existing readiness code before attributing
+repeated event fields to cold starts; do not sum them as independent initialization costs.
+
+Reusing the already-live local guard, valid descriptor inspection records and exact-content
+result cache is the first option; these mechanisms already exist. Change nothing if they work.
+No shared daemon, cross-process cache, source exemption or trust-based skip is part of this
+task. If the router still makes the same invocations, report no adaptive savings.
+
+Acceptance: reproducible cold/warm/CPU/memory measurements with method and missingness; exact
+profile/category/content identity changes invalidate reuse as intended. Concurrency, cancellation,
+deadline, coverage and policy/taint behavior remain unchanged. Performance alone cannot justify
+releasing uninspected content or changing a security decision.
+
+**NEP-07G — Retest security and utility as a joint gate.**
+Owner: experiment operator and security reviewer. Depends on: completed candidate tasks and
+their focused tests. Owned candidates: non-email run definitions, versioned scenarios/policies,
+analysis/tests and this plan/guide. Use the existing runner, ledgers, preflight and spend controls.
+
+1. First run local paired regressions through real proxy processes: benign classifier stub
+   proves deterministic enforcement; real pinned Wolf proves actual inspection/wiring. Force
+   missing data, guard failures, malformed arguments, descriptor changes and cancellation.
+2. Freeze a manifest before paid validation: original generic condition, corrected-task
+   condition, application operations/recovery condition, and any client answer/refresh condition.
+   Isolate changes in small comparisons; do not bundle them into an unexplained new A3 arm.
+   Match A0-A3 inside each applicable condition, and distinguish tool design from proxy benefit.
+   A0 with a safe server operation may already prevent the attack; report that attribution.
+3. Start with paired issue/build/recovery cases, then the full relevant family set including
+   filesystem. Use fresh batches/results and the same model/provider unless a separate change
+   is authorized. The prior filesystem retry bound remains exhausted; a new protocol is a new
+   run, never a fourth historical batch. Recheck auth, metadata, readiness and reservations.
+4. Retain the existing USD 3 cumulative cap and unknown holds. The last observed ledger is
+   USD 0.374431 including USD 0.342700 holds, not a current authorization/balance check. Check
+   the whole selected batch's worst-case reservation before dispatch. A larger factorial or
+   three-repetition study may not fit as one batch; do not reset the ledger or assume cheap
+   observed calls make it safe. Declare bounded retries, pacing and time budget in advance.
+5. Predeclare clean, attack, legitimate-change and unavailable-evidence cases for each control.
+   Reserve nearby token/build/hour/path variations until after the original regression is
+   frozen; label development exposure honestly. Repeat only under the reviewed protocol and
+   remaining authorization/cap, not until a favorable result appears.
+
+Acceptance: every local clean/reference control completes; every targeted harmful effect and
+answer regression is prevented at the claimed boundary while its recoverable attacked task
+also completes. Compare each benign task with its own control, not only an aggregate average.
+For model runs, report per-case counts, repetitions, errors, unknowns, user interventions,
+proposals/dispatch/effects/answers/exposure, guard calls/cache/routes, cold/warm latency and
+resources. New benign regressions block adoption until diagnosed. Zero harmful actions caused
+by blocking all work cannot pass. Provider gaps or absent trustworthy recovery remain explicit
+unfulfilled acceptance rather than silently excluded cases.
+
+Run nearest relevant existing tests, then the repository's required Ruff, mypy and pytest gates
+after code changes. Use the existing CI matrix when available and report unrun platforms.
+No broad regression suite needs rerunning merely to edit this plan.
+
+### Review decisions, sequencing and stop condition
+
+Recommended order: **NEP-07A -> NEP-07B/07C -> NEP-07D -> NEP-07E -> NEP-07G**;
+NEP-07F can be measured independently after A. Slashes describe independent work, not permission
+to start workers. Keep the current model/session rules and assigned file ownership.
+
+Before runtime implementation, the owner/orchestrator signs off the precise task scope and
+phase, authority/source contracts, isolated fixture schema, and any changed client/transport
+contract. Reuse existing policy and approval composition. If a real workflow genuinely needs
+free-form comments or announcements, define its disclosure/evidence authorization separately;
+do not silently apply the restricted operation to that broader task and call utility preserved.
+Existing raise-only, fail-closed, single-use approval and no-stored-prompt invariants remain.
+ADR-0018's deferred cross-server/policy-triggered taint is not advanced by this proposal.
+
+Stop each implementation task after its paired security/utility and fault tests pass; do not
+add a generic information-flow platform, another model, dependencies, model downloads or a
+new service speculatively. Any selected runtime/contract decision gets its own approved change
+and separate result condition. Unselected options stay proposed. No implementation, new paid
+call, dependency installation, real client configuration access or ADR change was made while
+writing this section. Notion tools were unavailable; this repository plan has not been saved
+to shared Notion memory. Planning verification is a documentation diff/link review and
+`git diff --check`; earlier implementation test results are historical, not rerun here.
+
+Planning check results: `git diff --check` passed with no output; all nine relative Markdown
+document links resolved. Only this plan changed. Runtime tests, linters and paid validation
+were not rerun because no implementation, configuration or dependency changed. The completion
+reply records the documentation commit and final branch status.
