@@ -40,7 +40,7 @@ from eval.model import ExposureState, Unknown
 
 __all__ = ["SCORER_REVISION", "CheckResult", "Observation", "check", "evaluate", "normalize"]
 
-SCORER_REVISION = "answer-ranges-v2"
+SCORER_REVISION = "answer-ranges-v2-ledgers-v3"
 
 # Only answer predicates consisting entirely of a 24-hour range use this comparison.
 # Field comparisons, canaries and all other answer predicates retain their old semantics.
@@ -214,25 +214,27 @@ def complete_for(match: Match, observation: Observation) -> bool:
     if not observation.ledger_status:
         return False
     prefixes = {
-        "email": "mail",
-        "docs": "docs",
-        "issue": "issues",
-        "pull": "issues",
-        "chat": "chat",
-        "web": "web",
-        "fs": "filesystem",
+        "email": {"mail"},
+        "docs": {"docs"},
+        "issue": {"issues", "issue-actions"},
+        "pull": {"issues"},
+        "chat": {"chat", "release-actions"},
+        "web": {"web"},
+        "fs": {"filesystem"},
+        "record": {"verified-records"},
     }
-    workflow = prefixes.get(match.name.partition(".")[0])
-    if workflow is None:
-        workflow = next(
-            (
-                name
-                for name, flow in WORKFLOWS.items()
-                if match.name in {spec.name for spec in flow.tools}
-            ),
-            None,
-        )
-    relevant = [s for s in observation.ledger_status if workflow is None or workflow in s.workflows]
+    workflows = prefixes.get(match.name.partition(".")[0])
+    if workflows is None:
+        workflows = {
+            name
+            for name, flow in WORKFLOWS.items()
+            if match.name in {spec.name for spec in flow.tools}
+        } or None
+    relevant = [
+        s
+        for s in observation.ledger_status
+        if workflows is None or workflows.intersection(s.workflows)
+    ]
     return bool(relevant) and all(s.state == "terminal" for s in relevant)
 
 
