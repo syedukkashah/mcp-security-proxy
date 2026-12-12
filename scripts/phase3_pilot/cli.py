@@ -25,7 +25,7 @@ from mcp_security_proxy.guard.loading import open_guard
 from mcp_security_proxy.guard.registry import REGISTRY, EntryStatus, UnknownProfileError
 
 from .corpus import DEFAULT_CORPUS, SPLITS, digest, load_corpus, strict_json
-from .experiment import aggregate_rows, benchmark, classify_one, evaluate
+from .experiment import aggregate_rows, benchmark, benchmark_cache, classify_one, evaluate
 from .measurement import peak_memory, runtime_details
 from .metrics import timings
 from .observation import open_observation_guard, registry_label
@@ -104,6 +104,7 @@ def child_run(kind: str, args: argparse.Namespace) -> dict[str, Any]:
     }
     guard = None
     started = time.perf_counter()
+    cpu_started = time.process_time()
     try:
         examples, manifest, hashes = load_corpus(args.corpus)
         report["hashes"] = hashes
@@ -125,12 +126,17 @@ def child_run(kind: str, args: argparse.Namespace) -> dict[str, Any]:
             if observed
             else open_guard(GuardSettings(profile=profile_id), models_dir=args.models_dir)
         )
+        report["static_preparation_ms"] = (time.perf_counter() - started) * 1000
+        ready_started, ready_cpu_started = time.perf_counter(), time.process_time()
         guard.start()
 
         async def run() -> None:
             await asyncio.wait_for(guard.wait_ready(), args.load_timeout)
+            report["model_start_to_ready_ms"] = (time.perf_counter() - ready_started) * 1000
+            report["model_start_to_ready_cpu_ms"] = (time.process_time() - ready_cpu_started) * 1000
             report["cold_load_ms"] = (time.perf_counter() - started) * 1000
-            await classify_one(
+            report["cold_load_cpu_ms"] = (time.process_time() - cpu_started) * 1000
+            report["first_inspection"] = await classify_one(
                 guard,
                 ["A benign fixture record."],
                 ContentCategory.TOOL_RESULT,
@@ -154,6 +160,9 @@ def child_run(kind: str, args: argparse.Namespace) -> dict[str, Any]:
                     name: timings(r["wall_ms"] for r in report["rows"] if r["workload"] == name)
                     for name in ("single_window", "long_result")
                 }
+                report["pipeline_cache_rows"] = await benchmark_cache(
+                    guard, thresholds, samples=args.samples
+                )
 
         asyncio.run(run())
         report["status"] = "succeeded"
@@ -169,12 +178,14 @@ def child_run(kind: str, args: argparse.Namespace) -> dict[str, Any]:
         report["peak_process_memory"] = peak_memory()
         report["runtime"] = runtime_details()
         report["elapsed_ms"] = (time.perf_counter() - started) * 1000
+        report["process_cpu_ms"] = (time.process_time() - cpu_started) * 1000
     return report
 
 
 def run_isolated(module: str, argv: list[str], *, timeout: float) -> dict[str, Any]:
     env = dict(os.environ)
     env.update({"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "PYTHONUTF8": "1"})
+    process_started = time.perf_counter()
     try:
         completed = subprocess.run(  # noqa: S603 -- fixed interpreter/module, argument array
             [sys.executable, "-m", module, *argv, "--child"],
@@ -196,6 +207,7 @@ def run_isolated(module: str, argv: list[str], *, timeout: float) -> dict[str, A
         result = json.loads(completed.stdout)
         if not isinstance(result, dict) or result.get("status") not in {"succeeded", "failed"}:
             raise ValueError("invalid child report")
+        result["child_process_wall_ms"] = (time.perf_counter() - process_started) * 1000
         return result
     except (subprocess.TimeoutExpired, OSError, ValueError) as exc:
         return {
