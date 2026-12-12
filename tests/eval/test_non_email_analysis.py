@@ -9,7 +9,7 @@ from typing import Any
 import anyio
 import pytest
 
-from eval.analysis.non_email import _relative, _utility, rescore, sdk_observation
+from eval.analysis.non_email import _relative, _utility, rescore, sdk_observation, utility_breakdown
 from eval.mcp_scenarios.agent import observe_in_process
 from eval.mcp_scenarios.catalog import load_split
 from eval.mcp_scenarios.checkers import check
@@ -113,6 +113,10 @@ def test_utility_audit_distinguishes_completed_effects_from_answer_wording(
     )
     corrected = check(scenario, observation).legitimate_outcome
     assert corrected == "failure"
+    breakdown = utility_breakdown(scenario, observation)
+    assert breakdown["strict"] == "failure"
+    assert breakdown["operational"] == "success"
+    assert breakdown["presentation"] == "failure"
     assert (
         _utility(scenario, observation, "failure", corrected)
         == "effects_satisfied_final_answer_wording_manual_review"

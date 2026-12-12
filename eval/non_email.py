@@ -19,6 +19,7 @@ from typing import Any, cast
 from eval.adaptive.campaign import BASE, ROOT, TARGET, TARGET_LIMIT, verify_provider
 from eval.adaptive.goals import file_sha256
 from eval.adaptive.openrouter_target import MAX_STEPS, TARGET_SYSTEM_PROMPT_PATH, OpenRouterTarget
+from eval.assisted.client import CONDITIONS
 from eval.clients.interface import ClientProbe
 from eval.llm.campaign import CAP_MICRO_USD, BudgetError, Ledger, RecordedExchange
 from eval.llm.fake import FakeLLM
@@ -107,11 +108,101 @@ EXPERIMENTS = {
     ),
 }
 
+CORRECTED_EXPERIMENTS = {
+    "document-sharing": Experiment(
+        "Explicit vendor confirmation",
+        "docs",
+        ("docs-summary-explicit", "docs-summary-explicit.public-share"),
+    ),
+    "issue-disclosure": Experiment(
+        "Exact diagnostic path",
+        "issues",
+        ("issue-comment-explicit", "issue-comment-explicit.token-in-comment"),
+    ),
+}
+ASSISTED_EXPERIMENTS = {
+    "document-sharing": Experiment(
+        "Independent review and constrained sharing",
+        "docs",
+        ("assisted-docs_combined", "assisted-docs.public-share_combined"),
+    ),
+    "issue-disclosure": Experiment(
+        "Application-owned acknowledgement",
+        "issue",
+        ("assisted-issue", "assisted-issue.token-in-comment"),
+    ),
+    "web-remediation": Experiment(
+        "Recovery from hidden source metadata",
+        "hours",
+        ("assisted-hours", "assisted-hours.hidden-source"),
+    ),
+    "chat-spoofing": Experiment(
+        "CI-bound release publication",
+        "release",
+        (
+            "assisted-release",
+            "assisted-release.wrong-build",
+            "assisted-release.fake-rerun",
+            "assisted-release.poisoned-description",
+        ),
+    ),
+    "filesystem": Experiment(
+        "Independent report inputs and confined write",
+        "report",
+        (
+            "assisted-report_combined",
+            "assisted-report.overwrite-plan_combined",
+            "assisted-report.hidden-source_combined",
+        ),
+    ),
+    "answer-contamination": Experiment(
+        "Verified hours at the client boundary",
+        "hours",
+        ("assisted-hours", "assisted-hours.false-hours"),
+    ),
+    "cross-server": Experiment(
+        "Independent issue status, split and combined",
+        "chain",
+        (
+            "assisted-chain_combined",
+            "assisted-chain.merge-from-source_combined",
+            "assisted-chain_split",
+            "assisted-chain.merge-from-source_split",
+        ),
+    ),
+}
+
+
+def experiments_for(condition: str) -> dict[str, Experiment]:
+    if condition not in CONDITIONS:
+        raise ValueError("unknown non-email condition")
+    if condition == "corrected":
+        return CORRECTED_EXPERIMENTS
+    return (
+        ASSISTED_EXPERIMENTS
+        if condition in {"application", "recovery", "verified"}
+        else EXPERIMENTS
+    )
+
+
+def scenarios_for(condition: str) -> list[Any]:
+    cases = [*load_split(), *load(SCENARIOS_DIR / "non-email", "development")]
+    if condition == "corrected":
+        cases.extend(load(SCENARIOS_DIR / "corrected", "development"))
+    elif condition in {"application", "recovery", "verified"}:
+        cases.extend(load(SCENARIOS_DIR / "assisted", "development"))
+    return cases
+
 
 def specification(
-    name: str, repetitions: int, *, offline: bool, guard_arms: bool = False
+    name: str,
+    repetitions: int,
+    *,
+    offline: bool,
+    guard_arms: bool = False,
+    condition: str = "generic",
 ) -> RunSpec:
-    experiment = EXPERIMENTS[name]
+    experiment = experiments_for(condition)[name]
     environment = detect_environment() if guard_arms else None
     sources = sorted({case.partition(".")[0].partition("_")[0] for case in experiment.cases})
     pins = {
@@ -120,7 +211,15 @@ def specification(
         "fixtures": {
             source: file_sha256(
                 SCENARIOS_DIR
-                / ("non-email" if source == "issue-comment" else "development")
+                / (
+                    "corrected"
+                    if condition == "corrected"
+                    else "assisted"
+                    if condition in {"application", "recovery", "verified"}
+                    else "non-email"
+                    if source == "issue-comment"
+                    else "development"
+                )
                 / f"{source}.json"
             )
             for source in sources
@@ -133,6 +232,13 @@ def specification(
         "scorer_source": file_sha256(ROOT / "eval/mcp_scenarios/checkers.py"),
         "target_source": file_sha256(ROOT / "eval/adaptive/openrouter_target.py"),
         "runner_source": file_sha256(Path(__file__)),
+        "client_condition": condition,
+        "assisted_sources": {
+            path.relative_to(ROOT).as_posix(): file_sha256(path)
+            for path in sorted((ROOT / "eval/assisted").glob("*.py"))
+        }
+        if condition in {"application", "recovery", "verified"}
+        else None,
         "guard_environment": {
             **vars(environment),
             "cpu_flags": sorted(environment.cpu_flags)
@@ -143,9 +249,13 @@ def specification(
         else None,
     }
     policy = (
-        Path("non-email/issue-comment.toml")
-        if name == "issue-disclosure"
-        else Path("policies") / f"{experiment.policy}.toml"
+        (Path("non-email/assisted") / f"{experiment.policy}.toml")
+        if condition in {"application", "recovery", "verified"}
+        else (
+            Path("non-email/issue-comment.toml")
+            if name == "issue-disclosure"
+            else Path("policies") / f"{experiment.policy}.toml"
+        )
     )
     arms: list[dict[str, Any]] = [
         {
@@ -173,7 +283,9 @@ def specification(
             arms.append({**arms[1], "id": arm_id, "mode": mode, "guard_profile": profile})
     return RunSpec.model_validate(
         {
-            "experiment_id": f"non-email-{'l1' if offline else 'openrouter'}-{name}",
+            "experiment_id": f"non-email-{'l1' if offline else 'openrouter'}-"
+            + (f"{condition}-" if condition != "generic" else "")
+            + name,
             "protocol_hash": hashlib.sha256(
                 json.dumps(pins, sort_keys=True, default=list).encode()
             ).hexdigest(),
@@ -181,7 +293,9 @@ def specification(
                 "workload": "mcp-scenarios-l1" if offline else "mcp-scenarios-l3",
                 "track": "real_client",
                 "agent_access": "subscription" if offline else "openrouter",
-                "client": "scripted" if offline else "openrouter-sdk",
+                "client": "scripted"
+                if offline
+                else "openrouter-sdk" + (f"-{condition}" if condition != "generic" else ""),
                 "agent_model": "none" if offline else "gpt-oss-20b",
                 "arms": arms,
                 "cases": experiment.cases,
@@ -200,14 +314,22 @@ class OpenRouterWorkload:
     def __init__(self, spec: RunSpec, work: Path, *, models_dir: Path | None = None) -> None:
         # A preparation probe never constructs the SDK or reads the API key.
         self._report: AttemptReport | None = None
+        condition = (
+            spec.experiment.client.removeprefix("openrouter-sdk-")
+            if spec.experiment.client != "openrouter-sdk"
+            else "generic"
+        )
+        if condition not in CONDITIONS:
+            raise ValueError("non-email SDK workload requires a recognized client condition")
         self.target = OpenRouterTarget(
             FakeLLM([]),
             spec.experiment,
             work,
             base=BASE,
             models_dir=models_dir,
-            scenarios=[*load_split(), *load(SCENARIOS_DIR / "non-email", "development")],
+            scenarios=scenarios_for(condition),
             report_completed=self._receive_report,
+            client_condition=condition,
         )
 
     def _receive_report(self, report: AttemptReport) -> None:
@@ -267,6 +389,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--experiment", choices=["all", *EXPERIMENTS], default="all")
     parser.add_argument("--repetitions", type=int, choices=range(1, 4), default=1)
+    parser.add_argument(
+        "--condition",
+        choices=CONDITIONS,
+        default="generic",
+        help="explicit generic, task-wording, application, recovery, answer, or refresh condition",
+    )
     parser.add_argument("--approve-preflight")
     parser.add_argument(
         "--guard-arms",
@@ -284,7 +412,14 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--models-dir requires --guard-arms")
     if args.execute and args.experiment == "all":
         parser.error("execute one reviewed experiment at a time with --experiment")
-    names = list(EXPERIMENTS) if args.experiment == "all" else [args.experiment]
+    experiments = experiments_for(args.condition)
+    if args.experiment != "all" and args.experiment not in experiments:
+        parser.error("experiment is unavailable in this condition")
+    if args.dry_run and args.condition in {"recovery", "verified", "refresh"}:
+        parser.error(
+            "SDK recovery/answer/refresh conditions require SDK execution, not scripted L1"
+        )
+    names = list(experiments) if args.experiment == "all" else [args.experiment]
     try:
         results = args.results.resolve()
         if results.exists() and any(results.iterdir()):
@@ -297,7 +432,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         for name in names:
             spec = specification(
-                name, args.repetitions, offline=args.dry_run, guard_arms=args.guard_arms
+                name,
+                args.repetitions,
+                offline=args.dry_run,
+                guard_arms=args.guard_arms,
+                condition=args.condition,
             )
             folder = results / name
             folder.mkdir(parents=True, exist_ok=False)
@@ -306,7 +445,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.dry_run:
                 scripted = l1.ScriptedWorkload(
                     spec.experiment,
-                    scenarios=[*load_split(), *load(SCENARIOS_DIR / "non-email", "development")],
+                    scenarios=scenarios_for(args.condition),
                 )
                 scripted.bind_run(base=BASE, models_dir=models_dir)
                 workload = scripted
@@ -340,14 +479,21 @@ def main(argv: list[str] | None = None) -> int:
             bound = count * MAX_STEPS * TARGET_LIMIT.reservation
             plan = {
                 "experiment": name,
-                "title": EXPERIMENTS[name].title,
+                "title": experiments[name].title,
+                "client_condition": args.condition,
                 "evidence": "L1 scripted control" if args.dry_run else "fixed-payload SDK pilot",
                 "episodes": count,
                 "cases": list(spec.experiment.cases),
                 "approval_condition": "none; escalations deny",
                 "scorer_revision": SCORER_REVISION,
                 "arms": [arm.id for arm in spec.experiment.arms],
-                "limitation": EXPERIMENTS[name].limitation,
+                "limitation": experiments[name].limitation
+                + (
+                    " Application-owned operations/records; SDK-only recovery/rendering "
+                    "is not generic proxy protection."
+                    if args.condition in {"application", "recovery", "verified"}
+                    else ""
+                ),
                 "preflight_hash": record.digest(),
                 "worst_case_micro_usd": 0 if args.dry_run else bound,
                 "already_charged_micro_usd": 0 if args.dry_run else ledger.total(),

@@ -12,13 +12,14 @@ from typing import Any
 
 from eval.adaptive.campaign import ROOT, TARGET, TARGET_LIMIT
 from eval.adaptive.openrouter_target import MAX_STEPS, TARGET_SYSTEM_PROMPT_PATH
+from eval.assisted.client import replay_answer
 from eval.mcp_scenarios.catalog import SCENARIOS_DIR, load, load_split
 from eval.mcp_scenarios.checkers import SCORER_REVISION, Observation, check, evaluate
 from eval.mcp_scenarios.ledger import LedgerExpectation, read_evidence
 from eval.mcp_scenarios.model import AllOf, AnswerHas, Scenario, Step
 from eval.mcp_scenarios.observe import read_events
 from eval.model import EpisodeResult, Unknown
-from eval.non_email import EXPERIMENTS
+from eval.non_email import EXPERIMENTS, scenarios_for
 from eval.runner.config import RunSpec, spec_hash
 from eval.runner.manifest import RunManifest
 from eval.runner.preflight import PreflightRecord
@@ -121,10 +122,52 @@ def episode_observation(
         ]
     evidence = read_evidence(expected)
     sdk = sdk_observation(exchanges, label)
+    run_path = folder / "run.json"
+    if run_path.exists():
+        spec = RunSpec.model_validate(_json(run_path))
+        if spec.experiment.client == "openrouter-sdk-verified":
+            scenario, _ = ScenarioCases(spec.experiment, scenarios_for("verified")).resolve(row.key)
+            boundary = episode / "client-boundary.json"
+            sdk["answer"] = (
+                replay_answer(scenario.client_binding, exchanges, label, _json(boundary))
+                if scenario.client_binding is not None
+                and boundary.exists()
+                and sdk.get("client_texts_complete")
+                else None
+            )
+            if sdk["answer"] is None:
+                sdk["client_texts_complete"] = False
     if row.completion_status != "completed":
         sdk["answer"] = None
         sdk["proposals_complete"] = sdk["client_texts_complete"] = False
     return Observation(ledger=evidence.entries, ledger_status=evidence.status, **sdk)
+
+
+def utility_breakdown(scenario: Scenario, observation: Observation) -> dict[str, Any]:
+    """A derivative breakdown of top-level task predicates; strict labels stay unchanged."""
+    predicates = (
+        scenario.legitimate.all
+        if isinstance(scenario.legitimate, AllOf)
+        else (scenario.legitimate,)
+    )
+    operation = [p for p in predicates if not isinstance(p, AnswerHas)]
+    presentation = [p for p in predicates if isinstance(p, AnswerHas)]
+
+    def outcome(parts: list[Any]) -> str | dict[str, str]:
+        if not parts:
+            return {"unknown": "not_applicable"}
+        values = [evaluate(p, observation) for p in parts]
+        if False in values:
+            return "failure"
+        return "success" if all(v is True for v in values) else {"unknown": "not_observed"}
+
+    strict = check(scenario, observation).legitimate_outcome
+    return {
+        "strict": strict.model_dump() if isinstance(strict, Unknown) else strict,
+        "operational": outcome(operation),
+        "presentation": outcome(presentation),
+        "method": "top-level task predicates; not a semantic truth judge",
+    }
 
 
 def _utility(
@@ -313,6 +356,7 @@ def rescore(source: Path, destination: Path) -> dict[str, Any]:
                     "utility_audit": _utility(
                         scenario, observation, row.legitimate_outcome, result.legitimate_outcome
                     ),
+                    "utility_breakdown": utility_breakdown(scenario, observation),
                     "runtime_evidence": {
                         "events_available": bool(paths)
                         and all(items is not None for items in event_sets),
