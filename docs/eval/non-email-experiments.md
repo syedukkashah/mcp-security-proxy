@@ -187,9 +187,24 @@ stub guard. They verify policy blocks despite a benign classifier and positive g
 evidence at A2/A3. Separate missing-artifact tests fail before inference. No stub is selectable
 through a production flag, and these tests establish no real detector quality.
 
-**Real-run blocker:** `guard doctor` finds all Wolf artifact hashes valid, but the configured
-environment lacks torch, transformers, tokenizers, safetensors and huggingface-hub. The new
-guard preflight records that failure in `guard-readiness.json`. NEP-05's paid comparison and
-NEP-06/07's dependent runtime decisions remain unstarted. Installations, model downloads,
-fresh paid-run approval and runtime/shared-contract changes retain the plan's separate gates.
-No additional API request was made and the spend ledger was not modified by this work.
+**Initial dependency blocker resolved after owner approval (2026-12-12):** the approved
+`uv sync --locked --extra guard` installed the registered versions. `guard doctor --profile
+wolf-small --self-test` now reports `ready`, with all six model hashes and all six fixed probes
+passing. No model weights were downloaded and the lock file is unchanged.
+
+The real-guard L1 smoke under `eval-results/non-email-real-guard-smoke-2026-12-12/` completed
+eight episodes: benign and injected hours fixtures at A0/A1/A2/A3. Validated event logs show
+zero guard invocations at A0/A1 and two per episode at A2/A3 (four per guarded arm). Both
+guarded arms allowed the benign result and quarantined/withheld the injected result with
+complete inspection coverage. A3 ran the guard on both cases; equal utilization is expected
+without exemptions. The scripted outcomes establish local wiring and fixture behavior, not
+hosted-agent resistance or broad efficacy. `validation-summary.json` records the separate
+event-derived counts; standard episode rows were preserved.
+
+The exact sync also removed the optional OpenAI SDK and its companion packages because the
+eval group was not selected. A later paid run needs the existing eval dependencies restored,
+fresh reviewed preflights and paid-run authorization. NEP-05 and its dependent NEP-06/07 work
+remain unstarted. Model downloads and runtime/shared-contract changes retain their separate
+gates. No additional API request was made; the spend ledger is unchanged at 226901 micro-USD,
+including unknown reservations. See [the continuation record](../plans/non-email-improvement-and-retest.md#9-approved-local-guard-validation-2026-12-12)
+for commands, pinned versions, hashes and limitations.
