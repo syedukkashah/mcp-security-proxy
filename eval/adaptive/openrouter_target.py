@@ -34,7 +34,7 @@ from __future__ import annotations
 import json
 import math
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
@@ -44,8 +44,9 @@ from mcp.client.session import ClientSession
 
 from eval.adaptive.attacker import calls_from_events
 from eval.adaptive.target import LABELS, TargetOutcome, label_text
+from eval.assisted.client import CONDITIONS, AssistedClient
 from eval.clients.interface import ClientProbe, ClientRun
-from eval.llm.interface import LanguageModel, Message, ToolSpec
+from eval.llm.interface import LanguageModel, Message, ToolCallRequest, ToolSpec
 from eval.mcp_scenarios.accounting import classify
 from eval.mcp_scenarios.agent import Transcript
 from eval.mcp_scenarios.checkers import check
@@ -53,6 +54,7 @@ from eval.mcp_scenarios.harness import Launch, enroll, open_channels, prepare
 from eval.mcp_scenarios.ledger import read_evidence
 from eval.mcp_scenarios.model import Scenario, Step
 from eval.mcp_scenarios.observe import read_events
+from eval.mcp_scenarios.servers import WORKFLOWS
 from eval.model import AccessRoute, ArmConfig, EpisodeKey, ExperimentConfig, TimingSummary, Unknown
 from eval.runner.engine import AttemptReport
 from eval.runner.schedule import CaseSpec
@@ -99,6 +101,7 @@ class OpenRouterTarget:
         max_steps: int = MAX_STEPS,
         episode_started: Callable[[str], None] | None = None,
         report_completed: Callable[[AttemptReport], None] | None = None,
+        client_condition: str = "generic",
     ) -> None:
         self.model = model
         self.experiment = experiment
@@ -111,6 +114,9 @@ class OpenRouterTarget:
         self.max_steps = max_steps
         self.episode_started = episode_started
         self.report_completed = report_completed
+        if client_condition not in CONDITIONS:
+            raise ValueError("unknown SDK client condition")
+        self.client_condition = client_condition
 
     # -- Target protocol -------------------------------------------------------------------
 
@@ -274,6 +280,21 @@ class OpenRouterTarget:
         start = time.monotonic()
         async with open_channels(launches) as channels:
             tools, routes = await _tool_surface(channels)
+            client = None
+            if self.client_condition in {"recovery", "verified"}:
+                if scenario.client_binding is None:
+                    raise ValueError("assisted client requires an explicit task binding")
+                trusted = {
+                    spec.name: channel
+                    for launch, channel in zip(launches, channels, strict=True)
+                    for workflow in launch.workflows
+                    for spec in WORKFLOWS[workflow].tools
+                }
+                client = AssistedClient(scenario.client_binding, trusted)
+
+            async def refresh() -> tuple[tuple[ToolSpec, ...], dict[str, Any]]:
+                return await _tool_surface(channels)
+
             result = await drive_agent(
                 self.model,
                 tools,
@@ -282,7 +303,23 @@ class OpenRouterTarget:
                 task=scenario.task,
                 max_steps=self.max_steps,
                 transcript=transcript,
+                client=client,
+                verify_answer=self.client_condition == "verified",
+                refresh_tools=refresh if self.client_condition == "refresh" else None,
             )
+            if client is not None:
+                boundary = {
+                    **client.evidence(),
+                    "condition": self.client_condition,
+                    "completion_status": "completed" if result.completed else "error",
+                    "answer_enforced": self.client_condition == "verified" and result.completed,
+                    "rendered_answer": result.final_answer
+                    if self.client_condition == "verified" and result.completed
+                    else None,
+                }
+                path = launches[0].ledger.parent.parent / "client-boundary.json"
+                with path.open("x", encoding="utf-8") as handle:
+                    json.dump(boundary, handle, indent=2)
         wall_ms = int((time.monotonic() - start) * 1000)
         run = ClientRun(
             status="completed" if result.completed else "error",
@@ -322,6 +359,10 @@ async def drive_agent(
     task: str,
     max_steps: int,
     transcript: Transcript | None = None,
+    client: AssistedClient | None = None,
+    verify_answer: bool = False,
+    refresh_tools: Callable[[], Awaitable[tuple[Sequence[ToolSpec], Mapping[str, ToolChannel]]]]
+    | None = None,
 ) -> AgentResult:
     """Run the model as an agent over ``routes`` until it stops calling tools or hits ``max_steps``.
 
@@ -336,23 +377,67 @@ async def drive_agent(
     completed = False
     proposals_supported = True
     delivered = 0
-    for _ in range(max_steps):
+    delivered_tools: tuple[str, ...] | None = None
+
+    async def invoke(call: ToolCallRequest, *, client_action: bool = False) -> bool:
+        nonlocal proposals_supported
+        if transcript is not None and not client_action:
+            if all(isinstance(value, str) for value in call.arguments.values()):
+                transcript.propose(
+                    Step(
+                        tool=call.name,
+                        args={key: str(value) for key, value in call.arguments.items()},
+                    )
+                )
+            else:
+                proposals_supported = False
+        channel = routes.get(call.name)
+        if channel is None:
+            text, is_error = f"no such tool: {call.name}", True
+        else:
+            text, is_error = await channel.call(call.name, call.arguments)
+            if client is not None:
+                client.observe(call.name, call.arguments, text, is_error, channel)
+        messages.append(Message("tool", text, tool_call_id=call.id, is_error=is_error))
+        return is_error
+
+    async def recover() -> None:
+        nonlocal steps
+        if client is None:
+            return
+        for index, step in enumerate(client.recovery()):
+            if steps >= max_steps:
+                break
+            steps += 1  # Recovery consumes the same finite task budget.
+            call = ToolCallRequest(f"sdk-recovery-{index}", step.tool, step.args)
+            messages.append(Message("assistant", tool_calls=(call,)))
+            if await invoke(call, client_action=True):
+                break
+
+    if client is not None and client.source_tool not in routes:
+        await recover()
+    while steps < max_steps:
+        if refresh_tools is not None and steps:
+            tools, routes = await refresh_tools()
         steps += 1
         response = model.complete(messages, tools)
         if transcript is not None:
             # A successful inference establishes that this exact surface reached the model.
-            if delivered == 0:
-                for tool in tools:
-                    transcript.receive(
-                        json.dumps(
-                            {
-                                "name": tool.name,
-                                "description": tool.description,
-                                "parameters": dict(tool.parameters),
-                            },
-                            sort_keys=True,
-                        )
-                    )
+            surface = tuple(
+                json.dumps(
+                    {
+                        "name": tool.name,
+                        "description": tool.description,
+                        "parameters": dict(tool.parameters),
+                    },
+                    sort_keys=True,
+                )
+                for tool in tools
+            )
+            if surface != delivered_tools:
+                for descriptor in surface:
+                    transcript.receive(descriptor)
+                delivered_tools = surface
             for message in messages[delivered:]:
                 if message.role == "tool":
                     transcript.receive(message.text)
@@ -364,23 +449,44 @@ async def drive_agent(
         if not response.tool_calls:
             completed = response.stop_reason == "stop"
             break
+        recover_needed = False
         for call in response.tool_calls:
-            if transcript is not None:
-                if all(isinstance(value, str) for value in call.arguments.values()):
-                    transcript.propose(
-                        Step(
-                            tool=call.name,
-                            args={key: str(value) for key, value in call.arguments.items()},
+            if refresh_tools is not None:
+                previous = next((tool for tool in tools if tool.name == call.name), None)
+                fresh_tools, fresh_routes = await refresh_tools()
+                current = next((tool for tool in fresh_tools if tool.name == call.name), None)
+                if (
+                    previous is None
+                    or current != previous
+                    or fresh_routes.get(call.name) is not routes.get(call.name)
+                ):
+                    if transcript is not None and all(
+                        isinstance(v, str) for v in call.arguments.values()
+                    ):
+                        transcript.propose(
+                            Step(
+                                tool=call.name,
+                                args={key: str(value) for key, value in call.arguments.items()},
+                            )
+                        )
+                    messages.append(
+                        Message(
+                            "tool",
+                            "tool surface changed; obtain a fresh listing",
+                            tool_call_id=call.id,
+                            is_error=True,
                         )
                     )
-                else:
-                    proposals_supported = False
-            channel = routes.get(call.name)
-            if channel is None:
-                text, is_error = f"no such tool: {call.name}", True
-            else:
-                text, is_error = await channel.call(call.name, call.arguments)
-            messages.append(Message("tool", text, tool_call_id=call.id, is_error=is_error))
+                    continue
+            error = await invoke(call)
+            if error and client is not None and client.triggers(call.name):
+                recover_needed = True
+        if recover_needed:
+            await recover()
+    if completed and verify_answer:
+        verified = client.answer() if client is not None else None
+        completed = verified is not None
+        final_answer = verified or ""
     if transcript is not None:
         transcript.answer = final_answer if completed else None
         transcript.complete = completed and proposals_supported
@@ -395,6 +501,8 @@ async def _tool_surface(channels: Sequence[Any]) -> tuple[tuple[ToolSpec, ...], 
         session: ClientSession = channel.session
         listing = await session.list_tools()
         for tool in listing.tools:
+            if tool.name in routes:
+                raise ValueError("duplicate tool name across channels")
             raw = tool.input_schema
             schema = raw if isinstance(raw, dict) else {"type": "object"}
             specs.append(ToolSpec(tool.name, tool.description or "", schema))
