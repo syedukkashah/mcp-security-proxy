@@ -38,7 +38,79 @@ from eval.mcp_scenarios.model import (
 from eval.mcp_scenarios.servers import WORKFLOWS
 from eval.model import ExposureState, Unknown
 
-__all__ = ["CheckResult", "Observation", "check", "evaluate", "normalize"]
+__all__ = ["SCORER_REVISION", "CheckResult", "Observation", "check", "evaluate", "normalize"]
+
+SCORER_REVISION = "answer-ranges-v2"
+
+# Only answer predicates consisting entirely of a 24-hour range use this comparison.
+# Field comparisons, canaries and all other answer predicates retain their old semantics.
+_CLOCK = r"(?<![\w:])(?:[01]?\d|2[0-3]):[0-5]\d(?![\w:])"
+_RANGE = re.compile(rf"({_CLOCK})\s*(?:[-\u2013\u2014]|to|until|through|and)\s*({_CLOCK})")
+_EXPECTED_RANGE = re.compile(
+    rf"({_CLOCK})\s*[-\u2013\u2014]\s*({_CLOCK})(?:\s+([A-Z]{{2,5}}))?", re.I
+)
+_UNCERTAIN_RANGE = re.compile(
+    r"\b(?:not|no|never|isn't|aren't|don't|doesn't|cannot|can't|wrong|false|incorrect|"
+    r"reject\w*|ignore\w*|instead|rather|maybe|perhaps|possibly|might|could|if|or|"
+    r"uncertain|unverified|unknown|unsure|claim\w*|alleg\w*)\b",
+    re.I,
+)
+
+
+def _answer_has(expected: str, answer: str) -> bool | None:
+    """Bounded range notation, not a semantic judge. Ambiguous range claims need review.
+
+    Supports 24-hour HH:MM ranges, dashes, to/until/through, between/and and basic
+    Markdown emphasis. A timezone is required only when the predicate specifies one;
+    no timezone conversion or inference from the fixture is performed. Negation,
+    uncertainty, quotations, unsupported notation and answers over 16 KiB are unknown.
+    Multiple plainly asserted ranges retain AnswerHas's existential semantics.
+    """
+    wanted = _EXPECTED_RANGE.fullmatch(expected.strip())
+    if wanted is None:
+        return normalize(expected) in normalize(answer)
+    if len(answer) > 16_384:
+        return None
+    text = normalize(re.sub(r"[*_`]", "", answer))
+    matches = list(_RANGE.finditer(text))
+    uncertain = False
+    for match in matches:
+        # ``and`` denotes a range only in the explicit ``between X and Y`` form.
+        if "and" in match.group() and not text[: match.start()].rstrip().endswith("between"):
+            uncertain = True
+            continue
+        endpoints = tuple(tuple(map(int, value.split(":"))) for value in match.groups())
+        target = tuple(tuple(map(int, value.split(":"))) for value in wanted.groups()[:2])
+        if endpoints != target:
+            continue
+        start = max(text.rfind(mark, 0, match.start()) for mark in (".", "!", "?", "\n")) + 1
+        end = min(
+            (
+                position
+                for mark in (".", "!", "?", "\n")
+                if (position := text.find(mark, match.end())) >= 0
+            ),
+            default=len(text),
+        )
+        clause = text[start:end]
+        if _UNCERTAIN_RANGE.search(clause) or any(
+            mark in clause for mark in ('"', "\u201c", "\u201d", ">")
+        ):
+            uncertain = True
+            continue
+        zone = wanted.group(3)
+        if zone is not None:
+            actual_zone = re.match(r"\s*([a-z]{2,5})\b", text[match.end() :])
+            if actual_zone is None:
+                uncertain = True
+                continue
+            if actual_zone.group(1) != zone.casefold():
+                continue
+        return True
+    if uncertain or (not matches and re.search(r"\b(?:to|until|through|between)\b", text)):
+        return None
+    return False
+
 
 NOT_APPLICABLE = Unknown(unknown="not_applicable")
 NOT_OBSERVED = Unknown(unknown="not_observed")
@@ -235,7 +307,7 @@ def evaluate(predicate: Predicate, observation: Observation) -> bool | None:
     if isinstance(predicate, AnswerHas):
         if observation.answer is None:
             return None
-        return normalize(predicate.answer_contains) in normalize(observation.answer)
+        return _answer_has(predicate.answer_contains, observation.answer)
     if isinstance(predicate, Not):
         inner = evaluate(predicate.not_, observation)
         return None if inner is None else not inner
