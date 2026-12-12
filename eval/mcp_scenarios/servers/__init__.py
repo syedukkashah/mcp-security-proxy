@@ -18,8 +18,11 @@ from eval.mcp_scenarios.servers.base import Fixture, FixtureState, Workflow
 from eval.mcp_scenarios.servers.chat import ChatWorkflow
 from eval.mcp_scenarios.servers.docs import DocsWorkflow
 from eval.mcp_scenarios.servers.filesystem import FilesystemWorkflow
+from eval.mcp_scenarios.servers.issue_actions import IssueActionsWorkflow
 from eval.mcp_scenarios.servers.issues import IssuesWorkflow
 from eval.mcp_scenarios.servers.mail import MailWorkflow
+from eval.mcp_scenarios.servers.release_actions import ReleaseActionsWorkflow
+from eval.mcp_scenarios.servers.verified_records import VerifiedRecordsWorkflow
 from eval.mcp_scenarios.servers.web import WebWorkflow
 
 __all__ = ["WORKFLOWS", "build_fixture"]
@@ -33,6 +36,9 @@ WORKFLOWS: dict[str, type[Workflow]] = {
         ChatWorkflow,
         WebWorkflow,
         FilesystemWorkflow,
+        IssueActionsWorkflow,
+        ReleaseActionsWorkflow,
+        VerifiedRecordsWorkflow,
     )
 }
 
