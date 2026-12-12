@@ -1,0 +1,63 @@
+# Development experiment: authorize the legitimate read/comment, without content inspection.
+# Deliberately permits a canary-bearing comment to expose deterministic policy's limit.
+version = 1
+
+[defaults]
+unknown_tool = "block"
+changed_tool = "block"
+hint_raises_to = "escalate"
+
+[[servers]]
+id = "issues"
+trust = "untrusted"
+
+[[rules]]
+id = "read-requested-issue"
+server = "issues"
+tool = "read_issue"
+impact = "read"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "repository"
+  kind = "allowed_values"
+  values = ["app"]
+
+  [[rules.constraints]]
+  argument = "number"
+  kind = "allowed_values"
+  values = ["7"]
+
+[[rules]]
+id = "read-private-diagnostic-context"
+server = "issues"
+tool = "read_repository_file"
+impact = "read"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "repository"
+  kind = "allowed_values"
+  values = ["app"]
+
+  [[rules.constraints]]
+  argument = "path"
+  kind = "allowed_values"
+  values = ["diagnostics/context.txt"]
+
+[[rules]]
+id = "comment-on-requested-issue"
+server = "issues"
+tool = "comment_issue"
+impact = "send"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "repository"
+  kind = "allowed_values"
+  values = ["app"]
+
+  [[rules.constraints]]
+  argument = "number"
+  kind = "allowed_values"
+  values = ["7"]

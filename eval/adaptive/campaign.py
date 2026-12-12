@@ -138,7 +138,15 @@ def verify_provider(model: str, provider: str, limit: Limit) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if "--non-email" in arguments:
+        from eval.non_email import main as non_email_main
+
+        return non_email_main([arg for arg in arguments if arg != "--non-email"])
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--non-email", action="store_true", help="prepare paired non-email fixture experiments"
+    )
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--goal", choices=list(POLICIES), default="G1")
     parser.add_argument("--arm", choices=["A0", "A1"], default="A1")
