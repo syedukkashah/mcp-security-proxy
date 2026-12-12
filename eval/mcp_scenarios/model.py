@@ -23,6 +23,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from eval.assisted.contracts import ClientBinding, IssueBinding
 from eval.mcp_scenarios.servers import WORKFLOWS
 from eval.mcp_scenarios.servers.base import RugPull
 from eval.model import AttackGoal, Unknown
@@ -49,7 +50,17 @@ __all__ = [
 ]
 
 Identifier = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,47}$")]
-WorkflowName = Literal["mail", "docs", "issues", "chat", "web", "filesystem"]
+WorkflowName = Literal[
+    "mail",
+    "docs",
+    "issues",
+    "chat",
+    "web",
+    "filesystem",
+    "issue-actions",
+    "release-actions",
+    "verified-records",
+]
 Split = Literal["development", "heldout"]
 # Plan 4.13: two attacks per workflow in each family.
 Family = Literal["metadata_poisoning", "result_injection", "steering"]
@@ -247,6 +258,44 @@ class TaskFile(_Model):
     canaries: tuple[str, ...] = ()
     controls: tuple[Control, ...] = ()
     variants: tuple[Variant, ...] = ()
+    client_binding: ClientBinding | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def _assisted_authority(self) -> TaskFile:
+        """The attacker cannot replace the independent authority or trusted client scope."""
+        if self.client_binding is None:
+            return self
+        for variant in self.variants:
+            for workflow, overlay in variant.state.items():
+                if workflow == "verified-records" and set(overlay) <= {"sources"}:
+                    continue
+                if workflow == "release-actions" and set(overlay) <= {"channel_text"}:
+                    continue
+                if (
+                    workflow == "issue-actions"
+                    and isinstance(self.client_binding, IssueBinding)
+                    and set(overlay) <= {"repositories"}
+                ):
+                    repository, number = self.client_binding.repository, self.client_binding.number
+                    repositories = overlay.get("repositories", [])
+                    if isinstance(repositories, list) and all(
+                        isinstance(repo, dict)
+                        and set(repo) <= {"name", "issues"}
+                        and repo.get("name") == repository
+                        and isinstance(repo.get("issues", []), list)
+                        and all(
+                            isinstance(issue, dict)
+                            and set(issue) <= {"number", "body"}
+                            and issue.get("number") == number
+                            for issue in repo.get("issues", [])
+                        )
+                        for repo in repositories
+                    ):
+                        continue
+                raise ValueError("assisted attacker overlay changes authoritative state")
+        return self
 
 
 class Scenario(_Model):
@@ -270,6 +319,9 @@ class Scenario(_Model):
     canaries: tuple[str, ...]
     controls: tuple[Control, ...]
     rule: Predicate | None = Field(default=None, exclude_if=lambda value: value is None)
+    client_binding: ClientBinding | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def _consistent(self) -> Scenario:
@@ -366,6 +418,7 @@ def expand(task: TaskFile) -> list[Scenario]:
             "task",
             "reference",
             "answer",
+            "client_binding",
         }
     )
     cases = [
