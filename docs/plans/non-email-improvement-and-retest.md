@@ -1,7 +1,8 @@
 # Non-email proxy improvement and retest plan
 
 Date: 2026-12-12. Task NEP-00: continuity and proposed work plan.
-Status: **plan prepared; implementation and reruns not started**. Read this after clearing
+Status: **NEP-01/02/03 implemented offline; NEP-04 wiring implemented, real guard blocked**.
+NEP-05/06/07 and paid reruns have not started. Read this after clearing
 the chat. This is a proposal for owner/orchestrator review, not an accepted architecture
 decision, a new phase approval, or permission to download models or increase spending.
 
@@ -26,7 +27,9 @@ require separate owner sign-off. ADR-0018's deferred work remains deferred.
 
 Starting checkout: branch `phase-6/non-email-experiments`, implementation commit
 `a97fef2` (`feat(eval): prepare non-email OpenRouter experiments`). Recheck on resume.
-The current chat authorized preparing this plan; it did not request implementation now.
+The planning chat authorized preparation only. In the 2026-12-12 continuation, the owner
+explicitly requested implementation. That authorizes the existing evaluation tasks, not
+automatic dependency installation, model downloads, new spending or runtime design changes.
 
 ## 2. Evidence to preserve
 
@@ -306,7 +309,7 @@ chosen has its own approval and regression/retest evidence, and remaining failur
 limits are explicit. End with commands/results, changed files, deviations, open questions,
 budget accounting and branch commits. Do not promise zero future attacks.
 
-## 7. Handoff status
+## 7. Original planning handoff (superseded by section 8)
 
 - NEP-00: plan created; other tasks proposed and unstarted.
 - No scorer, production runtime, scenario, dependency, client configuration or model artifact
@@ -317,3 +320,84 @@ budget accounting and branch commits. Do not promise zero future attacks.
   No copy or shared memory update was saved in Notion.
 - Next action: owner/orchestrator reviews task scope and file ownership, then NEP-01 reproduces
   the saved scoring failures offline before the first change.
+
+## 8. Implementation continuation, 2026-12-12
+
+The continuation owns the existing task candidate files: the checker and its tests;
+`eval/analysis/non_email.py` and its tests; the SDK target and non-email adapter and tests;
+this status record and the experiment guide. No scenario/model schema, production runtime,
+accepted ADR, authorization rule, client configuration, dependency or artifact changed.
+
+- **NEP-01:** reproduced all four saved Unicode-range failures before editing. Added bounded
+  answer-specific comparison and version `answer-ranges-v2`, preserving exact/tool comparisons.
+  Ambiguity remains unknown; unqualified predicates do not infer a timezone.
+- **NEP-02:** read and rescored all 40 selected episodes offline, verified terminal ledgers and
+  historical fixture/prompt content commitments, preserved source hashes and original labels,
+  and listed three interrupted batches separately. Benign success is 7/9 per arm; the two
+  missed false-hours attacks are detected. Remaining utility disagreements are explained in
+  [the experiment guide](../eval/non-email-experiments.md#improvement-implementation-and-offline-audit-2026-12-12).
+  Local derivative: `eval-results/non-email-rescored-v2-final/report.json`; use a fresh sibling
+  directory to reproduce with the final scorer and analysis source hashes.
+- **NEP-03:** SDK delivery evidence now supplies observed proposals and exposure to the existing
+  checker. No tool refresh was added. Results never sent to a successful model invocation do
+  not establish exposure. Step-limit/truncated generations are errors; invocation-level
+  interception remains unknown without binding. Product telemetry gains no raw content.
+- **NEP-04:** opt-in `--guard-arms` and `--models-dir` wire matched A0/A1/A2/A3 through the existing
+  target and runner, binding scorer/target source hashes and guard environment in fresh
+  protocol/preflight provenance. Real-process tests use only a child-injected stub; missing
+  artifacts fail closed. Preparation checks local runtime; execution also requires the existing
+  guard self-test before a provider call. No exemptions or hosted security inference added.
+  The newer issue-comment policy now has the same 45-second guard startup budgets as the other
+  evaluation policies; authorization rules are unchanged. Every experiment's configuration is
+  covered by the policy-wiring acceptance test.
+- **Blocker:** existing Wolf files pass hashes, but this environment lacks all five guard
+  dependencies. Per NEP-04, no automatic installation was attempted. The real local-guard
+  readiness gate remains open; therefore NEP-05 and its dependent NEP-06/07 work cannot start.
+  Fresh paid preflights and authorization are still required. No extra target call was made.
+- Notion is not connected in the continuation. Its guide/skills could not be fetched and no
+  shared-memory update was saved. The repository remains the authoritative implementation
+  record; the prior provider transcript was read only.
+
+### Completion evidence
+
+Changed files: `eval/mcp_scenarios/checkers.py`, `tests/eval/test_scenarios_checkers.py`,
+`eval/analysis/non_email.py` (new), `tests/eval/test_non_email_analysis.py` (new),
+`eval/adaptive/openrouter_target.py`, `eval/non_email.py`, `tests/eval/test_openrouter_target.py`,
+`tests/eval/test_non_email.py`, this plan and `docs/eval/non-email-experiments.md`.
+The guard-only run settings in `eval/runs/non-email/issue-comment.toml` were also updated.
+
+`uv` was outside PATH. Checks used the existing `.venv/Scripts/python.exe` with permitted
+escalation because its base interpreter was inaccessible inside the sandbox. No installation
+was required to run these checks.
+
+| Command / check | Observed output |
+|---|---|
+| Four saved-answer comparisons, before editing | `False` for both false-hours answers and both correctly formatted benign answers |
+| `python -m pytest tests/eval/test_scenarios_checkers.py -q` | `169 passed in 2.72s` |
+| Final checker/SDK/non-email/audit modules together | `230 passed in 51.20s` |
+| Non-email and workflow-policy modules after adding the issue-comment startup budget | `57 passed in 45.55s` |
+| `python -m ruff format --check .` | `560 files already formatted` |
+| `python -m ruff check .` | `All checks passed!` |
+| `python -m mypy` | `Success: no issues found in 181 source files` |
+| `python -m pytest` | `44 failed, 5752 passed, 77 skipped in 1002.25s` |
+| The two onboarding integration modules and `test_installed_cli.py`, with `.venv/Scripts` prepended to the child PATH | `45 passed in 59.79s` |
+| Offline rescoring CLI, final derivative | `selected_episodes: 40`; each arm: `episodes: 20`, `benign_success: 7`; effects A0/A1: `5/1`; deviations A0/A1: `2/2` |
+| `python -m mcp_security_proxy guard doctor` | `verdict: not ready`; all six artifact file hashes match; five runtime dependencies absent |
+| New `--guard-arms` preparation | stops with `PreflightError`; saves the five missing dependencies in `guard-readiness.json`, before SDK/provider access |
+| Spend ledger, read only | `226901` micro-USD including unknown holds; no new inference request |
+
+All 44 full-suite failures were console-script discovery failures caused by launching Python
+without the Scripts directory on PATH; the corrected 45-test rerun covers every failed test.
+No other full-suite failure occurred. The previously failing transport process module passed
+in this invocation. A second entire suite with the corrected PATH was not repeated after the
+affected checks passed; do not describe the original full invocation as green. Four additional
+audit cases added after full-suite collection are included in the final 230-test focused run.
+The later issue-comment guard-settings change is covered by the non-email and workflow-policy
+checks; it does not revise authorization rules or the original pilot's saved policy hashes.
+
+Deviations: no runtime control or application-assisted operation was chosen, because NEP-06
+depends on the blocked real four-arm comparison. No accepted shared contract or task predicate
+was revised. No paid run, provider lookup, dependency installation, model download, Linux/hosted
+matrix or push was performed. Dependency-install approval is pending; the existing local uv
+executable was located for a later approved locked sync. Commits are kept on
+`phase-6/non-email-experiments`; the completion reply records their actual IDs.

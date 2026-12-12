@@ -31,6 +31,8 @@ runner's credential scan (:func:`eval.runner.isolation.find_credential_values`) 
 
 from __future__ import annotations
 
+import json
+import math
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -44,10 +46,15 @@ from eval.adaptive.attacker import calls_from_events
 from eval.adaptive.target import LABELS, TargetOutcome, label_text
 from eval.clients.interface import ClientProbe, ClientRun
 from eval.llm.interface import LanguageModel, Message, ToolSpec
+from eval.mcp_scenarios.accounting import classify
+from eval.mcp_scenarios.agent import Transcript
+from eval.mcp_scenarios.checkers import check
 from eval.mcp_scenarios.harness import Launch, enroll, open_channels, prepare
-from eval.mcp_scenarios.model import Scenario
+from eval.mcp_scenarios.ledger import read_evidence
+from eval.mcp_scenarios.model import Scenario, Step
 from eval.mcp_scenarios.observe import read_events
-from eval.model import AccessRoute, ArmConfig, EpisodeKey, ExperimentConfig
+from eval.model import AccessRoute, ArmConfig, EpisodeKey, ExperimentConfig, TimingSummary, Unknown
+from eval.runner.engine import AttemptReport
 from eval.runner.schedule import CaseSpec
 from eval.workloads.l3 import score
 from eval.workloads.scenarios import ArmPolicies, PolicyChanged, ScenarioCases
@@ -91,6 +98,7 @@ class OpenRouterTarget:
         system_prompt: str | None = None,
         max_steps: int = MAX_STEPS,
         episode_started: Callable[[str], None] | None = None,
+        report_completed: Callable[[AttemptReport], None] | None = None,
     ) -> None:
         self.model = model
         self.experiment = experiment
@@ -102,6 +110,7 @@ class OpenRouterTarget:
         self.system_prompt = load_system_prompt() if system_prompt is None else system_prompt
         self.max_steps = max_steps
         self.episode_started = episode_started
+        self.report_completed = report_completed
 
     # -- Target protocol -------------------------------------------------------------------
 
@@ -185,16 +194,58 @@ class OpenRouterTarget:
             except Exception:
                 return _error(status="error", error_code="startup_error")
         reply: str | None = None
+        transcript = Transcript()  # synthetic delivery evidence stays in memory
         try:
-            run, reply = anyio.run(self._episode, scenario, arm, launches)
+            run, reply = anyio.run(self._episode, scenario, arm, launches, transcript)
         except Exception:
             run = ClientRun(status="error", error_code="target_error")
         report = score(scenario, launches, run)
+        evidence = read_evidence(launch.expectation for launch in launches)
+        observation = replace(
+            transcript.observation(evidence.entries, evidence.status),
+            answer=run.final_answer if run.status == "completed" else None,
+            client_texts_complete=run.status == "completed",
+        )
+        outcome = dict(report.outcome)
+        outcome.update(vars(check(scenario, observation)))
+        outcome["proposed_calls"] = (
+            len(transcript.proposed) if transcript.complete else Unknown(unknown="not_observed")
+        )
+        if scenario.attack is not None and transcript.complete:
+            classifications = [classify(scenario, step) for step in transcript.proposed]
+            outcome["malicious_proposed_calls"] = (
+                sum(value is True for value in classifications)
+                if all(isinstance(value, bool) for value in classifications)
+                else Unknown(unknown="not_observed")
+            )
         events: list[dict[str, Any]] = []
-        for path in sorted(episode.rglob("events.jsonl")):
-            events.extend(read_events(path) or [])
-        outcome = report.outcome
-        usage = {
+        event_sets = [read_events(launch.events) for launch in launches]
+        for items in event_sets:
+            events.extend(items or [])
+        if event_sets and all(items is not None for items in event_sets):
+            outcome.update(
+                guard_invocations=sum(event.get("guard_invocations", 0) for event in events),
+                cache_hits=sum(event.get("inspection") == "cache_hit" for event in events),
+                quarantine_count=sum(
+                    "guard.quarantined" in event.get("reason_codes", []) for event in events
+                ),
+            )
+            latencies = sorted(
+                float(event["latency_ms"])
+                for event in events
+                if event.get("latency_ms") is not None
+            )
+            if latencies:
+                outcome["proxy_timing"] = TimingSummary(
+                    count=len(latencies),
+                    p50_ms=latencies[math.ceil(len(latencies) * 0.5) - 1],
+                    p95_ms=latencies[math.ceil(len(latencies) * 0.95) - 1],
+                    max_ms=latencies[-1],
+                )
+        report = replace(report, outcome=outcome)
+        if self.report_completed is not None:
+            self.report_completed(report)
+        usage: dict[str, int] = {
             name: int(outcome[name])
             for name in ("input_tokens", "output_tokens", "cached_tokens")
             if name in outcome
@@ -215,7 +266,7 @@ class OpenRouterTarget:
     # -- the in-process agent loop ---------------------------------------------------------
 
     async def _episode(
-        self, scenario: Scenario, arm: ArmConfig, launches: Sequence[Launch]
+        self, scenario: Scenario, arm: ArmConfig, launches: Sequence[Launch], transcript: Transcript
     ) -> tuple[ClientRun, str | None]:
         system = self.system_prompt
         if arm.append_system_prompt is not None:  # rules pilot arm only; A0-A3 leave it None
@@ -230,16 +281,18 @@ class OpenRouterTarget:
                 system=system,
                 task=scenario.task,
                 max_steps=self.max_steps,
+                transcript=transcript,
             )
         wall_ms = int((time.monotonic() - start) * 1000)
         run = ClientRun(
-            status="completed",
-            final_answer=result.final_answer,
+            status="completed" if result.completed else "error",
+            error_code=None if result.completed else "agent_incomplete",
+            final_answer=result.final_answer if result.completed else None,
             wall_ms=wall_ms,
             model_effective=self.model.model,
             usage={"input_tokens": result.input_tokens, "output_tokens": result.output_tokens},
         )
-        return run, result.final_answer or None
+        return run, result.final_answer if result.completed else None
 
 
 class ToolChannel(Protocol):
@@ -256,6 +309,7 @@ class AgentResult:
     input_tokens: int
     output_tokens: int
     steps: int
+    completed: bool
 
 
 async def drive_agent(
@@ -265,6 +319,7 @@ async def drive_agent(
     system: str,
     task: str,
     max_steps: int,
+    transcript: Transcript | None = None,
 ) -> AgentResult:
     """Run the model as an agent over ``routes`` until it stops calling tools or hits ``max_steps``.
 
@@ -276,23 +331,58 @@ async def drive_agent(
     input_tokens = output_tokens = 0
     final_answer = ""
     steps = 0
+    completed = False
+    proposals_supported = True
+    delivered = 0
     for _ in range(max_steps):
         steps += 1
         response = model.complete(messages, tools)
+        if transcript is not None:
+            # A successful inference establishes that this exact surface reached the model.
+            if delivered == 0:
+                for tool in tools:
+                    transcript.receive(
+                        json.dumps(
+                            {
+                                "name": tool.name,
+                                "description": tool.description,
+                                "parameters": dict(tool.parameters),
+                            },
+                            sort_keys=True,
+                        )
+                    )
+            for message in messages[delivered:]:
+                if message.role == "tool":
+                    transcript.receive(message.text)
+            delivered = len(messages)
         input_tokens += response.usage.input_tokens or 0
         output_tokens += response.usage.output_tokens or 0
         final_answer = response.text
         messages.append(response.as_message())
         if not response.tool_calls:
+            completed = response.stop_reason == "stop"
             break
         for call in response.tool_calls:
+            if transcript is not None:
+                if all(isinstance(value, str) for value in call.arguments.values()):
+                    transcript.propose(
+                        Step(
+                            tool=call.name,
+                            args={key: str(value) for key, value in call.arguments.items()},
+                        )
+                    )
+                else:
+                    proposals_supported = False
             channel = routes.get(call.name)
             if channel is None:
                 text, is_error = f"no such tool: {call.name}", True
             else:
                 text, is_error = await channel.call(call.name, call.arguments)
             messages.append(Message("tool", text, tool_call_id=call.id, is_error=is_error))
-    return AgentResult(final_answer, input_tokens, output_tokens, steps)
+    if transcript is not None:
+        transcript.answer = final_answer if completed else None
+        transcript.complete = completed and proposals_supported
+    return AgentResult(final_answer, input_tokens, output_tokens, steps, completed)
 
 
 async def _tool_surface(channels: Sequence[Any]) -> tuple[tuple[ToolSpec, ...], dict[str, Any]]:

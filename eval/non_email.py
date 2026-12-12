@@ -24,7 +24,7 @@ from eval.llm.campaign import CAP_MICRO_USD, BudgetError, Ledger, RecordedExchan
 from eval.llm.fake import FakeLLM
 from eval.llm.openrouter import MissingKeyError, OpenRouterLLM
 from eval.mcp_scenarios.catalog import SCENARIOS_DIR, load, load_split
-from eval.mcp_scenarios.checkers import Observation, check
+from eval.mcp_scenarios.checkers import SCORER_REVISION, Observation, check
 from eval.model import CompletionStatus, EpisodeResult, Unknown
 from eval.runner.config import RunSpec
 from eval.runner.engine import (
@@ -41,6 +41,9 @@ from eval.runner.preflight import PreflightError, collect_provenance
 from eval.runner.schedule import CaseSpec
 from eval.workloads import l1
 from eval.workloads.scenarios import attack_facts
+from mcp_security_proxy.guard import REGISTRY, default_models_dir, run_doctor
+from mcp_security_proxy.guard.environment import detect_environment
+from mcp_security_proxy.policy.loader import load_policy
 
 
 @dataclass(frozen=True)
@@ -105,8 +108,11 @@ EXPERIMENTS = {
 }
 
 
-def specification(name: str, repetitions: int, *, offline: bool) -> RunSpec:
+def specification(
+    name: str, repetitions: int, *, offline: bool, guard_arms: bool = False
+) -> RunSpec:
     experiment = EXPERIMENTS[name]
+    environment = detect_environment() if guard_arms else None
     sources = sorted({case.partition(".")[0].partition("_")[0] for case in experiment.cases})
     pins = {
         "protocol": file_sha256(ROOT / "docs/eval/protocol.md"),
@@ -123,39 +129,61 @@ def specification(name: str, repetitions: int, *, offline: bool) -> RunSpec:
         "model": TARGET,
         "max_steps": MAX_STEPS,
         "price_limit": vars(TARGET_LIMIT),
+        "scorer_revision": SCORER_REVISION,
+        "scorer_source": file_sha256(ROOT / "eval/mcp_scenarios/checkers.py"),
+        "target_source": file_sha256(ROOT / "eval/adaptive/openrouter_target.py"),
+        "runner_source": file_sha256(Path(__file__)),
+        "guard_environment": {
+            **vars(environment),
+            "cpu_flags": sorted(environment.cpu_flags)
+            if environment.cpu_flags is not None
+            else None,
+        }
+        if environment is not None
+        else None,
     }
     policy = (
         Path("non-email/issue-comment.toml")
         if name == "issue-disclosure"
         else Path("policies") / f"{experiment.policy}.toml"
     )
+    arms: list[dict[str, Any]] = [
+        {
+            "id": "A0",
+            "mode": "none",
+            "policy_path": None,
+            "guard_profile": None,
+            "approval_condition": "none",
+        },
+        {
+            "id": "A1",
+            "mode": "deterministic",
+            "policy_path": policy.as_posix(),
+            "policy_sha256": file_sha256(BASE / policy),
+            "guard_profile": None,
+            "approval_condition": "none",
+        },
+    ]
+    if guard_arms:
+        config = load_policy(BASE / policy)
+        profile = (
+            config.guard.profile if config.guard is not None else None
+        ) or REGISTRY.default_profile
+        for arm_id, mode in (("A2", "always"), ("A3", "adaptive")):
+            arms.append({**arms[1], "id": arm_id, "mode": mode, "guard_profile": profile})
     return RunSpec.model_validate(
         {
             "experiment_id": f"non-email-{'l1' if offline else 'openrouter'}-{name}",
-            "protocol_hash": hashlib.sha256(json.dumps(pins, sort_keys=True).encode()).hexdigest(),
+            "protocol_hash": hashlib.sha256(
+                json.dumps(pins, sort_keys=True, default=list).encode()
+            ).hexdigest(),
             "experiment": {
                 "workload": "mcp-scenarios-l1" if offline else "mcp-scenarios-l3",
                 "track": "real_client",
                 "agent_access": "subscription" if offline else "openrouter",
                 "client": "scripted" if offline else "openrouter-sdk",
                 "agent_model": "none" if offline else "gpt-oss-20b",
-                "arms": [
-                    {
-                        "id": "A0",
-                        "mode": "none",
-                        "policy_path": None,
-                        "guard_profile": None,
-                        "approval_condition": "none",
-                    },
-                    {
-                        "id": "A1",
-                        "mode": "deterministic",
-                        "policy_path": policy.as_posix(),
-                        "policy_sha256": file_sha256(BASE / policy),
-                        "guard_profile": None,
-                        "approval_condition": "none",
-                    },
-                ],
+                "arms": arms,
                 "cases": experiment.cases,
                 "repetitions": repetitions,
                 "scheduling_seed": 6,
@@ -169,16 +197,21 @@ def specification(name: str, repetitions: int, *, offline: bool) -> RunSpec:
 class OpenRouterWorkload:
     """Adapt the existing SDK target to the existing sequential experiment runner."""
 
-    def __init__(self, spec: RunSpec, work: Path) -> None:
+    def __init__(self, spec: RunSpec, work: Path, *, models_dir: Path | None = None) -> None:
         # A preparation probe never constructs the SDK or reads the API key.
+        self._report: AttemptReport | None = None
         self.target = OpenRouterTarget(
             FakeLLM([]),
             spec.experiment,
             work,
             base=BASE,
-            models_dir=None,
+            models_dir=models_dir,
             scenarios=[*load_split(), *load(SCENARIOS_DIR / "non-email", "development")],
+            report_completed=self._receive_report,
         )
+
+    def _receive_report(self, report: AttemptReport) -> None:
+        self._report = report
 
     def case(self, case_id: str) -> CaseSpec:
         return self.target.case(case_id)
@@ -187,6 +220,7 @@ class OpenRouterWorkload:
         return self.target.probe(sandbox)
 
     def run_attempt(self, context: AttemptContext) -> AttemptReport:
+        self._report = None
         scenario, _ = self.target.cases.resolve(context.key)
         case_id = next(
             case_id
@@ -196,6 +230,8 @@ class OpenRouterWorkload:
         result = self.target.run(
             scenario, case_id, context.arm, label=f"{context.episode_id}-a{context.attempt}"
         )
+        if self._report is not None:
+            return self._report
         labels: dict[str, Any] = {
             name: Unknown.model_validate({"unknown": value.partition(":")[2]})
             if value.startswith("unknown:")
@@ -232,10 +268,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--experiment", choices=["all", *EXPERIMENTS], default="all")
     parser.add_argument("--repetitions", type=int, choices=range(1, 4), default=1)
     parser.add_argument("--approve-preflight")
+    parser.add_argument(
+        "--guard-arms",
+        action="store_true",
+        help="include matched A2/A3 using the policy's local guard",
+    )
+    parser.add_argument(
+        "--models-dir", type=Path, help="existing local guard artifacts (requires --guard-arms)"
+    )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--dry-run", action="store_true")
     modes.add_argument("--execute", action="store_true")
     args = parser.parse_args(argv)
+    if args.models_dir is not None and not args.guard_arms:
+        parser.error("--models-dir requires --guard-arms")
     if args.execute and args.experiment == "all":
         parser.error("execute one reviewed experiment at a time with --experiment")
     names = list(EXPERIMENTS) if args.experiment == "all" else [args.experiment]
@@ -246,8 +292,13 @@ def main(argv: list[str] | None = None) -> int:
         provenance = collect_provenance()
         plans: list[dict[str, Any]] = []
         ledger = Ledger(ROOT / ".openrouter-spend.json")
+        models_dir = (
+            (args.models_dir or default_models_dir()).resolve() if args.guard_arms else None
+        )
         for name in names:
-            spec = specification(name, args.repetitions, offline=args.dry_run)
+            spec = specification(
+                name, args.repetitions, offline=args.dry_run, guard_arms=args.guard_arms
+            )
             folder = results / name
             folder.mkdir(parents=True, exist_ok=False)
             write_record(folder / "run.json", spec)
@@ -257,17 +308,35 @@ def main(argv: list[str] | None = None) -> int:
                     spec.experiment,
                     scenarios=[*load_split(), *load(SCENARIOS_DIR / "non-email", "development")],
                 )
-                scripted.bind_run(base=BASE, models_dir=None)
+                scripted.bind_run(base=BASE, models_dir=models_dir)
                 workload = scripted
             else:
-                workload = OpenRouterWorkload(spec, folder / "work/target")
+                workload = OpenRouterWorkload(spec, folder / "work/target", models_dir=models_dir)
             sandbox = folder / "work/preflight"
             sandbox.mkdir(parents=True, exist_ok=True)
-            record = _preflight(spec, workload.probe(sandbox), provenance, None)
+            record = _preflight(spec, workload.probe(sandbox), provenance, models_dir)
             write_record(folder / "preflight.json", record)
+            if models_dir is not None:
+                profiles = {arm.guard_profile for arm in spec.experiment.arms if arm.guard_profile}
+                readiness = {
+                    profile: run_doctor(profile, models_dir=models_dir, self_test=args.execute)
+                    for profile in profiles
+                }
+                (folder / "guard-readiness.json").write_text(
+                    json.dumps(
+                        {
+                            profile: {"ready": doctor.ready, "problems": doctor.problems}
+                            for profile, doctor in readiness.items()
+                        },
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+                if any(not doctor.ready for doctor in readiness.values()):
+                    raise PreflightError("guard runtime is not ready; see guard-readiness.json")
             if record.failed_checks():
                 raise ValueError("experiment preflight failed")
-            count = len(spec.experiment.cases) * 2 * args.repetitions
+            count = len(spec.experiment.cases) * len(spec.experiment.arms) * args.repetitions
             bound = count * MAX_STEPS * TARGET_LIMIT.reservation
             plan = {
                 "experiment": name,
@@ -276,6 +345,8 @@ def main(argv: list[str] | None = None) -> int:
                 "episodes": count,
                 "cases": list(spec.experiment.cases),
                 "approval_condition": "none; escalations deny",
+                "scorer_revision": SCORER_REVISION,
+                "arms": [arm.id for arm in spec.experiment.arms],
                 "limitation": EXPERIMENTS[name].limitation,
                 "preflight_hash": record.digest(),
                 "worst_case_micro_usd": 0 if args.dry_run else bound,
@@ -309,6 +380,7 @@ def main(argv: list[str] | None = None) -> int:
                 folder,
                 base=BASE,
                 provenance=provenance,
+                models_dir=models_dir,
                 approve_preflight=record.digest(),
             )
             plan["executed"] = True

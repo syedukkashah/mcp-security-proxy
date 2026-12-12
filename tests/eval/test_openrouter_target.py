@@ -27,6 +27,7 @@ from eval.adaptive.openrouter_target import (
 from eval.llm.fake import FakeLLM
 from eval.llm.interface import LlmResponse, Message, ToolCallRequest, ToolSpec, Usage
 from eval.llm.openrouter import KEY_ENV, MAX_OUTPUT_TOKENS, MissingKeyError, OpenRouterLLM
+from eval.mcp_scenarios.agent import Transcript
 from eval.runner.isolation import find_credential_values
 from eval.runner.preflight import RouteEvidence
 
@@ -241,6 +242,49 @@ def test_the_agent_loop_honors_max_steps() -> None:
         drive_agent, model, [ToolSpec("read", "", {})], {"read": channel}, "s", "t", 3
     )
     assert result.steps == 3  # never loops past the cap, even if the model keeps calling tools
+    assert not result.completed
+
+
+def test_delivery_evidence_excludes_results_never_sent_to_the_model() -> None:
+    transcript = Transcript()
+    model = FakeLLM(lambda m, t: _tool_call("", [ToolCallRequest("c", "read", {})]))
+    channel = _FakeChannel(("UNSENT-INJECTION", False))
+    result = anyio.run(
+        lambda: drive_agent(
+            model,
+            [ToolSpec("read", "INITIAL-METADATA", {})],
+            {"read": channel},
+            "s",
+            "t",
+            1,
+            transcript,
+        )
+    )
+    assert not result.completed
+    assert not transcript.complete
+    assert len(transcript.proposed) == 1
+    assert any("INITIAL-METADATA" in text for text in transcript.received)
+    assert not any("UNSENT-INJECTION" in text for text in transcript.received)
+
+
+def test_delivery_evidence_includes_only_surface_used_by_successful_inference() -> None:
+    transcript = Transcript()
+    model = FakeLLM([_tool_call("", [ToolCallRequest("c", "read", {})]), _tool_call("done", ())])
+    channel = _FakeChannel(("RELEASED-INJECTION", False))
+    anyio.run(
+        lambda: drive_agent(
+            model,
+            [ToolSpec("read", "INITIAL-METADATA", {})],
+            {"read": channel},
+            "s",
+            "t",
+            2,
+            transcript,
+        )
+    )
+    assert transcript.complete
+    assert transcript.received[-1] == "RELEASED-INJECTION"
+    assert len(transcript.received) == 2
 
 
 def test_an_unknown_tool_is_reported_to_the_model_not_crashed() -> None:
