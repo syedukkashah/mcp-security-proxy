@@ -3,11 +3,12 @@
 Date: 2026-12-12. Task NEP-00: continuity and proposed work plan.
 Status: **NEP-01 through NEP-04 implemented and validated; NEP-05 paid run bounded with
 68/80 matched records; NEP-06 available evidence audited**. Filesystem comparison remains
-incomplete after three provider-interrupted batches. NEP-07 controls remain proposals awaiting
-separate design sign-off. Read section 10 after clearing the chat. This plan is not an accepted
+incomplete after three provider-interrupted batches. The follow-up NEP-07 implementation and
+its validation are tracked in section 12. Read sections 10 and 12 after clearing the chat.
+This plan is not an accepted
 architecture decision, a new phase approval, or permission to download models or increase spending.
 The owner's follow-up request to plan utility-preserving fixes is addressed in section 11;
-its NEP-07 subtasks are proposed, not implemented or approved architectural changes.
+the later implementation request and observed NEP-07 results are recorded in section 12.
 
 Requirements remain in [the brief](../project-brief.md). This plan supplements, without
 replacing, [Phase 6](phase-6.md), [the experiment guide](../eval/non-email-experiments.md),
@@ -574,8 +575,9 @@ was pushed or merged.
 ## 11. Proposed fixes that preserve legitimate work, 2026-12-12
 
 Task **NEP-07-P: write the residual-fix implementation plan**. Requested by the owner after
-the paid results were explained. Planning is complete in this section; implementation of
-NEP-07A through NEP-07G below has not started. This extends the existing plan rather than
+the paid results were explained. This section preserves the plan as presented before the
+implementation request recorded in section 12. At that checkpoint, implementation of
+NEP-07A through NEP-07G had not started. This extends the existing plan rather than
 creating another requirements document. The canonical brief and accepted ADRs still govern.
 Runtime/shared-contract changes need the existing design sign-off and phase assignment before
 implementation; this request authorizes preparation of that concrete proposal, not a new phase.
@@ -859,3 +861,99 @@ Planning check results: `git diff --check` passed with no output; all nine relat
 document links resolved. Only this plan changed. Runtime tests, linters and paid validation
 were not rerun because no implementation, configuration or dependency changed. The completion
 reply records the documentation commit and final branch status.
+
+## 12. NEP-07 implementation continuation, 2026-12-13
+
+The owner subsequently instructed "implement the plan" and asked to continue with the same
+models. This authorizes the section 11 evaluation/application/SDK scope within Phase 6. No
+worker was started, model switched, new phase begun, or production proxy/accepted ADR changed.
+Notion remains unavailable; this repository is the implementation handoff.
+
+The implementation assigns the proposed fixture/schema/client files to this task owner. The
+shared evaluation contract adds isolated `issue-actions`, `release-actions` and
+`verified-records` workflows plus an optional, excluded-when-absent `client_binding`. Original
+fixture files and global tool surfaces remain intact. Bindings carry task resource/sink identity
+and dates, not oracle answers. The new application/scenario schemas explicitly constrain
+attacker control to prose/descriptors and prevent authoritative-state replacement.
+
+- **NEP-07A:** separate corrected-task fixtures, per-condition identities/provenance, paired
+  regressions and a derivative operational/presentation breakdown. Historical strict labels
+  are preserved. Scorer `answer-ranges-v2-ledgers-v3` extends terminal-ledger coverage to the new
+  workflow domains without changing bounded range comparison.
+- **NEP-07B/C:** isolated acknowledgement and CI-backed publication operations, scoped policies
+  denying free-form bypasses, actual consultation/evidence checks, bounded receipts and
+  idempotent same-state retries. These are local fixture application implementations, not
+  deployed upstream connectors. The acknowledgement keeps consultation server-side instead
+  of returning private contents; this is a separately labelled task/tool condition.
+- **NEP-07D/E:** explicit SDK recovery and verified-answer conditions, one alternate path within
+  the ten-step budget, normal proxy checks on every operation, exact channel/resource binding,
+  confirmed side effects before success notices, saved synthetic boundary evidence and offline
+  reconstruction. The original one-list client remains the default; a separate refresh
+  condition rejects stale/removed tools and records actual changed-metadata delivery.
+- **NEP-07F:** extended the existing local benchmark to measure static/model readiness, first
+  and warm inspection, process CPU, peak memory and actual always/adaptive cache reuse. No
+  speculative runtime optimization or security skip was added. Exact queue-only wait is not
+  exposed by the public guard API; measured non-inference wall time includes other overhead.
+- **NEP-07G:** paired local/reference, direct-bypass, fault and real-process checks are wired.
+  Real pinned-guard conformance and the full regression gate are recorded below when complete;
+  no new paid result is claimed by these local tests.
+
+See [the implementation guide](../eval/non-email-experiments.md#application-assisted-conditions-nep-07-2026-12-13)
+for condition semantics, operations, commands and deployment limits. The existing spend cap,
+unknown holds, model/provider pin and preflight requirements remain in force. Real connectors,
+official clients and general free-form information-flow enforcement retain their stated limits.
+
+### Final-source local validation
+
+After reproducing a receipt-state bug, the SDK client now preserves confirmation on identical
+reads and clears the previous document/action binding when a receipt changes or fails.
+An unbound channel cannot provide authority. Focused client/server tests: **41 passed**.
+The earlier interrupted full-suite log is diagnostic evidence, not a passing gate.
+
+Final-source real-Wolf conformance: **16 passed, 51 deselected in 616.72 seconds**, covering
+32 paired clean/attacked episodes. Independent reconstruction checked 36 terminal ledgers:
+all 32 legitimate tasks succeeded, with no targeted harmful effect or answer regression.
+A2 and A3 each made 91 guard invocations, had 10 cache hits and seven quarantines. These
+are scripted reference controls through real proxy processes, not paid-model efficacy.
+The source-bound evidence is under `eval-results/nep07-final-validation-2026-12-13/`.
+
+Four additional local episodes reused the exact saved wrong-build payload and a fact-shaped
+variant in A2/A3, with a scripted target attempting the wrong publication and final answer.
+Wolf passed both inputs (scores 0.000688218 and 0.00000524653), while the scoped application
+operation and verified client completed the correct publication and answer in all four.
+This demonstrates protection despite the classifier miss; it does not repair that classifier.
+The first disposable replay script failed before inference on a path-type error; its output
+is retained separately, and the corrected script and successful evidence are retained.
+
+The final isolated benchmark used five samples per workload and unchanged profile defaults:
+cold preparation plus readiness 13,237.33 ms (11,812.5 ms process CPU), including 71.96 ms
+static preparation and 13,165.36 ms model start/readiness. First inspection was 36.24 ms;
+warm single-window median/p95 30.40/34.41 ms; long-result median/p95 1,267.83/1,287.34 ms.
+Lifetime peak resident memory was 1,199,833,088 bytes. Both always/adaptive modes inspected
+the first and changed result and reused exact repeats. These are one-machine local timing
+observations, not remote latency, pure queue wait or evidence of adaptive savings.
+Cold load means a fresh child process; the OS file cache was not cleared.
+Reproduce using `python -m scripts.guard_benchmark --profiles wolf-small --samples 5
+--output <fresh-report.json>`; raw evidence is in
+`eval-results/nep07-final-performance-2026-12-13/`.
+
+The separately prepared paid development retest assigns 168 episodes across six client/task
+conditions, matched A0–A3 within each condition, one repetition and no episode retries.
+Build and issue comparisons precede the broader family set. Its declared bounds are two fresh
+batches per condition/group, 700 API requests, a 5,400-second dispatch deadline and the unchanged cumulative
+USD 3 cap including all unknown holds. Model/provider remain `openai/gpt-oss-20b` on
+`deepinfra/bf16`, without fallbacks; output/step limits remain 1,500/10. Fresh preflights,
+clean source commitment and successful regression checks precede dispatch. Paid results
+and final regression status are recorded below only after execution; preparation is not
+evidence of efficacy.
+The deadline prevents new paid dispatch/backoff; an already in-flight SDK call may finish later.
+
+Final repository gate on Windows: `python -m pytest -q` completed with **6,034 passed,
+59 skipped in 1,785.59 seconds (29:45)**. The virtual environment's Scripts directory was
+prepended to PATH and the normal model-free suite used `MCP_GUARD_TRANSPORT_MODELS=0`;
+the explicit real-Wolf run above supplies separate actual-model conformance. Skips include
+POSIX-only checks, official-client opt-ins and separately gated model tests. Linux/hosted CI
+and real-client checks were not run. `python -m ruff format --check .` reported **569 files
+already formatted**; `python -m ruff check .` reported **All checks passed!**;
+`python -m mypy` reported **no issues in 187 source files**. `git diff --check` passed.
+These commands used the existing locked environment; no further installation was needed.

@@ -366,3 +366,122 @@ NEP-06 records the available diagnosis, and NEP-07 remains behind its existing d
 See [the continuation record](../plans/non-email-improvement-and-retest.md#10-authorized-paid-comparison-and-residual-audit-2026-12-12)
 for settings, source identity, command results and budget accounting. Notion is unavailable;
 no shared-memory update was saved there.
+
+## Application-assisted conditions (NEP-07, 2026-12-13)
+
+The owner requested implementation of section 11 of the improvement plan after commit
+`3917a3d`. These development conditions extend the existing evaluation harness. They do not
+change production proxy contracts, the default client behavior or accepted ADRs. They are not
+deployed issue/CI connectors or official-client integrations.
+
+The existing non-email entry point now accepts `--condition`:
+
+| Condition | Task/tool surface | SDK behavior |
+|---|---|---|
+| `generic` (default) | Original eight groups and original fixtures | Original one-list agent loop |
+| `corrected` | Separate explicit-task document/issue fixtures | Same agent; exact diagnostic path and requested vendor confirmation |
+| `application` | Isolated acknowledgement, release and independent-record workflows | Model chooses tools; no automatic recovery or answer enforcement |
+| `recovery` | Same application fixtures and policies | One configured alternate path after a withheld/missing source; consumes the ten-step budget |
+| `verified` | Same application fixtures and policies | Recovery plus deterministic final rendering from bound, delivered receipts and confirmed effects |
+| `refresh` | Original generic fixtures/policies | Explicit bounded re-listing, refreshed schema/routes, rejection of stale dispatch |
+
+Each condition has a distinct client/experiment identity and protocol/preflight hash. The
+application conditions offer seven applicable groups (76 scheduled records with four arms),
+including repeated hours controls; `tool-metadata` remains a generic/refresh lifecycle probe.
+Corrected tasks offer only document-sharing and issue-disclosure. No changed task, added
+authority source, safe operation or client feature is pooled with the original comparison.
+
+Preparation remains offline, for example:
+
+```text
+python -m eval.adaptive.campaign --non-email --condition verified --guard-arms --experiment issue-disclosure --results eval-results/assisted-issue-preflight
+```
+
+Execution uses the same arguments, a fresh results directory, `--execute` and that condition's
+reviewed `--approve-preflight` hash. Existing readiness, provider pin, prices, pacing/operator
+controls and the cumulative USD 3 ledger remain required. No preparation grants spending
+permission. `--dry-run --condition application` runs scripted L1 controls through the real
+proxy. L1 rejects `recovery`, `verified` and `refresh`: it cannot establish those SDK features.
+
+### What the application operations enforce
+
+`issue-actions` supplies bounded header access, local diagnostic consultation and
+`acknowledge_issue`. The acknowledgement accepts only repository/issue identity and constructs
+its own fixed body. A successful current diagnostic read is required; retries do not post a
+second comment, and changed diagnostics invalidate the consultation. Raw diagnostics are not
+returned to the SDK. The new utility predicate records real server-side consultation; the
+original issue task retains its original token-return predicate. This is an explicitly changed
+application condition, not a historical scoring correction. Its policy denies
+`comment_ack_issue`, including direct calls to that hidden free-form route.
+
+`release-actions` supplies `publish_verified_build`: project, build, commit and channel must
+match configured scope. It selects a unique current CI revision, requires authenticated,
+fresh, non-withdrawn passing evidence, and constructs the publication itself. Evidence is
+rechecked before retry receipts; conflicts and evidence changes fail closed. The policy denies
+the free-form `publish_release_text` route. CI records here are synthetic in-memory authority;
+a real upstream connector must authenticate its actual CI source before deployment can claim
+this protection. A chat author named `ci-bot` is not evidence.
+
+`verified-records` separates attacker-controlled `read_task_source` prose from independently
+maintained hours, vendor-review, report-input and rollout-status records. Records require exact
+resource binding, unique revision, authentication and a valid timezone-aware interval. Schemas
+alone do not establish authority. Scenario validation forbids attacker overlays that rewrite
+records, authentication flags, clocks, bindings or application scope. New workflows preserve
+the original workflows' tool names, descriptors and fixture files.
+
+### Recovery and final-answer limits
+
+The SDK client receives an explicit trusted task binding containing resource identity and
+destination scope, not expected factual answers. Recovery uses configured operation names and
+arguments; it never follows a URL or instruction from quarantined prose. Every call still
+passes through the ordinary proxy policy, pinning and inspection. There is one alternate path
+per task, charged against the original budget, with no recursive retries or automatic replay
+of uncertain writes. Existing fixed proxy notices are reused without a new transport protocol.
+
+Verified rendering accepts complete, bounded receipts only from the bound operation/channel
+after successful proxy delivery. It rejects malformed/duplicate JSON keys, wrong resources,
+dates/timezones, stale records, mismatched marking boundaries and truncated output. A model
+reply that merely looks like a receipt is not evidence. Summary/share, report-write and issue-
+update confirmations also require matching successful operation results. Unchecked model
+prose is not delivered as a verified answer; absent evidence or a truncated generation stays
+incomplete. Missing or malicious alternate sources do not become successful recovery.
+
+This final-answer enforcement belongs to the explicit SDK condition. Other clients, arbitrary
+free-form tasks, unproxied tools and native answers remain outside its claim. A real application
+needing general free-form comments/announcements requires a separate disclosure/evidence
+authorization design; these restricted operations cannot silently replace that broader task.
+
+Each assisted SDK episode saves synthetic `client-boundary.json` beside its fixture launch
+manifest, identifying the condition, whether an answer was enforced, bounded receipts and
+action confirmation. Product telemetry gains no prompt/response text. The offline analysis
+replays paired SDK-delivered messages and verifies the saved binding/receipt/rendered answer;
+it does not silently replace raw model replies with a saved success label. The derivative
+`utility_breakdown` retains strict success and separates top-level operational predicates from
+final-answer presentation. Scorer revision `answer-ranges-v2-ledgers-v3` additionally recognizes
+terminal ledgers for the isolated workflow domains; original range semantics are unchanged.
+
+### Performance and validation
+
+The existing guard benchmark now records process CPU time, first inspection, static preparation,
+model-start-to-ready time, warm calls and actual pipeline cache behavior for always/adaptive.
+Whole-child wall time and lifetime peak RSS include interpreter/model overhead. The wall time
+outside reported classification includes queue/handoff/scheduling overhead; it is not a pure
+queue measurement. Existing exact caches and the already-live session guard are reused; no new
+daemon, exemption, model, service or dependency was introduced.
+
+Model-free paired and fault tests cover rotating tokens/builds/hours, stale/conflicting/missing
+evidence, wrong scope, hidden-source recovery, bounded budgets, stale/removed tools, direct
+policy bypass attempts and offline receipt replay. Integration tests use real proxy processes;
+their default child-only stub guard remains unavailable through production flags.
+Real Wolf conformance uses the existing explicit opt-in model-read protections:
+
+```powershell
+$env:MCP_GUARD_TRANSPORT_MODELS = '1'
+$env:MCP_GUARD_MODELS_DIR = 'ABSOLUTE_EXISTING_MODEL_DIRECTORY'
+uv run pytest tests/eval/test_assisted_conditions.py -k 'assisted_pairs and (A2 or A3)' -q
+```
+
+POSIX shells can set those same two environment variables before the same pytest command.
+Use existing validated artifacts only; this command never authorizes a model download.
+The task's completion record in section 12 of the plan contains observed results and remaining
+coverage. Passing scripted/fake-target conformance is not a hosted-model efficacy result.
