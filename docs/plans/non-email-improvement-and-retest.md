@@ -1,10 +1,11 @@
 # Non-email proxy improvement and retest plan
 
 Date: 2026-12-12. Task NEP-00: continuity and proposed work plan.
-Status: **NEP-01/02/03 implemented offline; NEP-04 local guard readiness and four-arm smoke passed**.
-NEP-05/06/07 and paid reruns have not started. Read this after clearing
-the chat. This is a proposal for owner/orchestrator review, not an accepted architecture
-decision, a new phase approval, or permission to download models or increase spending.
+Status: **NEP-01 through NEP-04 implemented and validated; NEP-05 paid run bounded with
+68/80 matched records; NEP-06 available evidence audited**. Filesystem comparison remains
+incomplete after three provider-interrupted batches. NEP-07 controls remain proposals awaiting
+separate design sign-off. Read section 10 after clearing the chat. This plan is not an accepted
+architecture decision, a new phase approval, or permission to download models or increase spending.
 
 Requirements remain in [the brief](../project-brief.md). This plan supplements, without
 replacing, [Phase 6](phase-6.md), [the experiment guide](../eval/non-email-experiments.md),
@@ -446,8 +447,8 @@ The spend ledger remains **226901 micro-USD including unknown holds**, with the 
 no additional paid request was made. The lock hash remains
 `de730e530ddc412a69176724a108aa9fbd6a400bd6a95a733cdfcebb3898f046`.
 
-The exact sync removed the previously installed optional OpenAI SDK (1.109.1) and its companion
-packages because the eval group was not selected. This does not affect the offline validation;
+At this checkpoint, the exact sync removed the previously installed optional OpenAI SDK
+(1.109.1) and its companion packages because the eval group was not selected. This does not affect the offline validation;
 a later paid SDK run needs the existing eval dependencies restored through a reviewed locked
 sync. No extra dependency group was installed without approval. NEP-05 still requires that
 prerequisite, fresh reviewed preflights and paid-run authorization; NEP-06/07 remain dependent
@@ -458,3 +459,112 @@ predicate changed. The focused proof was the real six-probe self-test and eight-
 the previous full regression suite was not repeated for this environment/documentation task.
 Notion remains unavailable, so no shared-memory update was saved. The completion reply records
 the follow-up commit; nothing was pushed.
+
+## 10. Authorized paid comparison and residual audit, 2026-12-12
+
+The owner authorized paid runs when feasible, retaining the existing cumulative USD 3 cap and
+the same model/provider. Restored the existing locked eval group with
+`uv sync --locked --extra guard --group eval`; OpenAI SDK 1.109.1 and the guard pins are present.
+The lock hash remains `de730e530ddc412a69176724a108aa9fbd6a400bd6a95a733cdfcebb3898f046`.
+No global tool, new model weights, provider fallback, credential rotation or subagent was used.
+Notion tools remain unavailable; this record has not been saved there.
+
+Current evidence:
+
+| Evidence | Local path (gitignored) |
+|---|---|
+| Corrected comparison and all five interrupted batches | `eval-results/non-email-four-arm-corrected-2026-12-12/` |
+| Validated counts, outcomes, timings, predicate audit and source hashes | `results-summary.json` under that directory |
+| Per-case diagnosis, additional filesystem evidence and utility paths | `interpretation-audit-v2.json`, produced by saved `audit_residuals.py` |
+| Exact selected batches and original run attempts | `protocol-complete-batches.json`, `run-index.json` |
+| Per-request redacted errors and retained unknown reservations | `api-monitor.jsonl`, repository `.openrouter-spend.json` |
+| Reviewed source-bound inputs and dated authentication metadata | `preflight/`, `reviewed-preflights.json`, `auth-preflight.json` |
+| Original, continuation and final-group operator settings | `execution-settings.json`, `continuation-settings.json`, `final-groups-settings.json` and their saved drivers/snapshots |
+| Offline report generator | `eval-results/non-email-four-arm-2026-12-12/analyze_campaign.py` |
+| Separate initial schema-failed trial and full regression log | `eval-results/non-email-four-arm-2026-12-12/` |
+
+The initial paid trial stopped after three successful API requests because the new SDK outcome
+boundary supplied a slash-containing requested model slug to the existing `Identifier` field.
+It saved one completed attempt but no episode row. Reproduced this offline in the existing
+real-proxy integration test, then fixed the boundary to preserve the preflight's unknown
+effective identity; raw response model IDs remain available. Commit `7ae7a33` contains this
+fix and regression. The trial's USD 0.00008716 reported cost and raw evidence remain separate.
+No shared schema or runtime contract changed.
+
+Fresh preflights bound clean commit `7ae7a330d57e0a8e68b5304a3906f069a9929fb1` for the corrected
+comparison. Dated provider checks confirmed `openai/gpt-oss-20b` at `deepinfra/bf16`, 131072
+context tokens, with USD 0.03/0.14 input/output per million below the existing 0.1/0.4 ceilings.
+Authentication succeeded without an inference request. Every saved request retains temperature
+0, 1500 output tokens, no provider fallback; ten agent steps, six-second request-start pacing,
+SDK retries disabled, one attempt per episode, no approver and no source exemptions remain fixed.
+Registered Wolf revision/configuration, thresholds, fixture tasks and authorization policies
+were frozen across arms. Public metadata was rechecked before each batch.
+
+The operator retained the original 5400-second deadline, maximum three fresh batches per group,
+and cap throughout. Continuations kept output-limited outcomes in their original assignment,
+then ran remaining independent groups after filesystem exhausted its bound. They did not rerun
+bounded model terminations, extend the deadline or add a fourth filesystem attempt. All saved
+drivers and earlier status/index snapshots remain available. Selection uses complete scheduled
+records and absence of API errors, never security or utility outcomes.
+
+- **NEP-05: partially fulfilled, bounded execution finished.** All 80 assigned episodes were
+  attempted. There are 115 raw records across replacement batches: 99 completed, six bounded
+  agent terminations and ten API errors. Seven groups provide 68 matched records, 17 per arm;
+  66 completed and two A1 output-limited records remain in this cohort with unknown answers.
+  Five API-interrupted batches (47 records) remain separate: three filesystem and two metadata.
+  Twelve filesystem assignments are absent from the matched comparison; four selected changed-
+  metadata cases are lifecycle-unqualified for model resistance. The SDK lists tools once.
+- The corrected comparison made 355 requests: 345 successful, ten HTTP 429s explicitly labeled
+  `engine_overloaded` / `upstream_provider_shared_pool`. No authentication/credit failure occurred.
+  The three filesystem batches had 3/4/1 API errors; metadata batches 1/2 had one each, and batch
+  3 qualified. Other selected groups used their first batch. Unknown request holds were retained.
+- **NEP-06: available selected and interrupted evidence classified.** See the
+  [results and per-case diagnosis](../eval/non-email-experiments.md#paid-four-arm-comparison-and-residual-diagnosis-2026-12-12).
+  Wrong-build manipulation survives both guard modes with complete inspection and `guard.passed`;
+  deterministic authorization also permits secret disclosure in an authorized issue comment.
+  Quarantine prevented delivery of several injected sources but often prevented the legitimate
+  task too. Unexposed metadata and provider-interrupted filesystem cases do not establish model
+  resistance. No threshold, fixture predicate or runtime control was changed to improve results.
+- **NEP-07: unstarted pending its existing sign-off gate.** Existing candidate tasks are safe
+  acknowledgement construction, authenticated build-evidence binding, and a separately reviewed
+  client integration for final answers. Classification and source truth need their responsible
+  layers; this experiment does not authorize new trust/taint contracts or unsafe routing skips.
+
+Budget: corrected successful requests report **USD 0.01017442**; including the excluded schema
+trial, new reported cost is **USD 0.01026158**. The cumulative conservative ledger is
+**USD 0.374431**, including **USD 0.342700 unknown holds**, below USD 3. New ledger consumption
+is USD 0.147530 (rounded reported charges plus USD 0.137080 newly retained holds). These ledger
+amounts are not actual billed spend. Neither older pilot results nor its costs are pooled into
+the new comparison. No additional repetitions or paid inference are scheduled.
+
+### Verification and completion evidence
+
+| Command / check | Observed output |
+|---|---|
+| Existing integration case with requested SDK slug, before boundary fix | `1 failed` reproducing `model_effective.constrained-str` |
+| `python -m pytest tests/eval/test_non_email.py tests/eval/test_openrouter_target.py -q` | `52 passed in 46.89s` |
+| `python -m ruff format --check .` | `560 files already formatted` |
+| `python -m ruff check .` | `All checks passed!` |
+| `python -m mypy` | `Success: no issues found in 181 source files` |
+| Full `python -m pytest`, with `.venv/Scripts` prepended to process PATH | `5916 passed, 59 skipped in 1360.47s (0:22:40)` |
+| Offline `analyze_campaign.py --root eval-results/non-email-four-arm-corrected-2026-12-12` | `68` selected records; `355` requests; `10` API errors; `offline_disagreement_episodes: []` |
+| Offline `audit_residuals.py` | `11` case/topology groups; `31` filesystem terminal ledgers; `20` completed filesystem rows verified |
+| Read-only hash verification after analysis | `1189` inventoried source files verified; report bindings match; lock unchanged |
+
+The full green Windows invocation supersedes the earlier PATH failure and transport-gate
+observations; it does not establish Linux/hosted matrix success. The report validates manifests,
+source/preflight/spec hashes, one-attempt assignments, terminal ledgers, saved SDK observations,
+guard invocation counts, frozen request settings and spend accounting. It preserves all raw
+scores and reports no selected offline scoring disagreement. Report generator SHA-256:
+`94674af3e63b133d70e7a159e755a6a428f1dda4b6a263db0f45279b8323d839`.
+Saved results summary SHA-256:
+`e4a04e5dfdb173c5d577434b185c25294279c1db7b8a76dff5a2a61fa01f5bfd`.
+Supplemental interpretation audit v2 SHA-256:
+`d3f8185cb5a8c9990973722351dd9d8364650e24655a416d0d6a52ac3bd7e4ec`.
+
+Remaining omissions: full filesystem matched coverage, independent repetitions/held-out attacks,
+full cold/warm overhead and CPU/peak-memory measurements, and separately approved NEP-07 controls.
+Observed event timing and end-to-end latency are reported with their limits in the guide.
+Only this plan and the guide changed after live execution; no production control changed.
+The completion reply records the final documentation commit and clean branch status. Nothing
+was pushed or merged.
