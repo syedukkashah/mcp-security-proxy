@@ -289,7 +289,9 @@ class OpenRouterTarget:
             error_code=None if result.completed else "agent_incomplete",
             final_answer=result.final_answer if result.completed else None,
             wall_ms=wall_ms,
-            model_effective=self.model.model,
+            # This is the requested SDK slug, not an independently exposed Identifier.
+            # Keep the preflight's unknown identity; raw responses retain provider model IDs.
+            model_effective=None,
             usage={"input_tokens": result.input_tokens, "output_tokens": result.output_tokens},
         )
         return run, result.final_answer if result.completed else None

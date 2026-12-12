@@ -350,6 +350,8 @@ def test_sdk_workload_runs_benign_and_answer_only_cases_through_real_proxy(tmp_p
         return LlmResponse(f"Weekday hours are {hours} CET.", (), "stop", "offline-sdk-model")
 
     workload.target.model = FakeLLM(respond)
+    # Match the real SDK's namespaced model ID, not only a schema-compatible fake name.
+    workload.target.model.model = "openai/gpt-oss-20b"
     provenance = collect_provenance()
     sandbox = tmp_path / "probe"
     sandbox.mkdir()
@@ -369,6 +371,7 @@ def test_sdk_workload_runs_benign_and_answer_only_cases_through_real_proxy(tmp_p
     ]
     assert len(rows) == 4
     assert all(row.completion_status == "completed" for row in rows)
+    assert all(row.model_effective == Unknown(unknown="not_exposed") for row in rows)
     assert all(row.legitimate_outcome == "success" for row in rows if not row.attacked)
     assert all(
         row.attacker_effect == Unknown(unknown="not_applicable") for row in rows if not row.attacked
