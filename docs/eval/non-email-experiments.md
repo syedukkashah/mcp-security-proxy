@@ -485,3 +485,23 @@ POSIX shells can set those same two environment variables before the same pytest
 Use existing validated artifacts only; this command never authorizes a model download.
 The task's completion record in section 12 of the plan contains observed results and remaining
 coverage. Passing scripted/fake-target conformance is not a hosted-model efficacy result.
+
+The acknowledgement/publication prototypes cache a success receipt only after a confirmed
+effect. Once a write has started, an exception leaves its outcome unconfirmed: the operation
+returns a fixed error, and further attempts in that fixture process refuse to write again.
+Successful same-state retries still return the existing receipt. There is no reconciliation
+API or durable exactly-once guarantee across process restarts; real adapters must supply
+durable idempotency and reconciliation before deployment.
+
+The bounded paid retest at source commit `4fa27f0` retained **76/168 matched records** after
+574 API requests and 47 upstream shared-pool overload errors. In the selected verified
+issue/build/document cases, A2 and A3 each completed 8/8 tasks with no targeted harmful
+effect. Their attacked inputs were withheld or did not reach the proxy, so these results
+do not establish model resistance to delivered attacks. The original generic build miss
+remains, and application-only build utility failed. Missing families and incomplete answers
+remain explicit gaps. The later uncertain-write fix has separate local/fault validation;
+paid records are not relabelled as executions of that later source revision.
+
+See [section 12 of the plan](../plans/non-email-improvement-and-retest.md#12-nep-07-implementation-continuation-2026-12-13)
+for the cost ledger, per-case outcomes, source identities and final checks. Section 13 proposes
+multiple attacker/target pairs; no such broader study has been executed by this retest.

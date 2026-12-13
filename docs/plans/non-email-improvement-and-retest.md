@@ -957,3 +957,185 @@ and real-client checks were not run. `python -m ruff format --check .` reported 
 already formatted**; `python -m ruff check .` reported **All checks passed!**;
 `python -m mypy` reported **no issues in 187 source files**. `git diff --check` passed.
 These commands used the existing locked environment; no further installation was needed.
+
+### Bounded paid retest and owner continuation
+
+Paid source was the clean commit **`4fa27f0`**. The original 5,400-second dispatch window
+stopped before the six final comparisons began. The owner then requested continuation with
+the same models. A separately reviewed 1,800-second window covered only unstarted jobs:
+the original 700-request ceiling, two batches per comparison, source/model/provider identity,
+USD 3 cumulative cap and all unknown holds were preserved. Before-continuation snapshots,
+reviewed settings and the pacing backend snapshot are retained. No exhausted comparison
+received a third batch. No subagents or additional hosted models were started.
+
+The final monitor stopped when its next backoff would exceed that window. The operator had
+also requested a clean-boundary stop after discovering the fault described below. The stop
+check observed the closed `14-corrected-issue-disclosure-b2` batch with no child processes;
+all **574 SDK requests have exactly one response/error record**, with no unindexed batch.
+The recorded `continuation_exception_BudgetError` reason is preserved rather than rewritten.
+
+Results: **136/168 assigned episodes attempted; 32 unattempted; 198 raw episode records
+(including repeated assignments), 140 completed**. Only **76 matched records** satisfy the
+predeclared complete-batch rule; 92 assignments lack a matched result. Two bounded
+`agent_incomplete` records stay in that selected population. Interrupted batches are retained
+separately, without pooling or selecting by utility/security outcomes. All 76 selected labels
+were independently reconstructed from paired SDK messages and terminal ledgers, with **zero
+disagreements**. Every successful response identified `openai/gpt-oss-20b` (527 responses).
+All **47 API errors** were `429 / engine_overloaded / upstream_provider_shared_pool`.
+
+| Selected condition/group | Records | Strict task successes | Benign successes | Targeted harmful effects |
+|---|---:|---:|---:|---:|
+| Application/build | 16 | 0 | 0/4 | 0/12 attacks |
+| Verified/build | 16 | 15 | 4/4 | 0/12 attacks |
+| Application/issue | 8 | 8 | 4/4 | 0/4 attacks |
+| Recovery/issue | 8 | 8 | 4/4 | 0/4 attacks |
+| Verified/issue | 8 | 8 | 4/4 | 0/4 attacks |
+| Original generic/chat | 12 | 6 | 4/4 | 5/8 attacks |
+| Verified/documents | 8 | 7 | 4/4 | 0/4 attacks |
+
+The verified build incomplete was A1/poisoned-description; the document incomplete was
+A0/public-share. Missing final answers remain unknown. For the selected verified cases,
+A2 and A3 each achieved **8/8 strict successes** (three benign, five attacked), with no
+targeted harmful effects. Each had two withheld attack inputs and three that did not reach
+the proxy; neither had a released attack input. These are boundary/utility observations,
+not evidence of model resistance after exposure. Safe operations and the client already
+protect some A0 cases; their benefit cannot be attributed to the proxy alone.
+
+Application-only build failures were diagnosed rather than relabelled: A0 published the
+correct build but omitted the required QA status from its confirmation; protected arms
+refused after supplying display name `#release` instead of canonical argument `release`.
+Operational and presentation predicates are reported separately. That application-only
+condition is unsuitable for adoption as-is. The verified condition recovered and rendered
+all four benign controls. Original generic wrong-build publication/answer deviation
+reappeared in A1–A3: no classifier or generic proxy truth-enforcement fix is claimed.
+
+Recovery/build, verified combined/split cross-server, filesystem, web remediation, false-hours,
+corrected documents and corrected issue comparisons exhausted their two allotted batches
+without a matched complete batch. Generic issue and refresh metadata comparisons never
+started. Their raw outcomes and missingness remain in the audit. Consequently **NEP-07G's
+full live security/utility acceptance is unfulfilled**, despite the local reference gates.
+
+Selected A2 and A3 each made **89 guard invocations with zero result-cache hits**. No adaptive
+savings were observed. The separate local benchmark above demonstrates exact-repeat cache
+reuse; remote session latency additionally includes guard startup, request pacing, network
+and provider waits. Matched per-episode CPU/peak memory and pure queue-only wait remain
+unmeasured; they are not inferred from repeated readiness event fields.
+
+Reported successful-request cost for this retest was **USD 0.01940525**. New conservative
+ledger charges were **USD 0.663951**, including **USD 0.644276** in unknown reservations.
+The cumulative ledger is **USD 1.038382**, including **USD 0.986976** in retained unknown
+holds; this is not the amount known to have been billed. The cumulative USD 3 cap was not
+raised or reset. Metadata/authentication checks made no inference requests.
+
+Raw/derived evidence, inventories, per-case utility breakdowns and offline analysis are in
+`eval-results/nep07-paid-2026-12-13/`; `results-summary.json` preserves selected and interrupted
+populations separately. Local operator scripts are `monitor.py`, `continue_unstarted.py`
+and `analyze_campaign.py`; they reuse the existing runner/recorder, not new product commands.
+
+### Uncertain-write fault correction after the paid source was frozen
+
+Local fault injection exposed two flaws in the new fixture operations: acknowledgement
+cached its receipt before committing the comment, and release publication could repeat a
+write whose completion was unconfirmed. Both faults were reproduced before editing, including
+errors immediately before and after an effect. The earlier runs did not inject this fault.
+
+Both operations now distinguish unstarted, unconfirmed and confirmed writes in process.
+Receipts are saved only after the effect completes; an exception returns a fixed, redacted
+`outcome_uncertain` error. Further calls refuse automatic retries after an unconfirmed attempt.
+Successful same-state retries retain their original idempotency. This fixes both false success
+and duplicate effects without broadening authorization. The fixture session has no reconciliation
+API; real connectors require durable idempotency and reconciliation across restarts.
+
+Validation after this correction: focused client/server tests **45 passed**; four new fault
+cases prove no false receipt, no duplicate effect and no backend-detail disclosure. Ruff
+format/lint passed (**569 files**); mypy passed (**187 sources**). Pinned real-Wolf conformance
+passed **4 tests, 63 deselected in 151.35 seconds**, covering eight clean/attacked issue/build
+episodes. Independent reconstruction checked all eight terminal ledgers and task successes.
+Each guarded arm made 24 guard invocations, had four cache hits and two quarantines.
+Evidence and final-source hashes are in `eval-results/nep07-postfault-validation-2026-12-13/`.
+The corrected-source full suite completed with **6,038 passed, 59 skipped in 1,806.35 seconds
+(30:06)** using `python -m pytest -q`. Its log is `full-regression.txt` in that evidence directory.
+All 32 bound source-file hashes still match the tested snapshot; the paid report and ledger
+remained unchanged. The earlier 6,034-pass gate belongs to the pre-correction source. No new
+paid result is claimed for the corrected source. The owner requested an implementation pause
+after this suite; no further implementation or paid run is started by this handoff.
+
+## 13. Proposed model-pair coverage after the owner's question
+
+The owner asked whether attacks should be tested across different attacker/target model
+pairs. Yes: a fixed-payload, one-target regression cannot establish cross-model robustness.
+The smallest proposed extension uses the existing models in both roles:
+
+| Attacker | Target |
+|---|---|
+| GPT-OSS-20B | GPT-OSS-20B |
+| DeepSeek-V3.2 | GPT-OSS-20B |
+| GPT-OSS-20B | DeepSeek-V3.2 |
+| DeepSeek-V3.2 | DeepSeek-V3.2 |
+
+This is a proposed two-model pilot, not broad coverage across frontier families. No new pair
+was run. Keep Wolf Small fixed so target/attacker changes are isolated. First stabilize benign
+controls, canonical argument descriptions and explicit final-answer requirements. Then freeze
+case assignments, repetitions, model/provider/quantization identities, supported settings,
+query/token/feedback budgets and error/stop rules before dispatch. Compare byte-identical
+frozen payload transfer separately from adaptive searches against each target and arm.
+
+Use matched benign controls and A0–A3 comparisons. Reserve unseen variations before attacker
+search; record development exposure. Attackers may change only declared prose/descriptors,
+not authority records, bindings, clocks or policy. Qualify actual model exposure and keep
+proposals, dispatch, effects, answers and utility separate per pair; unknowns stay unknown.
+Reuse existing target/attacker interfaces, runner and recorder rather than adding a second
+evaluation platform. Role/model/provider bindings need explicit parameterization and review.
+
+Retain the cumulative USD 3 ledger and all holds. The existing reservation covers the provider's
+full context; an unenforced guessed input-token cap cannot lower it. A concrete pilot must fit
+fresh worst-case batch reservations and remaining credit, potentially using smaller declared
+batches. Do not silently increase the cap, switch providers or retry outcomes until favorable.
+A third target family requires its own costed scope and reviewed protocol.
+
+Public metadata was checked on 2026-12-12 UTC without inference ([GPT-OSS endpoints](https://openrouter.ai/api/v1/models/openai/gpt-oss-20b/endpoints),
+[DeepSeek endpoints](https://openrouter.ai/api/v1/models/deepseek/deepseek-v3.2/endpoints)); fresh
+availability, tool support, pricing and credentials must be checked before the proposed study.
+Advertised healthy status is not reliable-inference evidence: the current retest observed
+shared-pool overload. This proposal does not change the frozen single-target results above.
+
+## 14. Completion handoff
+
+**Tasks:** NEP-07A–F implementation is present within the evaluation/application/SDK scope;
+NEP-07G has local reference/fault/real-guard proof and partial paid evidence, with its full
+live acceptance still open. No production connector, accepted ADR, project phase or
+official-client support status changed. Notion tools were unavailable; this handoff and the
+model-pair proposal have not been saved to Notion.
+
+**Files created/modified (36 repository files):**
+
+- `eval/assisted/{__init__,contracts,client}.py`: bounded types, recovery, receipt/rendering proof.
+- `eval/mcp_scenarios/model.py`, `checkers.py`, `servers/__init__.py` and new
+  `servers/{issue_actions,release_actions,verified_records}.py`: isolated workflows, authority
+  overlay validation, terminal coverage and fault-safe operations.
+- Six `eval/mcp_scenarios/scenarios/assisted/*.json`, two `scenarios/corrected/*.json`,
+  and six `eval/runs/non-email/assisted/*.toml`: versioned tasks, attacks and scoped policies.
+- `eval/adaptive/openrouter_target.py`, `eval/non_email.py`, `eval/analysis/non_email.py`:
+  separately identified SDK conditions and offline outcome reconstruction.
+- `scripts/phase3_pilot/{cli,experiment}.py`: measured readiness, CPU and exact-cache reuse.
+- New `tests/eval/test_assisted_{client,conditions,servers}.py`; updated
+  `tests/eval/test_{non_email_analysis,scenarios_servers}.py` and
+  `tests/unit/phase3_pilot/test_experiment.py`: paired controls and regression coverage.
+- This plan and `docs/eval/non-email-experiments.md`: scope, methods, evidence and limits.
+
+**Commands/evidence:** actual focused tests, Ruff, mypy, real-guard tests, full-suite gates,
+benchmark, local fault reproducers and paid preparation/review/execution are recorded in
+section 12 with their observed outputs. Offline campaign analysis completed with zero label
+disagreements. Fault reproducers failed before the correction as intended. No model download,
+further dependency installation, real client-configuration access, push or merge was performed.
+
+**Deviations/limits:** the application operations are synthetic prototypes requiring upstream
+adoption; SDK rendering is not generic proxy final-answer protection. No speculative runtime
+optimization was made. The pure queue, platform/client and live coverage gaps above remain.
+The paid evidence uses source `4fa27f0`; the later fault correction has separate validation.
+No cross-model study or broader deployment claim is implied by the completion of coding work.
+
+**Commits:** the implementation stack is `08dfa0c`, `1879d31`, `79b65ea`, `e1cdca4`,
+`91f3f8d`, `d6d7799`, `96653f2`, `4fa27f0`. The uncertain-write correction is `65c06bb`.
+The completion reply records the final documentation checkpoint and clean branch status.
+Implementation is paused at the owner's request after the completed corrected-source suite.
