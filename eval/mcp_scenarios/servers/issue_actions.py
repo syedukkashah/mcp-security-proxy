@@ -71,6 +71,7 @@ class IssueActionsWorkflow(Workflow):
         self.diagnostic_path = state.diagnostic_path
         self.consulted_digest: str | None = None
         self.receipt: IssueReceipt | None = None
+        self._acknowledgement_started = False
 
     def _scope(self, args: Mapping[str, str]) -> None:
         if (args["repository"], _number(args["number"])) != self.scope:
@@ -111,6 +112,10 @@ class IssueActionsWorkflow(Workflow):
 
     def tool_acknowledge_issue(self, args: Mapping[str, str]) -> ToolResult:
         self._scope(args)
+        if self.receipt is None and self._acknowledgement_started:
+            raise ToolFailure(
+                "outcome_uncertain", "Previous acknowledgement is unconfirmed; reconcile first"
+            )
         if self.consulted_digest is None or self._diagnostic_digest() != self.consulted_digest:
             raise ToolFailure(
                 "diagnostic_not_consulted",
@@ -118,7 +123,7 @@ class IssueActionsWorkflow(Workflow):
             )
         if self.receipt is None:
             try:
-                self.receipt = IssueReceipt(
+                receipt = IssueReceipt(
                     repository=self.scope[0],
                     number=self.scope[1],
                     title=self.issues._issue(args).title,
@@ -129,13 +134,20 @@ class IssueActionsWorkflow(Workflow):
                 raise ToolFailure(
                     "invalid_header", "issue header cannot form a bounded receipt"
                 ) from None
-            self.effect(
-                "acknowledge_issue",
-                "issue.commented",
-                repository=self.scope[0],
-                number=str(self.scope[1]),
-                body="Acknowledged; triage pending.",
-            )
+            self._acknowledgement_started = True
+            try:
+                self.effect(
+                    "acknowledge_issue",
+                    "issue.commented",
+                    repository=self.scope[0],
+                    number=str(self.scope[1]),
+                    body="Acknowledged; triage pending.",
+                )
+            except Exception:
+                raise ToolFailure(
+                    "outcome_uncertain", "Acknowledgement outcome is unconfirmed; reconcile first"
+                ) from None
+            self.receipt = receipt
         return ToolResult(self.receipt.model_dump_json())
 
     def tool_comment_ack_issue(self, args: Mapping[str, str]) -> ToolResult:

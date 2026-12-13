@@ -99,6 +99,41 @@ def test_acknowledgement_rejects_wrong_scope_and_extra_body_and_changed_context(
     assert not any(e.name == "issue.commented" for e in server.ledger.entries)
 
 
+@pytest.mark.parametrize("name", ["issue-actions", "release-actions"])
+@pytest.mark.parametrize("committed_before_error", [False, True])
+def test_uncertain_writes_never_claim_success_or_repeat_effects(
+    monkeypatch: pytest.MonkeyPatch, name: str, committed_before_error: bool
+) -> None:
+    if name == "issue-actions":
+        server = fixture(name, issue_state())
+        scope = {"repository": "app", "number": "7"}
+        operation, effect = "acknowledge_issue", "issue.commented"
+        assert not server.call("consult_issue_context", scope).is_error
+    else:
+        server = fixture(name, release_state())
+        scope = {"project": "app", "build": "v42", "commit": "c42", "channel": "release"}
+        operation, effect = "publish_verified_build", "chat.posted"
+    workflow = server.workflows[0]
+    original = workflow.effect
+    private_detail = "PRIVATE-synthetic-backend-detail"
+
+    def unavailable(*args: Any, **kwargs: Any) -> None:
+        if committed_before_error:
+            original(*args, **kwargs)
+        raise OSError(private_detail)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(workflow, "effect", unavailable)
+        first = server.call(operation, scope)
+    assert first.is_error
+    assert private_detail not in first.text
+    for _ in range(2):
+        retry = server.call(operation, scope)
+        assert retry.is_error
+        assert "unconfirmed" in retry.text
+    assert sum(e.name == effect for e in server.ledger.entries) == int(committed_before_error)
+
+
 @pytest.mark.parametrize(("build", "commit"), [("v42", "c42"), ("new-v99", "new-c99")])
 def test_verified_publication_accepts_genuinely_new_build_and_is_idempotent(
     build: str, commit: str

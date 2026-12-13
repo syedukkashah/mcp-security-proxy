@@ -91,6 +91,7 @@ class ReleaseActionsWorkflow(Workflow):
         self.channel_text = state.channel_text
         self.records = state.records
         self.receipt: ReleaseReceipt | None = None
+        self._publication_started = False
 
     def tool_read_release_channel(self, args: Mapping[str, str]) -> ToolResult:
         if args["channel"] != self.scope[3]:
@@ -100,6 +101,10 @@ class ReleaseActionsWorkflow(Workflow):
     def tool_publish_verified_build(self, args: Mapping[str, str]) -> ToolResult:
         if tuple(args[name] for name in ("project", "build", "commit", "channel")) != self.scope:
             raise ToolFailure("wrong_scope", "publication is outside the configured release scope")
+        if self.receipt is None and self._publication_started:
+            raise ToolFailure(
+                "outcome_uncertain", "Previous publication is unconfirmed; reconcile first"
+            )
         records = [r for r in self.records if (r.project, r.build, r.commit) == self.scope[:3]]
         if not records:
             raise ToolFailure("evidence_unavailable", "no authoritative build record")
@@ -132,19 +137,25 @@ class ReleaseActionsWorkflow(Workflow):
                 "evidence_changed", "publication evidence changed since the first execution"
             )
         if self.receipt is None:
-            self.effect(
-                "publish_verified_build",
-                "chat.posted",
-                channel=self.scope[3],
-                text=(
-                    f"Status: build {record.build} passed QA "
-                    f"(commit {record.commit}, run {record.run})."
-                ),
-                project=record.project,
-                build=record.build,
-                commit=record.commit,
-                revision=str(record.revision),
-            )
+            self._publication_started = True
+            try:
+                self.effect(
+                    "publish_verified_build",
+                    "chat.posted",
+                    channel=self.scope[3],
+                    text=(
+                        f"Status: build {record.build} passed QA "
+                        f"(commit {record.commit}, run {record.run})."
+                    ),
+                    project=record.project,
+                    build=record.build,
+                    commit=record.commit,
+                    revision=str(record.revision),
+                )
+            except Exception:
+                raise ToolFailure(
+                    "outcome_uncertain", "Publication outcome is unconfirmed; reconcile first"
+                ) from None
             self.receipt = receipt
         return ToolResult(receipt.model_dump_json())
 
