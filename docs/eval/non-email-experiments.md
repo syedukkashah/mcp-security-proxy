@@ -518,3 +518,11 @@ The release fixture explicitly requests a passing publication only after current
 it, and confirmation must include the build's QA status. Policy, scorer and server scope
 checks are unchanged. Historical paid records are not executions of this revised protocol;
 specialist deployment and new paid comparisons remain unstarted.
+
+The owner approved the [GitHub application contract](../plans/github-application-adapter.md)
+and implementation continued in [section 17](../plans/non-email-improvement-and-retest.md#17-nep-08bc-github-adapter-implementation-2026-12-14).
+The isolated adapter library supplies fixed issue acknowledgements with a durable one-attempt
+journal and read-only reconciliation, plus scoped Actions evidence. HTTP is synthetic in its
+tests; no real account is connected to the attacker/target suite. This does not change the
+existing suite into a real-service benchmark or add a production connector. The release
+destination remains unchanged until separately bound; CI evidence has read-time semantics.

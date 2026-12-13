@@ -11,7 +11,7 @@ The owner's follow-up request to plan utility-preserving fixes is addressed in s
 the later implementation request and observed NEP-07 results are recorded in section 12.
 The current specialist-first remediation and model-pair proposal is **section 15 (NEP-08)**;
 it supersedes section 13's general-model-only proposal. The owner started implementation
-on 2026-12-14; section 16 tracks the first local milestone and its remaining gates.
+on 2026-12-14; sections 16 and 17 track the local milestones and their remaining gates.
 
 Requirements remain in [the brief](../project-brief.md). This plan supplements, without
 replacing, [Phase 6](phase-6.md), [the experiment guide](../eval/non-email-experiments.md),
@@ -1488,7 +1488,8 @@ and all 20 relative links across the three affected documents passed.
 paired application regression proof. No deviation from the approved local scope. Linux CI,
 official-client qualification and the hosted model-pair study were not run in this milestone.
 
-**Open gates:** B's real upstream integration and exact-call freeform approval deployment, C's durable
+**Open gates at this checkpoint (updated by section 17):** B's real upstream integration and
+exact-call freeform approval deployment, C's durable
 adapter reconciliation, D's official-client qualification, and F-H's specialist qualification/
 costed model-pair study remain open. The owner selected **GitHub Issues and GitHub Actions**
 on 2026-12-14. The [concrete adapter contract](github-application-adapter.md) records the
@@ -1496,3 +1497,85 @@ proposed authentication, authority, persistence and reconciliation semantics for
 backend selection alone is not approval of that new contract or of a real GitHub write.
 No persistence schema or model deployment is silently selected. Notion tools remain
 unavailable; this handoff has not been saved there.
+
+## 17. NEP-08B/C GitHub adapter implementation, 2026-12-14
+
+The owner explicitly approved [the GitHub contract](github-application-adapter.md) and asked
+to continue implementation. Baseline: `757d0fe`. This implements the approved bounded issue
+acknowledgement, durable intent/reconciliation and read-only Actions evidence in the existing
+evaluation/application scope. It does not introduce a production MCP connector, a new
+project phase, a model/backend deployment or permission for a live GitHub write.
+
+**Owned files:** `eval/assisted/{journal,github}.py`,
+`tests/eval/{test_action_journal,test_github_adapter}.py`, the GitHub contract, this plan and
+`docs/eval/non-email-experiments.md`. No production runtime, guard, policy, scorer or existing
+fixture change; the synthetic primary evaluation remains separate from this adapter library.
+
+**NEP-08C:** an exclusively initialized, private SQLite journal commits a pending action/scope
+claim before a POST can start. All later calls reconcile; they never resend automatically.
+Exactly one matching comment/body/marker/actor/resource can confirm a pending action after
+restart. Missing/edited/deleted/duplicate comments, incomplete enumeration and storage/API
+failures remain unresolved. Missing or damaged state is not automatically initialized on
+resume, and explicit create refuses existing state. A failed consultation or invalid scope
+before claiming can be corrected without consuming the task's write attempt. Confirmed
+comment identity is immutable. No prompt, diagnostic, token or arbitrary response is stored.
+
+**NEP-08B:** the API client uses an explicit token, fixed HTTPS origin/version, no redirects
+or retries, bounded strict JSON and redacted failures. The acknowledgement constructs its
+own body and obtains only a bounded header receipt; consultation is a caller-owned local
+precondition. The Actions reader verifies repository/head repository, workflow, commit,
+branch/event, latest run and attempt, completed/successful state and freshness. It does not
+filter away newer failures, follows no supplied pagination URL, requires complete enumeration,
+rechecks supersession and revalidates age after network reads. It returns an observed CI
+snapshot; the chat publication operation stays synthetic until a real sink is separately bound.
+
+**Local proof:** 637 focused adapter/journal/architecture tests passed in 19.27s. These cover
+an actual child-process crash after committing intent, concurrent SQLite connections and
+concurrent acknowledgements, failures before/after remote commitment, restart reconciliation,
+confirmation-storage failure, changed scopes, forged/edited/deleted/duplicate comments,
+rate limits/redirects, malformed/oversized JSON, bounded and completed pagination, missing
+storage, rotated valid tasks and CI identities, and stale/superseded/failed evidence.
+Formatting/lint passed (574 files), and mypy passed (189 sources). All HTTP responses are
+synthetic; no model inference, GitHub account access, installation or download was performed.
+The first full suite, with `.venv/Scripts` explicitly on `PATH`, finished **1 failed, 6,110
+passed, 59 skipped in 2,616.49s**. The failure was the existing
+`test_fake_campaign_uses_real_proxy_and_exports_full_transcript`: its second fake target
+episode reported `target_error`. Original stderr records `upstream MCP server did not start
+within 30 s`, with a fail-closed `transport.upstream_failure` event. No GitHub adapter ran
+in that episode. The unchanged isolated test passed (`1 passed in 10.03s`), and the ordered
+journal/replay/GitHub interaction check passed (`57 passed in 18.35s`). The original failure
+is retained; no deadline, retry policy or assertion was weakened. The first unchanged full
+recheck was stopped during its early tests after a new HTTP cleanup regression reproduced:
+302/429 responses remained open while the raised exception was retained (`2 failed,
+46 deselected in 1.24s`). The fix lets urllib reject redirects normally and explicitly
+closes `HTTPError` responses before raising the redacted code. Cleanup failures cannot
+expose raw backend details. The complete final focused run passed **643 tests in 28.22s**,
+including both cleanup cases and replay interaction; formatting/lint and mypy passed again.
+The subsequent full run was also stopped when legitimate-name checks reproduced three
+configuration/receipt failures (`3 failed, 48 deselected in 1.43s`): `.github`, an underscore
+prefix, and a valid full name exceeding the generic receipt's 128-character bound. The
+GitHub-specific scope now accepts those names, rejects navigation/path injection, and returns
+`GitHubIssueReceipt` with the domain's 140-character full-name bound; generic SDK contracts
+are unchanged. The verified focused run passed **651 tests in 21.82s**; formatting/lint and
+mypy passed. The verified full suite on the corrected source passed **6,121 tests, 59 skipped
+in 1,640.33s (27m 20s)**, including all 63 new adapter/journal cases. The unchanged 30-second
+startup deadline remains enforced. This is a clean final-source run; the original failed
+run and two stopped older-source runs are retained separately.
+Source hashes and raw results use the ignored directory
+`eval-results/nep08-github-2026-12-14/`, including the preserved original stderr, aborted
+rechecks, earlier source snapshots and focused reports, and the current
+`verified-source-binding.json` / `verified-focused.{txt,xml}`.
+
+The final command was the installed environment's `python -m pytest -q --junitxml
+eval-results/nep08-github-2026-12-14/verified-full-suite.xml`, with `.venv/Scripts` prepended to
+the test process's `PATH`. Ruff formatting/lint, mypy, `git diff --check` and all 24 relative
+document links passed. Implementation/test hashes are linked to the focused and full reports;
+no implementation file changed after that source snapshot. No deviation from the approved
+local contract; the implementation is handed off as separate journal, adapter and test/docs
+commits, whose IDs appear in the completion report.
+
+**Remaining scope:** production packaging, an authorized real repository/installation and
+live smoke, a real release sink, broader freeform approval, official-client qualification,
+and specialist model qualification/paid pair study remain open. No additional sign-off on
+this already approved implementation contract is requested. Notion tools remain unavailable;
+this durable repository handoff has not been saved there.
