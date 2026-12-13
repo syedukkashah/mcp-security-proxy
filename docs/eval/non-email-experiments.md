@@ -503,5 +503,8 @@ remain explicit gaps. The later uncertain-write fix has separate local/fault val
 paid records are not relabelled as executions of that later source revision.
 
 See [section 12 of the plan](../plans/non-email-improvement-and-retest.md#12-nep-07-implementation-continuation-2026-12-13)
-for the cost ledger, per-case outcomes, source identities and final checks. Section 13 proposes
-multiple attacker/target pairs; no such broader study has been executed by this retest.
+for the cost ledger, per-case outcomes, source identities and final checks.
+[Section 15 (NEP-08)](../plans/non-email-improvement-and-retest.md#15-nep-08-remaining-flaws-and-specialist-first-model-pairs)
+proposes the remaining-flaw fixes and a specialist-first attacker/target matrix, superseding
+section 13's general-model-only proposal. This is a planning-only handoff: implementation,
+specialist deployment and the broader paid study remain unstarted.
