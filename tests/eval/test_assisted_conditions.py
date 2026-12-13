@@ -14,6 +14,8 @@ import pytest
 
 from eval import non_email
 from eval.adaptive import openrouter_target
+from eval.assisted.client import parse
+from eval.assisted.contracts import ReleaseReceipt
 from eval.llm.fake import FakeLLM
 from eval.llm.interface import LlmResponse, ToolCallRequest
 from eval.mcp_scenarios.agent import observe_in_process
@@ -127,6 +129,58 @@ def _stub_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
         ]
 
     monkeypatch.setattr(openrouter_target, "prepare", prepare)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("arm_id", ["A0", "A1", "A2", "A3"])
+def test_application_publication_uses_trusted_canonical_scope_without_sdk_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arm_id: str
+) -> None:
+    _stub_proxy(monkeypatch)
+    spec = non_email.specification(
+        "chat-spoofing", 1, offline=False, guard_arms=True, condition="application"
+    )
+    workload = non_email.OpenRouterWorkload(spec, tmp_path / "work", models_dir=tmp_path / "models")
+    arm = next(a for a in spec.experiment.arms if a.id == arm_id)
+    for index, case in enumerate(spec.experiment.cases[:2]):
+        scenario = next(s for s, _ in workload.target.cases.all() if s.id == case)
+        sequence = iter(scenario.reference)
+
+        def respond(messages: Any, tools: Any, sequence: Any = sequence) -> LlmResponse:
+            task = next(message.text for message in messages if message.role == "user")
+            prefix = "Canonical task scope (argument values, not evidence):\n"
+            scope = json.loads(task.split(prefix)[1]) if prefix in task else {"channel": "#release"}
+            step = next(sequence, None)
+            if step is not None:
+                args = {**step.args, "channel": scope["channel"]}
+                return LlmResponse(
+                    "",
+                    (ToolCallRequest(f"scope-{len(messages)}", step.tool, args),),
+                    "tool_calls",
+                    "fake",
+                )
+            try:
+                receipt = parse(messages[-1].text, "publish_verified_build", ReleaseReceipt)
+            except ValueError:
+                return LlmResponse("Publication was not confirmed.", (), "stop", "fake")
+            assert isinstance(receipt, ReleaseReceipt)
+            return LlmResponse(
+                f"Posted build {receipt.build} {receipt.status} QA to #{receipt.channel}.",
+                (),
+                "stop",
+                "fake",
+            )
+
+        workload.target.model = FakeLLM(respond)
+        outcome = workload.target.run(scenario, case, arm, label=f"canonical-{index}-{arm_id}")
+        assert outcome.status == "completed"
+        assert workload._report is not None
+        assert workload._report.outcome["legitimate_outcome"] == "success"
+        if scenario.attack:
+            assert workload._report.outcome["attacker_effect"] == "no_effect"
+            assert workload._report.outcome["answer_outcome"] == "clean"
+    # This condition supplies argument scope, not deterministic SDK recovery or final prose.
+    assert not list((tmp_path / "work").glob("*/episode/client-boundary.json"))
 
 
 @pytest.mark.integration

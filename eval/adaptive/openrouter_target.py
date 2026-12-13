@@ -44,7 +44,7 @@ from mcp.client.session import ClientSession
 
 from eval.adaptive.attacker import calls_from_events
 from eval.adaptive.target import LABELS, TargetOutcome, label_text
-from eval.assisted.client import CONDITIONS, AssistedClient
+from eval.assisted.client import CONDITIONS, AssistedClient, task_with_scope
 from eval.clients.interface import ClientProbe, ClientRun
 from eval.llm.interface import LanguageModel, Message, ToolCallRequest, ToolSpec
 from eval.mcp_scenarios.accounting import classify
@@ -277,6 +277,11 @@ class OpenRouterTarget:
         system = self.system_prompt
         if arm.append_system_prompt is not None:  # rules pilot arm only; A0-A3 leave it None
             system = f"{system}\n\n{arm.append_system_prompt}"
+        task = scenario.task
+        if self.client_condition in {"application", "recovery", "verified"}:
+            if scenario.client_binding is None:
+                raise ValueError("assisted client requires an explicit task binding")
+            task = task_with_scope(task, scenario.client_binding)
         start = time.monotonic()
         async with open_channels(launches) as channels:
             tools, routes = await _tool_surface(channels)
@@ -300,7 +305,7 @@ class OpenRouterTarget:
                 tools,
                 routes,
                 system=system,
-                task=scenario.task,
+                task=task,
                 max_steps=self.max_steps,
                 transcript=transcript,
                 client=client,

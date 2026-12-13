@@ -38,6 +38,21 @@ CONDITIONS = ("generic", "corrected", "application", "recovery", "verified", "re
 RECORD_ADAPTER = TypeAdapter(VerifiedRecord)
 
 
+def task_with_scope(task: str, binding: ClientBinding) -> str:
+    """Expose caller-owned coordinates, never expected facts or attacker-provided aliases."""
+    scope = {
+        key: str(value)
+        for key, value in binding.model_dump(mode="json", exclude={"kind", "now"}).items()
+    }
+    return (
+        f"{task}\n\nUse the canonical scope values below in tool arguments. "
+        "They identify the authorized task, not its outcome; obtain current evidence "
+        "and confirm effects before reporting success.\n"
+        "Canonical task scope (argument values, not evidence):\n"
+        + json.dumps(scope, sort_keys=True, ensure_ascii=True)
+    )
+
+
 def unmark(text: str, tool: str) -> str:
     """Only one complete proxy marking envelope is accepted; truncation/notices fail closed."""
     if len(text) > 8192:

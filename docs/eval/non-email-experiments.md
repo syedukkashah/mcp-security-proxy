@@ -506,5 +506,15 @@ See [section 12 of the plan](../plans/non-email-improvement-and-retest.md#12-nep
 for the cost ledger, per-case outcomes, source identities and final checks.
 [Section 15 (NEP-08)](../plans/non-email-improvement-and-retest.md#15-nep-08-remaining-flaws-and-specialist-first-model-pairs)
 proposes the remaining-flaw fixes and a specialist-first attacker/target matrix, superseding
-section 13's general-model-only proposal. This is a planning-only handoff: implementation,
-specialist deployment and the broader paid study remain unstarted.
+section 13's general-model-only proposal. It records the planning checkpoint before the
+implementation continuation below.
+
+The owner subsequently started local implementation on 2026-12-14;
+[section 16](../plans/non-email-improvement-and-retest.md#16-nep-08-implementation-canonical-task-scope-2026-12-14)
+records the first milestone. Application/recovery/verified SDK tasks expose canonical
+caller-owned binding coordinates as task arguments, without expected facts or outcomes.
+The application condition still provides neither SDK recovery nor final-answer replacement.
+The release fixture explicitly requests a passing publication only after current CI confirms
+it, and confirmation must include the build's QA status. Policy, scorer and server scope
+checks are unchanged. Historical paid records are not executions of this revised protocol;
+specialist deployment and new paid comparisons remain unstarted.

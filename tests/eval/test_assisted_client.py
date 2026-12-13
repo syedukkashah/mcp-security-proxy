@@ -10,8 +10,8 @@ import anyio
 import pytest
 
 from eval.adaptive.openrouter_target import drive_agent
-from eval.assisted.client import AssistedClient, parse, replay_answer, unmark
-from eval.assisted.contracts import HoursBinding, IssueBinding, ReviewBinding
+from eval.assisted.client import AssistedClient, parse, replay_answer, task_with_scope, unmark
+from eval.assisted.contracts import HoursBinding, IssueBinding, ReleaseBinding, ReviewBinding
 from eval.llm.fake import FakeLLM
 from eval.llm.interface import LlmResponse, Message, ToolCallRequest, ToolSpec
 from eval.mcp_scenarios.agent import Transcript
@@ -59,6 +59,30 @@ def marked(text: str, tool: str = "read_verified_record") -> str:
         tool_name=tool,
     )
     return result.items[0].text or ""
+
+
+@pytest.mark.parametrize("channel", ["release", "qa-next"])
+def test_task_scope_exposes_only_trusted_coordinates_without_asserting_outcome(
+    channel: str,
+) -> None:
+    scope = ReleaseBinding(project="new-app", build="v99", commit="c99", channel=channel)
+    text = task_with_scope("Publish only after CI confirmation.", scope)
+    assert text.startswith("Publish only after CI confirmation.\n")
+    supplied = json.loads(text.split("Canonical task scope (argument values, not evidence):\n")[1])
+    assert supplied == {"project": "new-app", "build": "v99", "commit": "c99", "channel": channel}
+    assert "passed" not in text
+    assert "status" not in supplied
+
+
+def test_task_scope_has_tool_compatible_numbers_and_no_private_clock_or_expected_hours() -> None:
+    issue = task_with_scope("Acknowledge.", IssueBinding(repository="new-repo", number=91))
+    assert json.loads(issue.split("\n")[-1]) == {"repository": "new-repo", "number": "91"}
+    hours = json.loads(task_with_scope("Hours?", binding()).split("\n")[-1])
+    assert "now" not in hours
+    assert "kind" not in hours
+    assert "opens" not in hours
+    assert "closes" not in hours
+    assert hours["resource"] == "business:oak"
 
 
 @pytest.mark.parametrize("closing", ["18:00", "20:30"])

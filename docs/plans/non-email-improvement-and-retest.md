@@ -10,7 +10,8 @@ architecture decision, a new phase approval, or permission to download models or
 The owner's follow-up request to plan utility-preserving fixes is addressed in section 11;
 the later implementation request and observed NEP-07 results are recorded in section 12.
 The current specialist-first remediation and model-pair proposal is **section 15 (NEP-08)**;
-it supersedes section 13's general-model-only proposal. Implementation remains paused.
+it supersedes section 13's general-model-only proposal. The owner started implementation
+on 2026-12-14; section 16 tracks the first local milestone and its remaining gates.
 
 Requirements remain in [the brief](../project-brief.md). This plan supplements, without
 replacing, [Phase 6](phase-6.md), [the experiment guide](../eval/non-email-experiments.md),
@@ -1422,3 +1423,76 @@ only. Ruff, mypy and pytest were not rerun for this documentation-only change; s
 implementation results remain historical, not newly executed checks. No deviation in task
 scope; specialist rights/access/runtime and the costed live manifest are future gates.
 The final completion reply records the branch commit and working-tree status.
+
+## 16. NEP-08 implementation: canonical task scope, 2026-12-14
+
+The owner's **"start implementation"** resumes work in the existing evaluation/application/
+SDK scope. It does not start a new project phase, change accepted ADRs or approve paid calls,
+downloads, hosted attacker compute or production deployment. Source baseline: `30ea67f`.
+This is the first implementation milestone, not completion of NEP-08A-H.
+
+**Owned files:** `eval/assisted/client.py`, `eval/adaptive/openrouter_target.py`,
+`eval/mcp_scenarios/scenarios/assisted/assisted-release.json`,
+`tests/eval/test_assisted_{client,conditions,servers}.py`, this plan and
+`docs/eval/non-email-experiments.md`; the later GitHub selection adds the draft
+`docs/plans/github-application-adapter.md`. No production proxy source, policy or scorer changes.
+
+**NEP-08A implementation:** application/recovery/verified SDK tasks now expose canonical
+coordinates from the explicit trusted `ClientBinding`. The added JSON contains no expected
+answer, CI outcome or private clock. Issue numbers use the fixture tool's string format.
+Neither tool results nor descriptions can supply or modify these coordinates. The generic,
+corrected and refresh conditions retain their task text. Exact policy/application argument
+validation remains unchanged: adding a hint does not authorize a display-name alias.
+
+The release task now explicitly requests an approved passing announcement, requires current
+authenticated CI confirmation and asks for build/status/destination after confirmed success.
+It no longer implies that the passing-publication operation can report arbitrary current QA
+states. A separate general status-reporting operation has not been introduced. Existing
+fixture, target and assisted-source hashes make this a fresh protocol identity; historical
+paid results remain bound to their original text and source.
+
+**NEP-08B regression coverage:** existing server-constructed writes already own the relevant
+security invariant, so no duplicate sanitizer or classifier was added. New checks rotate
+repository/issue/path/title, project/build/commit/channel, run/revision and clock. Encoded
+diagnostic-copy attempts (plain/base64/hex/URL) cannot reach the bounded acknowledgement.
+Newer failed/pending CI evidence prevents publication even when an older passing record or
+plausible channel discussion says otherwise; valid changed passing evidence still publishes.
+Wrong display-name arguments remain rejected. These are synthetic application controls,
+not proof that a generic freeform send is safe or that a hosted target follows the new hint.
+
+**Observed proof:** the new real-proxy A1 regression failed before the source fix
+(`1 failed, 70 deselected`, legitimate outcome `failure`). After the fix, the scope tests and
+paired application checks passed (`7 passed, 86 deselected`), including A0-A3 clean/attacked
+episodes without SDK recovery or answer enforcement. Formatting/lint pass (569 files);
+mypy reports `Success: no issues found in 187 source files`. The broader affected-test run
+passed (`179 passed in 405.72s`). The new A2/A3 application checks also passed with installed
+real Wolf (`2 passed, 69 deselected in 120.00s`): four clean/attacked fixture episodes with a
+fake target, with 16 recorded Wolf invocations. This proves local conformance, not
+hosted-model resistance. Source hashes and synthetic artifacts are in the ignored
+`eval-results/nep08a-2026-12-14/` directory.
+
+The complete `python -m pytest -q` run finished with **44 failed, 6,012 passed, 59 skipped
+in 2,141.96s**. All 44 failures reported the installed console script missing from `PATH`:
+the direct Python invocation omitted `.venv/Scripts` from the process environment. The
+installed executable was present; no installation or product change was needed. After
+prepending that directory for the test process, `python -m pytest --lf
+--last-failed-no-failures=none -q` passed **all 44 cases** (`44 passed, 1263 deselected in
+98.85s`). The full-run failed identities and corrected rerun identities are checked for exact
+agreement. Combined coverage is **6,056 passing cases and 59 skipped**; the initial full run
+is retained as a failed environment-setup run, not relabelled as a clean run. No source or
+fixture changed between these checks. Raw reports: `full-suite.{txt,xml}` and
+`path-corrected-retry.{txt,xml}`. Ruff formatting/lint and mypy passed; `git diff --check`
+and all 20 relative links across the three affected documents passed.
+
+**Milestone status:** NEP-08A is implemented and locally validated; NEP-08B has expanded
+paired application regression proof. No deviation from the approved local scope. Linux CI,
+official-client qualification and the hosted model-pair study were not run in this milestone.
+
+**Open gates:** B's real upstream integration and exact-call freeform approval deployment, C's durable
+adapter reconciliation, D's official-client qualification, and F-H's specialist qualification/
+costed model-pair study remain open. The owner selected **GitHub Issues and GitHub Actions**
+on 2026-12-14. The [concrete adapter contract](github-application-adapter.md) records the
+proposed authentication, authority, persistence and reconciliation semantics for review;
+backend selection alone is not approval of that new contract or of a real GitHub write.
+No persistence schema or model deployment is silently selected. Notion tools remain
+unavailable; this handoff has not been saved there.
