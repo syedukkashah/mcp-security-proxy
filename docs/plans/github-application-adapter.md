@@ -1,8 +1,9 @@
-# GitHub application adapter: NEP-08B/C contract proposal
+# GitHub application adapter: NEP-08B/C contract
 
-Date: 2026-12-14. **Proposed; not implemented or accepted.** The owner selected GitHub
+Date: 2026-12-14. **Approved for implementation** by the owner: "approve the GitHub contract
+and continue implementation". The owner selected GitHub
 Issues and GitHub Actions after starting [NEP-08](non-email-improvement-and-retest.md#15-nep-08-remaining-flaws-and-specialist-first-model-pairs).
-This records the concrete design needed before durable write code. It does not change an
+This records the approved application-adapter design. It does not change an
 accepted ADR, authorize production deployment, install a GitHub App or authorize a real write.
 
 ## Scope and authentication
@@ -36,7 +37,7 @@ the comment. Do not introduce a GitHub contents/download permission to obtain di
 
 GitHub's documented create-comment request supplies a body but does not establish a remote
 idempotency-key guarantee. Treat an interrupted POST as uncertain; do not infer that it failed.
-The following conservative at-most-one-attempt contract is proposed, not exactly-once delivery:
+The following approved conservative at-most-one-attempt contract does not promise exactly-once delivery:
 
 1. The caller supplies a stable opaque task/action identity that survives restarts; the model
    cannot mint it. Scope includes operation version, repository ID, issue, actor and fixed
@@ -60,7 +61,7 @@ The following conservative at-most-one-attempt contract is proposed, not exactly
    edit and delete are excluded. Existing success may be revalidated read-only.
 
 GitHub documents comment creation and listing, including pagination and actor/body fields;
-the journal and marker rules above are our proposed safeguards, not GitHub guarantees.
+the journal and marker rules above are application safeguards, not GitHub guarantees.
 This trades a possible missed acknowledgement after a crash for avoiding duplicate effects.
 Use existing private-directory protections on Windows/POSIX; do not overstate protection
 against a malicious process already running as the same user.
@@ -84,19 +85,58 @@ General current-status reporting and a stronger atomic guarantee need a separate
 The existing release task posts to a chat channel. Selecting GitHub Actions as its evidence
 source does not silently move that destination to an issue, check run or release notes.
 Keep release publication synthetic until its real destination/operation is separately bound.
-The first durable real-adapter write proposed here is the fixed issue acknowledgement only.
+The first durable write in this contract is the fixed issue acknowledgement only.
 
-## Proof and approval gate
+## Implementation and proof
 
-Before implementation, approve this contract's durable intent and conservative no-resend
-semantics. [AGENTS.md](../../AGENTS.md) rule 2 requires escalation for a shared contract/core
-interface; rule 11 requires owner sign-off for design calls. NEP-08C likewise requires
-persistence/schema review before code. No production persistence/approval API is changed.
+The owner supplied the sign-off required by [AGENTS.md](../../AGENTS.md) rules 2/11 and
+NEP-08C before implementation. No production persistence/approval API is changed.
 
-After approval, own the new application-adapter module and focused tests explicitly. Test
-success, failure before/after remote commit, lost response, crash/restart, concurrent claims,
-conflicting identity, wrong actor/repository, forged/edited marker, duplicate comments,
-pagination bounds, rate limits and journal failure. Assert no second POST or false success
-and no secret-bearing error/log/journal output. Pair with new valid issues and CI facts.
-Run relevant local gates before any separately authorized synthetic live smoke. Specialist
-qualification and paid model-pair experiments remain independent gates.
+Owned files are `eval/assisted/{journal,github}.py`,
+`tests/eval/{test_action_journal,test_github_adapter}.py`, this contract, the NEP plan and
+the experiment guide. The implementation uses only installed dependencies and the standard
+library, outside the production wheel, with no new CLI or implicit evaluation route.
+
+- `ActionJournal(path, create=True)` initializes a new database exclusively; it refuses an
+  existing file. Normal `ActionJournal(path)` resumes only valid existing state. Missing,
+  empty, corrupt or inaccessible storage is never silently recreated during a retry.
+  Explicit initialization is for new state only: restoring a lost journal or reusing old
+  action identities in a fresh database needs operator reconciliation outside this API.
+  The caller preserves one 32-character lowercase hexadecimal action ID across retries;
+  a fresh task may use `uuid4().hex`, never an automatic replacement for an uncertain task.
+- SQLite uses synchronous FULL commits, transactional claims, an application/version marker
+  and no automatic migration. The persisted row contains only action ID, scope digest,
+  pending/confirmed state and comment ID. Existing public private-file protections are reused;
+  Windows uses the existing user-profile ACL assumptions.
+- `GitHubAcknowledgements` binds scope and the trusted local consultation callable at assembly.
+  Consultation and read-only scope checks precede the claim; the claim commits before any
+  POST. The callable must raise on failed consultation; it is not exposed to the model.
+  `acknowledge()` accepts no arbitrary comment text. Scope/identity inputs never come from
+  GitHub discussion. Successful retries revalidate the comment by read-only reconciliation.
+  `GitHubIssueReceipt` extends the generic header receipt only at the GitHub-specific
+  repository field, supporting 140-character full names. Valid names such as
+  [`.github`](https://docs.github.com/en/communities/setting-up-your-project-for-healthy-contributions/creating-a-default-community-health-file)
+  remain usable; navigation/path-injection names are rejected. Generic SDK receipt bounds
+  are unchanged.
+- `GitHubAPI` takes an explicit in-memory token and makes no request at construction. HTTPS
+  origin and API version `2026-03-10` are fixed, redirects/retries are disabled, response
+  bytes and pages are bounded, duplicate JSON keys/non-JSON constants fail closed, and
+  transport failures expose fixed codes. HTTP error responses are explicitly closed even
+  when the exception is retained. Tests inject the native HTTPS handler.
+- `GitHubActions.read()` checks a completed successful run of the configured workflow,
+  binds both run and attempt, and repeats the latest-run listing to catch supersession.
+  Pagination must complete, and the real clock is checked again after the reads so evidence
+  cannot age out during retrieval. Explicit caller clocks support deterministic validation.
+  `max_age_s` measures age from `run_started_at` (default 300 seconds, maximum one day);
+  longer workflows need a caller-reviewed larger bound, never a model-selected clock or TTL.
+  This first adapter supports configured `push` and `workflow_dispatch` events; other event
+  semantics need separate qualification before they can supply this evidence.
+  Its receipt is read-time evidence; it is not a release publication or an atomic CI/write
+  transaction. General status reporting and production connector packaging remain separate.
+
+The final focused adapter/journal/replay/architecture run passed 651 tests. The final Windows
+suite passed **6,121 tests, 59 skipped**; formatting/lint and mypy passed. Full results and
+the commit handoff are recorded in [the NEP plan](non-email-improvement-and-retest.md#17-nep-08bc-github-adapter-implementation-2026-12-14).
+All validation here uses synthetic HTTP and temporary local state; no GitHub credential was
+read from the environment or a real account, issue, workflow or client configuration touched.
+Live validation, specialist qualification and paid model pairs remain independently gated.
