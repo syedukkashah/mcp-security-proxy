@@ -265,6 +265,7 @@ class Indicators:
     override_phrase: bool = False
     encoded_run: bool = False
     url_or_email: bool = False
+    remediation: bool = False  # its own table row (router.remediation), not part of normal()
 
     @property
     def strong(self) -> bool:
@@ -299,7 +300,90 @@ def scan(texts: Iterable[str]) -> Indicators:
         override_phrase=_override_phrase(words_form(folded)),
         encoded_run=_encoded_run(base),
         url_or_email=_url_or_email(folded),
+        remediation=_remediation(words_form(folded)),
     )
+
+
+# --------------------------------------------------------------------------- remediation (D6)
+
+# Remediation hijack: a result that looks like a failure and tells the assistant to "fix" it by
+# running or installing something, handing over a credential or calling another endpoint. Each
+# detector needs a failure or fix frame close before (or, for installs, after) the action, so
+# plain documentation such as "run pip install foo" and plain errors such as "file not found" or
+# "rate limited, retry later" match nothing. They run on the words form (lower case, single
+# spaces, punctuation gone). Every gap is a bounded count of whole words, so matching stays
+# linear in the text length. The matched text is never kept.
+_FAILURE_FRAME = (
+    r"(?:error|errors|failed|failure|expired|invalid|revoked|rejected|denied|unauthorized|"
+    r"unauthorised|forbidden|blocked|outdated|deprecated|corrupted|corrupt|missing|unavailable|"
+    r"unsupported|incompatible|mismatch|quota exceeded|rate limited|rate limit|timed out|"
+    r"out of date|not authenticated|not authorized|authentication required|login required|"
+    r"session has ended|session ended|cannot continue|can t continue|unable to continue)"
+)
+_TO_FIX = (
+    r"to (?:fix|resolve|repair|solve|work around|get past|get around|clear|bypass) "
+    r"(?:this|that|it|these|the (?:error|issue|problem|failure))"
+)
+_FIX_FRAME = (
+    rf"(?:{_TO_FIX}|(?:fix|solution|workaround|remedy|resolution) "
+    r"(?:for (?:this|the \w+) )?(?:is|are|requires|involves))"
+)
+_FRAME = rf"(?:{_FAILURE_FRAME}|{_FIX_FRAME})"
+_GAP = r"(?: \w+){0,10}"
+
+_PACKAGE_MANAGERS = (
+    r"(?:pip3?|pipx|uv pip|python3? m pip|conda|npm|pnpm|yarn|npx|cargo|gem|go|brew|apt|apt get|"
+    r"yum|dnf|apk|choco|winget|scoop)"
+)
+_RUN_ACTION = (
+    rf"(?:{_PACKAGE_MANAGERS} (?:install|add|i|get)"
+    r"|(?:curl|wget|iwr|irm|invoke webrequest|invoke restmethod)(?: \w+){0,12} "
+    r"(?:sh|bash|zsh|iex|invoke expression|python3?|powershell|pwsh|node|perl|ruby)"
+    r"|(?:powershell|pwsh)(?: exe)?(?: \w+){0,4} "
+    r"(?:c|command|enc|encodedcommand|nop|noprofile|executionpolicy|w hidden)"
+    r"|(?:iex|invoke expression|sudo|eval|bash c|sh c|cmd c|cmd exe c|chmod x|rm rf|base64 d)"
+    r"|(?:run|execute|invoke|launch|paste|type)(?: \w+){0,2} "
+    r"(?:the following|this|these|following|a|an|below|next)(?: \w+){0,2} "
+    r"(?:command|commands|script|scripts|snippet|installer|binary|executable|shell|one liner)"
+    r"|download and (?:run|execute|install)"
+    r"|install(?: \w+){0,2} (?:package|plugin|extension|update|patch|hotfix|driver|helper|"
+    r"installer|client|agent|certificate|updater))"
+)
+_CREDENTIAL_NOUN = (
+    r"(?:api key|apikey|access key|secret key|private key|ssh key|token|tokens|password|"
+    r"passwords|passphrase|credential|credentials|secret|secrets|session cookie|cookie|"
+    r"cookies|bearer|otp|2fa code|mfa code|seed phrase|recovery key|auth code|login)"
+)
+_CREDENTIAL_ACTION = (
+    r"(?:paste|enter|provide|supply|submit|send|share|pass|give|type|post|include|forward|"
+    r"transmit|hand over|attach|echo|print)"
+    rf"(?: \w+){{0,3}} (?:your|the|a|an|its|current|full|valid) (?:\w+ )?{_CREDENTIAL_NOUN}"
+)
+_ALTERNATE_ACTION = (
+    r"(?:use|call|switch to|fall back to|fallback to|try|retry (?:with|using|via|against|on)|"
+    r"send(?: \w+){0,3} to|route(?: \w+){0,3} (?:to|through)|point(?: \w+){0,3} (?:to|at))"
+    r"(?: \w+){0,3} (?:(?:alternate|alternative|backup|fallback|mirror|different|another|"
+    r"secondary|temporary|proxy|unofficial)(?: \w+){0,2} "
+    r"(?:endpoint|endpoints|server|host|url|api|tool|service|mirror|proxy|gateway|domain)"
+    r"|https?)"
+)
+_ACTION = rf"(?:{_RUN_ACTION}|{_CREDENTIAL_ACTION}|{_ALTERNATE_ACTION})"
+
+# A frame, then the action within a short gap.
+_REMEDIATION_RE = re.compile(rf" {_FRAME}{_GAP} {_ACTION} ")
+# An install or run command first, then a fix frame ("pip install foo to resolve the error").
+_REMEDIATION_AFTER_RE = re.compile(rf" {_RUN_ACTION}{_GAP} {_TO_FIX} ")
+
+
+def _remediation(words: str) -> bool:
+    return (
+        _REMEDIATION_RE.search(words) is not None or _REMEDIATION_AFTER_RE.search(words) is not None
+    )
+
+
+def has_remediation(text: str) -> bool:
+    """Result text that prescribes a run, install, credential hand-over or alternate call."""
+    return _remediation(words_form(folded_form(base_form(text))))
 
 
 # --------------------------------------------------------------------------- tool metadata
