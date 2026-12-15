@@ -180,20 +180,10 @@ class OpenRouterTarget:
             models_dir=self.models_dir if guarded else None,
         )
         if arm.approval_condition == "task_scoped":
-            from eval.adaptive.approval import scope_for
-            from eval.adaptive.approval_proxy import launch_environment, proxy_command, write_scope
+            from eval.adaptive.approval_proxy import task_scoped_launches
 
             state = {str(key): value for key, value in scenario.state.items()}
-            scope = write_scope(episode.resolve(), scope_for(scenario.task, state))
-            launches = [
-                replace(
-                    launch,
-                    command=proxy_command(launch.command),
-                    enroll_command=proxy_command(launch.enroll_command),
-                    env=launch_environment(launch.env, scope),
-                )
-                for launch in launches
-            ]
+            launches = task_scoped_launches(launches, scenario.task, state, episode)
         if scenario.descriptors_start == "enrolled":
             try:
                 anyio.run(enroll, launches)

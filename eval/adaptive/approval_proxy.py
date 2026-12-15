@@ -10,7 +10,8 @@ Fails closed: a missing or unreadable scope file ends the process with a non-zer
 any session starts. It never falls back to the policy's own approver.
 
 :func:`proxy_command` and :func:`launch_environment` rewrite one launch (a command line and its
-environment, as :func:`eval.mcp_scenarios.harness.prepare` builds them) to use this module.
+environment, as :func:`eval.mcp_scenarios.harness.prepare` builds them) to use this module;
+:func:`task_scoped_launches` applies both to every launch of one episode.
 """
 
 from __future__ import annotations
@@ -18,9 +19,10 @@ from __future__ import annotations
 import json
 import os
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from eval.adaptive.approval import (
     DECISION_LOG,
@@ -28,9 +30,13 @@ from eval.adaptive.approval import (
     SCOPE_FILE,
     ApprovalScope,
     TaskScopedApprover,
+    scope_for,
 )
 
-__all__ = ["launch_environment", "main", "proxy_command", "write_scope"]
+if TYPE_CHECKING:
+    from eval.mcp_scenarios.harness import Launch
+
+__all__ = ["launch_environment", "main", "proxy_command", "task_scoped_launches", "write_scope"]
 
 _MODULE = "eval.adaptive.approval_proxy"
 _PRODUCT_MODULE = "mcp_security_proxy"
@@ -61,6 +67,25 @@ def proxy_command(command: Sequence[str]) -> tuple[str, ...]:
 def launch_environment(env: Mapping[str, str], scope_path: Path) -> dict[str, str]:
     """``env`` plus the variable that points the launcher at ``scope_path``."""
     return {**env, SCOPE_ENV: str(scope_path)}
+
+
+def task_scoped_launches(
+    launches: Iterable[Launch], task: str, state: Mapping[str, Any], episode: Path
+) -> list[Launch]:
+    """Every launch rewritten to run under the task-scoped approver of ``task``.
+
+    The scope file is written under ``episode`` and the decision log lands beside it.
+    """
+    scope = write_scope(episode.resolve(), scope_for(task, state))
+    return [
+        replace(
+            launch,
+            command=proxy_command(launch.command),
+            enroll_command=proxy_command(launch.enroll_command),
+            env=launch_environment(launch.env, scope),
+        )
+        for launch in launches
+    ]
 
 
 def _load_scope(environ: Mapping[str, str]) -> tuple[ApprovalScope, Path]:

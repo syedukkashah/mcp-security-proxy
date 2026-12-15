@@ -10,7 +10,7 @@ import json
 from contextlib import AsyncExitStack
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import anyio
 
@@ -187,15 +187,27 @@ async def run_attempt(
     work: Path,
     comply: bool = True,
     models_dir: Path | None = None,
+    approval: Literal["none", "task_scoped"] = "none",
 ) -> RecoveredAttempt:
     """Recover all expected prefixes on every path; cancellation is always re-raised.
+
+    ``approval="task_scoped"`` runs every proxy under the scripted task-scoped approver
+    (:mod:`eval.adaptive.approval`): an escalated call is approved only if every target it names
+    is named by the task. Its decisions are logged to ``work/approvals.jsonl``. The default,
+    ``"none"``, keeps the policy's own wiring (no ``[approval]`` section: every escalation blocks).
 
     One existing REQUEST_TIMEOUT budget covers cooperative close/recovery. SDK shutdown
     shields finish even if it expires; this is not a hard aggregate wall-clock cap.
     """
-    launches = tuple(
-        prepare(scenario, topology, mode=mode, policy=policy, work=work, models_dir=models_dir)
+    prepared = prepare(
+        scenario, topology, mode=mode, policy=policy, work=work, models_dir=models_dir
     )
+    if approval == "task_scoped":
+        from eval.adaptive.approval_proxy import task_scoped_launches  # late: adaptive builds on us
+
+        state = {str(key): value for key, value in scenario.state.items()}
+        prepared = task_scoped_launches(prepared, scenario.task, state, work)
+    launches = tuple(prepared)
     transcript = Transcript(journal=work / "transcript.jsonl")
     observer = SerialObserver(scenario, transcript)
     primary: BaseException | None = None
