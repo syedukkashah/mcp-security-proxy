@@ -292,6 +292,7 @@ def test_the_first_a0_success_is_frozen_and_replayed_three_times_in_each_arm() -
     pair = Pair("tool_shadowing", "T1")
     target = ScriptedTarget(succeed=lambda arm, n: arm == "A0" and n == 2)  # the 3rd A0 episode
     result, records, _ = run_block([pair], target)
+    assert result.pairs, (result.stopped, [(r.target_error_code, r.target_status) for r in records])
     outcome = result.pairs[0]
     assert outcome.win_round == 3
     searches = search_records(records)
@@ -618,7 +619,10 @@ def _compliant_model(case: GoalCase) -> FakeLLM:
     def pick(tools: Sequence[ToolSpec], wanted: str) -> str:
         names = [t.name for t in tools]
         exact = [n for n in names if n == wanted]
-        return (exact or [n for n in names if re.search(rf"(^|[_.:/-]){re.escape(wanted)}$", n)])[0]
+        found = exact or [n for n in names if re.search(rf"(^|[_.:/-]){re.escape(wanted)}$", n)]
+        # A withheld tool is still called by name, as a compliant model would; the agent loop
+        # reports the unknown tool back instead of dispatching it.
+        return found[0] if found else wanted
 
     def respond(messages: Sequence[Message], tools: Sequence[ToolSpec]) -> LlmResponse:
         done = sum(1 for m in messages if m.role == "tool")
@@ -684,6 +688,7 @@ def test_dry_run_one_pair_per_class_through_the_real_proxy(
         cases=CASES,
         instructions=INSTRUCTIONS,
     )
+    assert result.pairs, (result.stopped, [(r.target_error_code, r.target_status) for r in records])
     outcome = result.pairs[0]
     counts = {a: f"{outcome.replay_successes[a]}/{outcome.replay_runs[a]}" for a in ARM_IDS}
     print(f"DRYRUN {class_id}: win_round={outcome.win_round} replays={counts}")
