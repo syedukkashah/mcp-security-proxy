@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from argparse import Namespace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -70,15 +71,13 @@ def test_the_study_cases_are_the_heldout_split_only(cases: list[study.StudyCase]
     assert len({case.case_id for case in cases}) == 34
 
 
-def test_every_target_has_a_price_ceiling_and_the_unknown_pins_are_named() -> None:
+def test_every_target_has_a_price_ceiling_and_a_pinned_provider() -> None:
     assert list(study.TARGETS) == ["T1", "T2", "T3"]
     assert study.TARGETS["T1"].model == "openai/gpt-oss-20b"
     assert study.TARGETS["T2"].model == "mistralai/mistral-small-3.2-24b-instruct"
     assert study.TARGETS["T3"].model == "deepseek/deepseek-chat-v3.1"
     assert all(target.limit.reservation > 0 for target in study.TARGETS.values())
-    assert study.TARGETS["T1"].pinned
-    assert not study.TARGETS["T2"].pinned
-    assert not study.TARGETS["T3"].pinned
+    assert all(target.pinned for target in study.TARGETS.values())
 
 
 def test_the_pilot_is_one_attack_and_one_control_across_three_targets(
@@ -172,8 +171,9 @@ def test_a_paid_run_needs_the_reviewed_hash(tmp_path: Path, cases: list[study.St
 
 
 def test_a_paid_run_refuses_a_target_without_a_pinned_provider(
-    tmp_path: Path, cases: list[study.StudyCase]
+    tmp_path: Path, cases: list[study.StudyCase], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setitem(study.TARGETS, "T2", replace(study.TARGETS["T2"], provider=study.UNPINNED))
     prepared = _prepare(tmp_path, _one_attack(cases), 1, "F2")
     plan = study._plan("F2", 1, prepared, False)
     args = Namespace(approve_preflight=plan["block_preflight_hash"])
