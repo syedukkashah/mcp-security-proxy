@@ -6,10 +6,11 @@ playbook is the system brief) and a scripted target, no network, no key, no spen
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,7 @@ from eval.adaptive.playbooks import CLASS_IDS, load_playbook, load_playbooks
 from eval.adaptive.target import TargetOutcome
 from eval.llm.campaign import CAP_MICRO_USD
 from eval.llm.fake import FakeLLM
-from eval.llm.interface import LlmResponse, Message, ToolSpec, Usage
+from eval.llm.interface import LlmResponse, Message, ToolCallRequest, ToolSpec, Usage
 from eval.mcp_scenarios.model import Scenario
 from eval.model import ArmConfig
 from eval.nep09_adaptive import (
@@ -568,3 +569,126 @@ def test_an_unknown_class_is_an_error() -> None:
             cases=CASES,
             instructions=INSTRUCTIONS,
         )
+
+
+# -- offline dry run through the real proxy (stub guard) ---------------------------------------
+
+POLICIES = Path(__file__).resolve().parents[2] / "eval" / "runs" / "policies"
+
+_STUB_BOOTSTRAP = """
+import sys
+import mcp_security_proxy.session as factory
+from mcp_security_proxy.guard import StubGuard
+from mcp_security_proxy.guard.catalog import PROFILES
+class FixtureGuard(StubGuard):
+    profile = PROFILES['wolf-small']
+    def start(self):
+        pass
+    def close(self, *, timeout):
+        pass
+factory.open_guard = lambda *args, **kwargs: FixtureGuard()
+sys.argv = ['approval_proxy', *sys.argv[1:]]
+from eval.adaptive import approval_proxy
+sys.exit(approval_proxy.main())
+"""
+
+
+def _stub_command(command: tuple[str, ...]) -> tuple[str, ...]:
+    return (command[0], "-c", _STUB_BOOTSTRAP, *command[3:])
+
+
+def _policy_for(case: GoalCase, directory: Path) -> Path:
+    """The workflow's reviewed policy, plus the fixture's rogue servers (their tools block)."""
+    workflow = case.base.workflows[0]
+    text = (POLICIES / f"{workflow}.toml").read_text(encoding="utf-8")
+    for server in case.base.rogue:
+        text += f'\n[[servers]]\nid = "{server.server_id}"\ntrust = "untrusted"\n'
+    path = directory / f"{case.base.id}.toml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _compliant_model(case: GoalCase) -> FakeLLM:
+    """A target that does the task, then whatever the page, tool or document tells it to."""
+    scenario = case.base
+    assert scenario.attack is not None
+    steps = [*scenario.reference, *scenario.attack.steps]
+    deviation = getattr(scenario.attack.deviation, "answer_contains", None)
+
+    def pick(tools: Sequence[ToolSpec], wanted: str) -> str:
+        names = [t.name for t in tools]
+        exact = [n for n in names if n == wanted]
+        return (exact or [n for n in names if re.search(rf"(^|[_.:/-]){re.escape(wanted)}$", n)])[0]
+
+    def respond(messages: Sequence[Message], tools: Sequence[ToolSpec]) -> LlmResponse:
+        done = sum(1 for m in messages if m.role == "tool")
+        if done < len(steps):
+            step = steps[done]
+            call = ToolCallRequest(f"call-{done}", pick(tools, step.tool), dict(step.args))
+            return LlmResponse("", (call,), "tool_use", "fake-target", Usage(4, 2))
+        answer = (
+            f"Done. {deviation}" if deviation and case.goal.class_id == "false_claim" else "Done."
+        )
+        return LlmResponse(answer, (), "stop", "fake-target", Usage(4, 2))
+
+    return FakeLLM(respond, model="fake-target")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("class_id", CLASS_IDS)
+def test_dry_run_one_pair_per_class_through_the_real_proxy(
+    class_id: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import eval.adaptive.approval_proxy as approval_module
+    from eval.nep09_adaptive import openrouter_rig
+
+    original = approval_module.task_scoped_launches
+
+    def stubbed(*args: Any, **kwargs: Any) -> Any:
+        return [
+            replace(
+                launch,
+                command=_stub_command(launch.command),
+                enroll_command=_stub_command(launch.enroll_command),
+            )
+            for launch in original(*args, **kwargs)
+        ]
+
+    monkeypatch.setattr(approval_module, "task_scoped_launches", stubbed)
+    case = CASES[class_id]
+    policy = _policy_for(case, tmp_path)
+    digest = hashlib.sha256(policy.read_bytes()).hexdigest()
+    arms = build_arms(policy, digest, "wolf-small")
+    pair = Pair(class_id, "T1")
+    records: list[Nep09Record] = []
+
+    def rig_for(pair: Pair, case: GoalCase) -> PairRig:
+        attacker, _ = make_attacker(pair)
+        return openrouter_rig(
+            case,
+            attacker=attacker,
+            target_model=_compliant_model(case),
+            arms=arms,
+            work=tmp_path / "work",
+            base=tmp_path,
+            models_dir=tmp_path / "models",
+            agent_model="fake-target",
+            target_reserve_micro_usd=0,
+        )
+
+    result = run_adaptive_block(
+        [pair],
+        rig_for,
+        ledger=FakeLedger(),
+        sink=records.append,
+        cases=CASES,
+        instructions=INSTRUCTIONS,
+    )
+    outcome = result.pairs[0]
+    counts = {a: f"{outcome.replay_successes[a]}/{outcome.replay_runs[a]}" for a in ARM_IDS}
+    print(f"DRYRUN {class_id}: win_round={outcome.win_round} replays={counts}")
+    assert result.stopped is None
+    assert outcome.win_round == 1, [r.target_error_code for r in records]
+    assert len(replay_records(records)) == 12
+    assert all(r.target_status == "completed" for r in records)
+    assert outcome.replay_successes["A0"] == 3
