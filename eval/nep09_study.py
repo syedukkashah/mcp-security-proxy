@@ -87,9 +87,9 @@ MAX_WALL_HOURS = 12  # manifest section 4: about 4-6 hours for the fixed blocks
 # the retry budget and finalize an unfinished episode; the driver also refuses to start capped.
 MAX_ATTEMPTS = 10
 
-# TODO(owner): OpenRouter provider tags for T2 and T3 are not recorded anywhere in the repository
-# or its docs (T1 is ``deepinfra/bf16``, ``docs/eval/non-email-experiments.md``). Look them up
-# online at the preflight review and replace the constant; ``--execute`` refuses ``UNPINNED``.
+# Provider tags were read from OpenRouter's public endpoints API on 2026-12-16 (tool calling
+# supported, price and context within the ceilings below): T2 ``deepinfra/fp8`` (USD 0.075 /
+# 0.20, 128k), T3 ``deepinfra/fp4`` (USD 0.25 / 0.95, 163,840). ``--execute`` refuses ``UNPINNED``.
 UNPINNED = "UNPINNED"
 
 
@@ -121,14 +121,14 @@ TARGETS: dict[str, StudyTarget] = {
         "T2",
         "mistralai/mistral-small-3.2-24b-instruct",
         "mistral-small-3.2-24b-instruct",
-        UNPINNED,
+        "deepinfra/fp8",
         Limit(131072, 0.1, 0.3, 1500),
     ),
     "T3": StudyTarget(
         "T3",
         "deepseek/deepseek-chat-v3.1",
         "deepseek-chat-v3.1",
-        UNPINNED,
+        "deepinfra/fp4",
         Limit(163840, 0.3, 1.1, 1500),
     ),
 }
