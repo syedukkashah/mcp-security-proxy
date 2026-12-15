@@ -1,8 +1,8 @@
 # NEP-09: attack coverage, missing defences and the specialist attack study
 
-**Status: proposed 2026-12-15; planning only.** This plan authorizes no implementation, paid
-inference, model download, live GitHub write or ADR change until the owner signs off on the
-gates in section 7. It follows [NEP-08](non-email-improvement-and-retest.md#15-nep-08-remaining-flaws-and-specialist-first-model-pairs)
+**Status: G0 approved by the owner 2026-12-15** (plan, including the withhold-by-default
+switch). ADR-0021 and ADR-0022 are drafted and await owner sign-off; no implementation, paid
+inference, model download or live GitHub write starts before the gates in section 7. It follows [NEP-08](non-email-improvement-and-retest.md#15-nep-08-remaining-flaws-and-specialist-first-model-pairs)
 and the [GitHub adapter contract](github-application-adapter.md).
 
 ## 1. Goal and the claim under test
@@ -148,9 +148,10 @@ A partial result is reported as partial, with the cells it covers.
 
 ## 6. ADRs needed
 
-- **ADR-0021 (proposed): metadata steering and namespace checks.** D1-D4: detectors,
-  pin-store-based cross-server checks, A1 withholding default and its configuration switch.
-- **ADR-0018 part B amendment or ADR-0022:** D5 value taint on outgoing arguments.
+- **[ADR-0021](../decisions/0021-metadata-steering-and-namespace.md) (proposed): metadata
+  steering and namespace checks.** D1-D4: detectors, pin-store-based cross-server checks, A1 withholding default and its configuration switch.
+- **[ADR-0022](../decisions/0022-outgoing-secret-taint.md) (proposed):** D5 value taint on
+  outgoing arguments, kept separate from ADR-0018 part B.
 - D6-D8 need no ADR unless D8 finds a missing approval rule.
 
 ## 7. Gates and order
