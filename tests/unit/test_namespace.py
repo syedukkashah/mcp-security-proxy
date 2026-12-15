@@ -74,6 +74,12 @@ def test_only_newer_side_has_a_finding() -> None:
     assert classify_names("a", ["read_file"], pins) == {}
 
 
+def test_equal_first_seen_is_a_finding_on_both_sides() -> None:
+    pins = (pin("a", "read_file", T0), pin("b", "read_file", T0))
+    assert classify_names("a", ["read_file"], pins) == {"read_file": NamespaceKind.COLLISION}
+    assert classify_names("b", ["read_file"], pins) == {"read_file": NamespaceKind.COLLISION}
+
+
 def test_same_server_and_distinct_names_have_no_finding() -> None:
     pins = (pin("a", "read_file", T0), pin("a", "read-file", T1), pin("b", "list_dir", T1))
     assert classify_names("a", ["read_file", "read-file"], pins) == {}

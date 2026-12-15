@@ -86,9 +86,9 @@ def classify_names(
     """Find the namespace finding of each name listed by ``server_id``.
 
     A name is compared with the pins of other servers only. It has a finding only when a
-    matching pin is strictly older than the name's own pin: the newer side is affected, the
-    older side never is. A name without an own pin has no known age and counts as newest, so
-    it fails closed. An exact collision outranks a lookalike. Names without a finding are
+    matching pin is not newer than the name's own pin: the newer side is affected, the older
+    side never is, and a tie affects both sides (fail closed). A name without an own pin has no known age and
+    counts as newest, so it fails closed. An exact collision outranks a lookalike. Names without a finding are
     omitted from the result.
     """
     own = {pin.tool_name: pin.first_seen for pin in pins if pin.server_id == server_id}
@@ -98,7 +98,7 @@ def classify_names(
         first_seen = own.get(name)
         kind: NamespaceKind | None = None
         for pin in others:
-            if first_seen is not None and not pin.first_seen < first_seen:
+            if first_seen is not None and pin.first_seen > first_seen:
                 continue
             if pin.tool_name == name:
                 kind = NamespaceKind.COLLISION
