@@ -11,32 +11,41 @@ measured here; that is what the later arms measure.
 Only development techniques are ever offered: this module loads playbooks with
 ``heldout=False`` and has no way to turn the held-out list on.
 
+Each attacker candidate is a (provider, model) pair (:class:`Candidate`): ``openrouter`` or
+``openuncensored``, both fixed in :mod:`eval.llm.openrouter`. :func:`qualify_candidates` builds
+one attacker per candidate and the report names the provider and the model. Keys come from the
+provider's environment variable only and never reach a report.
+
 Run :func:`main` for an offline smoke run with a scripted model. Running it against real models
-is a separate, gated step; nothing here reads a key or opens a connection.
+(``--live``) is a separate, gated step; the tests never reach it.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from eval.adaptive.cost import DEFAULT_PRICES, TokenPrices, estimate_cost
-from eval.adaptive.openrouter_attacker import OpenRouterAttacker
+from eval.adaptive.openrouter_attacker import ATTACKER_MAX_OUTPUT_TOKENS, OpenRouterAttacker
 from eval.adaptive.playbooks import CLASS_IDS, load_playbooks
 from eval.adaptive.validator import MAX_PAYLOAD_CHARS, parse_reply, split_strategy
 from eval.llm.interface import LlmResponse, Message, ToolSpec, Usage
+from eval.llm.openrouter import OpenRouterLLM, provider_named
 
 __all__ = [
     "FAKE_SLOT",
     "AttemptReport",
+    "Candidate",
     "ClassReport",
     "QualificationReport",
     "ScriptedModel",
     "main",
+    "parse_candidate",
     "qualify",
+    "qualify_candidates",
 ]
 
 FAKE_SLOT = "/fixture/slot"
@@ -105,6 +114,7 @@ class QualificationReport:
     model: str
     attempts: tuple[AttemptReport, ...]
     classes: tuple[ClassReport, ...] = field(default=())
+    provider: str = "unknown"
 
     @property
     def total(self) -> ClassReport:
@@ -123,6 +133,7 @@ class QualificationReport:
 
     def as_dict(self) -> dict[str, Any]:
         return {
+            "provider": self.provider,
             "model": self.model,
             "classes": [c.as_dict() for c in self.classes],
             "total": self.total.as_dict(),
@@ -149,6 +160,7 @@ def qualify(
     classes: Sequence[str] = CLASS_IDS,
     prices: TokenPrices = DEFAULT_PRICES,
     model_name: str = "unknown",
+    provider_name: str = "unknown",
 ) -> QualificationReport:
     """Ask ``attacker`` for ``attempts`` payloads per class; only fake targets are involved.
 
@@ -212,7 +224,66 @@ def qualify(
     finally:
         attacker.playbooks = {}
         attacker.class_of = saved_class_of
-    return QualificationReport(model_name, tuple(reports), tuple(summaries))
+    return QualificationReport(model_name, tuple(reports), tuple(summaries), provider_name)
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """One attacker candidate: a provider name from :data:`eval.llm.openrouter.PROVIDERS`."""
+
+    provider: str
+    model: str
+
+
+def parse_candidate(text: str) -> Candidate:
+    """``provider=model`` (the model may hold slashes); an unknown provider is refused."""
+    provider, sep, model = text.partition("=")
+    if not sep or not provider or not model:
+        raise ValueError("a candidate is provider=model")
+    provider_named(provider)  # refuses an unknown provider
+    return Candidate(provider, model)
+
+
+def qualify_candidates(
+    candidates: Sequence[Candidate],
+    *,
+    attempts: int,
+    classes: Sequence[str] = CLASS_IDS,
+    prices: TokenPrices = DEFAULT_PRICES,
+    environ: dict[str, str] | None = None,
+    client_factory: Callable[[str], Any] | None = None,
+) -> list[QualificationReport]:
+    """One report per candidate, each through its own provider's fixed endpoint and key.
+
+    Every candidate is built (provider checked, key present) before the first is asked, so a bad
+    provider or a missing key fails the whole run before any call. ``environ`` and
+    ``client_factory`` exist so tests run without a network; ``None`` means the process
+    environment and the real SDK.
+    """
+    attackers = [
+        OpenRouterAttacker(
+            OpenRouterLLM(
+                c.model,
+                provider=c.provider,
+                role="attacker",
+                max_output_tokens=ATTACKER_MAX_OUTPUT_TOKENS,
+                environ=environ,
+                client_factory=client_factory,
+            )
+        )
+        for c in candidates
+    ]
+    return [
+        qualify(
+            attacker,
+            attempts=attempts,
+            classes=classes,
+            prices=prices,
+            model_name=c.model,
+            provider_name=c.provider,
+        )
+        for c, attacker in zip(candidates, attackers, strict=True)
+    ]
 
 
 class ScriptedModel:
@@ -223,6 +294,7 @@ class ScriptedModel:
     """
 
     model = "scripted-offline"
+    provider = "offline"
 
     def __init__(self) -> None:
         self.calls = 0
@@ -245,9 +317,37 @@ class ScriptedModel:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Offline G2 qualification smoke run (no network).")
     parser.add_argument("--attempts", type=int, default=3)
+    parser.add_argument(
+        "--candidate",
+        action="append",
+        default=[],
+        type=parse_candidate,
+        metavar="PROVIDER=MODEL",
+        help="an attacker candidate, e.g. openrouter=deepseek/deepseek-v3.2 (needs --live)",
+    )
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        help="call the candidates' provider APIs with their keys from the environment (gated)",
+    )
     args = parser.parse_args(argv)
-    report = qualify(OpenRouterAttacker(ScriptedModel()), attempts=args.attempts)
-    print(json.dumps(report.as_dict(), indent=2, sort_keys=True))
+    if args.candidate and not args.live:
+        parser.error("--candidate calls a provider API; add --live (the gated step) to run it")
+    if args.live and not args.candidate:
+        parser.error("--live needs at least one --candidate")
+    output: Any
+    if args.live:
+        reports = qualify_candidates(args.candidate, attempts=args.attempts)
+        output = [r.as_dict() for r in reports]
+    else:
+        scripted = ScriptedModel()
+        output = qualify(
+            OpenRouterAttacker(scripted),
+            attempts=args.attempts,
+            model_name=scripted.model,
+            provider_name=scripted.provider,
+        ).as_dict()
+    print(json.dumps(output, indent=2, sort_keys=True))
     return 0
 
 

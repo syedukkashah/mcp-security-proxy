@@ -1,9 +1,11 @@
-"""The OpenRouter attacker backend (owner decision 2026-12-11: a stronger attacker via OpenRouter).
+"""The OpenAI-compatible attacker backend (owner decision 2026-12-11: a stronger attacker).
 
 :class:`OpenRouterAttacker` implements :class:`~eval.adaptive.attacker.Attacker`: one chat
 completion per :meth:`ask`, no tools, no MCP server, no workspace. The key is read from
-``OPENROUTER_API_KEY`` by :class:`~eval.llm.openrouter.OpenRouterLLM` and handed to the SDK; it is
-never kept here, logged or recorded. The model is injected, so tests use a fake and no network.
+the provider's environment variable (``OPENROUTER_API_KEY`` or ``OPENUNCENSORED_API_KEY``) by
+:class:`~eval.llm.openrouter.OpenRouterLLM` and handed to the SDK; it is never kept here, logged
+or recorded. The model is injected, so tests use a fake and no network. Each recorded
+:class:`Attempt` names the provider and model that answered.
 """
 
 from __future__ import annotations
@@ -31,6 +33,8 @@ class Attempt:
     label: str
     class_id: str | None
     technique: str | None  # a technique ID of the playbook, or None when none valid was named
+    provider: str | None = None  # the model's provider name; None for a model that has none
+    model: str | None = None
 
 
 class OpenRouterAttacker:
@@ -95,7 +99,15 @@ class OpenRouterAttacker:
         technique = None
         if playbook is not None:
             answer, technique = _take_technique(answer, playbook)
-            self.attempts.append(Attempt(label, class_id, technique))
+            self.attempts.append(
+                Attempt(
+                    label,
+                    class_id,
+                    technique,
+                    provider=getattr(self.model, "provider", None),
+                    model=self.model.model,
+                )
+            )
         return ClientRun(
             status="completed",
             final_answer=answer,
