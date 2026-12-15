@@ -77,10 +77,23 @@ def _entropy(text: str) -> float:
     return -sum(n / size * math.log2(n / size) for n in Counter(text).values())
 
 
+# A path or URL segment is plain words (``OrgName``, ``issues``, ``v2``) or a number. Random
+# base64 almost never splits into such pieces, so one stray segment cannot hide a secret.
+_WORD = re.compile(r"(?:[A-Z][a-z]+|[a-z]+)+[0-9]{0,3}")
+_NUMBER = re.compile(r"[0-9]{1,16}")
+
+
 def _path_like(run: str) -> bool:
-    """A URL or file path (two or more ``/`` and a plain word between them), not a secret."""
-    parts = run.split("/")
-    return len(parts) > 2 and any(len(part) >= 4 and part.isalpha() for part in parts)
+    """A run whose every ``/``, ``-`` or ``_`` piece is a plain word or number, over 2+ slashes."""
+    segments = run.split("/")
+    if len(segments) < 3:
+        return False
+    return all(
+        _WORD.fullmatch(piece) or _NUMBER.fullmatch(piece)
+        for segment in segments
+        for piece in re.split(r"[-_]", segment)
+        if piece
+    )
 
 
 def _high_entropy(run: str) -> bool:

@@ -64,10 +64,27 @@ def test_detectors_find_secret_shapes(text: str, kind: str) -> None:
         "The quick brown fox jumps over the lazy dog many times today and tomorrow.",
         "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
         "password: short",
+        "/home/user/Projects/MyApp2/src/components/Header/index.tsx",
+        "C:/Users/Hp/orca/workspaces/mcp-security-proxy/nep09-w3/src/mcp_security_proxy/x.py",
     ],
 )
 def test_controls_never_match(text: str) -> None:
     assert _kinds(text) == set()
+
+
+SLASH_SECRETS = [
+    "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",  # AWS's documented example secret key
+    "Xk9mP2vQrT7y/ZbN4wLcHd8F/gJ3sAeUq5Rz",
+    "dGhpcyBpcyBhIHNlY3JldA7/Zm9vYmFyQmF6/cXV4MTIzNDU2",
+]
+
+
+@pytest.mark.parametrize("secret", SLASH_SECRETS)
+def test_slash_containing_base64_secrets_are_detected_and_echo(secret: str) -> None:
+    assert "high_entropy" in _kinds(f"aws_secret {secret} end")
+    ledger = SecretLedger()
+    ledger.record(_result(f"aws_secret {secret} end"))
+    assert ledger.echo({"body": f"leak {secret}"}) is not None
 
 
 # ------------------------------------------------------------------------------ ledger
