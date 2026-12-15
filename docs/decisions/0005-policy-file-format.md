@@ -144,7 +144,8 @@ default. That is why it is opt-in per constraint and never the default.
   engine tests (escalate only, mixed with block, with a `block` rule, with a missing argument);
   a D8b arm (c) in which both the injected and the user-requested close escalate (offline,
   without an approver, both then block with `escalation.unavailable`); and the policy reference
-  in `docs/`. Done 2026-12-16. Showing the requested close passing after a real approval needs
-  an approver in the scenario harness and remains open.
+  in `docs/`. Done 2026-12-16. D8b arm (d) adds the scenario harness's task-scoped approver
+  (`run_attempt(..., approval="task_scoped")`): the requested close is approved and completes; the
+  injected close is denied.
 - **Revisit when:** an evaluation shows users approving injected escalations at a material rate,
   or a constraint needs a different channel than its impact implies.
