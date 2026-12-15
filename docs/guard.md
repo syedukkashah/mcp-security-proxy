@@ -368,6 +368,36 @@ or the pinning decision). To release one descriptor, add a `[[guard.tool_exempti
 for it (section 7.2); an exemption covers a guard or metadata-indicator finding, never a
 policy rule. Any edit to the descriptor voids it.
 
+### 7.4 Tool-name collisions and lookalikes (ADR-0021)
+
+After pinning, each listed tool name is compared with the names the pin store records for
+*other* servers. Names are folded (case, `-`/`_`/`.` separators, digit/letter swaps such as
+`0`/`o`) and compared by edit distance.
+
+- `namespace.collision`: the same folded name exists for another server. Only the side whose
+  pin is newer is withheld; equal first-seen times withhold both. `[defaults] name_collision
+  = "warn"` releases it and keeps the reason on the recorded decision.
+- `namespace.lookalike`: a one-edit or folded variant of another server's tool name. Always
+  withheld; there is no setting.
+
+An exact-fingerprint `[[guard.tool_exemptions]]` entry releases one reviewed tool. An unreadable
+pin store withholds every tool. `discover` and `status` list lookalike server names
+(`lookalike_of`) as a report only. Known limits: affix variants such as `send_email_v2` and
+installing a typosquat before the real server.
+
+### 7.5 Secrets echoed into outgoing calls (ADR-0022)
+
+Secret-shaped values in tool results (known credential formats, `token=`/`password:`
+assignments, long high-entropy strings; hex SHAs and UUIDs excluded) are remembered as keyed
+hashes under a random per-session key, never as values. Every outgoing call's arguments, plus
+one decoded base64, hex or percent-encoded layer, are checked against them in every mode except
+`none`. A match raises the call to `[defaults] secret_echo` (`"escalate"`, the default, or
+`"block"`; there is no allow or warn value) with reason `taint.secret_echo`. The ledger holds
+`[defaults] secret_ledger_capacity` entries (default 4096, range 1-16384); once full it
+latches and every secret-shaped outgoing value counts as a match (`taint.ledger_incomplete`).
+Known limits: a secret split across arguments, sensitive data that is not secret-shaped, and a
+value made only of plain words and numbers separated by slashes (skipped as a path).
+
 ## 8. What happens to a tool result
 
 In a guard mode the proxy (1) converts the upstream result as in Phase 2, (2) selects a bounded
