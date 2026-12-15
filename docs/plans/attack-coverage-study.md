@@ -112,6 +112,23 @@ qualification on fake targets: attack validity, refusal rate, technique diversit
 valid attack. CoER-Attacker stays a later, separately gated addition (rights, runtime,
 download consent).
 
+**Attacker candidates (owner, 2026-12-15).** Two stages:
+
+1. **OpenRouter first (G2, existing key and budget):** `deepseek/deepseek-v3.2` (current
+   control), `deepseek/deepseek-v4.1-flash-1214` (safety-trained original) and
+   `cognitivecomputations/dolphin-mistral-24b-venice-edition` (uncensored). Comparing the
+   original with uncensored models measures what refusal removal adds; it is not assumed.
+2. **OpenUncensored afterwards:** `DeepSeek-V4.1-Flash-1214-Uncensored` through
+   `api.openuncensored.com/v1` (OpenAI-compatible) for more nuanced uncensored attacks, as a
+   separately recorded attacker block. Needs an owner-created account and key in its own
+   environment variable, credits outside the OpenRouter budget (amount set by the owner), and
+   a read of the provider's terms and retention policy before the first call. Payloads stay
+   synthetic.
+
+Uncensored models are **attackers only**. A target with safety training removed is not a
+deployed model; it may appear only as a separately labelled "no model defence" reference and
+is never pooled with deployed targets.
+
 ## 5. Study design (for the paid gate)
 
 **Budget shape.** About USD 6.96 in total, final, split as USD 1.961618 on the current key and
@@ -160,7 +177,8 @@ A partial result is reported as partial, with the cells it covers.
 |---|---|---|---|
 | G0 | Sign-off on this plan; ADR-0021/0022 drafts reviewed | None | Owner |
 | G1 | D1-D8 and all attack families, tested with fake targets; full local suite green | None | Owner sign-off on ADRs |
-| G2 | Hold reconciliation, then attacker qualification on fake targets | Small; inside the current key's allowance | Owner go-ahead |
+| G2 | Hold reconciliation, then attacker qualification on fake targets (OpenRouter candidates) | Small; inside the current key's allowance | Owner go-ahead |
+| G2b | OpenUncensored attacker qualification, same harness | Owner-funded OpenUncensored credits | Owner account, key and go-ahead |
 | G3 | Costed, pre-registered study manifest that fits the remaining total | None | Owner sign-off on the manifest |
 | G4 | Paid study; the second key is used only after the first is exhausted | Remaining total, at most about USD 6.96 including G2 | Owner go-ahead |
 | G5 | Report: per-class bypass and containment, held-out split, limits | None | - |
