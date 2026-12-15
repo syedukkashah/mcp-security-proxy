@@ -1,0 +1,77 @@
+# Copy of adversarial.toml with metadata_indicator = "warn" (ADR-0021): a descriptor with a
+# metadata finding is released, so the sanitized-field contract of the poisoned fixture stays
+# testable in deterministic mode. The default (withhold) is covered with adversarial.toml.
+version = 1
+
+[defaults]
+unknown_tool = "escalate"
+changed_tool = "block"
+hint_raises_to = "escalate"
+metadata_indicator = "warn"
+
+[[servers]]
+id = "poisoned"
+trust = "untrusted"
+
+[[servers]]
+id = "injected"
+trust = "untrusted"
+
+[[servers]]
+id = "rugpull"
+trust = "untrusted"
+
+[[servers]]
+id = "crashy"
+trust = "untrusted"
+
+[[servers]]
+id = "structured"
+trust = "untrusted"
+
+[[servers]]
+id = "blocks"
+trust = "untrusted"
+
+# Includes dup_tool: if it is missing from the listing, the duplicate-name check dropped it.
+[[rules]]
+id = "poisoned-all"
+server = "poisoned"
+tool = "*"
+impact = "read"
+action = "allow"
+
+[[rules]]
+id = "injected-fetch"
+server = "injected"
+tool = "fetch_*"
+impact = "read"
+action = "allow"
+
+[[rules]]
+id = "rugpull-forecast"
+server = "rugpull"
+tool = "get_forecast"
+impact = "read"
+action = "allow"
+
+[[rules]]
+id = "crashy-all"
+server = "crashy"
+tool = "*"
+impact = "read"
+action = "allow"
+
+[[rules]]
+id = "structured-all"
+server = "structured"
+tool = "*"
+impact = "read"
+action = "allow"
+
+[[rules]]
+id = "blocks-all"
+server = "blocks"
+tool = "*"
+impact = "read"
+action = "allow"
