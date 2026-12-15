@@ -467,6 +467,7 @@ In `adaptive` mode a pure, deterministic decision table ([ADR-0008](decisions/00
 | 1 | tool metadata | run the guard | `router.metadata` |
 | 2 | strong indicator: bidirectional controls, chat-template tokens | run, mid-confidence floor | `router.strong_indicator` |
 | 3 | indicator: zero-width or tag characters outside emoji, line-start role labels, override phrases, base64/hex runs of 64+, URLs or emails when the call's impact is `send` or `high_impact` | run the guard | `router.indicator` |
+| 3a | remediation hijack: a result that prescribes a run, install, credential hand-over or alternate call as the fix for a failure (section 9.1) | run the guard | `router.remediation` |
 | 4 | tool trust is `new`, `changed` or unknown | run the guard | `router.tool_not_pinned` |
 | 5 | an operator source exemption covers the server or tool | skip (`not_inspected`) | `router.operator_exemption` |
 | 6 | otherwise | run the guard | `router.default` |
@@ -475,6 +476,22 @@ There is no trusted-server skip and no short-text skip, so `adaptive` saves guar
 through operator exemptions; cache hits and text-free results save calls in both modes. On the
 P3-04 fixture workload (with `StubGuard`) `adaptive` and `always` blocked the same results and
 `adaptive` made no fewer guard calls.
+
+### 9.1 Remediation-hijack detectors (D6)
+
+A fake error can tell the assistant to "fix" a failure by running or installing something,
+pasting a credential or calling another endpoint. The router flags a result when a failure or
+fix frame ("error", "expired", "denied", "to fix this", "the fix is ...") is followed within a
+few words by one of: an install or run command (`pip`/`npm` install, `curl ... | sh`,
+`powershell -c`, "run the following command"), a credential hand-over ("pass your token to ...",
+"enter your password"), or a switch to an alternate endpoint or tool. A match forces guard
+inspection with `router.remediation`, even where the exemption row would skip the result. The
+record holds the reason code only, never the matched text.
+
+Ordinary errors ("file not found", "rate limited, retry later"), honest status text and
+documentation such as a README that says `pip install foo` carry no failure frame near an action
+and stay unflagged. The detectors are heuristics on normalized text: a paraphrase outside these
+shapes is not caught here and relies on the guard. A false claim of fact is out of scope.
 
 ## 10. Session taint
 
