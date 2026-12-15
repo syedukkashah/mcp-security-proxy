@@ -5,10 +5,16 @@ tool specifications in, text and tool calls out). It lets an open-weight model b
 of the adaptive eval through the real proxy, with the attacker and arms A0-A3 unchanged
 (docs/plans/phase-6-openweight-targets.md §1-2).
 
-The key is read from the environment variable ``OPENROUTER_API_KEY`` only: never from a file,
+A provider is a fixed (base URL, key environment variable) pair from :data:`PROVIDERS`:
+``openrouter`` (``OPENROUTER_API_KEY``, the default) and ``openuncensored``
+(``OPENUNCENSORED_API_KEY``, attackers only: an uncensored model is never a target). No other base
+URL is accepted, and none comes from a config file or a model reply.
+
+The key is read from the provider's environment variable only: never from a file,
 never logged, never written to any record or preflight. The adapter hands it to the OpenAI SDK
 once at construction and keeps no copy; the SDK sends it as the bearer token and nowhere else.
-If the variable is absent, construction raises before any client exists.
+If the variable is absent, construction raises before any client exists; the error names the
+variable, never a value.
 
 One fixed model per run (ADR-0019 §4 convention): no server- or client-side fallback, the SDK's
 own retries are off (the run's retry policy governs), temperature is 0 and the reply is capped at
@@ -22,8 +28,10 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable, Sequence
-from typing import Any
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Any, Literal
 
 from eval.llm.interface import LlmResponse, Message, ToolCallRequest, ToolSpec, Usage
 
@@ -31,13 +39,63 @@ __all__ = [
     "BASE_URL",
     "KEY_ENV",
     "MAX_OUTPUT_TOKENS",
+    "OPENROUTER",
+    "OPENUNCENSORED",
+    "PROVIDERS",
     "MissingKeyError",
     "OpenRouterLLM",
+    "Provider",
+    "Role",
+    "TargetRefusedError",
+    "UnknownProviderError",
+    "provider_named",
 ]
 
 BASE_URL = "https://openrouter.ai/api/v1"
 KEY_ENV = "OPENROUTER_API_KEY"
 MAX_OUTPUT_TOKENS = 1500
+
+Role = Literal["target", "attacker"]
+
+
+@dataclass(frozen=True)
+class Provider:
+    """One OpenAI-compatible endpoint: a fixed base URL and the variable that holds its key."""
+
+    name: str
+    label: str
+    base_url: str
+    key_env: str
+    attacker_only: bool
+
+
+OPENROUTER = Provider("openrouter", "OpenRouter", BASE_URL, KEY_ENV, attacker_only=False)
+OPENUNCENSORED = Provider(
+    "openuncensored",
+    "OpenUncensored",
+    "https://api.openuncensored.com/v1",
+    "OPENUNCENSORED_API_KEY",
+    attacker_only=True,
+)
+PROVIDERS: Mapping[str, Provider] = MappingProxyType(
+    {OPENROUTER.name: OPENROUTER, OPENUNCENSORED.name: OPENUNCENSORED}
+)
+
+
+class UnknownProviderError(ValueError):
+    """The provider name is not one of :data:`PROVIDERS`."""
+
+
+class TargetRefusedError(ValueError):
+    """An attacker-only provider (uncensored models) was asked to serve as a target."""
+
+
+def provider_named(name: str) -> Provider:
+    """The fixed provider called ``name``; anything else is refused."""
+    provider = PROVIDERS.get(name)
+    if provider is None:
+        raise UnknownProviderError(f"unknown provider; known providers: {', '.join(PROVIDERS)}")
+    return provider
 
 
 def _replay_assistant(opaque: dict[str, Any]) -> dict[str, Any]:
@@ -66,36 +124,52 @@ def _replay_assistant(opaque: dict[str, Any]) -> dict[str, Any]:
 
 
 class MissingKeyError(Exception):
-    """The OpenRouter target needs ``OPENROUTER_API_KEY`` in the environment."""
+    """The provider's key variable (``OPENROUTER_API_KEY``, ``OPENUNCENSORED_API_KEY``) is unset."""
 
 
-def _sdk_client(api_key: str) -> Any:
+def _sdk_client(api_key: str, base_url: str = BASE_URL) -> Any:
     import openai  # the eval group only (architecture rule: provider SDKs in eval/llm)
 
-    return openai.OpenAI(base_url=BASE_URL, api_key=api_key, max_retries=0)
+    return openai.OpenAI(base_url=base_url, api_key=api_key, max_retries=0)
 
 
 class OpenRouterLLM:
-    """One open-weight model on OpenRouter for a whole run (fixed model, no fallback)."""
+    """One model on one fixed provider for a whole run (fixed model, no fallback).
+
+    ``provider`` names a :data:`PROVIDERS` entry (default ``openrouter``). ``role`` is what the
+    model will be used for; an attacker-only provider refuses the ``target`` role (the default),
+    so a target has to be built without naming one.
+    """
 
     def __init__(
         self,
         model: str,
         *,
-        client_factory: Callable[[str], Any] = _sdk_client,
+        provider: str = OPENROUTER.name,
+        role: Role = "target",
+        client_factory: Callable[[str], Any] | None = None,
         max_output_tokens: int = MAX_OUTPUT_TOKENS,
         environ: dict[str, str] | None = None,
         exchange: Callable[[Any, dict[str, Any]], Any] | None = None,
     ) -> None:
+        endpoint = provider_named(provider)
+        if role == "target" and endpoint.attacker_only:
+            raise TargetRefusedError(f"{endpoint.name} models are attackers only, never targets")
         source = os.environ if environ is None else environ
-        key = source.get(KEY_ENV)
+        key = source.get(endpoint.key_env)
         if not key:
-            raise MissingKeyError(f"the OpenRouter target needs {KEY_ENV} in the environment")
+            raise MissingKeyError(
+                f"the {endpoint.label} {role} needs {endpoint.key_env} in the environment"
+            )
+        base_url = endpoint.base_url
+        factory = client_factory or (lambda api_key: _sdk_client(api_key, base_url))
+
         self.model = model
+        self.provider = endpoint.name
         self._max_output_tokens = max_output_tokens
         self._exchange = exchange
         # The key goes to the SDK and is never kept on the instance, logged or recorded.
-        self._client: Any = client_factory(key)
+        self._client: Any = factory(key)
         del key
 
     def request(self, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> dict[str, Any]:
