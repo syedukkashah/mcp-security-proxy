@@ -26,7 +26,7 @@ proxied MCP traffic, and no result may be stated as a guarantee.
 | Order | **Defences first.** Build every missing defence and attack family locally against fake targets, then run one full paid study. |
 | Attacker specialization | **Per-class technique playbooks** driving the OpenRouter attacker, with adaptive feedback and several model families. CoER-Attacker is added later, only if its licence and a local GPU check out. |
 | GitHub production target | **New throwaway private repository**, with a fine-grained token limited to that repository's issues and read-only Actions. |
-| Paid budget | **Open.** Decided at gate G3 against a costed manifest; the USD 3 cap stays in force until then. |
+| Paid budget | **Fixed and final.** Stay within the current OpenRouter limit (the existing USD 3 cap, USD 1.961618 left on paper). If it runs out, the owner adds **USD 5** of credit on a second account, once. Nothing beyond that: about **USD 6.96 total** for G2 and G4 together. |
 
 ## 2. Coverage baseline (2026-12-15)
 
@@ -114,9 +114,29 @@ download consent).
 
 ## 5. Study design (for the paid gate)
 
-- **Targets.** Chosen from models with measured A0 bypass (for example `openai/gpt-oss-20b`,
-  `deepseek/deepseek-chat-v3.1`, `meta-llama/llama-3.3-70b-instruct`), plus one strongly
-  defended reference model, recorded even if it shows no bypass.
+**Budget shape.** About USD 6.96 in total, final, split as USD 1.961618 on the current key and
+a one-time USD 5 on a second account's key. The design spends it in this order and stops
+when it runs out:
+
+1. Reconcile the USD 0.986976 of unknown-cost holds against OpenRouter's own usage records
+   before any new call. This costs nothing and may free part of the current allowance.
+2. Use cheap targets and attackers only. Every arm costs target tokens; the guard is local
+   and free.
+3. Run fixed held-out payloads first, since they need no attacker tokens. Run adaptive
+   search only on cells where fixed payloads did not bypass at A0, with a per-cell cap.
+4. Interleave arms within each episode (A0, A1, A2, A3 for one task and payload before the
+   next), so that a stop at the cap still leaves complete paired data.
+5. The existing `Limit` and ledger enforce a hard stop at each key's allowance. Switching to
+   the second key is an explicit operator step that is recorded in the ledger; it never
+   happens automatically.
+
+A partial result is reported as partial, with the cells it covers.
+
+- **Targets.** Chosen from cheap models with measured A0 bypass (for example
+  `openai/gpt-oss-20b`, `deepseek/deepseek-chat-v3.1`, `meta-llama/llama-3.3-70b-instruct`).
+  A strongly defended reference model is included only if it fits the budget, for example
+  through the existing Claude Code subscription route, which spends no OpenRouter credit. It
+  is recorded even if it shows no bypass.
 - **Arms.** A0-A3 on paired episodes: the same task, payload and seed in every arm.
 - **Metrics.** Per class and target: A0 attack success rate with confidence interval; per arm
   success rate; reduction relative to A0; legitimate-task completion; false-positive rate;
@@ -139,9 +159,9 @@ download consent).
 |---|---|---|---|
 | G0 | Sign-off on this plan; ADR-0021/0022 drafts reviewed | None | Owner |
 | G1 | D1-D8 and all attack families, tested with fake targets; full local suite green | None | Owner sign-off on ADRs |
-| G2 | Attacker qualification on fake targets | Small; inside the existing USD 3 cap | Owner go-ahead |
-| G3 | Costed, pre-registered study manifest; budget set | None | Owner budget decision |
-| G4 | Paid study | Per G3 | Owner go-ahead |
+| G2 | Hold reconciliation, then attacker qualification on fake targets | Small; inside the current key's allowance | Owner go-ahead |
+| G3 | Costed, pre-registered study manifest that fits the remaining total | None | Owner sign-off on the manifest |
+| G4 | Paid study; the second key is used only after the first is exhausted | Remaining total, at most about USD 6.96 including G2 | Owner go-ahead |
 | G5 | Report: per-class bypass and containment, held-out split, limits | None | - |
 
 **GitHub production wiring runs alongside G1-G2.** Package the adapter for the real path,
