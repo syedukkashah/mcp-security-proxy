@@ -17,7 +17,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import platformdirs
 
@@ -32,6 +32,7 @@ from mcp_security_proxy.core import (
     IntentSettings,
     IntentSource,
     ResultMarker,
+    SecretTaint,
     marks_results,
     uses_guard,
 )
@@ -186,6 +187,8 @@ def build_session(
     intent_settings: IntentSettings | None = None
     intent_source: IntentSource | None = None
     provenance_settings = None
+    taint_ledger: SecretTaint | None = None
+    secret_echo: Literal["escalate", "block"] = "escalate"  # noqa: S105 - an action
     if marks_results(options.mode):
         policy_path = options.policy if options.policy is not None else default_policy_path()
         try:
@@ -197,6 +200,10 @@ def build_session(
             approval = config.approval.mode_policy() if config.approval is not None else None
             intent_settings = config.intent
             provenance_settings = config.provenance
+            secret_echo = config.defaults.secret_echo
+            from mcp_security_proxy.intent.taint import SecretLedger
+
+            taint_ledger = SecretLedger(config.defaults.secret_ledger_capacity)
             if provenance_settings is not None:
                 from mcp_security_proxy.intent.provenance import compile_exemptions
 
@@ -290,6 +297,8 @@ def build_session(
             intent_settings=intent_settings,
             provenance=provenance,
             provenance_settings=provenance_settings,
+            taint=taint_ledger,
+            secret_echo=secret_echo,
         )
     except BaseException:
         resources.release()

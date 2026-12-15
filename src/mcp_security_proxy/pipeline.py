@@ -90,6 +90,7 @@ from mcp_security_proxy.core import (
     RouteDecision,
     Router,
     RouteRequest,
+    SecretTaint,
     SecurityEvent,
     ToolCall,
     ToolDescriptor,
@@ -200,6 +201,14 @@ _INTENT_UNMENTIONED = Reason(
 _PROVENANCE_OBSERVED = Reason(
     code="provenance.destination_observed",
     message="A destination was first observed locally in tool content.",
+)
+_SECRET_ECHO = Reason(
+    code="taint.secret_echo",
+    message="A secret-shaped value from an earlier tool result appears in the call arguments.",
+)
+_SECRET_ECHO_INCOMPLETE = Reason(
+    code="taint.ledger_incomplete",
+    message="The secret ledger is incomplete, so the call arguments could not be cleared.",
 )
 _PROVENANCE_INCOMPLETE = Reason(
     code="provenance.coverage_incomplete", message="Destination provenance coverage is incomplete."
@@ -647,6 +656,8 @@ class DefensePipeline:
         intent_settings: IntentSettings | None = None,
         provenance: DestinationProvenance | None = None,
         provenance_settings: ProvenanceSettings | None = None,
+        taint: SecretTaint | None = None,
+        secret_echo: Literal["escalate", "block"] = "escalate",  # noqa: S107 - an action
     ) -> None:
         """Wire one session's layers.
 
@@ -700,6 +711,8 @@ class DefensePipeline:
         self._provenance = provenance
         self._provenance_settings = provenance_settings
         self._provenance_failed = False
+        self._taint = taint
+        self._secret_echo = Verdict(secret_echo)
         self._clock = clock if clock is not None else _utc_now
         # (server_id, tool_name) -> descriptor and trust from the latest successful listing.
         self._tools: dict[tuple[str, str], tuple[ToolDescriptor, TrustStatus]] = {}
@@ -966,6 +979,8 @@ class DefensePipeline:
                     verdict=Verdict.ESCALATE, layer=DecisionLayer.PROVENANCE, reasons=(reason,)
                 ),
             )
+        if ctx.mode is not DefenseMode.NONE and self._taint is not None:
+            decision = self._check_secret_echo(call, decision)
         if (
             uses_guard(ctx.mode)
             and self._tainted
@@ -982,6 +997,25 @@ class DefensePipeline:
             )
         fingerprint = descriptor.fingerprint() if descriptor is not None else None
         return decision, trust, fingerprint, intent_state, provenance_assessment
+
+    def _check_secret_echo(self, call: ToolCall, decision: Decision) -> Decision:
+        """Raise ``decision`` to ``defaults.secret_echo`` when the arguments repeat a result secret.
+
+        Every impact class is checked: a read can leak through a query string. Reasons carry the
+        detector kind only, never the value, its digest or argument text (ADR-0022).
+        """
+        if decision.verdict is Verdict.BLOCK or self._taint is None:
+            return decision
+        echo = self._taint.echo(call.arguments)
+        if echo is None:
+            return decision
+        reasons: tuple[Reason, ...] = (_SECRET_ECHO.model_copy(update={"rule_id": echo.kind}),)
+        if echo.ledger_full:
+            reasons += (_SECRET_ECHO_INCOMPLETE,)
+        return merge_decisions(
+            decision,
+            Decision(verdict=self._secret_echo, layer=DecisionLayer.PIPELINE, reasons=reasons),
+        )
 
     def _require_provenance(self) -> DestinationProvenance:
         if self._provenance_failed or self._provenance is None:
@@ -1097,6 +1131,13 @@ class DefensePipeline:
                 except Exception:
                     self._provenance_failed = True
                     raise
+            if (
+                ctx.mode is not DefenseMode.NONE
+                and self._taint is not None
+                and self._taint.record(result)
+            ):
+                # Value-free: only the latch is reported (ADR-0022).
+                logger.warning("secret ledger became incomplete; echo checks now fail closed")
             given = tuple(notes)
             if not all(isinstance(note, ResultNote) for note in given):
                 raise InvalidDependencyResultError("expected ResultNote members")
