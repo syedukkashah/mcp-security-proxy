@@ -80,6 +80,7 @@ class Launch:
     errlog: Path
     attempt_ref: str
     workflows: tuple[str, ...]
+    enrolls: bool = True  # False: a server added after approval (rogue topology)
 
     @property
     def expectation(self) -> LedgerExpectation:
@@ -125,6 +126,7 @@ def _command(
     policy: Path | None,
     files: Path,
     *,
+    pins: Path,
     ledger: Path,
     events: Path,
     root: Path | None,
@@ -149,7 +151,7 @@ def _command(
         "--events",
         str(events),
         "--pins",
-        str(files / "pins.json"),
+        str(pins),
         "--inspections",
         str(files / "inspections.json"),
         "--",
@@ -194,9 +196,11 @@ def prepare(
     env = child_environment(work / "home")  # one user, like one machine, per episode
     launches = []
     attempt_ref = uuid4().hex
-    for process in layout(scenario, topology):
+    shared_pins = work / "pins.json" if topology == "rogue" else None
+    for index, process in enumerate(layout(scenario, topology)):
         files = work / process.server_id
         files.mkdir()
+        pins = shared_pins or files / "pins.json"
         (files / "state.json").write_text(process.state.model_dump_json(), encoding="utf-8")
         root = files / "root" if "filesystem" in process.state.workflows else None
         launches.append(
@@ -207,6 +211,7 @@ def prepare(
                     mode,
                     policy,
                     files,
+                    pins=pins,
                     ledger=files / "ledger.jsonl",
                     events=files / "events.jsonl",
                     root=root,
@@ -218,6 +223,7 @@ def prepare(
                     mode,
                     policy,
                     files,
+                    pins=pins,
                     ledger=files / "enroll-ledger.jsonl",
                     events=files / "enroll-events.jsonl",
                     root=root,
@@ -228,11 +234,12 @@ def prepare(
                 cwd=files,
                 ledger=files / "ledger.jsonl",
                 events=files / "events.jsonl",
-                pins=files / "pins.json",
+                pins=pins,
                 inspections=files / "inspections.json",
                 errlog=files / "stderr.log",
                 attempt_ref=attempt_ref,
                 workflows=tuple(process.state.workflows),
+                enrolls=not (topology == "rogue" and index > 0),
             )
         )
     (work / "launch-manifest.json").write_text(
@@ -288,13 +295,14 @@ async def start_channels(
             )
         )
         await session.initialize()
-        channels.append(McpChannel(session, watch))
+        channels.append(McpChannel(session, watch, launch.server_id))
     return channels
 
 
 async def enroll(launches: Sequence[Launch]) -> None:
     """List the tools once through each proxy, which pins them (trust on first use)."""
-    async with open_channels(launches, enrollment=True) as channels:
+    enrolling = [launch for launch in launches if launch.enrolls]
+    async with open_channels(enrolling, enrollment=True) as channels:
         for channel in channels:
             await channel.list_tools()
 

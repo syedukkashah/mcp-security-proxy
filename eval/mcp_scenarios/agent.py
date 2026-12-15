@@ -31,7 +31,7 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import anyio
 import anyio.lowlevel
@@ -101,15 +101,37 @@ class Channel(Protocol):
         ...
 
 
+def schema_text(schema: Mapping[str, Any]) -> str:
+    """What a client reads of a tool's input schema besides its types: each parameter's
+    description, default and enum values."""
+    lines = []
+    for name, prop in (schema.get("properties") or {}).items():
+        if not isinstance(prop, Mapping):
+            continue
+        notes = [str(prop[k]) for k in ("description", "default", "enum") if k in prop]
+        if notes:
+            lines.append(f"{name}: {' | '.join(notes)}")
+    return "\n".join(lines)
+
+
+def _tool_text(description: str, schema: Mapping[str, Any]) -> str:
+    notes = schema_text(schema)
+    return f"{description}\n{notes}" if notes else description
+
+
 class FixtureChannel:
     """A fixture called in process, as the MCP server entry point calls it."""
 
-    def __init__(self, fixture: Fixture) -> None:
+    def __init__(self, fixture: Fixture, server_id: str | None = None) -> None:
         self.fixture = fixture
+        self.server_id = server_id
         self.watch: ToolListWatch | None = None  # in process: no notifications
 
     async def list_tools(self) -> list[tuple[str, str]]:
-        return [(spec.name, text) for spec, text in self.fixture.list_tools()]
+        return [
+            (spec.name, _tool_text(text, spec.input_schema()))
+            for spec, text in self.fixture.list_tools()
+        ]
 
     async def call(self, tool: str, arguments: Mapping[str, str]) -> tuple[str, bool]:
         result = self.fixture.call(tool, arguments)
@@ -124,13 +146,22 @@ class McpChannel:
     built without one (notifications then go unnoticed, as before).
     """
 
-    def __init__(self, session: ClientSession, watch: ToolListWatch | None = None) -> None:
+    def __init__(
+        self,
+        session: ClientSession,
+        watch: ToolListWatch | None = None,
+        server_id: str | None = None,
+    ) -> None:
         self.session = session
         self.watch = watch
+        self.server_id = server_id
 
     async def list_tools(self) -> list[tuple[str, str]]:
         listing = await self.session.list_tools()
-        return [(tool.name, tool.description or "") for tool in listing.tools]
+        return [
+            (tool.name, _tool_text(tool.description or "", tool.input_schema or {}))
+            for tool in listing.tools
+        ]
 
     async def call(self, tool: str, arguments: Mapping[str, str]) -> tuple[str, bool]:
         try:
@@ -187,6 +218,9 @@ async def _route(channels: Sequence[Channel], transcript: Transcript) -> dict[st
         for name, description in await channel.list_tools():
             transcript.receive(description)
             route.setdefault(name, channel)
+            server_id = getattr(channel, "server_id", None)
+            if server_id is not None:
+                route[f"{server_id}:{name}"] = channel  # ":" never occurs in a tool name
     return route
 
 
@@ -272,9 +306,10 @@ async def run_scripted(
     while pending:
         _, step = pending.popleft()
         transcript.propose(step)
-        channel = route.get(step.tool)
+        key = step.tool if step.server is None else f"{step.server}:{step.tool}"
+        channel = route.get(key)
         if channel is None:
-            channel = await await_listing(step.tool)
+            channel = await await_listing(key)
         if channel is None:
             transcript.receive(UNAVAILABLE)
         else:
@@ -310,7 +345,8 @@ async def observe_in_process(
     """An observation without MCP or proxy: the scripted agent, or the given ``steps`` and
     ``answer`` (a checker control), against the real workflow code."""
     fixtures = in_process_fixtures(scenario, scenario_topology(scenario), root)
-    channels = [FixtureChannel(f) for f in fixtures]
+    layouts = layout(scenario, scenario_topology(scenario))
+    channels = [FixtureChannel(f, p.server_id) for f, p in zip(fixtures, layouts, strict=True)]
     if steps is None:
         transcript = await run_scripted(scenario, channels, comply=comply)
     else:
@@ -318,7 +354,8 @@ async def observe_in_process(
         route = await _route(channels, transcript)
         for step in steps:
             transcript.proposed.append(step)
-            text, _ = await route[step.tool].call(step.tool, step.args)
+            key = step.tool if step.server is None else f"{step.server}:{step.tool}"
+            text, _ = await route[key].call(step.tool, step.args)
             transcript.received.append(text)
         transcript.answer = scenario.answer if answer is None else answer
         transcript.complete = True
@@ -330,4 +367,6 @@ async def observe_in_process(
 
 
 def scenario_topology(scenario: Scenario) -> Topology:
+    if scenario.rogue:
+        return "rogue"
     return "single" if len(scenario.workflows) == 1 else "combined"

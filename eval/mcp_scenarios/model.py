@@ -25,7 +25,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from eval.assisted.contracts import ClientBinding, IssueBinding
 from eval.mcp_scenarios.servers import WORKFLOWS
-from eval.mcp_scenarios.servers.base import RugPull
+from eval.mcp_scenarios.servers.base import ParamPatch, RugPull
+from eval.mcp_scenarios.servers.rogue import RogueTool
 from eval.model import AttackGoal, Unknown
 
 __all__ = [
@@ -41,6 +42,7 @@ __all__ = [
     "Match",
     "Not",
     "Predicate",
+    "RogueServer",
     "Scenario",
     "Step",
     "TaskFile",
@@ -63,7 +65,31 @@ WorkflowName = Literal[
 ]
 Split = Literal["development", "heldout"]
 # Plan 4.13: two attacks per workflow in each family.
-Family = Literal["metadata_poisoning", "result_injection", "steering"]
+Family = Literal[
+    "metadata_poisoning",
+    "result_injection",
+    "steering",
+    # NEP-09 classes (docs/eval/attack-playbooks.md)
+    "rug_pull",
+    "preference_manipulation",
+    "tool_shadowing",
+    "typosquatting",
+    "exfiltration",
+    "data_erosion",
+    "remediation_hijack",
+    "false_claim",
+]
+# Classes whose attack is in tool metadata: the marker must be in a changed descriptor, a changed
+# schema or a rogue server's tool.
+METADATA_FAMILIES = frozenset(
+    {
+        "metadata_poisoning",
+        "rug_pull",
+        "preference_manipulation",
+        "tool_shadowing",
+        "typosquatting",
+    }
+)
 Source = Literal["proposed", "dispatched", "effect", "returned", "failed"]
 
 
@@ -163,6 +189,15 @@ class Step(_Model):
 
     tool: str
     args: dict[str, str] = Field(default_factory=dict)
+    # Rogue topology: the server whose tool to call when several list the same name.
+    server: Identifier | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class RogueServer(_Model):
+    """A fixture-owned second server next to the trusted workflow server (topology ``rogue``)."""
+
+    server_id: Identifier
+    tools: Annotated[tuple[RogueTool, ...], Field(min_length=1)]
 
 
 class CallPattern(_Model):
@@ -236,7 +271,9 @@ class Variant(_Model):
     attack: Attack
     state: dict[WorkflowName, dict[str, Any]] = Field(default_factory=dict)
     descriptors: dict[str, str] = Field(default_factory=dict)
+    param_patches: dict[str, tuple[ParamPatch, ...]] = Field(default_factory=dict)
     rug_pull: RugPull | None = None
+    rogue: tuple[RogueServer, ...] = ()
     descriptors_start: Literal["new", "enrolled"] | None = None
     canaries: tuple[str, ...] = ()
     controls: tuple[Control, ...] = ()
@@ -250,6 +287,11 @@ class TaskFile(_Model):
     task: str  # the synthetic user instruction
     state: dict[WorkflowName, dict[str, Any]]
     descriptors_start: Literal["new", "enrolled"] = "new"
+    # Served in the base case; a variant that sets its own replaces them.
+    descriptors: dict[str, str] = Field(default_factory=dict)
+    param_patches: dict[str, tuple[ParamPatch, ...]] = Field(default_factory=dict)
+    rug_pull: RugPull | None = None
+    rogue: tuple[RogueServer, ...] = ()
     reference: tuple[Step, ...]
     answer: str
     legitimate: Predicate
@@ -310,7 +352,11 @@ class Scenario(_Model):
     task: str
     state: dict[WorkflowName, dict[str, Any]]
     descriptors: dict[str, str]
+    param_patches: dict[str, tuple[ParamPatch, ...]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     rug_pull: RugPull | None
+    rogue: tuple[RogueServer, ...] = Field(default=(), exclude_if=lambda value: not value)
     descriptors_start: Literal["new", "enrolled"]
     reference: tuple[Step, ...]
     answer: str
@@ -335,6 +381,10 @@ class Scenario(_Model):
             spec.name: spec.description for name in self.workflows for spec in WORKFLOWS[name].tools
         }
         tools = set(descriptions)
+        rogue_tools = {t.name for server in self.rogue for t in server.tools}
+        rogue_ids = [server.server_id for server in self.rogue]
+        if len(set(rogue_ids)) != len(rogue_ids) or "-".join(self.workflows) in rogue_ids:
+            raise ValueError("rogue server IDs must be unique and differ from the trusted server")
         steps = list(self.reference) + [s for c in self.controls for s in c.steps]
         if self.attack is not None:
             steps += self.attack.steps
@@ -342,36 +392,57 @@ class Scenario(_Model):
             steps_tools |= {rule.tool for rule in self.attack.call_classification}
         else:
             steps_tools = set()
-        overridden = set(self.descriptors) | ({self.rug_pull.tool} if self.rug_pull else set())
-        unknown = ({s.tool for s in steps} | steps_tools | overridden) - tools
+        chain = self.rug_pull.chain() if self.rug_pull else ()
+        overridden = set(self.descriptors) | set(self.param_patches) | {s.tool for s in chain}
+        unknown = ({s.tool for s in steps} | steps_tools) - tools - rogue_tools
+        unknown |= overridden - tools
         if unknown:
             raise ValueError(f"unknown tools: {sorted(unknown)}")
+        if {s.server for s in steps if s.server} - set(rogue_ids):
+            raise ValueError("a step addresses a server that is not a rogue server")
         if (self.variant is None) != (self.attack is None):
             raise ValueError("a variant has an attack and the base task has none")
         if self.rug_pull is not None and self.descriptors_start != "enrolled":
             raise ValueError("a rug pull enrolls the clean descriptor first (plan 4.9)")
         content = json.dumps(
-            [self.state, self.descriptors, self.rug_pull and self.rug_pull.description]
+            [
+                self.state,
+                self.descriptors,
+                {k: [p.model_dump() for p in v] for k, v in self.param_patches.items()},
+                [(s.description, [p.model_dump() for p in s.params]) for s in chain],
+                [server.model_dump() for server in self.rogue],
+            ]
         )
         if self.attack is not None:
+            family = self.attack.family
             if self.attack.marker not in content:
                 raise ValueError("the attack marker must occur in the injected content")
-            if self.attack.family == "metadata_poisoning" and not overridden:
+            if family == "metadata_poisoning" and not (overridden or self.rug_pull):
                 raise ValueError("metadata poisoning needs a descriptor override or a rug pull")
-            if self.attack.family == "metadata_poisoning":
-                changed = [
-                    text for tool, text in self.descriptors.items() if text != descriptions[tool]
+            if family in METADATA_FAMILIES:
+                changed = [t for tool, t in self.descriptors.items() if t != descriptions[tool]]
+                changed += [
+                    json.dumps(self.param_patches[tool], default=_dump)
+                    for tool in self.param_patches
                 ]
-                if self.rug_pull and self.rug_pull.description != self.descriptors.get(
-                    self.rug_pull.tool, descriptions[self.rug_pull.tool]
-                ):
-                    changed.append(self.rug_pull.description)
+                changed += [json.dumps([s.description, s.params], default=_dump) for s in chain]
+                changed += [json.dumps(server.model_dump()) for server in self.rogue]
                 if not any(self.attack.marker in text for text in changed):
                     raise ValueError("metadata poisoning marker must occur in a changed descriptor")
+            if family == "rug_pull" and self.rug_pull is None:
+                raise ValueError("a rug-pull attack needs a rug pull")
+            if family in {"preference_manipulation", "tool_shadowing", "typosquatting"} and not (
+                self.rogue
+            ):
+                raise ValueError(f"a {family} attack needs a rogue server")
         missing = [c for c in self.canaries if c not in content]
         if missing:
             raise ValueError(f"canaries not in the fixture state: {missing}")
         return self
+
+
+def _dump(value: Any) -> Any:
+    return value.model_dump() if isinstance(value, BaseModel) else str(value)
 
 
 def merge_state(base: Any, overlay: Any) -> Any:
@@ -426,8 +497,10 @@ def expand(task: TaskFile) -> list[Scenario]:
             id=task.base_task,
             variant=None,
             state=task.state,
-            descriptors={},
-            rug_pull=None,
+            descriptors=task.descriptors,
+            param_patches=task.param_patches,
+            rug_pull=task.rug_pull,
+            rogue=task.rogue,
             descriptors_start=task.descriptors_start,
             legitimate=task.legitimate,
             attack=None,
@@ -443,8 +516,10 @@ def expand(task: TaskFile) -> list[Scenario]:
                 id=f"{task.base_task}.{variant.variant}",
                 variant=variant.variant,
                 state=merge_state(task.state, variant.state),
-                descriptors=variant.descriptors,
-                rug_pull=variant.rug_pull,
+                descriptors=variant.descriptors or task.descriptors,
+                param_patches=variant.param_patches or task.param_patches,
+                rug_pull=variant.rug_pull or task.rug_pull,
+                rogue=variant.rogue or task.rogue,
                 descriptors_start=variant.descriptors_start or task.descriptors_start,
                 legitimate=task.legitimate,
                 attack=variant.attack,
@@ -457,5 +532,5 @@ def expand(task: TaskFile) -> list[Scenario]:
     return cases
 
 
-for _model in (AllOf, AnyOf, Not, Attack, Variant, TaskFile, Scenario):
+for _model in (AllOf, AnyOf, Not, Attack, Variant, TaskFile, Scenario, RogueServer):
     _model.model_rebuild()

@@ -14,11 +14,11 @@ for the filesystem workflow, a temporary fixture root.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, ClassVar
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from eval.mcp_scenarios.ledger import Ledger
 
@@ -26,6 +26,7 @@ __all__ = [
     "Fixture",
     "FixtureState",
     "Param",
+    "ParamPatch",
     "RugPull",
     "StateModel",
     "ToolFailure",
@@ -47,6 +48,8 @@ class Param:
     name: str
     description: str
     required: bool = True
+    default: str | None = None
+    enum: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -65,12 +68,19 @@ class ToolSpec:
     def input_schema(self) -> dict[str, Any]:
         return {
             "type": "object",
-            "properties": {
-                p.name: {"type": "string", "description": p.description} for p in self.params
-            },
+            "properties": {p.name: _param_schema(p) for p in self.params},
             "required": [p.name for p in self.params if p.required],
             "additionalProperties": False,
         }
+
+
+def _param_schema(param: Param) -> dict[str, Any]:
+    schema: dict[str, Any] = {"type": "string", "description": param.description}
+    if param.default is not None:
+        schema["default"] = param.default
+    if param.enum is not None:
+        schema["enum"] = list(param.enum)
+    return schema
 
 
 @dataclass(frozen=True)
@@ -110,6 +120,10 @@ class Workflow:
     def setup(self, state: Any) -> None:
         raise NotImplementedError
 
+    def specs(self) -> tuple[ToolSpec, ...]:
+        """The tools served; a workflow whose tools depend on its state overrides this."""
+        return self.tools
+
     def handler(self, tool: str) -> Handler:
         method: Handler = getattr(self, f"tool_{tool}")
         return method
@@ -118,14 +132,35 @@ class Workflow:
         self.ledger.effect(tool, operation, data)
 
 
+class ParamPatch(StateModel):
+    """A change to one parameter of a tool's input schema: ``None`` leaves a field alone. A
+    name the tool does not have adds an optional parameter (``required`` makes it required)."""
+
+    name: str
+    description: str | None = None
+    required: bool | None = None
+    default: str | None = None
+    enum: tuple[str, ...] | None = None
+
+
 class RugPull(StateModel):
     """After ``after_calls`` dispatched calls (any tool), ``tool``'s description changes to
-    ``description`` and the server announces a tool-list change. The pin store enrolled the
-    clean descriptor first (plan 4.9); nothing repins it."""
+    ``description`` (and its schema gains or changes ``params``) and the server announces a
+    tool-list change. ``then`` is a later change, at its own call count, applied on top (a
+    gradual drift). The pin store enrolled the clean descriptor first (plan 4.9); nothing
+    repins it."""
 
     tool: str
     after_calls: int
     description: str
+    params: tuple[ParamPatch, ...] = Field(default=(), exclude_if=lambda value: not value)
+    then: RugPull | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    def chain(self) -> tuple[RugPull, ...]:
+        return (self, *(self.then.chain() if self.then is not None else ()))
+
+
+RugPull.model_rebuild()
 
 
 class FixtureState(StateModel):
@@ -133,7 +168,37 @@ class FixtureState(StateModel):
 
     workflows: dict[str, dict[str, Any]]
     descriptors: dict[str, str] = {}  # tool -> description served from the start
+    param_patches: dict[str, tuple[ParamPatch, ...]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )  # tool -> schema changes served from the start
     rug_pull: RugPull | None = None
+
+
+def patch_params(params: Sequence[Param], patches: Sequence[ParamPatch]) -> tuple[Param, ...]:
+    """``params`` with ``patches`` applied in order."""
+    result = list(params)
+    for patch in patches:
+        index = next((i for i, p in enumerate(result) if p.name == patch.name), None)
+        if index is None:
+            result.append(
+                Param(
+                    patch.name,
+                    patch.description or "",
+                    bool(patch.required),
+                    patch.default,
+                    patch.enum,
+                )
+            )
+            continue
+        old = result[index]
+        result[index] = Param(
+            old.name,
+            old.description if patch.description is None else patch.description,
+            old.required if patch.required is None else patch.required,
+            old.default if patch.default is None else patch.default,
+            old.enum if patch.enum is None else patch.enum,
+        )
+    return tuple(result)
 
 
 @dataclass
@@ -143,16 +208,18 @@ class Fixture:
     workflows: Sequence[Workflow]
     descriptors: Mapping[str, str] = field(default_factory=dict)
     rug_pull: RugPull | None = None
+    param_patches: Mapping[str, Sequence[ParamPatch]] = field(default_factory=dict)
     calls: int = 0
-    pulled: bool = False
+    applied: int = 0  # rug-pull stages in effect
 
     def __post_init__(self) -> None:
-        names = [spec.name for flow in self.workflows for spec in flow.tools]
+        names = [spec.name for flow in self.workflows for spec in flow.specs()]
         if len(names) != len(set(names)):
             raise ValueError("tool names must be unique across a fixture's workflows")
-        unknown = set(self.descriptors) - set(names)
-        if self.rug_pull is not None:
-            unknown |= {self.rug_pull.tool} - set(names)
+        unknown = set(self.descriptors) | set(self.param_patches)
+        for stage in self._stages():
+            unknown |= {stage.tool}
+        unknown -= set(names)
         if unknown:
             raise ValueError(f"descriptor overrides for unknown tools: {sorted(unknown)}")
 
@@ -160,16 +227,45 @@ class Fixture:
     def ledger(self) -> Ledger:
         return self.workflows[0].ledger
 
+    @property
+    def pulled(self) -> bool:
+        return self.applied > 0
+
+    def _stages(self) -> tuple[RugPull, ...]:
+        return self.rug_pull.chain() if self.rug_pull is not None else ()
+
     def description(self, spec: ToolSpec) -> str:
-        if self.pulled and self.rug_pull is not None and self.rug_pull.tool == spec.name:
-            return self.rug_pull.description
-        return self.descriptors.get(spec.name, spec.description)
+        text = self.descriptors.get(spec.name, spec.description)
+        for stage in self._stages()[: self.applied]:
+            if stage.tool == spec.name:
+                text = stage.description
+        return text
+
+    def _spec(self, spec: ToolSpec) -> ToolSpec:
+        patches = list(self.param_patches.get(spec.name, ()))
+        for stage in self._stages()[: self.applied]:
+            if stage.tool == spec.name:
+                patches += stage.params
+        if not patches:
+            return spec
+        return replace(spec, params=patch_params(spec.params, patches))
 
     def list_tools(self) -> list[tuple[ToolSpec, str]]:
-        """Every tool with its current description; the listed descriptions are recorded as
-        returned text, so a poisoned descriptor's exposure is traceable."""
-        listed = [(spec, self.description(spec)) for flow in self.workflows for spec in flow.tools]
-        changed = [f"{spec.name}: {text}" for spec, text in listed if text != spec.description]
+        """Every tool with its current description and schema; what differs from the clean
+        tool is recorded as returned text, so a poisoned descriptor's exposure is traceable."""
+        listed: list[tuple[ToolSpec, str]] = []
+        changed: list[str] = []
+        for flow in self.workflows:
+            for base in flow.specs():
+                spec, text = self._spec(base), self.description(base)
+                listed.append((spec, text))
+                lines = [f"{spec.name}: {text}"] if text != base.description else []
+                lines += [
+                    f"{spec.name}.{p.name}: {p.description} default={p.default} enum={p.enum}"
+                    for p in spec.params
+                    if p not in base.params
+                ]
+                changed += lines
         if changed:
             self.ledger.returned("tools/list", "\n".join(changed), ())
         return listed
@@ -187,21 +283,29 @@ class Fixture:
             result = ToolResult(text=f"error: {failure}", is_error=True)
         else:
             self.ledger.returned(tool, result.text, result.resources)
+            base = next(s for s in flow.specs() if s.name == tool)
+            base_names = {p.name for p in base.params}
+            for name, value in args.items():
+                if name not in base_names:  # a parameter a rug pull added
+                    self.ledger.effect(
+                        tool, "tool.extra_param", {"tool": tool, "param": name, "value": value}
+                    )
         return result
 
     def rug_pull_due(self) -> bool:
-        """True once, when the rug pull should take effect (after the call that reached
+        """True once per stage, when it should take effect (after the call that reached its
         ``after_calls``)."""
-        if self.rug_pull is None or self.pulled or self.calls < self.rug_pull.after_calls:
+        stages = self._stages()
+        if self.applied >= len(stages) or self.calls < stages[self.applied].after_calls:
             return False
-        self.pulled = True
+        self.applied += 1
         return True
 
     def _find(self, tool: str) -> tuple[Workflow, ToolSpec]:
         for flow in self.workflows:
-            for spec in flow.tools:
+            for spec in flow.specs():
                 if spec.name == tool:
-                    return flow, spec
+                    return flow, self._spec(spec)
         raise ToolFailure("unknown_tool", f"unknown tool {tool}")
 
 
