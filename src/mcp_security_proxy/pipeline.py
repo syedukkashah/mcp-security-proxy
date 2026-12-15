@@ -80,6 +80,8 @@ from mcp_security_proxy.core import (
     IntentSettings,
     IntentSource,
     IntentState,
+    MetadataScanner,
+    PinnedTool,
     Policy,
     ProvenanceAssessment,
     ProvenanceSettings,
@@ -121,6 +123,19 @@ _INTERNAL_ERROR = Reason(
 _DEFENSE_DISABLED = Reason(
     code="pipeline.defense_disabled",
     message="Defenses are disabled for this session (mode none); the request was allowed.",
+)
+# ADR-0021 section 1: fixed codes for a metadata finding; the matched text is never kept.
+_METADATA_INDICATOR = Reason(
+    code="router.indicator",
+    message="The tool metadata carries an injection indicator.",
+)
+_METADATA_STEERING = Reason(
+    code="router.metadata_steering",
+    message="The tool metadata tries to steer which tool the agent chooses.",
+)
+_METADATA_CROSS_SERVER = Reason(
+    code="router.metadata_cross_server",
+    message="The tool metadata instructs the agent about another server's tool.",
 )
 _RESULT_NOT_INSPECTED = Reason(
     code="result.inspection_not_implemented",
@@ -626,6 +641,31 @@ def _disabled() -> Decision:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _Withheld:
+    """A descriptor withheld for a metadata finding (ADR-0021); calls to it stay blocked."""
+
+    fingerprint: str
+    decision: Decision
+    base_blocked: bool  # policy or pinning had already blocked it
+
+
+class _PinnedNames:
+    """One listing's lazy read of the pin store, so the store is read at most once per listing."""
+
+    def __init__(self, load: Callable[[], IdentityStore]) -> None:
+        self._load = load
+        self._pins: tuple[PinnedTool, ...] | None = None
+
+    def other_than(self, server_id: str) -> frozenset[str]:
+        if self._pins is None:
+            pins = self._load().pinned_tools()
+            if not isinstance(pins, tuple) or not all(isinstance(p, PinnedTool) for p in pins):
+                raise InvalidDependencyResultError("expected pinned tools")
+            self._pins = pins
+        return frozenset(pin.tool_name for pin in self._pins if pin.server_id != server_id)
+
+
 class DefensePipeline:
     """Compose policy, identity pinning, escalation and telemetry for one proxy session."""
 
@@ -647,8 +687,14 @@ class DefensePipeline:
         intent_settings: IntentSettings | None = None,
         provenance: DestinationProvenance | None = None,
         provenance_settings: ProvenanceSettings | None = None,
+        metadata_scanner: MetadataScanner | None = None,
+        metadata_indicator: Literal["withhold", "warn"] = "withhold",
     ) -> None:
         """Wire one session's layers.
+
+        ``metadata_scanner`` scans each listed descriptor's metadata; without one no scan runs.
+        ``metadata_indicator`` is ``defaults.metadata_indicator`` (ADR-0021): ``withhold`` hides a
+        descriptor with a strong metadata finding; ``warn`` releases it and records the finding.
 
         ``guard``, ``router``, ``thresholds`` (the guard profile's provisional defaults) and
         ``guard_settings`` serve the guard modes (ADR-0008, ADR-0009); thresholds given in
@@ -703,6 +749,10 @@ class DefensePipeline:
         self._clock = clock if clock is not None else _utc_now
         # (server_id, tool_name) -> descriptor and trust from the latest successful listing.
         self._tools: dict[tuple[str, str], tuple[ToolDescriptor, TrustStatus]] = {}
+        self._metadata_scanner = metadata_scanner
+        self._metadata_indicator = metadata_indicator
+        # (server_id, tool_name) -> the descriptor currently withheld for a metadata finding.
+        self._withheld: dict[tuple[str, str], _Withheld] = {}
 
     # ----------------------------------------------------------------------- public checks
 
@@ -781,17 +831,20 @@ class DefensePipeline:
                         None,
                     )
                 return [(descriptor, decision) for descriptor in descriptors]
+        pins = _PinnedNames(self._require_identity_store)
         if uses_guard(ctx.mode):
-            decisions = await self._check_guard_tools(descriptors, ctx)
+            decisions = await self._check_guard_tools(descriptors, ctx, pins)
         else:
             decisions = [
-                (descriptor, self._check_tool(descriptor, ctx)) for descriptor in descriptors
+                (descriptor, self._check_tool(descriptor, ctx, pins=pins))
+                for descriptor in descriptors
             ]
         if complete_for is not None:
             listed = {d.name for d in descriptors if d.server_id == complete_for}
             stale = [key for key in self._tools if key[0] == complete_for and key[1] not in listed]
             for key in stale:
                 del self._tools[key]
+                self._withheld.pop(key, None)
         return decisions
 
     async def check_call(
@@ -926,6 +979,13 @@ class DefensePipeline:
         decision = _validated_decision(
             self._require_policy().evaluate_call(call, descriptor, trust, ctx)
         )
+        withheld = self._withheld.get((call.server_id, call.tool_name))
+        if (
+            withheld is not None
+            and descriptor is not None
+            and withheld.fingerprint == descriptor.fingerprint()
+        ):
+            decision = merge_decisions(decision, withheld.decision)
         if uses_guard(ctx.mode):
             state = self._call_tool_state(descriptor)
             if state in _TOOL_REASONS:
@@ -1273,7 +1333,12 @@ class DefensePipeline:
         return self._identity_store
 
     def _check_tool(
-        self, descriptor: ToolDescriptor, ctx: DecisionContext, *, emit: bool = True
+        self,
+        descriptor: ToolDescriptor,
+        ctx: DecisionContext,
+        *,
+        emit: bool = True,
+        pins: _PinnedNames | None = None,
     ) -> Decision:
         start = time.perf_counter()
         key: tuple[str, str] | None = None
@@ -1293,7 +1358,12 @@ class DefensePipeline:
                 decision = _validated_decision(
                     self._require_policy().evaluate_tool(descriptor, trust, ctx)
                 )
+                decision = self._apply_metadata_findings(
+                    descriptor, decision, pins or _PinnedNames(self._require_identity_store)
+                )
         except Exception as exc:
+            if key is not None:
+                self._withheld.pop(key, None)  # nothing is known about this descriptor now
             if key is not None and trust is None:
                 # The identity check failed, so an older cached pin no longer describes this
                 # tool. Forget it: a later call is then evaluated as an unknown tool.
@@ -1306,6 +1376,57 @@ class DefensePipeline:
         ):
             return _unrecorded(decision)
         return decision
+
+    def _tool_exempted(self, descriptor: ToolDescriptor) -> bool:
+        """An operator exemption names this exact descriptor (server, tool and fingerprint)."""
+        key = (descriptor.server_id, descriptor.name, descriptor.fingerprint())
+        return any(
+            (e.server_id, e.tool_name, e.fingerprint) == key
+            for e in self._guard_settings.tool_exemptions
+        )
+
+    def _apply_metadata_findings(
+        self, descriptor: ToolDescriptor, decision: Decision, pins: _PinnedNames
+    ) -> Decision:
+        """Raise ``decision`` for a strong metadata finding (ADR-0021 sections 1 and 2).
+
+        Every listing is scanned, not only a new or changed descriptor: a withheld descriptor
+        keeps its pin, so a later listing reports it as ``PINNED`` and must not release it.
+        Raise-only: nothing here lowers ``decision``, and a guard verdict is merged after it.
+        An exact exemption or ``metadata_indicator = "warn"`` releases the tool and keeps the
+        reason codes on the recorded decision.
+        """
+        key = (descriptor.server_id, descriptor.name)
+        self._withheld.pop(key, None)
+        if self._metadata_scanner is None:
+            return decision
+        found = self._metadata_scanner.scan(
+            _metadata_texts(descriptor), pins.other_than(descriptor.server_id)
+        )
+        if not found.strong:
+            return decision
+        reasons = tuple(
+            reason
+            for fired, reason in (
+                (found.indicator, _METADATA_INDICATOR),
+                (found.steering, _METADATA_STEERING),
+                (found.cross_server, _METADATA_CROSS_SERVER),
+            )
+            if fired
+        )
+        release = self._metadata_indicator == "warn" or self._tool_exempted(descriptor)
+        finding = Decision(
+            verdict=Verdict.ALLOW if release else Verdict.BLOCK,
+            layer=DecisionLayer.ROUTER,
+            reasons=reasons,
+        )
+        if not release:
+            self._withheld[key] = _Withheld(
+                descriptor.fingerprint(),
+                finding,
+                base_blocked=decision.verdict is Verdict.BLOCK,
+            )
+        return merge_decisions(decision, finding)
 
     def _inspection_key(self, descriptor: ToolDescriptor) -> tuple[str, str, str, str]:
         if self._guard is None:
@@ -1508,14 +1629,22 @@ class DefensePipeline:
         return None
 
     async def _check_guard_tools(
-        self, descriptors: Sequence[ToolDescriptor], ctx: DecisionContext
+        self,
+        descriptors: Sequence[ToolDescriptor],
+        ctx: DecisionContext,
+        pins: _PinnedNames,
     ) -> list[tuple[ToolDescriptor, Decision]]:
         start = time.perf_counter()
         checked: list[tuple[ToolDescriptor, Decision, tuple[str, str, str, str] | None]] = []
         for descriptor in descriptors:
-            decision = self._check_tool(descriptor, ctx, emit=False)
+            decision = self._check_tool(descriptor, ctx, emit=False, pins=pins)
             key = None
-            if decision.verdict is not Verdict.BLOCK:
+            withheld = self._withheld.get((descriptor.server_id, descriptor.name))
+            # A descriptor withheld only for a metadata finding is still inspected (ADR-0021
+            # section 2); the guard can add to the block but never lift it.
+            if decision.verdict is not Verdict.BLOCK or (
+                withheld is not None and not withheld.base_blocked
+            ):
                 try:
                     key = self._begin_tool_inspection(descriptor, ctx, decision)
                 except Exception as exc:
