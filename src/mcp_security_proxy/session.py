@@ -17,7 +17,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import platformdirs
 
@@ -186,6 +186,7 @@ def build_session(
     intent_settings: IntentSettings | None = None
     intent_source: IntentSource | None = None
     provenance_settings = None
+    name_collision: Literal["withhold", "warn"] = "withhold"
     if marks_results(options.mode):
         policy_path = options.policy if options.policy is not None else default_policy_path()
         try:
@@ -194,6 +195,7 @@ def build_session(
             config = load_policy(policy_path)
             policy = PolicyEngine(config, root=Path.cwd())
             settings = config.guard or GuardSettings()
+            name_collision = config.defaults.name_collision
             approval = config.approval.mode_policy() if config.approval is not None else None
             intent_settings = config.intent
             provenance_settings = config.provenance
@@ -290,6 +292,7 @@ def build_session(
             intent_settings=intent_settings,
             provenance=provenance,
             provenance_settings=provenance_settings,
+            name_collision=name_collision,
         )
     except BaseException:
         resources.release()

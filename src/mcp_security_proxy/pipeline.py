@@ -80,6 +80,7 @@ from mcp_security_proxy.core import (
     IntentSettings,
     IntentSource,
     IntentState,
+    PinnedTool,
     Policy,
     ProvenanceAssessment,
     ProvenanceSettings,
@@ -102,6 +103,7 @@ from mcp_security_proxy.core import (
     max_impact,
     uses_guard,
 )
+from mcp_security_proxy.core.namespace import NamespaceKind, classify_names
 
 __all__ = [
     "GUARD_FAILURE_CODES",
@@ -117,6 +119,18 @@ logger = logging.getLogger(__name__)
 _INTERNAL_ERROR = Reason(
     code="pipeline.internal_error",
     message="An internal error occurred during the security check; the request was blocked.",
+)
+_NAMESPACE_COLLISION = Reason(
+    code=NamespaceKind.COLLISION.value,
+    message="The tool name is already pinned for another server; the newer tool was withheld.",
+)
+_NAMESPACE_COLLISION_WARNED = Reason(
+    code=NamespaceKind.COLLISION.value,
+    message="The tool name is already pinned for another server; it was released by policy.",
+)
+_NAMESPACE_LOOKALIKE = Reason(
+    code=NamespaceKind.LOOKALIKE.value,
+    message="The tool name imitates a tool pinned for another server; the newer tool was withheld.",
 )
 _DEFENSE_DISABLED = Reason(
     code="pipeline.defense_disabled",
@@ -647,6 +661,7 @@ class DefensePipeline:
         intent_settings: IntentSettings | None = None,
         provenance: DestinationProvenance | None = None,
         provenance_settings: ProvenanceSettings | None = None,
+        name_collision: Literal["withhold", "warn"] = "withhold",
     ) -> None:
         """Wire one session's layers.
 
@@ -689,6 +704,7 @@ class DefensePipeline:
         self._metadata_slots = asyncio.Semaphore(max(1, self._guard_settings.max_pending // 2))
         self._inspection_changed = asyncio.Event()
         self._policy = policy
+        self._name_collision = name_collision
         self._identity_store = identity_store
         self._sink = sink
         self._approver = approver
@@ -1962,3 +1978,74 @@ class DefensePipeline:
             )
             return False
         return True
+
+    def check_namespace(
+        self,
+        checked: Sequence[tuple[ToolDescriptor, Decision]],
+        ctx: DecisionContext,
+    ) -> list[tuple[ToolDescriptor, Decision]]:
+        """Withhold tools whose names collide with or imitate older pins of other servers.
+
+        Runs after ``check_tools`` so every listed tool is already pinned (ADR-0021 section 3).
+        Only the newer side is affected, and decisions are only raised. A reviewed tool is
+        released by a ``tool_exemptions`` entry with its exact fingerprint. An unreadable pin
+        store blocks every tool. Mode ``none`` is untouched.
+        """
+        if ctx.mode is DefenseMode.NONE or not checked:
+            return list(checked)
+        start = time.perf_counter()
+        try:
+            pins = self._require_identity_store().pinned_tools()
+            if not isinstance(pins, tuple) or not all(isinstance(pin, PinnedTool) for pin in pins):
+                raise InvalidDependencyResultError("expected a tuple of PinnedTool")
+        except Exception as exc:
+            failure = _internal_error(exc, "namespace")
+            return [
+                self._namespace_result(descriptor, decision, failure, ctx, start)
+                for descriptor, decision in checked
+            ]
+        exempted = {
+            (e.server_id, e.tool_name, e.fingerprint) for e in self._guard_settings.tool_exemptions
+        }
+        names: dict[str, list[str]] = {}
+        for descriptor, _ in checked:
+            names.setdefault(descriptor.server_id, []).append(descriptor.name)
+        findings = {
+            server_id: classify_names(server_id, server_names, pins)
+            for server_id, server_names in names.items()
+        }
+        results: list[tuple[ToolDescriptor, Decision]] = []
+        for descriptor, decision in checked:
+            kind = findings[descriptor.server_id].get(descriptor.name)
+            key = (descriptor.server_id, descriptor.name, descriptor.fingerprint())
+            if kind is None or key in exempted:
+                results.append((descriptor, decision))
+                continue
+            if kind is NamespaceKind.LOOKALIKE:
+                verdict, reason = Verdict.BLOCK, _NAMESPACE_LOOKALIKE
+            elif self._name_collision == "warn":
+                verdict, reason = Verdict.ALLOW, _NAMESPACE_COLLISION_WARNED
+            else:
+                verdict, reason = Verdict.BLOCK, _NAMESPACE_COLLISION
+            finding = Decision(verdict=verdict, layer=DecisionLayer.PIPELINE, reasons=(reason,))
+            results.append(self._namespace_result(descriptor, decision, finding, ctx, start))
+        return results
+
+    def _namespace_result(
+        self,
+        descriptor: ToolDescriptor,
+        base: Decision,
+        finding: Decision,
+        ctx: DecisionContext,
+        start: float,
+    ) -> tuple[ToolDescriptor, Decision]:
+        finding = finding.model_copy(update={"latency_ms": _elapsed_ms(start)})
+        merged = merge_decisions(base, finding)
+        if finding.verdict is Verdict.BLOCK:
+            # A withheld tool is not callable: a later call evaluates it as an unknown tool.
+            self._tools.pop((descriptor.server_id, descriptor.name), None)
+        if not self._emit(
+            EventType.TOOLS_CHECKED, ctx, descriptor.server_id, descriptor.name, finding, None
+        ):
+            return descriptor, _unrecorded(merged)
+        return descriptor, merged
