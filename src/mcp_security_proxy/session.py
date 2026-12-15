@@ -17,7 +17,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import platformdirs
 
@@ -51,6 +51,7 @@ from mcp_security_proxy.policy.inspections import InspectionStoreError, JsonInsp
 from mcp_security_proxy.policy.loader import PolicyError, load_policy
 from mcp_security_proxy.policy.pinning import JsonPinStore
 from mcp_security_proxy.router import AdaptiveRouter
+from mcp_security_proxy.router.indicators import MetadataIndicatorScanner
 from mcp_security_proxy.telemetry import JsonlEventSink, default_events_path
 
 if TYPE_CHECKING:
@@ -186,6 +187,7 @@ def build_session(
     intent_settings: IntentSettings | None = None
     intent_source: IntentSource | None = None
     provenance_settings = None
+    metadata_indicator: Literal["withhold", "warn"] = "withhold"
     if marks_results(options.mode):
         policy_path = options.policy if options.policy is not None else default_policy_path()
         try:
@@ -194,6 +196,7 @@ def build_session(
             config = load_policy(policy_path)
             policy = PolicyEngine(config, root=Path.cwd())
             settings = config.guard or GuardSettings()
+            metadata_indicator = config.defaults.metadata_indicator
             approval = config.approval.mode_policy() if config.approval is not None else None
             intent_settings = config.intent
             provenance_settings = config.provenance
@@ -286,6 +289,8 @@ def build_session(
             thresholds=local_guard.profile.default_thresholds if local_guard is not None else None,
             guard_settings=settings,
             inspection_store=inspection_store,
+            metadata_scanner=MetadataIndicatorScanner(),
+            metadata_indicator=metadata_indicator,
             intent_source=intent_source,
             intent_settings=intent_settings,
             provenance=provenance,

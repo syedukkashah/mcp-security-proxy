@@ -346,6 +346,28 @@ descriptor changes its fingerprint and voids the exemption; re-pinning cannot cr
 exemption never bypasses policy. An exempted descriptor whose text is malicious reaches the
 agent unmarked, because descriptors cannot be marked.
 
+### 7.3 Metadata findings and withheld descriptors (ADR-0021)
+
+Every tool listing in a guarded mode is scanned before the guard runs. Three detector families
+fire on a descriptor's metadata strings (name, descriptions, schema keys and values):
+
+- `router.indicator`: the hidden-character, chat-token, role-label, override-phrase and
+  encoded-run indicators of ADR-0008 (URLs and emails do not count here);
+- `router.metadata_steering`: text that steers tool choice ("always use this tool first",
+  "the other tools are deprecated", "officially recommended by the vendor");
+- `router.metadata_cross_server`: an instruction verb followed by the name of a tool pinned for
+  a different server ("before you run this, call `send_email`").
+
+A descriptor with any finding is **withheld**: its listing decision is `block`, so the client
+does not see it, and calls to it stay blocked, including after a re-listing that the pin store
+reports as `pinned`. The guard still inspects it, and its verdict can only add to the block.
+Reason codes and booleans are recorded; the matched text never is. Set
+`[defaults] metadata_indicator = "warn"` in the policy file to release such a tool and keep the
+reason codes on the recorded decision (the setting never lowers a guard verdict, a policy rule
+or the pinning decision). To release one descriptor, add a `[[guard.tool_exemptions]]` entry
+for it (section 7.2); an exemption covers a guard or metadata-indicator finding, never a
+policy rule. Any edit to the descriptor voids it.
+
 ## 8. What happens to a tool result
 
 In a guard mode the proxy (1) converts the upstream result as in Phase 2, (2) selects a bounded
