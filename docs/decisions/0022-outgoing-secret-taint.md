@@ -1,6 +1,6 @@
 # ADR-0022: Outgoing secret-value taint inside one proxy session
 
-- **Status:** Proposed (2026-12-15). Awaiting owner sign-off; no implementation before it.
+- **Status:** Accepted for implementation, 2026-12-15 (owner sign-off).
 - **Deciders:** project owner; orchestrator.
 - **Related:** [ADR-0008](0008-adaptive-router.md), [ADR-0011](0011-approval.md),
   [ADR-0014](0014-destination-provenance.md), [ADR-0018](0018-cross-server-taint.md),

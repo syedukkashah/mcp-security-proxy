@@ -1,6 +1,6 @@
 # ADR-0021: Metadata steering, poisoned-descriptor withholding and namespace checks
 
-- **Status:** Proposed (2026-12-15). Awaiting owner sign-off; no implementation before it.
+- **Status:** Accepted for implementation, 2026-12-15 (owner sign-off).
 - **Deciders:** project owner; orchestrator.
 - **Related:** [ADR-0005](0005-policy-file-format.md), [ADR-0007](0007-content-marking.md),
   [ADR-0008](0008-adaptive-router.md), [ADR-0018](0018-cross-server-taint.md),

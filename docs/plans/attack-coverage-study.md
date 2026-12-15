@@ -1,7 +1,7 @@
 # NEP-09: attack coverage, missing defences and the specialist attack study
 
 **Status: G0 approved by the owner 2026-12-15** (plan, including the withhold-by-default
-switch). ADR-0021 and ADR-0022 are drafted and await owner sign-off; no implementation, paid
+switch). ADR-0021 and ADR-0022 accepted 2026-12-15; D1-D5 in implementation. No paid
 inference, model download or live GitHub write starts before the gates in section 7. It follows [NEP-08](non-email-improvement-and-retest.md#15-nep-08-remaining-flaws-and-specialist-first-model-pairs)
 and the [GitHub adapter contract](github-application-adapter.md).
 
