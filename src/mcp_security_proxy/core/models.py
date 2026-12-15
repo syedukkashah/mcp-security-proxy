@@ -50,6 +50,7 @@ __all__ = [
     "InspectionStatus",
     "IntentSettings",
     "IntentState",
+    "MetadataFindings",
     "PinnedTool",
     "Reason",
     "ResultNote",
@@ -481,6 +482,19 @@ class SourceExemption(_Model):
 
     server_id: NonEmptyStr
     tool_name: NonEmptyStr | None = None
+
+
+class MetadataFindings(_Model):
+    """Which tool-metadata detectors fired for one descriptor (ADR-0021). Flags only, no text."""
+
+    indicator: bool = False  # a row-2 or row-3 indicator of ADR-0008
+    steering: bool = False  # tool-choice steering
+    cross_server: bool = False  # instructs the agent about another server's tool
+
+    @property
+    def strong(self) -> bool:
+        """Any finding withholds a new or changed descriptor."""
+        return self.indicator or self.steering or self.cross_server
 
 
 class PinnedTool(_Model):

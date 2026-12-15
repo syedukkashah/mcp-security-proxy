@@ -17,7 +17,7 @@ therefore ``async`` as well.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
@@ -33,6 +33,7 @@ from mcp_security_proxy.core.models import (
     EscalationCode,
     ImpactClass,
     IntentState,
+    MetadataFindings,
     NonEmptyStr,
     PinnedTool,
     ProvenanceAssessment,
@@ -68,6 +69,7 @@ __all__ = [
     "IdentityStore",
     "InspectionStore",
     "IntentSource",
+    "MetadataScanner",
     "Policy",
     "ResultMarker",
     "RouteAction",
@@ -489,4 +491,12 @@ class IntentSource(Protocol):
 
     def assess(self, call: ToolCall, ctx: DecisionContext) -> IntentState:
         """Whether ``call`` names a destination the user's recorded prompts did not."""
+        ...
+
+
+class MetadataScanner(Protocol):
+    """Deterministic scan of a tool descriptor's metadata strings (ADR-0021 section 1)."""
+
+    def scan(self, texts: Sequence[str], other_server_tools: Collection[str]) -> MetadataFindings:
+        """Report which detectors fired; ``other_server_tools`` are other servers' pinned names."""
         ...
