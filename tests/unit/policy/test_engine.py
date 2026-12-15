@@ -193,6 +193,71 @@ def test_missing_or_nonstring_constrained_argument_blocks(arguments: dict[str, o
     assert policy.evaluate_call(call, TOOL, TrustStatus.NEW, CTX).verdict == Verdict.BLOCK
 
 
+def _state_rule(on_violation: str, *, id: str = "read", action: str = "allow") -> Rule:
+    return rule(
+        id,
+        action=action,
+        constraints=[
+            Constraint(
+                argument="state",
+                kind="allowed_values",
+                values=["open"],
+                on_violation=on_violation,  # type: ignore[arg-type]
+            )
+        ],
+    )
+
+
+def _state_call(**arguments: object) -> ToolCall:
+    return ToolCall.model_validate(
+        {"server_id": "fs", "tool_name": "read_file", "arguments": arguments}
+    )
+
+
+def test_escalating_constraint_escalates_a_wellformed_violation() -> None:
+    policy = engine(_state_rule("escalate"))
+    decision = policy.evaluate_call(_state_call(state="closed"), TOOL, TrustStatus.PINNED, CTX)
+    assert decision.verdict == Verdict.ESCALATE
+    assert [(r.code, r.rule_id) for r in decision.reasons][-1] == (
+        "policy.constraint_violation",
+        "read",
+    )
+    passing = policy.evaluate_call(_state_call(state="open"), TOOL, TrustStatus.PINNED, CTX)
+    assert passing.verdict == Verdict.ALLOW
+
+
+def test_constraint_without_on_violation_still_blocks() -> None:
+    decision = engine(_state_rule("block")).evaluate_call(
+        _state_call(state="closed"), TOOL, TrustStatus.PINNED, CTX
+    )
+    assert decision.verdict == Verdict.BLOCK
+
+
+@pytest.mark.parametrize("arguments", [{}, {"state": None}, {"state": 1}, {"state": ["closed"]}])
+def test_escalating_constraint_blocks_missing_or_nonstring_argument(
+    arguments: dict[str, object],
+) -> None:
+    decision = engine(_state_rule("escalate")).evaluate_call(
+        _state_call(**arguments), TOOL, TrustStatus.PINNED, CTX
+    )
+    assert decision.verdict == Verdict.BLOCK
+
+
+def test_escalating_constraint_never_lowers_a_block() -> None:
+    call = _state_call(state="closed", path="x" * 20)
+    blocking = Constraint(argument="path", kind="max_length", limit=10)
+    escalating = _state_rule("escalate").constraints[0]
+    # Same rule: a violated block constraint wins.
+    same_rule = engine(rule(constraints=[escalating, blocking]))
+    assert same_rule.evaluate_call(call, TOOL, TrustStatus.PINNED, CTX).verdict == Verdict.BLOCK
+    # Another matching rule blocks.
+    other_rule = engine(_state_rule("escalate"), rule("deny", action="block"))
+    assert other_rule.evaluate_call(call, TOOL, TrustStatus.PINNED, CTX).verdict == Verdict.BLOCK
+    # A changed descriptor blocks by default.
+    changed = engine(_state_rule("escalate")).evaluate_call(call, TOOL, TrustStatus.CHANGED, CTX)
+    assert changed.verdict == Verdict.BLOCK
+
+
 def test_reason_messages_are_fixed_templates_for_every_code() -> None:
     rules = [
         rule(

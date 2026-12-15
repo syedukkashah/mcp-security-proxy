@@ -124,16 +124,21 @@ class PolicyEngine:
                 )
             if call is not None:
                 for rule in rules:
-                    if any(
-                        not constraint_satisfied(
-                            constraint,
-                            call.arguments.get(constraint.argument),
-                            root=self._root,
-                            windows_paths=self._windows_paths,
-                        )
-                        for constraint in rule.constraints
-                    ):
-                        verdict = combine_verdicts(verdict, Verdict.BLOCK)
+                    violations: list[Verdict] = []
+                    for constraint in rule.constraints:
+                        value = call.arguments.get(constraint.argument)
+                        if not constraint_satisfied(
+                            constraint, value, root=self._root, windows_paths=self._windows_paths
+                        ):
+                            # A missing or non-string argument cannot be judged: always block.
+                            escalate = constraint.on_violation == "escalate"
+                            violations.append(
+                                Verdict.ESCALATE
+                                if escalate and isinstance(value, str)
+                                else Verdict.BLOCK
+                            )
+                    if violations:
+                        verdict = combine_verdicts(verdict, *violations)
                         reasons.append(
                             Reason(
                                 code="policy.constraint_violation",

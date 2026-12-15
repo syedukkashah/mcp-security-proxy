@@ -72,6 +72,8 @@ class Constraint(_Model):
     kind: ConstraintKind
     values: list[str] | None = None
     limit: Annotated[int, Field(strict=True, gt=0)] | None = None
+    # ADR-0005 amendment 2026-12-16: a well-formed value outside the constraint may escalate.
+    on_violation: RestrictiveAction = "block"
 
     @model_validator(mode="after")
     def _parameters(self) -> Self:

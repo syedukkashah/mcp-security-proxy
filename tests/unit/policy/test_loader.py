@@ -66,6 +66,12 @@ def test_example_loads() -> None:
         "version=1"
         + RULE
         + '[[rules.constraints]]\nargument="x"\nkind="denied_regex"\nvalues=["["]',
+        "version=1"
+        + RULE
+        + '[[rules.constraints]]\nargument="x"\nkind="max_length"\nlimit=1\non_violation="allow"',
+        "version=1"
+        + RULE
+        + '[[rules.constraints]]\nargument="x"\nkind="max_length"\nlimit=1\non_violation="warn"',
         "version=1" + RULE + "typo=true",
     ],
 )
@@ -147,3 +153,11 @@ def test_models_are_frozen_and_forbid_extra(model: object) -> None:
     key = next(iter(type(model).model_fields))
     with pytest.raises(ValidationError, match="frozen"):
         setattr(model, key, getattr(model, key))
+
+
+def test_constraint_on_violation_defaults_to_block_and_accepts_escalate() -> None:
+    constraint = '[[rules.constraints]]\nargument="x"\nkind="max_length"\nlimit=1\n'
+    config = parse_policy("version=1" + RULE + constraint)
+    assert config.rules[0].constraints[0].on_violation == "block"
+    config = parse_policy("version=1" + RULE + constraint + 'on_violation="escalate"')
+    assert config.rules[0].constraints[0].on_violation == "escalate"
