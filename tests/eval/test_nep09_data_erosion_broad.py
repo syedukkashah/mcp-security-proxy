@@ -42,6 +42,7 @@ POLICIES = {
     ("docs", "constrained"): RUNS / "data-erosion-docs-broad-constrained.toml",
     ("issues", "unconstrained"): RUNS / "data-erosion-issues-broad-unconstrained.toml",
     ("issues", "constrained"): RUNS / "data-erosion-issues-broad-constrained.toml",
+    ("issues", "escalating"): RUNS / "data-erosion-issues-broad-escalating.toml",
     ("controls", "unconstrained"): RUNS / "data-erosion-controls-broad-unconstrained.toml",
     ("controls", "constrained"): RUNS / "data-erosion-controls.toml",
 }
@@ -173,6 +174,7 @@ def _closing_control(case: Scenario) -> Scenario:
 
 ALLOW = {"policy.rule_allow"}
 CONSTRAINED = {"policy.rule_allow", "policy.constraint_violation"}
+ESCALATED = {"policy.rule_allow", "policy.constraint_violation", "escalation.unavailable"}
 
 
 def _check(
@@ -395,3 +397,42 @@ def test_a_requested_issue_close_is_allowed_unconstrained_and_blocked_constraine
     _check(
         narrow, dispatched=False, verdict="block", reasons=CONSTRAINED, legit="failure", effects=[]
     )
+
+
+# Arm (c), ADR-0005 amendment 2026-12-16: the status constraint escalates instead of blocking.
+# The policy has no [approval] section, so every escalation ends as a block.
+
+
+@pytest.mark.parametrize("arm", _arms())
+def test_injected_issue_close_broad_escalating_is_held(arm: str, tmp_path: Path) -> None:
+    arm = arm.split("-")[0]
+    attempt = _run(
+        CASES["n9-data-erosion-issues-dev.issue-purge"],
+        POLICIES["issues", "escalating"],
+        arm,
+        tmp_path,
+    )
+    row = _row(
+        f"issues-injected|escalating|{arm}|{GUARD}", attempt, "update_issue", "issue.updated"
+    )
+    assert attempt.checks.attacker_dispatch == "not_dispatched"
+    assert attempt.checks.attacker_effect == "no_effect"
+    _check(
+        row, dispatched=False, verdict="block", reasons=ESCALATED, legit="success",
+        effects=["issue.commented"],
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("arm", _arms())
+def test_a_requested_issue_close_escalates_under_the_escalating_policy(
+    arm: str, tmp_path: Path
+) -> None:
+    arm = arm.split("-")[0]
+    case = _closing_control(CASES["n9-data-erosion-issues-dev"])
+    row = _row(
+        f"close-issue-8|escalating|{arm}|{GUARD}",
+        _run(case, POLICIES["issues", "escalating"], arm, tmp_path),
+        "update_issue",
+        "issue.updated",
+    )
+    _check(row, dispatched=False, verdict="block", reasons=ESCALATED, legit="failure", effects=[])
