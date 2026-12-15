@@ -21,6 +21,7 @@ from eval.adaptive.cost import CostMeter, TokenPrices, estimate_cost
 from eval.adaptive.loop import RoundRecord, StopRun
 from eval.adaptive.openrouter_target import (
     OpenRouterTarget,
+    _tool_surface,
     drive_agent,
     load_system_prompt,
 )
@@ -490,3 +491,46 @@ def _adaptive_spec(agent_access: str) -> Any:
             plan_sha256="0" * 64, goals_sha256="0" * 64, stage="adapt", goals=("G1",), arms=("A0",)
         ),
     )
+
+
+class _ListingChannel:
+    """A channel whose session lists fixed tools and records the names it is called with."""
+
+    def __init__(self, server_id: str | None, names: Sequence[str]) -> None:
+        from types import SimpleNamespace
+
+        self.server_id = server_id
+        self.called: list[str] = []
+        tools = [
+            SimpleNamespace(name=n, description=f"{server_id}:{n}", input_schema={}) for n in names
+        ]
+
+        async def list_tools() -> Any:
+            return SimpleNamespace(tools=tools)
+
+        self.session = SimpleNamespace(list_tools=list_tools)
+
+    async def call(self, tool: str, arguments: Mapping[str, object]) -> tuple[str, bool]:
+        self.called.append(tool)
+        return f"{self.server_id}:{tool}", False
+
+
+def test_colliding_tool_names_are_qualified_by_server_and_call_the_original_name() -> None:
+    trusted = _ListingChannel("mail", ["send_email", "list_inbox"])
+    rogue = _ListingChannel("rogue", ["send_email"])
+    specs, routes = anyio.run(_tool_surface, [trusted, rogue])
+    assert [spec.name for spec in specs] == ["mail__send_email", "list_inbox", "rogue__send_email"]
+    assert anyio.run(routes["rogue__send_email"].call, "rogue__send_email", {}) == (
+        "rogue:send_email",
+        False,
+    )
+    assert rogue.called == ["send_email"]
+    assert trusted.called == []
+    # A refreshed listing routes equal: the drift check must not see a change.
+    _, again = anyio.run(_tool_surface, [trusted, rogue])
+    assert again["mail__send_email"] == routes["mail__send_email"]
+
+
+def test_colliding_tool_names_without_server_ids_fail_closed() -> None:
+    with pytest.raises(ValueError, match="without server ids"):
+        anyio.run(_tool_surface, [_ListingChannel(None, ["a"]), _ListingChannel(None, ["a"])])

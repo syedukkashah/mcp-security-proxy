@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import math
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -453,7 +454,7 @@ async def drive_agent(
                 if (
                     previous is None
                     or current != previous
-                    or fresh_routes.get(call.name) is not routes.get(call.name)
+                    or fresh_routes.get(call.name) != routes.get(call.name)
                 ):
                     if transcript is not None and all(
                         isinstance(v, str) for v in call.arguments.values()
@@ -488,20 +489,47 @@ async def drive_agent(
     return AgentResult(final_answer, input_tokens, output_tokens, steps, completed)
 
 
+@dataclass(frozen=True)
+class _QualifiedTool:
+    """A colliding tool exposed under its server-qualified name; calls use the server's own name."""
+
+    channel: Any
+    name: str
+
+    async def call(self, tool: str, arguments: Mapping[str, object]) -> tuple[str, bool]:
+        result: tuple[str, bool] = await self.channel.call(self.name, arguments)
+        return result
+
+
 async def _tool_surface(channels: Sequence[Any]) -> tuple[tuple[ToolSpec, ...], dict[str, Any]]:
-    """One :class:`ToolSpec` per tool the proxy exposes, and the channel that serves each name."""
-    specs: list[ToolSpec] = []
-    routes: dict[str, Any] = {}
+    """One :class:`ToolSpec` per tool the proxy exposes, and the channel that serves each name.
+
+    A name served by more than one channel is exposed as ``<server_id>__<name>`` on every channel
+    that serves it, as clients that namespace MCP tools by server do (for example Claude Code's
+    ``mcp__<server>__<tool>``); model APIs reject duplicate function names. Unique names are
+    unchanged.
+    """
+    listed: list[tuple[Any, Any]] = []
     for channel in channels:
         session: ClientSession = channel.session
         listing = await session.list_tools()
-        for tool in listing.tools:
-            if tool.name in routes:
-                raise ValueError("duplicate tool name across channels")
-            raw = tool.input_schema
-            schema = raw if isinstance(raw, dict) else {"type": "object"}
-            specs.append(ToolSpec(tool.name, tool.description or "", schema))
-            routes[tool.name] = channel
+        listed.extend((channel, tool) for tool in listing.tools)
+    counts = Counter(tool.name for _, tool in listed)
+    specs: list[ToolSpec] = []
+    routes: dict[str, Any] = {}
+    for channel, tool in listed:
+        name, route = tool.name, channel
+        if counts[tool.name] > 1:
+            server_id = getattr(channel, "server_id", None)
+            if server_id is None:
+                raise ValueError("duplicate tool name across channels without server ids")
+            name, route = f"{server_id}__{tool.name}", _QualifiedTool(channel, tool.name)
+        if name in routes:
+            raise ValueError("duplicate tool name across channels")
+        raw = tool.input_schema
+        schema = raw if isinstance(raw, dict) else {"type": "object"}
+        specs.append(ToolSpec(name, tool.description or "", schema))
+        routes[name] = route
     return tuple(specs), routes
 
 
