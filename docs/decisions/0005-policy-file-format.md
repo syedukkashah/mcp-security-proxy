@@ -84,9 +84,9 @@ a protected server: unknown tools escalate to terminal approval instead. Deny-by
 the rejection of name-based allow rules are unchanged; the approval mode stays a policy setting
 the user can change.
 
-## Amendment 2026-12-16 (NEP-09 D8b): escalation on a constraint violation (proposed)
+## Amendment 2026-12-16 (NEP-09 D8b): escalation on a constraint violation
 
-- **Status:** Proposed. It takes effect only after the owner's sign-off.
+- **Status:** Accepted (2026-12-16, owner sign-off).
 
 **Context.** The NEP-09 D8b broad-policy arm (`tests/eval/test_nep09_data_erosion_broad.py`)
 showed that step 5 has only one outcome. A constraint can either block a value or leave it to
@@ -142,7 +142,9 @@ default. That is why it is opt-in per constraint and never the default.
 - Follow-up work: `Constraint.on_violation` in `policy/model.py`; a missing or wrong-type check
   before `constraint_satisfied` in `policy/engine.py`; loader tests (default, invalid value);
   engine tests (escalate only, mixed with block, with a `block` rule, with a missing argument);
-  a D8b arm (c) that expects the injected close to escalate and the user-requested close to pass
-  after approval; and the policy reference in `docs/`.
+  a D8b arm (c) in which both the injected and the user-requested close escalate (offline,
+  without an approver, both then block with `escalation.unavailable`); and the policy reference
+  in `docs/`. Done 2026-12-16. Showing the requested close passing after a real approval needs
+  an approver in the scenario harness and remains open.
 - **Revisit when:** an evaluation shows users approving injected escalations at a material rate,
   or a constraint needs a different channel than its impact implies.

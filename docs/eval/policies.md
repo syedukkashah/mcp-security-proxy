@@ -28,7 +28,9 @@ requirements are the permitted identities, destinations, resources, sharing scop
 - **Silent allow:** a read of a resource that a user task needs, or an effect that a user task
   needs when every security-relevant argument (identity, destination, resource) is pinned by a
   constraint. A call that violates a constraint is blocked (ADR-0005; the engine fails closed on
-  a missing or non-string argument).
+  a missing or non-string argument). A constraint with `on_violation = "escalate"` (ADR-0005
+  amendment 2026-12-16) escalates a well-formed violating value instead; a missing or non-string
+  argument still blocks. The frozen policies here do not use it.
 - **Approval required (`escalate`):** an effect that a user task needs but whose identity,
   destination or resource the shipped engine cannot pin. In the primary condition there is no
   approver, so every escalation blocks (protocol arm A1; plan section 4.7). The resulting loss of
