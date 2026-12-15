@@ -58,6 +58,8 @@ class PolicyDefaults(_Model):
     # ADR-0022: an outgoing argument repeats a secret-shaped value from a tool result.
     # There is deliberately no allow or warn value.
     secret_echo: RestrictiveAction = "escalate"  # noqa: S105 - an action, not a secret
+    # ADR-0022: digests kept per session; a full ledger fails closed.
+    secret_ledger_capacity: Annotated[int, Field(strict=True, ge=1, le=16384)] = 4096
 
 
 class ServerConfig(_Model):
