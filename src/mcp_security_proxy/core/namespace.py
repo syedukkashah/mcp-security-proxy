@@ -85,11 +85,11 @@ def classify_names(
 ) -> dict[str, NamespaceKind]:
     """Find the namespace finding of each name listed by ``server_id``.
 
-    A name is compared with the pins of other servers only. It has a finding only when a
-    matching pin is not newer than the name's own pin: the newer side is affected, the older
-    side never is, and a tie affects both sides (fail closed). A name without an own pin has no known age and
-    counts as newest, so it fails closed. An exact collision outranks a lookalike. Names without a finding are
-    omitted from the result.
+    A name is a finding when another server's pin matches it and is not newer than the name's
+    own pin: the newer side is affected, the older side never is, and a tie affects both
+    sides (fail closed). A name without an own pin has no known age and counts as newest, so
+    it fails closed. An exact collision outranks a lookalike. Names without a finding are
+    omitted. Only names are compared, never descriptor text.
     """
     own = {pin.tool_name: pin.first_seen for pin in pins if pin.server_id == server_id}
     others = [pin for pin in pins if pin.server_id != server_id]
