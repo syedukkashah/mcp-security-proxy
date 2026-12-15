@@ -35,6 +35,7 @@ from mcp_security_proxy.core import (
     GuardThresholds,
     ImpactClass,
     IntentState,
+    PinnedTool,
     Reason,
     RouteAction,
     RouteDecision,
@@ -169,10 +170,12 @@ class FakeIdentityStore:
         *,
         by_name: dict[str, object] | None = None,
         error: Exception | None = None,
+        pinned: tuple[PinnedTool, ...] = (),
     ) -> None:
         self.status = status
         self.by_name = by_name or {}
         self.error = error
+        self.pinned = pinned
         self.checked: list[ToolDescriptor] = []
         self.repinned: list[ToolDescriptor] = []
 
@@ -184,6 +187,11 @@ class FakeIdentityStore:
 
     def repin(self, descriptor: ToolDescriptor) -> None:
         self.repinned.append(descriptor)
+
+    def pinned_tools(self) -> tuple[PinnedTool, ...]:
+        if self.error is not None:
+            raise self.error
+        return self.pinned
 
 
 class FakeInspectionStore:

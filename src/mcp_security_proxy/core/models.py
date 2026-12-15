@@ -50,6 +50,7 @@ __all__ = [
     "InspectionStatus",
     "IntentSettings",
     "IntentState",
+    "PinnedTool",
     "Reason",
     "ResultNote",
     "RouteAction",
@@ -480,6 +481,17 @@ class SourceExemption(_Model):
 
     server_id: NonEmptyStr
     tool_name: NonEmptyStr | None = None
+
+
+class PinnedTool(_Model):
+    """One recorded pin, as listed by ``IdentityStore.pinned_tools`` (ADR-0021).
+
+    ``first_seen`` is the first sighting of this server/tool name; re-pinning keeps it.
+    """
+
+    server_id: NonEmptyStr
+    tool_name: NonEmptyStr
+    first_seen: datetime
 
 
 class ToolExemption(_Model):

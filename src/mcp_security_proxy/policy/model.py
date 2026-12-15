@@ -34,6 +34,7 @@ from mcp_security_proxy.core import (
 
 NonEmptyStr = Annotated[str, Field(min_length=1)]
 RestrictiveAction = Literal["escalate", "block"]
+FindingAction = Literal["withhold", "warn"]
 ConstraintKind = Literal[
     "path_prefix", "allowed_values", "denied_regex", "domain_allowlist", "max_length"
 ]
@@ -49,6 +50,14 @@ class PolicyDefaults(_Model):
     unknown_tool: RestrictiveAction = "escalate"
     changed_tool: RestrictiveAction = "block"
     hint_raises_to: RestrictiveAction = "escalate"
+    # ADR-0021: a strong metadata-indicator finding on a new or changed descriptor.
+    metadata_indicator: FindingAction = "withhold"
+    # ADR-0021: an exact tool-name collision with an earlier pin of another server.
+    # Lookalike names are always withheld and have no setting.
+    name_collision: FindingAction = "withhold"
+    # ADR-0022: an outgoing argument repeats a secret-shaped value from a tool result.
+    # There is deliberately no allow or warn value.
+    secret_echo: RestrictiveAction = "escalate"  # noqa: S105 - an action, not a secret
 
 
 class ServerConfig(_Model):

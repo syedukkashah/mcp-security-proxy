@@ -34,6 +34,7 @@ from mcp_security_proxy.core.models import (
     ImpactClass,
     IntentState,
     NonEmptyStr,
+    PinnedTool,
     ProvenanceAssessment,
     ProvenanceEvidence,
     Reason,
@@ -113,7 +114,17 @@ class IdentityStore(Protocol):
         ...
 
     def repin(self, descriptor: ToolDescriptor) -> None:
-        """Explicitly accept a descriptor's current fingerprint as its new pin."""
+        """Explicitly accept a descriptor's current fingerprint as its new pin.
+
+        An existing pin keeps its ``first_seen`` time (ADR-0021).
+        """
+        ...
+
+    def pinned_tools(self) -> tuple[PinnedTool, ...]:
+        """Every recorded pin, for cross-server name checks (ADR-0021).
+
+        Reads a fresh snapshot. Implementations raise on an unreadable or corrupt store.
+        """
         ...
 
 

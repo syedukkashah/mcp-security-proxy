@@ -15,6 +15,7 @@ from mcp_security_proxy.core import (
     ApprovalMode,
     DecisionContext,
     DecisionLayer,
+    PinnedTool,
     ToolCall,
     ToolDescriptor,
     TrustStatus,
@@ -170,6 +171,9 @@ class _NewIdentityStore:
 
     def repin(self, descriptor: ToolDescriptor) -> None:
         raise AssertionError("the starter policy never repins")
+
+    def pinned_tools(self) -> tuple[PinnedTool, ...]:
+        return ()
 
 
 def _engine(text: str) -> PolicyEngine:

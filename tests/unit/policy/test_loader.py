@@ -25,6 +25,9 @@ def test_valid_policy_file(tmp_path: Path) -> None:
     assert config.defaults.unknown_tool == "escalate"
     assert config.defaults.changed_tool == "block"
     assert config.defaults.hint_raises_to == "escalate"
+    assert config.defaults.metadata_indicator == "withhold"
+    assert config.defaults.name_collision == "withhold"
+    assert config.defaults.secret_echo == "escalate"  # noqa: S105
     assert ServerConfig(id="fs").trust == "untrusted"
 
 
@@ -49,6 +52,10 @@ def test_example_loads() -> None:
         'version=1\n[defaults]\nunknown_tool="allow"',
         'version=1\n[defaults]\nchanged_tool="allow"',
         'version=1\n[defaults]\nhint_raises_to="allow"',
+        'version=1\n[defaults]\nmetadata_indicator="allow"',
+        'version=1\n[defaults]\nname_collision="allow"',
+        'version=1\n[defaults]\nsecret_echo="allow"',
+        'version=1\n[defaults]\nsecret_echo="warn"',
         'version=1\n[[servers]]\nid="fs"\ntrust="unknown"',
         "version=1" + RULE + RULE,
         "version=1" + RULE.replace('impact="read"', 'impact="unknown"'),
@@ -65,6 +72,16 @@ def test_example_loads() -> None:
 def test_load_errors(text: str) -> None:
     with pytest.raises(PolicyError):
         parse_policy(text)
+
+
+def test_finding_defaults_accept_their_relaxed_values() -> None:
+    config = parse_policy(
+        'version=1\n[defaults]\nmetadata_indicator="warn"\nname_collision="warn"\n'
+        'secret_echo="block"'
+    )
+    assert config.defaults.metadata_indicator == "warn"
+    assert config.defaults.name_collision == "warn"
+    assert config.defaults.secret_echo == "block"  # noqa: S105
 
 
 @pytest.mark.parametrize(

@@ -19,7 +19,7 @@ from typing import Annotated, Literal
 import platformdirs
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from mcp_security_proxy.core import ToolDescriptor, TrustStatus
+from mcp_security_proxy.core import PinnedTool, ToolDescriptor, TrustStatus
 
 _Key = Annotated[str, Field(min_length=1)]
 
@@ -108,10 +108,25 @@ class JsonPinStore:
 
     def repin(self, descriptor: ToolDescriptor) -> None:
         document = self._read()
-        document.pins.setdefault(descriptor.server_id, {})[descriptor.name] = _Pin(
-            fingerprint=descriptor.fingerprint(), first_seen=datetime.now(UTC).isoformat()
-        )
+        tools = document.pins.setdefault(descriptor.server_id, {})
+        existing = tools.get(descriptor.name)
+        # first_seen records the first sighting of the name; accepting a new fingerprint must
+        # not make an established tool look newer than a later copycat (ADR-0021).
+        first_seen = existing.first_seen if existing is not None else datetime.now(UTC).isoformat()
+        tools[descriptor.name] = _Pin(fingerprint=descriptor.fingerprint(), first_seen=first_seen)
         self._write(document)
+
+    def pinned_tools(self) -> tuple[PinnedTool, ...]:
+        document = self._read()
+        return tuple(
+            PinnedTool(
+                server_id=server_id,
+                tool_name=tool_name,
+                first_seen=datetime.fromisoformat(pin.first_seen),
+            )
+            for server_id, tools in sorted(document.pins.items())
+            for tool_name, pin in sorted(tools.items())
+        )
 
     def _write(self, document: _Document) -> None:
         temporary: Path | None = None
