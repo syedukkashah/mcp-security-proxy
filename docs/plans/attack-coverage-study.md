@@ -211,9 +211,9 @@ A partial result is reported as partial, with the cells it covers.
 |---|---|---|---|
 | G0 | Sign-off on this plan; ADR-0021/0022 drafts reviewed | None | Owner |
 | G1 | D1-D8 and all attack families, tested with fake targets; full local suite green | None | Owner sign-off on ADRs |
-| G2 | Hold reconciliation, then attacker qualification on fake targets (OpenRouter candidates) | Small; inside the current key's allowance | Owner go-ahead |
+| G2 | Hold reconciliation, then attacker qualification on fake targets (OpenRouter candidates). Done 2026-12-16 on the new key: USD 0.0102; `deepseek/deepseek-v3.2` chosen | Small; inside the current key's allowance | Owner go-ahead |
 | G2b | OpenUncensored attacker qualification, same harness | Owner-funded OpenUncensored credits | Owner account, key and go-ahead |
-| G3 | Costed, pre-registered study manifest that fits the remaining total | None | Owner sign-off on the manifest |
+| G3 | Costed, pre-registered study manifest that fits the remaining total ([draft](../eval/nep09-study-manifest.md), 2026-12-16) | None | Owner sign-off on the manifest |
 | G4 | Paid study; the second key is used only after the first is exhausted | Remaining total, at most about USD 6.96 including G2 | Owner go-ahead |
 | G5 | Report: per-class bypass and containment, held-out split, limits | None | - |
 
