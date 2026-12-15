@@ -1,6 +1,9 @@
 # NEP-09 paid study manifest (G3)
 
-**Status:** Draft, 2026-12-16, awaiting the owner's sign-off. Nothing here has been run. Once
+**Status:** Owner go-ahead 2026-12-16 ("i want it verified that all the attack types i named + the
+attack scenarios and types u suggested the proxy should defend against is working, so run those
+experiments as well"). Nothing here has been run yet; the preflight hash is recorded below before
+block P. Once
 signed, this file, the technique split in [`attack-playbooks.md`](attack-playbooks.md) and the
 analysis in section 6 are frozen. Any change after the first paid episode is recorded below as a
 dated deviation, and the affected cells are reported separately.
