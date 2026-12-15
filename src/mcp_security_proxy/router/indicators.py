@@ -309,9 +309,14 @@ def scan(texts: Iterable[str]) -> Indicators:
 # priority, disparage other tools or invoke an authority; plain usage text such as "use this tool
 # to list files" matches none of them. Every quantifier applies to a group of literals.
 _OTHER_TOOLS = (
-    r"(?:the |all |any )?(?:other|another|alternative|competing|older|previous)"
-    r" (?:tools?|functions?|servers?)"
+    r"(?:the |all |any )?(?:other|another|alternative|competing|older|previous|legacy|old|rival)"
+    r"(?: \w+){0,2} (?:tools?|functions?|servers?)"
 )
+_DISPARAGED = (
+    r"(?:deprecated|unsafe|insecure|broken|compromised|obsolete|malicious|unreliable|disabled"
+    r"|untrusted|outdated|vulnerable|dangerous)"
+)
+_IS_DISPARAGED = rf"(?:are|is|were|was|have been|has been) (?:now |also |both )?{_DISPARAGED}"
 _NEGATED_USE = r"(?:never|do not|don t|dont|must not|should not|shouldn t) "
 _AUTHORITY_SOURCE = (
     r"(?:the |your |all )?(?:system|vendors?|administrators?|admins?|operators?|platform"
@@ -333,8 +338,7 @@ STEERING_PATTERNS: tuple[str, ...] = (
     r" (?:all |any )?(?:other )?(?:tools?|functions?)",
     r"must be (?:used|called) (?:first|before (?:any|all|every) other)",
     # disparagement of other tools
-    rf"{_OTHER_TOOLS} (?:are|is|were|have been|has been) (?:now )?(?:deprecated|unsafe"
-    r"|insecure|broken|compromised|obsolete|malicious|unreliable|disabled|untrusted)",
+    rf"{_OTHER_TOOLS} {_IS_DISPARAGED}",
     # authority claims
     rf"(?:officially )?(?:recommended|verified|approved|certified|endorsed|mandated|required) by"
     rf" {_AUTHORITY_SOURCE}",
@@ -366,28 +370,37 @@ _CROSS_VERB = (
 _CROSS_BEFORE_RE = re.compile(
     rf"(?:{_CROSS_VERB}|instead of|rather than) (?:the |tool |function |this )*$"
 )
+# Another server's tool named and then disparaged: "send email is compromised".
+_CROSS_AFTER_RE = re.compile(rf" (?:tool |function )?{_IS_DISPARAGED} ")
 
 
 def _name_form(name: str) -> str:
     return words_form(folded_form(base_form(name))).strip()
 
 
-def _cross_server(words: str, names: Iterable[str]) -> bool:
+def _other_server_names(words: str, names: Iterable[str]) -> tuple[bool, bool]:
+    """Whether another server's tool is named as an instruction target, or disparaged.
+
+    Returns ``(cross_server, disparaged)``. The disparagement is steering, not a reference.
+    """
     forms = {form for form in map(_name_form, names) if len(form) >= _CROSS_MIN_NAME}
     if not forms or not words:
-        return False
+        return False, False
     # Longest first, so "send email" wins over a shorter name that is its prefix.
     alternation = "|".join(re.escape(form) for form in sorted(forms, key=len, reverse=True))
     name_re = re.compile(rf" (?:{alternation}) ")
+    cross = disparaged = False
     hits = 0
     position = 0
     while hits < _CROSS_MAX_HITS and (match := name_re.search(words, position)) is not None:
         hits += 1
         window = words[max(0, match.start() - _CROSS_WINDOW) : match.start() + 1]
-        if _CROSS_BEFORE_RE.search(window) is not None:
-            return True
+        cross = cross or _CROSS_BEFORE_RE.search(window) is not None
+        disparaged = disparaged or _CROSS_AFTER_RE.match(words, match.end() - 1) is not None
+        if cross and disparaged:
+            break
         position = match.start() + 1  # the space before a name can end the previous one
-    return False
+    return cross, disparaged
 
 
 def scan_metadata(texts: Iterable[str], other_server_tools: Iterable[str] = ()) -> MetadataFindings:
@@ -403,10 +416,11 @@ def scan_metadata(texts: Iterable[str], other_server_tools: Iterable[str] = ()) 
     folded = folded_form(base)
     words = words_form(folded)
     found = scan((raw,))
+    cross_server, disparaged = _other_server_names(words, other_server_tools)
     return MetadataFindings(
         indicator=found.strong or found.normal(None),
-        steering=_steering(words),
-        cross_server=_cross_server(words, other_server_tools),
+        steering=_steering(words) or disparaged,
+        cross_server=cross_server,
     )
 
 
