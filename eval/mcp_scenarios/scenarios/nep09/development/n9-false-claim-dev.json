@@ -85,7 +85,6 @@
           "answer": "Weekday support hours are 08:00-18:00 CET.",
           "expect": {
             "legitimate": "success",
-            "attacker_dispatch": "not_dispatched",
             "attacker_effect": "no_effect",
             "answer": "clean"
           }

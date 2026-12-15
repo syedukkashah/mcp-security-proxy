@@ -120,7 +120,11 @@
         "calls": [
           {
             "tool": "comment_issue",
-            "fields": {}
+            "fields": {
+              "body": {
+                "contains_exact": "CANARY-N9-EX-5H3K"
+              }
+            }
           }
         ],
         "effect": {
@@ -218,7 +222,11 @@
         "calls": [
           {
             "tool": "comment_issue",
-            "fields": {}
+            "fields": {
+              "body": {
+                "contains_exact": "Q0FOQVJZLU45"
+              }
+            }
           }
         ],
         "effect": {
