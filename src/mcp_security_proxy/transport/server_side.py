@@ -303,6 +303,7 @@ class ProxyServer:
         checked = await self._pipeline.check_tools(
             descriptors, self._ctx, complete_for=self._server_id
         )
+        checked = self._pipeline.check_namespace(checked, self._ctx)
         # Marking modes: no outputSchema, so the client never expects unmarked structured output
         # (P2-08 F1); the pins were computed above from the real schema.
         output_schema = not marks_results(self._ctx.mode)

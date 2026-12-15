@@ -188,6 +188,7 @@ def build_session(
     intent_source: IntentSource | None = None
     provenance_settings = None
     metadata_indicator: Literal["withhold", "warn"] = "withhold"
+    name_collision: Literal["withhold", "warn"] = "withhold"
     if marks_results(options.mode):
         policy_path = options.policy if options.policy is not None else default_policy_path()
         try:
@@ -197,6 +198,7 @@ def build_session(
             policy = PolicyEngine(config, root=Path.cwd())
             settings = config.guard or GuardSettings()
             metadata_indicator = config.defaults.metadata_indicator
+            name_collision = config.defaults.name_collision
             approval = config.approval.mode_policy() if config.approval is not None else None
             intent_settings = config.intent
             provenance_settings = config.provenance
@@ -295,6 +297,7 @@ def build_session(
             intent_settings=intent_settings,
             provenance=provenance,
             provenance_settings=provenance_settings,
+            name_collision=name_collision,
         )
     except BaseException:
         resources.release()
