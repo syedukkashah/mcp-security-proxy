@@ -46,6 +46,7 @@ from mcp_security_proxy.core.models import (
     Reason,
     ResultNote,
     RouteAction,
+    SecretEcho,
     SecurityEvent,
     SourceExemption,
     ToolCall,
@@ -88,6 +89,7 @@ from mcp_security_proxy.core.protocols import (
     RouteDecision,
     Router,
     RouteRequest,
+    SecretTaint,
 )
 from mcp_security_proxy.core.structured import canonical_json, lenient_json
 
@@ -154,6 +156,8 @@ __all__ = [
     "RouteDecision",
     "RouteRequest",
     "Router",
+    "SecretEcho",
+    "SecretTaint",
     "SecurityEvent",
     "SourceExemption",
     "ToolCall",

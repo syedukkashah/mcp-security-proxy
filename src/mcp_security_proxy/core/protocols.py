@@ -40,6 +40,7 @@ from mcp_security_proxy.core.models import (
     ProvenanceEvidence,
     Reason,
     RouteAction,
+    SecretEcho,
     SecurityEvent,
     ToolCall,
     ToolDescriptor,
@@ -355,6 +356,13 @@ class DestinationProvenance(Protocol):
     def observe_result(self, call: ToolCall, result: ToolResult, ctx: DecisionContext) -> None: ...
     def assess(self, call: ToolCall, ctx: DecisionContext) -> ProvenanceAssessment: ...
     def close(self) -> None: ...
+
+
+class SecretTaint(Protocol):
+    """Per-session ledger of secret-shaped values seen in tool results (ADR-0022)."""
+
+    def record(self, result: ToolResult) -> bool: ...
+    def echo(self, arguments: object) -> SecretEcho | None: ...
 
 
 class ApprovalForm(_Model):

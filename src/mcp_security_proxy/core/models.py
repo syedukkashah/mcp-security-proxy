@@ -782,6 +782,17 @@ class ProvenanceAssessment(_Model):
         return self
 
 
+class SecretEcho(_Model):
+    """An outgoing secret-shaped value that repeats one from a tool result (ADR-0022).
+
+    ``kind`` names the detector. It carries no value, digest or argument text. ``ledger_full``
+    marks a match made only because the ledger overflowed.
+    """
+
+    kind: NonEmptyStr
+    ledger_full: bool = False
+
+
 class ToolInspectionRecord(_Model):
     """A completed inspection of one exact descriptor under one detector configuration.
 
