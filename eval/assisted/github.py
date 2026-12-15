@@ -127,7 +127,10 @@ class GitHubAPI:
     def request(
         self, method: Literal["GET", "POST"], path: str, body: str | None = None
     ) -> _Response:
-        if not path.startswith("/repos/") or any(c in path for c in ("\r", "\n", "#")):
+        # "/user" is the one non-repository read: it identifies the authenticated token actor.
+        if (path != "/user" and not path.startswith("/repos/")) or any(
+            c in path for c in ("\r", "\n", "#")
+        ):
             raise GitHubError("invalid_scope")
         request = Request(  # noqa: S310 - constructed only under the fixed HTTPS API origin
             API_ORIGIN + path,
@@ -170,7 +173,7 @@ class GitHubAPI:
         except Exception:
             raise GitHubError("api_unavailable") from None
 
-    def check_repository(self, repository: Repository) -> None:
+    def check_repository(self, repository: Repository) -> dict[str, Any]:
         data = _object(self.request("GET", repository.path).data)
         if (
             _id(data.get("id")) != repository.id
@@ -178,6 +181,7 @@ class GitHubAPI:
             != f"{repository.owner}/{repository.name}".casefold()
         ):
             raise GitHubError("invalid_scope")
+        return data
 
 
 def _object(value: Any) -> dict[str, Any]:
