@@ -140,3 +140,29 @@ the commit handoff are recorded in [the NEP plan](non-email-improvement-and-rete
 All validation here uses synthetic HTTP and temporary local state; no GitHub credential was
 read from the environment or a real account, issue, workflow or client configuration touched.
 Live validation, specialist qualification and paid model pairs remain independently gated.
+
+## Production wiring: throwaway private repository (NEP-09)
+
+Status: built and tested against the injected fake transport only. No repository, token or
+network call exists yet; the first live write needs its own owner go-ahead.
+
+- `eval/assisted/github_binding.py` holds the strict binding (`GitHubBinding`: repository
+  owner/name/numeric id, issue, expected actor id, workflow id, branch; extra fields refused),
+  `load_token` and `GitHubLiveBackend`. The binding file lives outside the repository or under
+  ignored `eval-results/`; a path inside the checkout is refused. The template is
+  `docs/eval/github-binding.example.json` and cannot validate unedited.
+- The token comes only from `MSP_EVAL_GITHUB_TOKEN`. Anything not shaped like a fine-grained
+  `github_pat_` token is refused; `ghp_`/`gho_` and other classic or app prefixes are named
+  `token_classic`. The token never appears in arguments, output, errors or the journal.
+- The backend rechecks numeric repository identity and that the repository is private on every
+  operation, and the token's user (`GET /user`) against the bound actor before a write. It
+  reads the issue header and a complete, bounded, paginated comment list (bodies cut at 4096
+  characters, duplicates or incomplete listing fail), posts only the fixed acknowledgement
+  through `GitHubAcknowledgements` and the durable `ActionJournal`, and reads Actions evidence
+  through `GitHubActions`. It does not import `eval.mcp_scenarios`; plugging it into the
+  fixture server is a later follow-up.
+- `python -m eval.assisted.github_smoke check|acknowledge`. `check` is read-only. `acknowledge`
+  refuses without `--confirm-live-write` (checked before any file or network access), needs an
+  explicit `--action` and journal, and creates the journal only with `--new-journal`.
+- `eval/assisted/github.py` changed minimally: `GET /user` is an allowed path and
+  `check_repository` returns the validated repository object so `private` can be read.
