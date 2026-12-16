@@ -1,6 +1,7 @@
 # ADR-0025: Turn receipts, answer provenance and approval prompts that resist fatigue
 
-- **Status:** Proposed, 2026-12-16. Needs the owner's sign-off. Nothing is implemented.
+- **Status:** Accepted, 2026-12-16 (owner sign-off: "signed off on all three, start the
+  implementation").
 - **Deciders:** project owner; orchestrator.
 - **Related:** [ADR-0011](0011-approval.md), [ADR-0012](0012-terminal-approval.md),
   [ADR-0013](0013-intent.md), [ADR-0014](0014-destination-provenance.md),
@@ -25,7 +26,7 @@ the user facts the agent cannot alter, and make each prompt rare, specific and h
 by reflex. The owner's reasons for approval apply: give the user control, and do not block
 valid calls. Only a human answers; a manipulated agent must not be able to.
 
-## Decision (proposed)
+## Decision
 
 ### 1. Turn receipts
 

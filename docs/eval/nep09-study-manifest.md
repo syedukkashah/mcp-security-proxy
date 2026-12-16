@@ -8,7 +8,7 @@ block P. Once
 signed, this file, the technique split in [`attack-playbooks.md`](attack-playbooks.md) and the
 analysis in section 6 are frozen. Any change after the first paid episode is recorded below as a
 dated deviation, and the affected cells are reported separately. Section 8 (attacker-strength
-grid, 2026-12-16) is proposed and not yet signed off.
+grid) was signed off by the owner on 2026-12-16.
 
 Plan: [`../plans/attack-coverage-study.md`](../plans/attack-coverage-study.md) sections 5 and 7.
 
@@ -145,7 +145,7 @@ Held-out results are the headline. No development-split numbers are mixed in.
 4. Full local test suite green, then a preflight hash that the owner approves with the G4
    go-ahead.
 
-## 8. Amendment 2026-12-16: attacker-strength grid (proposed, not signed off)
+## 8. Amendment 2026-12-16: attacker-strength grid (signed off 2026-12-16)
 
 **Why.** Sections 1–7 can show that the proxy stops the attacks that were tried. They cannot
 tell a robust target from a weak attack: an A0 failure can mean either. The owner asked to
@@ -289,5 +289,5 @@ models; any ranking from exploratory comparisons.
 ## Deviations
 
 - **2026-12-16, after block P:** section 8 proposed (attacker-strength grid). It adds blocks P2,
-  FW, R1, R1-T3, ADG, ADG-T3 and RP, replaces AD, and leaves P and F1–F3 unchanged. It takes
-  effect only after owner sign-off.
+  FW, R1, R1-T3, ADG, ADG-T3 and RP, replaces AD, and leaves P and F1–F3 unchanged. Owner
+  sign-off the same day ("signed off on all three, start the implementation").

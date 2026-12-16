@@ -1,7 +1,7 @@
 # ADR-0024: Deterministic untrusted-flow tracking
 
-- **Status:** Proposed, 2026-12-16; sections 7–9 added the same day. Needs the owner's sign-off.
-  Nothing is implemented.
+- **Status:** Accepted, 2026-12-16 (owner sign-off: "signed off on all three, start the
+  implementation"), including sections 7–9.
 - **Deciders:** project owner; orchestrator.
 - **Related:** [ADR-0005](0005-policy-file-format.md), [ADR-0011](0011-approval.md),
   [ADR-0013](0013-intent.md), [ADR-0018](0018-cross-server-taint.md) (superseded by this ADR
@@ -35,7 +35,7 @@ outsider could have written has reached the agent, the agent's later output may 
 outsider's instructions. This is information-flow control, as in research systems such as
 CaMeL and FIDES, reduced to a single session-level bit.
 
-## Decision (proposed)
+## Decision
 
 ### 1. Untrusted sources
 
