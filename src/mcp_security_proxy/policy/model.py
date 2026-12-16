@@ -24,6 +24,7 @@ from mcp_security_proxy.core import (
     ApprovalModePolicy,
     ApprovalOverrideField,
     ApprovalSettings,
+    FlowSettings,
     GuardSettings,
     ImpactClass,
     IntentSettings,
@@ -37,6 +38,8 @@ from mcp_security_proxy.core.scope import forms
 NonEmptyStr = Annotated[str, Field(min_length=1)]
 RestrictiveAction = Literal["escalate", "block"]
 FindingAction = Literal["withhold", "warn"]
+# A Claude Code built-in tool name for the PostToolUse taint hook (ADR-0024 section 8).
+HookToolName = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,63}$")]
 ConstraintKind = Literal[
     "path_prefix", "allowed_values", "denied_regex", "domain_allowlist", "max_length"
 ]
@@ -63,13 +66,39 @@ class PolicyDefaults(_Model):
     # ADR-0023 section 2: without a captured request, a sensitive value outside the static
     # values asks ("escalate") or falls back to the static policy alone ("allow").
     unnamed_sensitive: Literal["escalate", "allow"] = "escalate"
+    # ADR-0024: results of rules without ``output`` are untrusted unless set to "trusted".
+    unmarked_output: Literal["untrusted", "trusted"] = "untrusted"
+    # ADR-0024 section 3: the verdict for a free-text sink call after an untrusted source.
+    untrusted_flow: Literal["escalate", "block", "off"] = "escalate"
+    # ADR-0024 section 2: narrowable only to exactly ["send", "high_impact"].
+    flow_sinks: frozenset[ImpactClass] = frozenset(
+        {ImpactClass.WRITE, ImpactClass.SEND, ImpactClass.HIGH_IMPACT}
+    )
+    # ADR-0024 section 7: free-text reads to untrusted servers are sinks once tainted.
+    flow_reads: Literal["untrusted_servers", "off"] = "untrusted_servers"
+    # ADR-0024 section 8: built-in client tools whose use taints the session (hook).
+    hook_taint_tools: tuple[HookToolName, ...] = ("WebFetch", "WebSearch")
     # ADR-0022: digests kept per session; a full ledger fails closed.
     secret_ledger_capacity: Annotated[int, Field(strict=True, ge=1, le=16384)] = 4096
+
+    @field_validator("flow_sinks")
+    @classmethod
+    def _flow_sinks(cls, value: frozenset[ImpactClass]) -> frozenset[ImpactClass]:
+        return FlowSettings(flow_sinks=value).flow_sinks
+
+    def flow_settings(self) -> FlowSettings:
+        return FlowSettings(
+            untrusted_flow=self.untrusted_flow,
+            flow_sinks=self.flow_sinks,
+            flow_reads=self.flow_reads,
+        )
 
 
 class ServerConfig(_Model):
     id: NonEmptyStr
     trust: Literal["trusted", "untrusted"] = "untrusted"
+    # ADR-0024 section 9: None means "schema" for an untrusted server, "server" otherwise.
+    descriptions: Literal["server", "schema"] | None = None
 
 
 class Constraint(_Model):
@@ -118,6 +147,8 @@ class Rule(_Model):
     action: Verdict
     constraints: list[Constraint] = Field(default_factory=list)
     sensitive: list[SensitiveArgument] = Field(default_factory=list)
+    # ADR-0024 section 1: None follows defaults.unmarked_output.
+    output: Literal["trusted", "untrusted"] | None = None
 
 
 class PolicyMessageError(ValueError):

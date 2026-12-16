@@ -64,6 +64,30 @@ class PolicyEngine:
                 return server.trust
         return "untrusted"
 
+    def result_trust(self, call: ToolCall) -> Literal["trusted", "untrusted"]:
+        if self.server_trust(call.server_id) == "untrusted":
+            return "untrusted"
+        unmarked = self._config.defaults.unmarked_output
+        rules = matching_rules(self._config, call.server_id, call.tool_name)
+        if not rules:
+            return unmarked
+        if all((rule.output or unmarked) == "trusted" for rule in rules):
+            return "trusted"
+        return "untrusted"
+
+    def descriptions(self, server_id: str) -> Literal["server", "schema"]:
+        for server in self._config.servers:
+            if server.id == server_id and server.descriptions is not None:
+                return server.descriptions
+        return "server" if self.server_trust(server_id) == "trusted" else "schema"
+
+    def sensitive_arguments(self, call: ToolCall) -> frozenset[str]:
+        return frozenset(
+            declaration.argument
+            for rule in matching_rules(self._config, call.server_id, call.tool_name)
+            for declaration in rule.sensitive
+        )
+
     def evaluate_tool(
         self, descriptor: ToolDescriptor, trust: TrustStatus, ctx: DecisionContext
     ) -> Decision:

@@ -31,6 +31,7 @@ from mcp_security_proxy.core.models import (
     Decision,
     DecisionContext,
     EscalationCode,
+    FlowAssessment,
     ImpactClass,
     IntentState,
     MetadataFindings,
@@ -63,6 +64,7 @@ __all__ = [
     "Approver",
     "CarriedAnswer",
     "EventSink",
+    "FlowState",
     "Guard",
     "GuardBusyError",
     "GuardError",
@@ -112,6 +114,37 @@ class Policy(Protocol):
         ``values`` is among its forms. A missing, non-string or unjudgeable value is not returned:
         ``evaluate_call``
         blocks it (``policy.sensitive_unjudgeable``). Empty for a policy without declarations.
+        """
+        ...
+
+    def sensitive_arguments(self, call: ToolCall) -> frozenset[str]:
+        """Argument names declared in ``[[rules.sensitive]]`` of every rule matching ``call``.
+
+        ADR-0024 section 2: these arguments are judged by the scope layer, so they are not free
+        text for the flow layer. Empty for a policy without declarations.
+        """
+        ...
+
+    def server_trust(self, server_id: str) -> Literal["trusted", "untrusted"]:
+        """The server's ``trust`` (ADR-0005); ``untrusted`` for a server the policy omits."""
+        ...
+
+    def result_trust(self, call: ToolCall) -> Literal["trusted", "untrusted"]:
+        """Whether ``call``'s result is an untrusted source (ADR-0024 section 1).
+
+        ``untrusted`` when the server is untrusted, when any matching rule sets
+        ``output = "untrusted"``, or when a matching rule leaves ``output`` unset (or none
+        matches) and ``defaults.unmarked_output = "untrusted"``. ``trusted`` only when every
+        matching rule sets ``output = "trusted"`` (or leaves it unset under
+        ``unmarked_output = "trusted"``) and the server is trusted.
+        """
+        ...
+
+    def descriptions(self, server_id: str) -> Literal["server", "schema"]:
+        """How the server's tool descriptions reach the agent (ADR-0024 section 9).
+
+        The server's ``descriptions`` setting, or by default ``schema`` for an untrusted server
+        and ``server`` for a trusted one.
         """
         ...
 
@@ -368,6 +401,20 @@ class DestinationProvenance(Protocol):
     def observe_result(self, call: ToolCall, result: ToolResult, ctx: DecisionContext) -> None: ...
     def assess(self, call: ToolCall, ctx: DecisionContext) -> ProvenanceAssessment: ...
     def close(self) -> None: ...
+
+
+class FlowState(Protocol):
+    """Per-session untrusted-flow state (ADR-0024 sections 1, 3 and 5). Never raises.
+
+    ``mark`` records that this proxy delivered an untrusted source: in memory, and in the shared
+    session marker when the session is linked (ADR-0013 section 4). ``assess`` reports the
+    state before a sink call. Only ``CLEAN`` means untainted; an unreadable shared marker is
+    ``UNKNOWN`` unless this proxy is itself tainted. A missing marker is not an error. No
+    content, argument or result text is held or written.
+    """
+
+    def mark(self, server_id: str, tool_name: str, ctx: DecisionContext) -> None: ...
+    def assess(self, ctx: DecisionContext) -> FlowAssessment: ...
 
 
 class SecretTaint(Protocol):

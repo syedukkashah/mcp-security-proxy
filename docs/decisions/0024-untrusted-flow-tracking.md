@@ -112,9 +112,10 @@ through another are not linked by in-memory state. A shared **taint marker** lin
 - The marker is created with exclusive create and never changed or removed by a proxy, so the
   state only moves from clean to tainted and needs no lock on Windows or POSIX. It expires with
   the intent store's retention.
-- Every proxy checks for the marker before a sink call (one file lookup). A missing or
-  unreadable marker means "not tainted" for the cross-proxy signal only, never for a proxy's
-  own taint. A prompt raised by the marker names "another server in this session" as the source.
+- Every proxy checks for the marker before a sink call (one file lookup). A missing marker
+  means "not tainted" for the cross-proxy signal. A marker that cannot be checked (any error
+  other than "not found") counts as tainted (fail closed; contract review 2026-12-16, which
+  narrowed the first draft's "missing or unreadable means not tainted"). A prompt raised by the marker names "another server in this session" as the source.
 - Session linking follows ADR-0013 section 4: Claude Code only, through
   `CLAUDE_CODE_SESSION_ID`. Clients without a session link get per-proxy tracking only, and the
   docs say so.

@@ -523,3 +523,82 @@ def test_a_pinned_path_does_not_cover_another_file_with_the_same_name() -> None:
     other = ToolCall(server_id="fs", tool_name="read_file", arguments={"path": "/etc/todo.md"})
     assert policy.sensitive_values(pinned) == ()
     assert [value.argument for value in policy.sensitive_values(other)] == ["path"]
+
+
+def flow_engine(
+    *rules: Rule, trust: str = "trusted", descriptions: str | None = None, **defaults: object
+) -> PolicyEngine:
+    server: dict[str, object] = {"id": "fs", "trust": trust}
+    if descriptions is not None:
+        server["descriptions"] = descriptions
+    return PolicyEngine(
+        PolicyConfig.model_validate(
+            {
+                "version": 1,
+                "servers": [server],
+                "rules": [r.model_dump() for r in rules],
+                "defaults": defaults,
+            }
+        ),
+        root=Path("/work"),
+        windows_paths=False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("trust", "outputs", "unmarked", "expected"),
+    [
+        ("untrusted", ["trusted"], "trusted", "untrusted"),  # the server decides first
+        ("trusted", [], "untrusted", "untrusted"),  # no matching rule: unmarked
+        ("trusted", [], "trusted", "trusted"),
+        ("trusted", [None], "untrusted", "untrusted"),
+        ("trusted", [None], "trusted", "trusted"),
+        ("trusted", ["trusted"], "untrusted", "trusted"),
+        ("trusted", ["untrusted"], "trusted", "untrusted"),
+        ("trusted", ["trusted", "untrusted"], "trusted", "untrusted"),  # any untrusted rule
+        ("trusted", ["trusted", None], "untrusted", "untrusted"),
+    ],
+)
+def test_result_trust(trust: str, outputs: list[str | None], unmarked: str, expected: str) -> None:
+    rules = [rule(f"r{i}", output=output) for i, output in enumerate(outputs)]
+    policy = flow_engine(*rules, trust=trust, unmarked_output=unmarked)
+    assert policy.result_trust(CALL) == expected
+
+
+def test_result_trust_of_an_unlisted_server_is_untrusted() -> None:
+    other = ToolCall(server_id="web", tool_name="read_page", arguments={})
+    assert flow_engine(rule(output="trusted")).result_trust(other) == "untrusted"
+
+
+@pytest.mark.parametrize(
+    ("trust", "setting", "expected"),
+    [
+        ("untrusted", None, "schema"),
+        ("trusted", None, "server"),
+        ("untrusted", "server", "server"),
+        ("trusted", "schema", "schema"),
+    ],
+)
+def test_descriptions(trust: str, setting: str | None, expected: str) -> None:
+    assert flow_engine(rule(), trust=trust, descriptions=setting).descriptions("fs") == expected
+    assert flow_engine(rule(), trust="trusted").descriptions("unlisted") == "schema"
+
+
+def test_sensitive_arguments_of_every_matching_rule() -> None:
+    policy = engine(sensitive_rule("a", argument="to"), sensitive_rule("b", argument="url"), rule())
+    assert policy.sensitive_arguments(CALL) == frozenset({"to", "url"})
+    assert engine(rule()).sensitive_arguments(CALL) == frozenset()
+
+
+def test_flow_defaults_and_narrowing() -> None:
+    defaults = PolicyDefaults()
+    assert defaults.flow_settings().untrusted_flow == "escalate"
+    assert defaults.unmarked_output == "untrusted"
+    assert defaults.hook_taint_tools == ("WebFetch", "WebSearch")
+    narrow = PolicyDefaults.model_validate({"flow_sinks": ["send", "high_impact"]})
+    assert narrow.flow_settings().flow_sinks == {ImpactClass.SEND, ImpactClass.HIGH_IMPACT}
+    for bad in (["send"], ["write", "send"], ["read", "write", "send", "high_impact"]):
+        with pytest.raises(ValueError, match="flow_sinks"):
+            PolicyDefaults.model_validate({"flow_sinks": bad})
+    with pytest.raises(ValueError, match="hook_taint_tools"):
+        PolicyDefaults.model_validate({"hook_taint_tools": ["Web Fetch"]})

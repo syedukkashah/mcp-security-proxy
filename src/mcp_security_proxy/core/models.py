@@ -45,6 +45,10 @@ __all__ = [
     "DefenseMode",
     "EscalationCode",
     "EventType",
+    "FlowAssessment",
+    "FlowSettings",
+    "FlowSource",
+    "FlowTaint",
     "GuardSettings",
     "GuardThresholds",
     "ImpactClass",
@@ -162,6 +166,7 @@ class DecisionLayer(StrEnum):
     INTENT = "intent"  # ADR-0013: may only raise a verdict
     PROVENANCE = "provenance"
     SCOPE = "scope"  # ADR-0023: may only raise a verdict
+    FLOW = "flow"  # ADR-0024: may only raise a verdict
 
 
 class ApprovalOutcome(StrEnum):
@@ -833,6 +838,56 @@ class Reason(_Model):
     # ADR-0023: the policy argument a scope reason is about. An argument *name* written by the
     # operator in the policy, never a value from a call or a tool.
     argument: Annotated[str, Field(min_length=1, max_length=128)] | None = None
+
+
+class FlowSettings(_Model):
+    """The ``[defaults]`` flow settings the pipeline needs (ADR-0024 sections 2, 3 and 7).
+
+    ``untrusted_flow`` is the verdict for a free-text sink call after an untrusted source
+    (``off`` disables the layer). ``flow_sinks`` may be narrowed only to exactly
+    ``send`` + ``high_impact``. ``flow_reads = "untrusted_servers"`` also makes a free-text
+    ``read`` call to a server with ``trust = "untrusted"`` a sink.
+    """
+
+    untrusted_flow: Literal["escalate", "block", "off"] = "escalate"
+    flow_sinks: frozenset[ImpactClass] = _DEFAULT_TAINT_IMPACTS
+    flow_reads: Literal["untrusted_servers", "off"] = "untrusted_servers"
+
+    @field_validator("flow_sinks")
+    @classmethod
+    def _sinks(cls, value: frozenset[ImpactClass]) -> frozenset[ImpactClass]:
+        if value not in (_DEFAULT_TAINT_IMPACTS, _NARROWEST_TAINT_IMPACTS):
+            raise ValueError("flow_sinks must be [write, send, high_impact] or [send, high_impact]")
+        return value
+
+
+class FlowTaint(StrEnum):
+    """Whether a session has seen an untrusted source (ADR-0024 sections 1 and 5).
+
+    Every value except ``CLEAN`` taints. ``LOCAL``: this proxy delivered an untrusted result.
+    ``SESSION``: the shared marker says another proxy or a client hook did. ``UNKNOWN``: the
+    state could not be read; it taints (fail closed).
+    """
+
+    CLEAN = "clean"
+    LOCAL = "local"
+    SESSION = "session"
+    UNKNOWN = "unknown"
+
+
+class FlowSource(_Model):
+    """One untrusted source this proxy delivered, for the approval prompt. No content."""
+
+    server_id: NonEmptyStr
+    tool_name: NonEmptyStr
+    seen_at: datetime
+
+
+class FlowAssessment(_Model):
+    """``state`` and, for ``LOCAL``, the most recent sources (newest first, at most 8)."""
+
+    state: FlowTaint
+    sources: tuple[FlowSource, ...] = Field(default=(), max_length=8)
 
 
 class SensitiveValue(_Model):
