@@ -21,16 +21,23 @@ from mcp_security_proxy.core import (
     combine_verdicts,
     max_impact,
 )
+from mcp_security_proxy.core.scope import forms
 from mcp_security_proxy.policy.constraints import constraint_satisfied
 from mcp_security_proxy.policy.loader import load_policy
 from mcp_security_proxy.policy.matching import matching_rules
-from mcp_security_proxy.policy.model import PolicyConfig
+from mcp_security_proxy.policy.model import PolicyConfig, SensitiveArgument
 
 _RULE_MESSAGES = {
     Verdict.ALLOW: "A matching policy rule permits the operation.",
     Verdict.ESCALATE: "A matching policy rule requires approval.",
     Verdict.BLOCK: "A matching policy rule prohibits the operation.",
 }
+
+
+def _call_forms(declaration: SensitiveArgument, call: ToolCall) -> tuple[str, ...]:
+    """Normalised forms of the call's value; empty if it is missing, not a string or unjudgeable."""
+    value = call.arguments.get(declaration.argument)
+    return forms(declaration.kind, value) if isinstance(value, str) else ()
 
 
 class PolicyEngine:
@@ -63,10 +70,22 @@ class PolicyEngine:
         return self._evaluate(descriptor.server_id, descriptor.name, descriptor, trust, None)
 
     def sensitive_values(self, call: ToolCall) -> tuple[SensitiveValue, ...]:
-        # Placeholder until the ADR-0023 engine work lands: refuse rather than skip the check.
-        if any(rule.sensitive for rule in self._config.rules):
-            raise NotImplementedError("ADR-0023 sensitive arguments are not implemented yet")
-        return ()
+        found: list[SensitiveValue] = []
+        for rule in matching_rules(self._config, call.server_id, call.tool_name):
+            for declaration in rule.sensitive:
+                call_forms = _call_forms(declaration, call)
+                if not call_forms:
+                    continue  # unjudgeable: evaluate_call blocks it
+                pinned = {
+                    form for value in declaration.values for form in forms(declaration.kind, value)
+                }
+                if pinned.isdisjoint(call_forms):
+                    entry = SensitiveValue(
+                        argument=declaration.argument, kind=declaration.kind, forms=call_forms
+                    )
+                    if entry not in found:
+                        found.append(entry)
+        return tuple(found)
 
     def evaluate_call(
         self,
@@ -153,6 +172,17 @@ class PolicyEngine:
                                 rule_id=rule.id,
                             )
                         )
+                    for declaration in rule.sensitive:
+                        if not _call_forms(declaration, call):
+                            verdict = combine_verdicts(verdict, Verdict.BLOCK)
+                            reasons.append(
+                                Reason(
+                                    code="policy.sensitive_unjudgeable",
+                                    message="A sensitive argument is missing or cannot be judged.",
+                                    rule_id=rule.id,
+                                    argument=declaration.argument,
+                                )
+                            )
         if trust == TrustStatus.CHANGED:
             verdict = combine_verdicts(verdict, Verdict(self._config.defaults.changed_tool))
             reasons.append(
