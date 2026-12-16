@@ -48,6 +48,33 @@ id = "{server_id}"
 trust = "untrusted"
 """
 
+_RULES_EXAMPLE = """\
+# Example rule, commented out; remove the leading "# " to use it. A sensitive
+# value that your request did not name asks for approval.
+# [[rules]]
+# id = "send-example"
+# server = "*"
+# tool = "send_*"
+# impact = "send"
+# action = "escalate"
+#
+# [[rules.sensitive]]
+# argument = "to"
+# kind = "recipient"
+#
+# [[rules.sensitive]]
+# argument = "url"
+# kind = "url"
+#
+# [[rules.sensitive]]
+# argument = "path"
+# kind = "path"
+#
+# [[rules.sensitive]]
+# argument = "document_id"
+# kind = "identifier"
+"""
+
 _APPROVAL = """\
 [approval]
 # Approve calls in a terminal (mcp-security-proxy approve), never in the chat.
@@ -71,4 +98,4 @@ def render_starter_policy(server_ids: Sequence[str]) -> str:
         raise ValueError("the starter policy needs at least one server ID")
     # Validated IDs contain only [A-Za-z0-9._-], so they need no TOML escaping.
     servers = "\n".join(_SERVER.format(server_id=server_id) for server_id in ids)
-    return f"{_HEADER}{servers}\n{_APPROVAL}"
+    return f"{_HEADER}{servers}\n{_RULES_EXAMPLE}\n{_APPROVAL}"

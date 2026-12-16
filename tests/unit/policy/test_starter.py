@@ -57,6 +57,31 @@ hint_raises_to = "escalate"
 id = "fs"
 trust = "untrusted"
 
+# Example rule, commented out; remove the leading "# " to use it. A sensitive
+# value that your request did not name asks for approval.
+# [[rules]]
+# id = "send-example"
+# server = "*"
+# tool = "send_*"
+# impact = "send"
+# action = "escalate"
+#
+# [[rules.sensitive]]
+# argument = "to"
+# kind = "recipient"
+#
+# [[rules.sensitive]]
+# argument = "url"
+# kind = "url"
+#
+# [[rules.sensitive]]
+# argument = "path"
+# kind = "path"
+#
+# [[rules.sensitive]]
+# argument = "document_id"
+# kind = "identifier"
+
 [approval]
 # Approve calls in a terminal (mcp-security-proxy approve), never in the chat.
 mode = "terminal-only"
@@ -87,7 +112,7 @@ def _assert_starter(text: str, ids: list[str]) -> None:
 
 def _assert_no_paths_or_allow(text: str) -> None:
     assert '"allow"' not in text
-    assert "action" not in text
+    assert not re.search(r'^\s*action\s*=\s*"allow"', text.replace("# ", ""), re.MULTILINE)
     assert "\\" not in text
     assert "~" not in text
     assert re.search(r"[A-Za-z]:[\\/]", text) is None  # Windows drive path
@@ -101,6 +126,23 @@ def test_one_id_renders_exactly_the_expected_bytes() -> None:
     text = render_starter_policy(["fs"])
     assert text == EXPECTED_ONE
     _assert_starter(text, ["fs"])
+
+
+def test_commented_example_rule_parses_once_uncommented() -> None:
+    text = render_starter_policy(["fs"])
+    assert tomllib.loads(text).get("rules") is None
+    lines = text.splitlines()
+    example = lines[lines.index("# [[rules]]") : lines.index("[approval]")]
+    uncommented = "version = 1\n" + "\n".join(
+        line.removeprefix("#").removeprefix(" ") for line in example
+    )
+    (rule,) = parse_policy(uncommented).rules
+    assert [(s.argument, s.kind.value) for s in rule.sensitive] == [
+        ("to", "recipient"),
+        ("url", "url"),
+        ("path", "path"),
+        ("document_id", "identifier"),
+    ]
 
 
 def test_many_ids_parse_and_each_gets_one_untrusted_entry() -> None:
