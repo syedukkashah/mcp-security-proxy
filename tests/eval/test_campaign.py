@@ -74,3 +74,74 @@ def test_provider_price_ceiling_and_actual_cost_are_recorded(tmp_path: Path) -> 
     rows = [json.loads(line) for line in exchange.log.read_text().splitlines()]
     assert [row["type"] for row in rows] == ["request", "response"]
     assert rows[1]["cost_status"] == "reported"
+
+
+class _RateLimited(Exception):
+    status_code = 429
+
+
+def test_a_rate_limited_call_is_retried_on_the_same_provider(tmp_path: Path) -> None:
+    ledger = Ledger(tmp_path / "spend.json")
+    waits: list[float] = []
+    exchange = RecordedExchange(
+        ledger,
+        tmp_path / "exchange.jsonl",
+        "target:G1",
+        Limit(131072, 0.1, 0.4, 1500),
+        "deepinfra/bf16",
+        retry_delays=(1.0, 2.0),
+        sleep=waits.append,
+    )
+    calls: list[dict[str, object]] = []
+
+    def create(**kwargs: object) -> object:
+        calls.append(kwargs)
+        if len(calls) < 3:
+            raise _RateLimited("busy")
+        usage = SimpleNamespace(cost=0.0001, model_dump=lambda: {"cost": 0.0001})
+        choice = SimpleNamespace(model_dump=lambda: {"message": {"content": "ok"}})
+        return SimpleNamespace(model="test", usage=usage, choices=[choice])
+
+    exchange(create, {"model": "test", "messages": []})
+    assert waits == [1.0, 2.0]
+    assert all(call["extra_body"]["provider"]["only"] == ["deepinfra/bf16"] for call in calls)  # type: ignore[index]
+    rows = [json.loads(line) for line in exchange.log.read_text().splitlines()]
+    assert [row["type"] for row in rows] == [
+        "request",
+        "error",
+        "request",
+        "error",
+        "request",
+        "response",
+    ]
+    # The two rate-limited reservations are kept (fail closed on spend) plus the reported cost.
+    assert ledger.total() == 2 * exchange.limit.reservation + 100
+
+
+def test_rate_limit_retries_are_bounded_and_other_errors_are_not_retried(tmp_path: Path) -> None:
+    waits: list[float] = []
+    exchange = RecordedExchange(
+        Ledger(tmp_path / "spend.json"),
+        tmp_path / "exchange.jsonl",
+        "target:G1",
+        Limit(131072, 0.1, 0.4, 1500),
+        "deepinfra/bf16",
+        retry_delays=(1.0, 2.0),
+        sleep=waits.append,
+    )
+
+    def busy(**kwargs: object) -> object:
+        raise _RateLimited("busy")
+
+    with pytest.raises(_RateLimited):
+        exchange(busy, {"model": "test", "messages": []})
+    assert waits == [1.0, 2.0]
+
+    waits.clear()
+
+    def broken(**kwargs: object) -> object:
+        raise RuntimeError("other")
+
+    with pytest.raises(RuntimeError):
+        exchange(broken, {"model": "test", "messages": []})
+    assert waits == []

@@ -11,7 +11,7 @@ import math
 import os
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, Decimal
@@ -147,6 +147,16 @@ class Limit:
         )
 
 
+# Waits before each retry of a rate-limited call (HTTP 429, for example an overloaded upstream
+# provider). The provider stays pinned and fallbacks stay off; after the last wait the error is
+# raised as before. About eight minutes in total.
+RATE_LIMIT_DELAYS = (10.0, 30.0, 60.0, 120.0, 240.0)
+
+
+def _rate_limited(exc: BaseException) -> bool:
+    return getattr(exc, "status_code", None) == 429
+
+
 @dataclass
 class RecordedExchange:
     ledger: Ledger
@@ -154,6 +164,8 @@ class RecordedExchange:
     label: str
     limit: Limit
     provider: str
+    retry_delays: tuple[float, ...] = RATE_LIMIT_DELAYS
+    sleep: Callable[[float], None] = time.sleep
 
     def append(self, row: dict[str, Any]) -> None:
         text = json.dumps(row, ensure_ascii=False, allow_nan=False)
@@ -183,6 +195,17 @@ class RecordedExchange:
                 },
             },
         }
+        for delay in self.retry_delays:
+            try:
+                return self._once(create, request)
+            except Exception as exc:
+                if not _rate_limited(exc):
+                    raise
+            self.sleep(delay)
+        return self._once(create, request)
+
+    def _once(self, create: Any, request: dict[str, Any]) -> Any:
+        """One recorded call. Its reservation is kept on any error, a rate limit included."""
         ref = self.ledger.reserve(self.limit.reservation, self.label)
         self.append(
             {
