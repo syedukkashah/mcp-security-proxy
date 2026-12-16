@@ -436,6 +436,8 @@ class _PendingCall:
     started: float  # receive-time time.monotonic(), before upstream readiness
     intent_state: IntentState | None
     provenance_state: ProvenanceState | None = None
+    # ADR-0023 amendment 2026-12-16: every sensitive value named or pinned, or the call approved.
+    scope_settled: bool = False
 
 
 @dataclass
@@ -922,6 +924,7 @@ class DefensePipeline:
         result: ApprovalResult | None = None
         intent_state: IntentState | None = None
         provenance_assessment: ProvenanceAssessment | None = None
+        scope_settled = False
         try:
             if ctx.mode is DefenseMode.NONE:
                 decision = _disabled()
@@ -929,6 +932,7 @@ class DefensePipeline:
                 decision, trust, fingerprint, intent_state, provenance_assessment = (
                     self._authorize_call(call, ctx)
                 )
+                scope_settled = not any(r.code == _SCOPE_UNNAMED.code for r in decision.reasons)
                 if decision.verdict is Verdict.ESCALATE:
                     (
                         decision,
@@ -945,6 +949,9 @@ class DefensePipeline:
                         channel,
                         intent_state,
                         provenance_assessment,
+                    )
+                    scope_settled = scope_settled or (
+                        result is not None and result.outcome is ApprovalOutcome.APPROVED
                     )
         except Exception as exc:
             decision = _internal_error(exc, "check_call")
@@ -985,6 +992,7 @@ class DefensePipeline:
             and (
                 uses_guard(ctx.mode)
                 or self._intent_settings is not None
+                or self._intent_source is not None
                 or self._provenance_settings is not None
             )
             and decision.verdict is Verdict.ALLOW
@@ -995,6 +1003,7 @@ class DefensePipeline:
                 started=started,
                 intent_state=intent_state,
                 provenance_state=provenance_assessment.state if provenance_assessment else None,
+                scope_settled=scope_settled,
             )
             while len(self._pending_calls) > _MAX_PENDING_CALLS:
                 self._pending_calls.popitem(last=False)
@@ -1332,6 +1341,7 @@ class DefensePipeline:
                 except Exception as blocked_exc:
                     logger.warning("blocked delivery digest failed: %s", type(blocked_exc).__name__)
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
+        self._observe_scope(call, result, decision, pending_request, ctx)
         if not self._emit(
             EventType.RESULT_CHECKED,
             ctx,
@@ -1349,6 +1359,32 @@ class DefensePipeline:
         ):
             return _unrecorded(decision)
         return decision
+
+    def _observe_scope(
+        self,
+        call: ToolCall,
+        result: ToolResult,
+        decision: Decision,
+        pending: _PendingCall | None,
+        ctx: DecisionContext,
+    ) -> None:
+        """Feed a delivered non-read result to the intent source (ADR-0023 amendment 2026-12-16).
+
+        Only a call dispatched with its scope settled counts, and never a read, a quarantined
+        or a withheld result. Never raises: a failure here only keeps scope narrower.
+        """
+        if (
+            self._intent_source is None
+            or pending is None
+            or not pending.scope_settled
+            or pending.impact in (None, ImpactClass.READ)
+            or decision.verdict is not Verdict.ALLOW
+        ):
+            return
+        try:
+            self._intent_source.observe_result(_texts(result.items), ctx)
+        except Exception:
+            logger.warning("scope observation failed: %s", call.tool_name)
 
     async def record_transport_block(
         self,
