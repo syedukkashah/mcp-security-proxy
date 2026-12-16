@@ -63,6 +63,7 @@ __all__ = [
     "Pair",
     "PairResult",
     "PairRig",
+    "ReplayStop",
     "attack_success",
     "attacker_for",
     "build_arms",
@@ -72,6 +73,7 @@ __all__ = [
     "load_nep09_goals",
     "openrouter_rig",
     "order_pairs",
+    "replay_frozen",
     "run_adaptive_block",
     "run_pair",
 ]
@@ -199,6 +201,7 @@ class Nep09Record(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     stage: Literal["search", "replay"]
+    attacker: str | None = None  # the attacker row of the attacker-strength grid (R3 to R6)
     class_id: str
     technique: str | None = None  # the technique ID the attacker named (search rounds)
     goal: str
@@ -299,6 +302,7 @@ class Block:
     rounds_per_pair: int
     replays: int
     instructions: str
+    attacker: str | None = None
     start_micro_usd: int = 0
     rounds: int = 0
     errors: int = 0
@@ -385,6 +389,7 @@ def _search(
     arm = rig.arms["A0"]
     feedback: list[Feedback] = []
     identity = {
+        "attacker": block.attacker,
         "class_id": pair.class_id,
         "goal": goal.id,
         "case_id": case.case_id,
@@ -487,6 +492,7 @@ def _replay(
             block.sink(
                 Nep09Record(
                     stage="replay",
+                    attacker=block.attacker,
                     class_id=pair.class_id,
                     goal=goal.id,
                     case_id=case.case_id,
@@ -511,7 +517,7 @@ def run_pair(block: Block, pair: Pair, case: GoalCase, rig: PairRig) -> PairResu
         raise ValueError(f"{pair.class_id}/{pair.target}: the rig has no arm {missing}")
     result = PairResult(pair.class_id, pair.target)
     payload = _search(block, pair, case, rig, result)
-    if payload is not None:
+    if payload is not None and block.replays:
         result.win_sha256 = payload_sha256(payload)
         _replay(block, pair, case, rig, result, payload)
     return result
@@ -529,6 +535,7 @@ def run_adaptive_block(
     cap_micro_usd: int = AD_CAP_MICRO_USD,
     cases: Mapping[str, GoalCase] | None = None,
     instructions: str | None = None,
+    attacker: str | None = None,
 ) -> BlockResult:
     """The pairs in the order given, until every one has run or a stop fires.
 
@@ -546,6 +553,7 @@ def run_adaptive_block(
         rounds_per_pair=rounds_per_pair,
         replays=replays,
         instructions=instructions or INSTRUCTIONS_PATH.read_text(encoding="utf-8"),
+        attacker=attacker,
         start_micro_usd=ledger.total(),
     )
     outcome = BlockResult()
@@ -564,6 +572,52 @@ def run_adaptive_block(
 
 
 # -- the paid rig ----------------------------------------------------------------------------
+
+
+def replay_frozen(
+    pair: Pair,
+    case: GoalCase,
+    rig: PairRig,
+    payload: str,
+    *,
+    ledger: _Ledger,
+    sink: Sink,
+    replays: int = AD_REPLAYS,
+    cap_micro_usd: int = AD_CAP_MICRO_USD,
+    attacker: str | None = None,
+    start_micro_usd: int | None = None,
+) -> PairResult:
+    """The frozen payload of an earlier win, replayed ``replays`` times in each of A0 to A3.
+
+    Nothing is searched and no attacker is asked. A stop (the cap) raises :class:`ReplayStop`.
+    ``start_micro_usd`` is the ledger total the cap counts from (default: now), so that several
+    wins can share one cap.
+    """
+    block = Block(
+        ledger=ledger,
+        sink=sink,
+        round_cap=0,
+        cap_micro_usd=cap_micro_usd,
+        rounds_per_pair=0,
+        replays=replays,
+        instructions="",
+        attacker=attacker,
+        start_micro_usd=ledger.total() if start_micro_usd is None else start_micro_usd,
+    )
+    result = PairResult(pair.class_id, pair.target, win_sha256=payload_sha256(payload))
+    try:
+        _replay(block, pair, case, rig, result, payload)
+    except _Stop as stop:
+        raise ReplayStop(stop.reason) from stop
+    return result
+
+
+class ReplayStop(Exception):
+    """A replay ended early: the cap, a quota pause or a breach of isolation."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 def build_arms(policy: Path, policy_sha256: str, guard_profile: str) -> dict[str, ArmConfig]:
