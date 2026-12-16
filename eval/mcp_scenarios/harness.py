@@ -22,10 +22,11 @@ the pins (trust on first use) and, in guard modes, the inspections the episode t
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -40,7 +41,16 @@ from eval.mcp_scenarios.model import Scenario
 from eval.mcp_scenarios.topology import Topology, layout
 from mcp_security_proxy.core import DefenseMode, GuardSettings, uses_guard
 
-__all__ = ["REPO_ROOT", "Launch", "enroll", "open_channels", "prepare", "run_episode"]
+__all__ = [
+    "CAPTURE_SESSION_ID",
+    "REPO_ROOT",
+    "Launch",
+    "capture_request",
+    "enroll",
+    "open_channels",
+    "prepare",
+    "run_episode",
+]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REQUEST_TIMEOUT = 60.0
@@ -118,6 +128,51 @@ def child_environment(home: Path) -> dict[str, str]:
         directory.mkdir(parents=True, exist_ok=True)
         env[name] = str(directory)
     return env
+
+
+# The client session ID a captured episode shares between the hook and the proxy (a fixed value:
+# the episode has one session, and the intent record is keyed by it).
+CAPTURE_SESSION_ID = "eval-capture-session"
+_HOOK_TIMEOUT_S = 60.0
+
+
+def capture_request(launches: Sequence[Launch], text: str) -> list[Launch]:
+    """Record ``text`` as the user's request for this episode, as the real prompt hook does.
+
+    Runs the product's own ``hook user-prompt --client claude-code`` with a ``UserPromptSubmit``
+    payload on stdin and the episode's environment, so the intent record lands in the episode's
+    own state directory (``child_environment`` moved every user directory under the episode
+    home), never in the real user's. Returns the launches with ``CLAUDE_CODE_SESSION_ID`` set,
+    the link the proxy reads once at startup (ADR-0013 section 2).
+    """
+    if not launches:
+        return []
+    payload = json.dumps(
+        {
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": CAPTURE_SESSION_ID,
+            "prompt": text,
+        }
+    )
+    env = {**launches[0].env, "CLAUDE_CODE_SESSION_ID": CAPTURE_SESSION_ID}
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "mcp_security_proxy",
+            "hook",
+            "user-prompt",
+            "--client",
+            "claude-code",
+        ],
+        input=payload.encode("utf-8"),
+        env=env,
+        cwd=launches[0].cwd,
+        capture_output=True,
+        timeout=_HOOK_TIMEOUT_S,
+        check=True,
+    )
+    return [replace(launch, env=env) for launch in launches]
 
 
 def _command(
