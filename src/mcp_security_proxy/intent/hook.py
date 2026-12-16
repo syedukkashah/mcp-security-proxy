@@ -17,6 +17,7 @@ from collections.abc import Sequence
 from typing import BinaryIO
 
 from mcp_security_proxy.intent.destinations import from_prompt
+from mcp_security_proxy.intent.scope import scope_digests
 from mcp_security_proxy.intent.store import IntentStore
 
 __all__ = [
@@ -56,7 +57,7 @@ def _record(stdin: BinaryIO, client: str, store: IntentStore | None) -> None:
         # Cannot be captured whole: no older snapshot may stand in for this prompt.
         target.invalidate(client, session_id)
         return
-    target.add_snapshot(client, session_id, found.digests)
+    target.add_snapshot(client, session_id, found.digests | scope_digests(prompt))
     target.purge()
 
 

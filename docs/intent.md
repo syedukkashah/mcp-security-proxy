@@ -63,7 +63,7 @@ does not read records and contributes no intent-based escalation or routing sign
 ## Configure a Claude Code hook by hand
 
 The proxy supports the `UserPromptSubmit` hook for Claude Code. It accepts hook JSON on stdin,
-reads the prompt and session fields, and stores a latest-prompt snapshot of destination digests.
+reads the prompt and session fields, and stores a latest-prompt snapshot of destination and scope digests.
 It prints nothing and always exits 0, so it does not block prompt submission. Use only an
 explicit, isolated project-scoped Claude Code hook configuration while evaluating it. Do not
 point these examples at a real client configuration or paste credentials into them.
@@ -107,7 +107,7 @@ No live Codex hook or intent compatibility is claimed.
 ## What is stored and how it is linked
 
 The hook extracts supported email addresses and HTTP(S) authority hosts from the latest prompt.
-It stores versioned SHA-256 destination digests, timestamps and bounded snapshots; it never
+It stores versioned SHA-256 destination and scope digests, timestamps and bounded snapshots; it never
 stores prompt text, raw destinations, URLs, transcript paths or prompt IDs. Digests are
 guessable pseudonyms, not encryption. On POSIX, the store uses `0700` directories and `0600`
 files and checks ownership and access modes; it rejects symlinks and non-regular records. On
@@ -120,6 +120,31 @@ guaranteed deletion time. The writer keeps bounded history for a fixed maximum o
 independent of a proxy's configured TTL, with at most 128 snapshots and 4,096 digest entries
 per record. Cleanup is best-effort: expired snapshots are ignored for matching, but their bytes
 may remain until a later cleanup succeeds. Do not treat TTL expiry as secure erasure.
+
+### Request-derived scope (ADR-0023)
+
+Besides destinations, the hook records the sensitive values the prompt names, so the policy
+can tell a value the user asked for from one a tool result or injected text introduced. It is a
+deterministic local scan; no model reads the prompt. Per kind it extracts:
+
+- recipients (email and `mailto:` addresses) and URLs (`http`/`https`, path and query kept);
+- paths: tokens with a `/` or `\`, a `~`, `.` or drive prefix, or a bare file name with an
+  extension (Windows and POSIX), and quoted file names;
+- identifiers: tokens containing a digit or one of `- _ . : / #` (`#123` also gives `123`;
+  `Close issue 8` gives `8`), and quoted literals.
+
+Plain dictionary words are not recorded, so the record is not a copy of the prose. For each
+value the hook stores one SHA-256 digest of its canonical form (`core.scope.canonical`), tagged
+with its kind. A call value is named when that digest is among the digests of the call value's
+own forms; the forms of two values are never compared. A request naming `todo.md` covers
+`/work/notes/todo.md`, but one naming `/work/notes/todo.md` does not cover `/etc/todo.md`.
+Digests are guessable pseudonyms, as above, and share the snapshot, TTL and size bounds.
+
+The record version is 3. A version 2 record still serves destination matching but gives no scope
+information, so every sensitive value reads as not recorded until the next prompt replaces it
+(the replacement drops the older snapshots). A prompt too large to scan whole removes the
+record. A value written by someone other than the user (pasted text, a file the user quoted)
+counts as named when it appears in the prompt: that residual is the same as for destinations.
 
 At proxy startup, the intent source captures `CLAUDE_CODE_SESSION_ID` once and reads only the
 record keyed by that exact client and session ID. It does not choose the newest record across

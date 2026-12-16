@@ -32,6 +32,7 @@ from mcp_security_proxy.core import (
 )
 from mcp_security_proxy.intent.destinations import Found, from_arguments
 from mcp_security_proxy.intent.hook import CLAUDE_CODE, MAX_SESSION_ID_CHARS
+from mcp_security_proxy.intent.scope import scope_digest
 from mcp_security_proxy.intent.store import IntentStore
 
 __all__ = ["LocalIntentSource"]
@@ -56,8 +57,23 @@ class LocalIntentSource:
     def unnamed(
         self, values: Sequence[SensitiveValue], ctx: DecisionContext
     ) -> tuple[SensitiveValue, ...] | None:
-        # Placeholder until the ADR-0023 intent work lands: no record, so the default asks.
-        return None
+        """The values none of whose forms the user's request named; ``None`` without scope."""
+        session_id = self._session_id
+        if not session_id or len(session_id) > MAX_SESSION_ID_CHARS:
+            return None
+        try:
+            named = self._store.load_scope(
+                self._client, session_id, self._settings.ttl_s, self._settings.scope
+            )
+            if named is None:
+                return None
+            return tuple(
+                value
+                for value in values
+                if not any(scope_digest(value.kind, form) in named for form in value.forms)
+            )
+        except Exception:  # no usable record: the caller asks (ADR-0023 section 2)
+            return None
 
     def assess(self, call: ToolCall, ctx: DecisionContext) -> IntentState:
         session_id = self._session_id
