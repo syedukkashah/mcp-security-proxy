@@ -19,4 +19,5 @@ htmlcov/
 .mcp-security-proxy/
 eval/results/
 .openrouter-spend.json*
+.openrouter-spend-*.json*
 eval-results/
