@@ -17,7 +17,13 @@ from mcp_security_proxy.core import (
     Verdict,
 )
 from mcp_security_proxy.policy.engine import PolicyEngine
-from mcp_security_proxy.policy.model import Constraint, PolicyConfig, PolicyDefaults, Rule
+from mcp_security_proxy.policy.model import (
+    Constraint,
+    PolicyConfig,
+    PolicyDefaults,
+    Rule,
+    SensitiveArgument,
+)
 
 CTX = DecisionContext(session_id="test")
 TOOL = ToolDescriptor(server_id="fs", name="read_file", description="SENSITIVE_DESCRIPTION")
@@ -506,3 +512,14 @@ def test_sensitive_checks_skipped_without_descriptor_or_call() -> None:
     assert policy.evaluate_tool(TOOL, TrustStatus.PINNED, CTX).verdict == Verdict.ALLOW
     unlisted = policy.evaluate_call(call_with(), None, TrustStatus.PINNED, CTX)
     assert [r.code for r in unlisted.reasons] == ["policy.unknown_tool"]
+
+
+def test_a_pinned_path_does_not_cover_another_file_with_the_same_name() -> None:
+    declaration = SensitiveArgument(argument="path", kind="path", values=["/work/notes/todo.md"])
+    policy = engine(rule(sensitive=[declaration]))
+    pinned = ToolCall(
+        server_id="fs", tool_name="read_file", arguments={"path": "/work/notes/todo.md"}
+    )
+    other = ToolCall(server_id="fs", tool_name="read_file", arguments={"path": "/etc/todo.md"})
+    assert policy.sensitive_values(pinned) == ()
+    assert [value.argument for value in policy.sensitive_values(other)] == ["path"]

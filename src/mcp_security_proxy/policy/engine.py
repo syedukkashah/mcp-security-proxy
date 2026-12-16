@@ -21,7 +21,7 @@ from mcp_security_proxy.core import (
     combine_verdicts,
     max_impact,
 )
-from mcp_security_proxy.core.scope import forms
+from mcp_security_proxy.core.scope import canonical, forms
 from mcp_security_proxy.policy.constraints import constraint_satisfied
 from mcp_security_proxy.policy.loader import load_policy
 from mcp_security_proxy.policy.matching import matching_rules
@@ -76,9 +76,8 @@ class PolicyEngine:
                 call_forms = _call_forms(declaration, call)
                 if not call_forms:
                     continue  # unjudgeable: evaluate_call blocks it
-                pinned = {
-                    form for value in declaration.values for form in forms(declaration.kind, value)
-                }
+                # One-directional (core.scope): only a pinned value's canonical form counts.
+                pinned = {canonical(declaration.kind, value) for value in declaration.values}
                 if pinned.isdisjoint(call_forms):
                     entry = SensitiveValue(
                         argument=declaration.argument, kind=declaration.kind, forms=call_forms
