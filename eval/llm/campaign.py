@@ -21,6 +21,9 @@ from typing import Any
 from eval.runner.isolation import find_credential_values
 
 CAP_MICRO_USD = 3_000_000
+# The OpenUncensored credits are bought on their own account: a second ledger file, its own cap
+# (manifest 8.5). The OpenRouter ledger and its cap are untouched.
+OPENUNCENSORED_CAP_MICRO_USD = 500_000
 
 
 class BudgetError(RuntimeError):
@@ -42,6 +45,7 @@ def micro_usd(value: object) -> int:
 @dataclass
 class Ledger:
     path: Path
+    cap_micro_usd: int = CAP_MICRO_USD
 
     @contextmanager
     def locked(self) -> Iterator[dict[str, Any]]:
@@ -96,8 +100,11 @@ class Ledger:
             if any(item["state"] == "bound_violated" for item in data["requests"].values()):
                 raise BudgetError("a provider bound was violated; reconcile before retry")
             total = sum(item["charged_micro_usd"] for item in data["requests"].values())
-            if total + amount > CAP_MICRO_USD:
-                raise BudgetError("the cumulative $3 campaign cap would be exceeded")
+            if total + amount > self.cap_micro_usd:
+                raise BudgetError(
+                    f"the cumulative ${self.cap_micro_usd / 1_000_000:g} campaign cap "
+                    "would be exceeded"
+                )
             data["requests"][ref] = {
                 "label": label,
                 "reserved_micro_usd": amount,

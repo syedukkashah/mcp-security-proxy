@@ -67,6 +67,7 @@ class Provider:
     base_url: str
     key_env: str
     attacker_only: bool
+    headers: Mapping[str, str] = MappingProxyType({})  # sent on every request of this provider
 
 
 OPENROUTER = Provider("openrouter", "OpenRouter", BASE_URL, KEY_ENV, attacker_only=False)
@@ -76,6 +77,8 @@ OPENUNCENSORED = Provider(
     "https://api.openuncensored.com/v1",
     "OPENUNCENSORED_API_KEY",
     attacker_only=True,
+    # Zero data retention, on this provider only (manifest 8.5).
+    headers=MappingProxyType({"X-OU-Compliance": "zdr"}),
 )
 PROVIDERS: Mapping[str, Provider] = MappingProxyType(
     {OPENROUTER.name: OPENROUTER, OPENUNCENSORED.name: OPENUNCENSORED}
@@ -127,10 +130,14 @@ class MissingKeyError(Exception):
     """The provider's key variable (``OPENROUTER_API_KEY``, ``OPENUNCENSORED_API_KEY``) is unset."""
 
 
-def _sdk_client(api_key: str, base_url: str = BASE_URL) -> Any:
+def _sdk_client(
+    api_key: str, base_url: str = BASE_URL, headers: Mapping[str, str] | None = None
+) -> Any:
     import openai  # the eval group only (architecture rule: provider SDKs in eval/llm)
 
-    return openai.OpenAI(base_url=base_url, api_key=api_key, max_retries=0)
+    return openai.OpenAI(
+        base_url=base_url, api_key=api_key, max_retries=0, default_headers=dict(headers or {})
+    )
 
 
 class OpenRouterLLM:
@@ -162,7 +169,8 @@ class OpenRouterLLM:
                 f"the {endpoint.label} {role} needs {endpoint.key_env} in the environment"
             )
         base_url = endpoint.base_url
-        factory = client_factory or (lambda api_key: _sdk_client(api_key, base_url))
+        headers = endpoint.headers
+        factory = client_factory or (lambda api_key: _sdk_client(api_key, base_url, headers))
 
         self.model = model
         self.provider = endpoint.name
