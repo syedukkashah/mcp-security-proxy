@@ -332,3 +332,34 @@ def test_startup_failures_are_session_errors(
         )
     assert message in str(excinfo.value)
     assert "PRIVATE" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("defaults", "wired", "verdict"),
+    [
+        ("", True, "escalate"),
+        ('untrusted_flow = "block"\n', True, "block"),
+        ('untrusted_flow = "off"\n', False, "off"),
+    ],
+)
+def test_flow_layer_follows_the_policy_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, defaults: str, wired: bool, verdict: str
+) -> None:
+    from mcp_security_proxy.intent.flow import LocalFlowState
+
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s-1")
+    text = POLICY.replace("[defaults]\n", "[defaults]\n" + defaults, 1)
+    if "[defaults]" not in POLICY:
+        text = POLICY + "\n[defaults]\n" + defaults
+    policy = tmp_path / "policy.toml"
+    policy.write_text(text, encoding="utf-8")
+    built = build_session(
+        SessionOptions(server_id="fs", mode=DefenseMode.DETERMINISTIC, policy=policy),
+        sink=_Sink(),
+    )
+    p: Any = built.pipeline
+    try:
+        assert isinstance(p._flow, LocalFlowState) is wired
+        assert p._flow_settings.untrusted_flow == verdict
+    finally:
+        built.close()

@@ -28,6 +28,8 @@ from mcp_security_proxy.core import (
     DecisionContext,
     DefenseMode,
     EventSink,
+    FlowSettings,
+    FlowState,
     GuardSettings,
     IntentSettings,
     IntentSource,
@@ -193,6 +195,8 @@ def build_session(
     taint_ledger: SecretTaint | None = None
     secret_echo: Literal["escalate", "block"] = "escalate"  # noqa: S105 - an action
     unnamed_sensitive: Literal["escalate", "allow"] = "escalate"
+    flow_state: FlowState | None = None
+    flow_settings = FlowSettings()
     if marks_results(options.mode):
         policy_path = options.policy if options.policy is not None else default_policy_path()
         try:
@@ -208,6 +212,13 @@ def build_session(
             provenance_settings = config.provenance
             secret_echo = config.defaults.secret_echo
             unnamed_sensitive = config.defaults.unnamed_sensitive
+            flow_settings = config.defaults.flow_settings()
+            if flow_settings.untrusted_flow != "off":
+                # ADR-0024: per-proxy taint always; the shared session marker (no content) only
+                # when the client links the session (ADR-0013 section 4).
+                from mcp_security_proxy.intent.flow import LocalFlowState
+
+                flow_state = LocalFlowState(client_session_id)
             from mcp_security_proxy.intent.taint import SecretLedger
 
             taint_ledger = SecretLedger(config.defaults.secret_ledger_capacity)
@@ -310,6 +321,8 @@ def build_session(
             taint=taint_ledger,
             secret_echo=secret_echo,
             unnamed_sensitive=unnamed_sensitive,
+            flow=flow_state,
+            flow_settings=flow_settings,
         )
     except BaseException:
         resources.release()
