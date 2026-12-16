@@ -419,6 +419,13 @@ def _policy_validate_command(path: Path) -> int:
         )
     if config.approval is None:
         print("approval: off (no [approval] section; every escalation is blocked)")
+        if any(rule.sensitive for rule in config.rules):
+            print(
+                "warning: a rule declares sensitive arguments but there is no [approval] "
+                "section, so every call with a sensitive value outside the request or the "
+                "policy is blocked",
+                file=sys.stderr,
+            )
     else:
         for line in approval_report(config.approval):
             print(line)

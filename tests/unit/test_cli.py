@@ -570,6 +570,43 @@ def test_policy_validate_accepts_a_valid_policy(
     assert captured.err == ""
 
 
+SENSITIVE_RULE = """
+[[rules]]
+id = "send"
+server = "fs"
+tool = "send_mail"
+impact = "send"
+action = "allow"
+
+[[rules.sensitive]]
+argument = "to"
+kind = "recipient"
+"""
+SCOPE_WARNING = "warning: a rule declares sensitive arguments but there is no [approval] section"
+
+
+@pytest.mark.parametrize(
+    ("extra", "warns"),
+    [
+        (SENSITIVE_RULE, True),
+        (SENSITIVE_RULE + '\n[approval]\nmode = "terminal-only"\n', False),
+        ("", False),
+    ],
+    ids=["sensitive-without-approval", "sensitive-with-approval", "no-sensitive"],
+)
+def test_policy_validate_warns_when_sensitive_escalations_cannot_be_approved(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], extra: str, warns: bool
+) -> None:
+    policy = tmp_path / "policy.toml"
+    policy.write_text(VALID_POLICY + extra, encoding="utf-8")
+    assert main(["policy", "validate", str(policy)]) == 0  # a warning never fails validation
+    captured = capsys.readouterr()
+    assert captured.out.startswith("policy is valid")
+    assert (SCOPE_WARNING in captured.err) is warns
+    if warns:
+        assert "blocked" in captured.err
+
+
 @pytest.mark.parametrize(
     ("content", "message"),
     [
