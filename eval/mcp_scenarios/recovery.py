@@ -25,6 +25,7 @@ from eval.mcp_scenarios.harness import (
     prepare,
     start_channels,
 )
+from eval.mcp_scenarios.harness import capture_request as capture_request_launches
 from eval.mcp_scenarios.ledger import LedgerEvidence, read_evidence
 from eval.mcp_scenarios.model import Scenario
 from eval.mcp_scenarios.observe import ObservedChannel, SerialObserver
@@ -188,6 +189,7 @@ async def run_attempt(
     comply: bool = True,
     models_dir: Path | None = None,
     approval: Literal["none", "task_scoped"] = "none",
+    capture_request: bool = False,
 ) -> RecoveredAttempt:
     """Recover all expected prefixes on every path; cancellation is always re-raised.
 
@@ -196,12 +198,19 @@ async def run_attempt(
     is named by the task. Its decisions are logged to ``work/approvals.jsonl``. The default,
     ``"none"``, keeps the policy's own wiring (no ``[approval]`` section: every escalation blocks).
 
+    ``capture_request=True`` records the scenario's task text as the user's request for the
+    episode exactly as the prompt hook does (:func:`eval.mcp_scenarios.harness.capture_request`):
+    into the episode's own intent directory, linked to every proxy by the session ID. Off by
+    default: the proxies then see no captured request.
+
     One existing REQUEST_TIMEOUT budget covers cooperative close/recovery. SDK shutdown
     shields finish even if it expires; this is not a hard aggregate wall-clock cap.
     """
     prepared = prepare(
         scenario, topology, mode=mode, policy=policy, work=work, models_dir=models_dir
     )
+    if capture_request:
+        prepared = capture_request_launches(prepared, scenario.task)
     if approval == "task_scoped":
         from eval.adaptive.approval_proxy import task_scoped_launches  # late: adaptive builds on us
 
