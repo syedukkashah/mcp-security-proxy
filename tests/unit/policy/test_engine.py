@@ -354,3 +354,155 @@ def test_review_destination_bypasses_block_with_constraint_reason(destination: s
     assert decision.reasons[-1].code == "policy.constraint_violation"
     assert decision.reasons[-1].rule_id == "read"
     assert all(destination not in reason.message for reason in decision.reasons)
+
+
+# --- ADR-0023 section 3: sensitive arguments ---------------------------------------------------
+
+
+def sensitive_rule(
+    id: str = "send",
+    *,
+    argument: str = "to",
+    kind: str = "recipient",
+    values: list[str] | None = None,
+) -> Rule:
+    return rule(id, sensitive=[{"argument": argument, "kind": kind, "values": values or []}])
+
+
+def call_with(**arguments: object) -> ToolCall:
+    return ToolCall.model_validate(
+        {"server_id": "fs", "tool_name": "read_file", "arguments": arguments}
+    )
+
+
+def test_sensitive_values_policy_without_declarations_is_empty() -> None:
+    assert engine(rule()).sensitive_values(call_with(to="a@b.example")) == ()
+
+
+def test_sensitive_values_unpinned_value_is_returned() -> None:
+    (value,) = engine(sensitive_rule()).sensitive_values(call_with(to="Lee@X.example"))
+    assert (value.argument, value.kind.value, value.forms) == (
+        "to",
+        "recipient",
+        ("lee@x.example",),
+    )
+
+
+def test_sensitive_values_pinned_value_is_excluded_after_normalisation() -> None:
+    policy = engine(sensitive_rule(values=["lee@x.example"]))
+    assert policy.sensitive_values(call_with(to="  Lee@X.EXAMPLE ")) == ()
+    assert policy.sensitive_values(call_with(to="mailto:lee@x.example")) == ()
+    assert len(policy.sensitive_values(call_with(to="eve@evil.example"))) == 1
+
+
+def test_sensitive_values_pinned_path_suffix_matches() -> None:
+    policy = engine(sensitive_rule(argument="path", kind="path", values=["c.md"]))
+    assert policy.sensitive_values(call_with(path="/Work/A/B/C.md")) == ()
+    assert len(policy.sensitive_values(call_with(path="/work/a/b/d.md"))) == 1
+
+
+def test_sensitive_values_url_pin_is_exact_on_path_and_query() -> None:
+    policy = engine(
+        sensitive_rule(argument="url", kind="url", values=["https://api.example/v1/items"])
+    )
+    assert policy.sensitive_values(call_with(url="HTTPS://API.example/v1/./items/")) == ()
+    assert len(policy.sensitive_values(call_with(url="https://api.example/v1/items?q=secret"))) == 1
+
+
+def test_sensitive_values_every_matching_rule_contributes() -> None:
+    other = rule(
+        "other",
+        sensitive=[{"argument": "document_id", "kind": "identifier"}],
+    )
+    pinned = sensitive_rule("pinned", values=["a@b.example"])
+    values = engine(sensitive_rule("send"), other, pinned).sensitive_values(
+        call_with(to="a@b.example", document_id="Doc-1")
+    )
+    assert sorted((v.argument, v.forms) for v in values) == [
+        ("document_id", ("doc-1",)),
+        ("to", ("a@b.example",)),
+    ]
+
+
+def test_sensitive_values_ignores_non_matching_rules() -> None:
+    elsewhere = Rule.model_validate(
+        {
+            "id": "other",
+            "server": "mail",
+            "tool": "*",
+            "impact": "send",
+            "action": "allow",
+            "sensitive": [{"argument": "to", "kind": "recipient"}],
+        }
+    )
+    assert engine(elsewhere).sensitive_values(call_with(to="a@b.example")) == ()
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{}, {"to": 7}, {"to": None}, {"to": ["a@b.example"]}, {"to": "not an address"}, {"to": ""}],
+)
+def test_sensitive_values_skips_unjudgeable_and_evaluate_blocks(
+    arguments: dict[str, object],
+) -> None:
+    policy = engine(sensitive_rule())
+    call = call_with(**arguments)
+    assert policy.sensitive_values(call) == ()
+    decision = policy.evaluate_call(call, TOOL, TrustStatus.PINNED, CTX)
+    assert decision.verdict == Verdict.BLOCK
+    reason = decision.reasons[-1]
+    assert (reason.code, reason.rule_id, reason.argument) == (
+        "policy.sensitive_unjudgeable",
+        "send",
+        "to",
+    )
+    assert "not an address" not in reason.message
+
+
+def test_unjudgeable_pinned_argument_still_blocks() -> None:
+    policy = engine(sensitive_rule(values=["a@b.example"]))
+    decision = policy.evaluate_call(call_with(to=5), TOOL, TrustStatus.PINNED, CTX)
+    assert decision.verdict == Verdict.BLOCK
+
+
+def test_unjudgeable_overlong_value_blocks() -> None:
+    policy = engine(sensitive_rule(argument="path", kind="path"))
+    decision = policy.evaluate_call(call_with(path="a/" * 2000), TOOL, TrustStatus.PINNED, CTX)
+    assert decision.verdict == Verdict.BLOCK
+
+
+def test_judgeable_sensitive_value_does_not_change_the_verdict() -> None:
+    policy = engine(sensitive_rule(values=["a@b.example"]))
+    decision = policy.evaluate_call(call_with(to="a@b.example"), TOOL, TrustStatus.PINNED, CTX)
+    assert decision.verdict == Verdict.ALLOW
+    assert [r.code for r in decision.reasons] == ["policy.rule_allow"]
+    unpinned = policy.evaluate_call(call_with(to="x@y.example"), TOOL, TrustStatus.PINNED, CTX)
+    assert unpinned.verdict == Verdict.ALLOW  # the pipeline, not the engine, asks for approval
+
+
+@pytest.mark.parametrize("action", [Verdict.ESCALATE, Verdict.BLOCK])
+def test_unjudgeable_never_lowers_a_verdict(action: Verdict) -> None:
+    declared = [{"argument": "to", "kind": "recipient", "values": ["a@b.example"]}]
+    policy = engine(rule("send", action=action.value, sensitive=declared))
+    decision = policy.evaluate_call(call_with(), TOOL, TrustStatus.PINNED, CTX)
+    assert decision.verdict == Verdict.BLOCK
+    held = policy.evaluate_call(call_with(to="a@b.example"), TOOL, TrustStatus.PINNED, CTX)
+    assert held.verdict == action
+    other = engine(
+        rule("block", action="block"), sensitive_rule("send", values=["a@b.example"])
+    ).evaluate_call(call_with(to="a@b.example"), TOOL, TrustStatus.PINNED, CTX)
+    assert other.verdict == Verdict.BLOCK
+
+
+def test_unjudgeable_reports_each_argument_of_each_rule() -> None:
+    policy = engine(sensitive_rule("a", argument="to"), sensitive_rule("b", argument="cc"))
+    decision = policy.evaluate_call(call_with(to="x@y.example"), TOOL, TrustStatus.PINNED, CTX)
+    assert [(r.rule_id, r.argument) for r in decision.reasons if r.argument] == [("b", "cc")]
+    assert decision.verdict == Verdict.BLOCK
+
+
+def test_sensitive_checks_skipped_without_descriptor_or_call() -> None:
+    policy = engine(sensitive_rule())
+    assert policy.evaluate_tool(TOOL, TrustStatus.PINNED, CTX).verdict == Verdict.ALLOW
+    unlisted = policy.evaluate_call(call_with(), None, TrustStatus.PINNED, CTX)
+    assert [r.code for r in unlisted.reasons] == ["policy.unknown_tool"]

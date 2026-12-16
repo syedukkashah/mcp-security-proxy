@@ -195,6 +195,55 @@ can change; the starter only picks the secure default. `approve` and Claude Desk
 checked end to end in the spike; `approve` with a Codex-started proxy was **not run**
 (**unverified**, expected to work).
 
+### Sensitive arguments (policy reference, [ADR-0023](decisions/0023-task-scope-claim.md))
+
+A rule can mark the arguments whose value decides where a call's data goes. Mark each one with a
+`[[rules.sensitive]]` table inside the rule:
+
+```toml
+[[rules]]
+id = "send-mail"
+server = "mail"
+tool = "send_*"
+impact = "send"
+action = "allow"
+
+[[rules.sensitive]]
+argument = "to"            # the tool's argument name, as the tool defines it
+kind = "recipient"         # recipient | url | path | identifier
+values = ["lee@example.com"]   # optional: values the policy pins in advance
+```
+
+- **Kinds.** `recipient` is an address (case and a `mailto:` prefix do not matter). `url` is
+  scheme, host, path and query: a changed path or query is a different value. `path` ignores
+  case and separator style and also matches by trailing components, so `c.md` covers
+  `/work/a/b/c.md`. `identifier` is an exact string, case folded.
+- **Pinned values.** A call value that equals a `values` entry after that normalisation is in
+  scope and is never reported as outside it. Every rule that matches
+  the call contributes its own declarations. A value that is not pinned is reported to the
+  pipeline as a sensitive value outside the static policy.
+- **Cannot be judged: blocked.** If a marked argument is missing, is not a string, is empty, is
+  longer than 2048 characters or cannot be normalised for its kind, the call is **blocked** with
+  reason `policy.sensitive_unjudgeable` (the reason names the rule and the argument, never the
+  value). It never lowers a stricter verdict from another rule.
+- **`defaults.unnamed_sensitive`.** `"escalate"` (the default) asks for approval when a sensitive
+  value is not pinned and the user's request does not name it. `"allow"` relaxes that to the
+  static policy alone when no request was captured; it is a convenience switch, so leave the
+  default unless the approvals become routine.
+
+The starter policy writes a commented-out example rule marking `to` (recipient), `url` (url),
+`path` (path) and `document_id` (identifier). Remove the leading `# ` to use it, change the
+argument names to the ones your tools use, then check the file (the command is the same in
+PowerShell; use `.\policy.toml` there and `./policy.toml` on Linux and macOS):
+
+```
+uv run mcp-security-proxy policy validate ./policy.toml
+```
+
+Status: the policy engine side (declaration, pinning, the block) is implemented. Asking for
+approval when a value is not pinned, and using values from the user's request, belong to the
+pipeline and intent work of ADR-0023 and are **planned**, not yet running here.
+
 ## 7. Backups and protected state
 
 Before each write, `protect` copies every file it will change into a backup. Backups and the
