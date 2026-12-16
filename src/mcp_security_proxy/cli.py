@@ -147,8 +147,11 @@ def _build_parser() -> argparse.ArgumentParser:
     add_parsers(commands)
     commands.add_parser(
         "hook",
-        help="Client hooks: 'hook user-prompt --client claude-code' (silent, always exits 0)",
-        description="Client hooks (ADR-0013). Prints nothing and always exits 0.",
+        help=(
+            "Client hooks: 'hook user-prompt|post-tool --client claude-code' "
+            "(silent, always exits 0)"
+        ),
+        description="Client hooks (ADR-0013, ADR-0024). Prints nothing and always exits 0.",
     )
     from mcp_security_proxy.clients.ui import add_parsers as add_client_parsers
 
