@@ -192,6 +192,7 @@ def build_session(
     name_collision: Literal["withhold", "warn"] = "withhold"
     taint_ledger: SecretTaint | None = None
     secret_echo: Literal["escalate", "block"] = "escalate"  # noqa: S105 - an action
+    unnamed_sensitive: Literal["escalate", "allow"] = "escalate"
     if marks_results(options.mode):
         policy_path = options.policy if options.policy is not None else default_policy_path()
         try:
@@ -206,6 +207,7 @@ def build_session(
             intent_settings = config.intent
             provenance_settings = config.provenance
             secret_echo = config.defaults.secret_echo
+            unnamed_sensitive = config.defaults.unnamed_sensitive
             from mcp_security_proxy.intent.taint import SecretLedger
 
             taint_ledger = SecretLedger(config.defaults.secret_ledger_capacity)
@@ -307,6 +309,7 @@ def build_session(
             name_collision=name_collision,
             taint=taint_ledger,
             secret_echo=secret_echo,
+            unnamed_sensitive=unnamed_sensitive,
         )
     except BaseException:
         resources.release()
