@@ -839,7 +839,8 @@ class SensitiveValue(_Model):
     """One sensitive argument value of a call that the static policy does not pin (ADR-0023).
 
     ``forms`` are its normalised forms (:func:`mcp_security_proxy.core.scope.forms`), never
-    empty. Held in memory for the scope check only: never logged, stored or put in a reason.
+    empty. It is covered by a named or pinned value whose ``canonical`` form is in ``forms``. Held
+    in memory for the scope check only: never logged, stored or put in a reason.
     """
 
     argument: Annotated[str, Field(min_length=1, max_length=128)]

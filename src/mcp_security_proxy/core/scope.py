@@ -5,8 +5,11 @@ The policy engine, the intent hook and the pipeline must agree on when a value i
 bounded, and it never logs. Every function returns ``None`` (or nothing) for a value it cannot
 judge; a caller treats that as out of scope, never as a match.
 
-``forms(kind, value)`` gives every normalised form under which ``value`` counts as named. A call
-value is named when any of its forms equals a form the user's request produced. Forms:
+The relation is one-directional. ``canonical(kind, value)`` is the single full form of a value
+the user named or the policy pins. ``forms(kind, value)`` gives every form under which a *call*
+value is covered. A call value is covered when ``canonical(named)`` is one of ``forms(call)``.
+Never compare the forms of two values with each other: for paths, ``/work/a.md`` and
+``/etc/a.md`` share the suffix ``a.md`` but neither covers the other. Forms:
 
 * ``recipient``: the address, trimmed and lowercased. A ``mailto:`` prefix is dropped.
 * ``url``: lowercased scheme and host, the path with dot segments removed and no trailing
@@ -24,7 +27,7 @@ from collections.abc import Iterator
 from enum import StrEnum
 from urllib.parse import urlsplit
 
-__all__ = ["MAX_VALUE_CHARS", "SensitiveKind", "forms"]
+__all__ = ["MAX_VALUE_CHARS", "SensitiveKind", "canonical", "covered", "forms"]
 
 MAX_VALUE_CHARS = 2048  # longer values are not judged: out of scope, so the call asks
 _MAX_PATH_PARTS = 64
@@ -111,3 +114,14 @@ def forms(kind: SensitiveKind, value: str) -> tuple[str, ...]:
     if len(value) > MAX_VALUE_CHARS:
         return ()
     return tuple(dict.fromkeys(_FORMS[kind](value)))
+
+
+def canonical(kind: SensitiveKind, value: str) -> str | None:
+    """The full normalised form of a named or pinned value; ``None`` if it cannot be judged."""
+    found = forms(kind, value)
+    return found[0] if found else None
+
+
+def covered(kind: SensitiveKind, call_value: str, named: str) -> bool:
+    """Whether ``named`` (a :func:`canonical` form) covers ``call_value``."""
+    return named in forms(kind, call_value)

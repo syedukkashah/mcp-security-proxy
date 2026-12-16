@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_security_proxy.core.scope import MAX_VALUE_CHARS, SensitiveKind, forms
+from mcp_security_proxy.core.scope import MAX_VALUE_CHARS, SensitiveKind, canonical, covered, forms
 
 R, U, P, ID = (
     SensitiveKind.RECIPIENT,
@@ -70,3 +70,17 @@ def test_identifier_is_exact_after_casefold() -> None:
 @pytest.mark.parametrize("kind", list(SensitiveKind))
 def test_overlong_values_cannot_be_judged(kind: SensitiveKind) -> None:
     assert forms(kind, "a" * (MAX_VALUE_CHARS + 1)) == ()
+
+
+def test_coverage_is_one_directional_for_paths() -> None:
+    named = canonical(P, "/work/notes/todo.md")
+    assert named is not None
+    assert covered(P, "/work/notes/todo.md", named)
+    assert not covered(P, "/etc/todo.md", named)
+    short = canonical(P, "todo.md")
+    assert short is not None
+    assert covered(P, "/work/notes/todo.md", short)
+
+
+def test_canonical_is_none_for_unjudgeable_values() -> None:
+    assert canonical(U, "ftp://x/y") is None

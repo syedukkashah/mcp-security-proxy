@@ -108,8 +108,9 @@ class Policy(Protocol):
         """Sensitive argument values of ``call`` that no matching rule pins (ADR-0023 §3).
 
         One entry per string value of a ``[[rules.sensitive]]`` argument of every rule that
-        matches ``call``, unless one of its forms equals a form of that declaration's static
-        ``values``. A missing, non-string or unjudgeable value is not returned: ``evaluate_call``
+        matches ``call``, unless the ``canonical`` form of one of that declaration's static
+        ``values`` is among its forms. A missing, non-string or unjudgeable value is not returned:
+        ``evaluate_call``
         blocks it (``policy.sensitive_unjudgeable``). Empty for a policy without declarations.
         """
         ...
@@ -518,7 +519,8 @@ class IntentSource(Protocol):
         """The ``values`` the user's recorded request did not name (ADR-0023 section 2).
 
         ``None`` when there is no usable record (the same cases as ``ABSENT``). A value is named
-        when any of its forms equals a form recorded from the request. Never raises.
+        when one of its forms equals the ``canonical`` form of a value recorded from the request
+        (record only canonical forms, never suffixes). Never raises.
         """
         ...
 
