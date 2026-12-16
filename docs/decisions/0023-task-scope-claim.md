@@ -178,13 +178,18 @@ weakens the claim in practice and blocks valid calls, against the owner's guidin
    untrusted content attacks hide in, so they never widen scope. The values are extracted from
    the result's text with the same deterministic extractor as the request, kept in memory only
    (never written to disk), bounded like the request digests, and dropped when the session ends.
-   A quarantined or withheld result adds nothing.
+   A quarantined or withheld result adds nothing. A value that the call's own arguments also
+   name is not added: a write result that echoes its arguments (the body of a posted comment)
+   would otherwise turn free text the agent copied from an injected read into scope. If the
+   arguments cannot be read whole (over the extractor's bounds), the result adds nothing.
 2. **Resource names.** The request extractor also records a plain word that directly precedes or
    follows a fixed resource noun (`repository`, `repo`, `document`, `doc`, `file`, `folder`,
    `directory`, `channel`, `project`, `branch`, `ticket`, `page`, `table`, `database`, `bucket`,
    `workspace`, `team`, `board`, `list`, `issue`) as an identifier, except a fixed set of
    determiners (`the`, `a`, `an`, `this`, `that`, `my`, `our`, `your`, `their`, `its`, `new`,
-   `same`, `each`, `every`, `any`, `some`, `other`, `all`). Only such words are kept.
+   `same`, `each`, `every`, `any`, `some`, `other`, `all`) and connectives (`and`, `or`, `but`,
+   `then`, `to`, `for`, `in`, `on`, `of`, `with`, `from`, `at`, `by`, `into`, `about`, `as`,
+   `is`, `are`, `was`, `called`, `named`). Only such words are kept.
 
 **Consequences.**
 - Fewer spurious prompts; legitimate create-then-share and named-resource tasks run silently.
@@ -193,3 +198,11 @@ weakens the claim in practice and blocks valid calls, against the owner's guidin
 - The digest of a short resource word is easy to reverse, so a few names become guessable from
   the stored record. The record stays local, bounded and expiring (ADR-0013).
 - Follow-up: re-run `tests/eval/test_nep09_scope.py` and report prompts per legitimate task.
+
+**Review note (W18 integration, 2026-12-16).** The echo exclusion in item 1 and the
+connectives in item 2 were added at integration review. Both only narrow derived scope;
+neither was in the signed-off text. W18 measured, before these two narrowings: 0 claim
+violations in each of the 3 cells (93 cases each), 42 of 44 legitimate tasks complete in every
+cell (W17: 12 and 17), 0 scope prompts (W17: 35). The 2 incomplete tasks are the W11 rug-pull
+controls. Seven attack cases per cell still compromise, all known W11 A1 gaps: 5 content-sink
+exfiltrations (free text into a named sink) and 2 false claims.
