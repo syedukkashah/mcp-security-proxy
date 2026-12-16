@@ -21,7 +21,15 @@ blocks as for any internal error. The session ID is passed in once (Claude Code:
 
 from __future__ import annotations
 
-from mcp_security_proxy.core import DecisionContext, IntentSettings, IntentState, ToolCall
+from collections.abc import Sequence
+
+from mcp_security_proxy.core import (
+    DecisionContext,
+    IntentSettings,
+    IntentState,
+    SensitiveValue,
+    ToolCall,
+)
 from mcp_security_proxy.intent.destinations import Found, from_arguments
 from mcp_security_proxy.intent.hook import CLAUDE_CODE, MAX_SESSION_ID_CHARS
 from mcp_security_proxy.intent.store import IntentStore
@@ -44,6 +52,12 @@ class LocalIntentSource:
         self._session_id = session_id
         self._client = client
         self._store = IntentStore() if store is None else store
+
+    def unnamed(
+        self, values: Sequence[SensitiveValue], ctx: DecisionContext
+    ) -> tuple[SensitiveValue, ...] | None:
+        # Placeholder until the ADR-0023 intent work lands: no record, so the default asks.
+        return None
 
     def assess(self, call: ToolCall, ctx: DecisionContext) -> IntentState:
         session_id = self._session_id

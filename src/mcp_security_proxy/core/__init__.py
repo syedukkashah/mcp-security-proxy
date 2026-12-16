@@ -48,6 +48,7 @@ from mcp_security_proxy.core.models import (
     RouteAction,
     SecretEcho,
     SecurityEvent,
+    SensitiveValue,
     SourceExemption,
     ToolCall,
     ToolDescriptor,
@@ -91,6 +92,7 @@ from mcp_security_proxy.core.protocols import (
     RouteRequest,
     SecretTaint,
 )
+from mcp_security_proxy.core.scope import SensitiveKind
 from mcp_security_proxy.core.structured import canonical_json, lenient_json
 
 __all__ = [
@@ -159,6 +161,8 @@ __all__ = [
     "SecretEcho",
     "SecretTaint",
     "SecurityEvent",
+    "SensitiveKind",
+    "SensitiveValue",
     "SourceExemption",
     "ToolCall",
     "ToolDescriptor",

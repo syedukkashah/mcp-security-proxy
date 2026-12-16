@@ -13,6 +13,7 @@ from mcp_security_proxy.core import (
     DecisionLayer,
     ImpactClass,
     Reason,
+    SensitiveValue,
     ToolCall,
     ToolDescriptor,
     TrustStatus,
@@ -60,6 +61,12 @@ class PolicyEngine:
         self, descriptor: ToolDescriptor, trust: TrustStatus, ctx: DecisionContext
     ) -> Decision:
         return self._evaluate(descriptor.server_id, descriptor.name, descriptor, trust, None)
+
+    def sensitive_values(self, call: ToolCall) -> tuple[SensitiveValue, ...]:
+        # Placeholder until the ADR-0023 engine work lands: refuse rather than skip the check.
+        if any(rule.sensitive for rule in self._config.rules):
+            raise NotImplementedError("ADR-0023 sensitive arguments are not implemented yet")
+        return ()
 
     def evaluate_call(
         self,

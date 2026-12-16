@@ -41,6 +41,7 @@ from mcp_security_proxy.core import (
     RouteDecision,
     RouteRequest,
     SecurityEvent,
+    SensitiveValue,
     ToolCall,
     ToolDescriptor,
     ToolInspectionRecord,
@@ -147,6 +148,9 @@ class FakePolicy:
         if self.tool_error is not None:
             raise self.tool_error
         return self.tool_result  # type: ignore[return-value]
+
+    def sensitive_values(self, call: ToolCall) -> tuple[SensitiveValue, ...]:
+        return ()
 
     def evaluate_call(
         self,
@@ -347,6 +351,11 @@ class FakeIntentSource:
         self.by_name = by_name or {}
         self.error = error
         self.calls: list[tuple[ToolCall, DecisionContext]] = []
+
+    def unnamed(
+        self, values: Sequence[SensitiveValue], ctx: DecisionContext
+    ) -> tuple[SensitiveValue, ...] | None:
+        return None
 
     def assess(self, call: ToolCall, ctx: DecisionContext) -> IntentState:
         self.calls.append((call, ctx))

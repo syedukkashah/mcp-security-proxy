@@ -161,3 +161,36 @@ def test_constraint_on_violation_defaults_to_block_and_accepts_escalate() -> Non
     assert config.rules[0].constraints[0].on_violation == "block"
     config = parse_policy("version=1" + RULE + constraint + 'on_violation="escalate"')
     assert config.rules[0].constraints[0].on_violation == "escalate"
+
+
+def test_sensitive_arguments_parse_with_defaults() -> None:
+    sensitive = (
+        '[[rules.sensitive]]\nargument="to"\nkind="recipient"\nvalues=["Lee@Corp.Example.Test"]\n'
+    )
+    config = parse_policy("version=1" + RULE + sensitive)
+    assert config.defaults.unnamed_sensitive == "escalate"
+    declared = config.rules[0].sensitive[0]
+    assert (declared.argument, declared.kind.value, declared.values) == (
+        "to",
+        "recipient",
+        ["Lee@Corp.Example.Test"],
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[[rules.sensitive]]\nargument="to"\nkind="email"\n',
+        '[[rules.sensitive]]\nargument="to"\nkind="recipient"\nvalues=["not-an-address"]\n',
+        '[[rules.sensitive]]\nargument="u"\nkind="url"\nvalues=["ftp://x/y"]\n',
+        '[[rules.sensitive]]\nkind="path"\n',
+    ],
+)
+def test_invalid_sensitive_declarations_are_rejected(text: str) -> None:
+    with pytest.raises(PolicyError):
+        parse_policy("version=1" + RULE + text)
+
+
+def test_unnamed_sensitive_rejects_other_values() -> None:
+    with pytest.raises(PolicyError):
+        parse_policy('version=1\n[defaults]\nunnamed_sensitive="warn"')

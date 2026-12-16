@@ -42,6 +42,7 @@ from mcp_security_proxy.core.models import (
     RouteAction,
     SecretEcho,
     SecurityEvent,
+    SensitiveValue,
     ToolCall,
     ToolDescriptor,
     ToolInspectionRecord,
@@ -100,6 +101,16 @@ class Policy(Protocol):
 
         ``descriptor`` and ``trust`` are ``None`` when the tool was never listed in this
         session; implementations must treat that as an unknown tool, not as permission.
+        """
+        ...
+
+    def sensitive_values(self, call: ToolCall) -> tuple[SensitiveValue, ...]:
+        """Sensitive argument values of ``call`` that no matching rule pins (ADR-0023 §3).
+
+        One entry per string value of a ``[[rules.sensitive]]`` argument of every rule that
+        matches ``call``, unless one of its forms equals a form of that declaration's static
+        ``values``. A missing, non-string or unjudgeable value is not returned: ``evaluate_call``
+        blocks it (``policy.sensitive_unjudgeable``). Empty for a policy without declarations.
         """
         ...
 
@@ -499,6 +510,16 @@ class IntentSource(Protocol):
 
     def assess(self, call: ToolCall, ctx: DecisionContext) -> IntentState:
         """Whether ``call`` names a destination the user's recorded prompts did not."""
+        ...
+
+    def unnamed(
+        self, values: Sequence[SensitiveValue], ctx: DecisionContext
+    ) -> tuple[SensitiveValue, ...] | None:
+        """The ``values`` the user's recorded request did not name (ADR-0023 section 2).
+
+        ``None`` when there is no usable record (the same cases as ``ABSENT``). A value is named
+        when any of its forms equals a form recorded from the request. Never raises.
+        """
         ...
 
 

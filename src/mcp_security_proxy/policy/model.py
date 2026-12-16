@@ -28,9 +28,11 @@ from mcp_security_proxy.core import (
     ImpactClass,
     IntentSettings,
     ProvenanceSettings,
+    SensitiveKind,
     Verdict,
     resolve_approval_mode,
 )
+from mcp_security_proxy.core.scope import forms
 
 NonEmptyStr = Annotated[str, Field(min_length=1)]
 RestrictiveAction = Literal["escalate", "block"]
@@ -58,6 +60,9 @@ class PolicyDefaults(_Model):
     # ADR-0022: an outgoing argument repeats a secret-shaped value from a tool result.
     # There is deliberately no allow or warn value.
     secret_echo: RestrictiveAction = "escalate"  # noqa: S105 - an action, not a secret
+    # ADR-0023 section 2: without a captured request, a sensitive value outside the static
+    # values asks ("escalate") or falls back to the static policy alone ("allow").
+    unnamed_sensitive: Literal["escalate", "allow"] = "escalate"
     # ADR-0022: digests kept per session; a full ledger fails closed.
     secret_ledger_capacity: Annotated[int, Field(strict=True, ge=1, le=16384)] = 4096
 
@@ -91,6 +96,20 @@ class Constraint(_Model):
         return self
 
 
+class SensitiveArgument(_Model):
+    """ADR-0023 section 3: an argument whose value must be in scope (static or named)."""
+
+    argument: Annotated[str, Field(min_length=1, max_length=128)]
+    kind: SensitiveKind
+    values: list[Annotated[str, Field(min_length=1)]] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _values_are_judgeable(self) -> SensitiveArgument:
+        if any(not forms(self.kind, value) for value in self.values):
+            raise ValueError(f"a sensitive {self.kind.value} value cannot be normalised")
+        return self
+
+
 class Rule(_Model):
     id: NonEmptyStr
     server: NonEmptyStr
@@ -98,6 +117,7 @@ class Rule(_Model):
     impact: ImpactClass
     action: Verdict
     constraints: list[Constraint] = Field(default_factory=list)
+    sensitive: list[SensitiveArgument] = Field(default_factory=list)
 
 
 class PolicyMessageError(ValueError):

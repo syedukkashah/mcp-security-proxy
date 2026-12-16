@@ -21,6 +21,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
+from mcp_security_proxy.core.scope import SensitiveKind
 from mcp_security_proxy.core.structured import lenient_json
 
 __all__ = [
@@ -160,6 +161,7 @@ class DecisionLayer(StrEnum):
     ESCALATION = "escalation"
     INTENT = "intent"  # ADR-0013: may only raise a verdict
     PROVENANCE = "provenance"
+    SCOPE = "scope"  # ADR-0023: may only raise a verdict
 
 
 class ApprovalOutcome(StrEnum):
@@ -828,6 +830,21 @@ class Reason(_Model):
     code: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")]
     message: NonEmptyStr
     rule_id: str | None = None
+    # ADR-0023: the policy argument a scope reason is about. An argument *name* written by the
+    # operator in the policy, never a value from a call or a tool.
+    argument: Annotated[str, Field(min_length=1, max_length=128)] | None = None
+
+
+class SensitiveValue(_Model):
+    """One sensitive argument value of a call that the static policy does not pin (ADR-0023).
+
+    ``forms`` are its normalised forms (:func:`mcp_security_proxy.core.scope.forms`), never
+    empty. Held in memory for the scope check only: never logged, stored or put in a reason.
+    """
+
+    argument: Annotated[str, Field(min_length=1, max_length=128)]
+    kind: SensitiveKind
+    forms: tuple[NonEmptyStr, ...] = Field(min_length=1)
 
 
 class Decision(_Model):
