@@ -32,6 +32,7 @@ from mcp_security_proxy.core.models import (
     DecisionContext,
     EscalationCode,
     FlowAssessment,
+    FlowEvidence,
     ImpactClass,
     IntentState,
     MetadataFindings,
@@ -367,6 +368,8 @@ class ApprovalSubject(_Model):
     decision: Decision
     descriptor_fingerprint: Annotated[str, Field(pattern=_SHA256_HEX)] | None
     provenance_evidence: tuple[ProvenanceEvidence, ...] = ()
+    # ADR-0024 section 4: set only for a flow escalation; excluded from ``basis``.
+    flow: FlowEvidence | None = None
 
     @model_validator(mode="after")
     def _escalated(self) -> ApprovalSubject:
