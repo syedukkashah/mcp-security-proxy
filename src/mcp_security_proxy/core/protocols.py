@@ -524,13 +524,16 @@ class IntentSource(Protocol):
         """
         ...
 
-    def observe_result(self, texts: Sequence[str], ctx: DecisionContext) -> None:
+    def observe_result(self, call: ToolCall, texts: Sequence[str], ctx: DecisionContext) -> None:
         """Add the values named in a settled non-read call's result to the session scope.
 
         ADR-0023 amendment 2026-12-16: the pipeline calls this only for a call whose impact is
         not ``read``, that was dispatched with its scope settled (named, pinned or approved),
-        and whose result was not quarantined or withheld. Kept in memory only, bounded, and
-        consulted by :meth:`unnamed`. Never raises.
+        and whose result was not quarantined or withheld. A value that ``call``'s own arguments
+        also name is not added: a result echoing its arguments (a posted comment body) would
+        otherwise turn the agent's possibly injected free text into scope. If the arguments
+        cannot be read whole, nothing is added. Kept in memory only, bounded, and consulted by
+        :meth:`unnamed`. Never raises.
         """
         ...
 

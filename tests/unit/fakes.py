@@ -365,7 +365,7 @@ class FakeIntentSource:
         self.unnamed_requests.append((tuple(values), ctx))
         return self.unnamed_result
 
-    def observe_result(self, texts: Sequence[str], ctx: DecisionContext) -> None:
+    def observe_result(self, call: ToolCall, texts: Sequence[str], ctx: DecisionContext) -> None:
         return None
 
     def assess(self, call: ToolCall, ctx: DecisionContext) -> IntentState:

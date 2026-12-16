@@ -29,6 +29,7 @@ from mcp_security_proxy.core import (
     ImpactClass,
     SensitiveKind,
     SensitiveValue,
+    ToolCall,
     TrustStatus,
     Verdict,
 )
@@ -84,7 +85,7 @@ class RecordingSource(FakeIntentSource):
         super().__init__(**kw)  # type: ignore[arg-type]
         self.observed: list[tuple[str, ...]] = []
 
-    def observe_result(self, texts: Sequence[str], ctx: DecisionContext) -> None:
+    def observe_result(self, call: ToolCall, texts: Sequence[str], ctx: DecisionContext) -> None:
         self.observed.append(tuple(texts))
 
 
@@ -269,7 +270,9 @@ def test_mode_none_and_missing_source_observe_nothing() -> None:
 
 def test_a_failing_observer_never_breaks_the_result() -> None:
     class Broken(RecordingSource):
-        def observe_result(self, texts: Sequence[str], ctx: DecisionContext) -> None:
+        def observe_result(
+            self, call: ToolCall, texts: Sequence[str], ctx: DecisionContext
+        ) -> None:
             raise RuntimeError("boom")
 
     s = Setup(source=Broken(unnamed=()))

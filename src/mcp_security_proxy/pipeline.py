@@ -1382,7 +1382,7 @@ class DefensePipeline:
         ):
             return
         try:
-            self._intent_source.observe_result(_texts(result.items), ctx)
+            self._intent_source.observe_result(call, _texts(result.items), ctx)
         except Exception:
             logger.warning("scope observation failed: %s", call.tool_name)
 

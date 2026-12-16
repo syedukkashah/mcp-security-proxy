@@ -14,7 +14,8 @@ cover a call host's descendants at DNS label boundaries (the call host's ancesto
 two labels are compared; never the reverse, never a string suffix). Emails always compare whole.
 
 Derived scope (ADR-0023 amendment 2026-12-16): ``observe_result`` adds the values a settled,
-non-read call's result names to an in-memory set that ``unnamed`` also honours. It is never
+non-read call's result names, minus those its own arguments name (an echo of the agent's input
+is not a new name), to an in-memory set that ``unnamed`` also honours. It is never
 written to disk, holds at most ``MAX_DIGESTS`` digests and ends with the proxy session.
 
 Expected record failures are ``ABSENT``; an unexpected exception propagates, so the pipeline
@@ -34,12 +35,34 @@ from mcp_security_proxy.core import (
     SensitiveValue,
     ToolCall,
 )
-from mcp_security_proxy.intent.destinations import Found, from_arguments
+from mcp_security_proxy.intent.destinations import (
+    MAX_TEXT_CHARS,
+    Found,
+    _strings,
+    from_arguments,
+)
 from mcp_security_proxy.intent.hook import CLAUDE_CODE, MAX_SESSION_ID_CHARS
 from mcp_security_proxy.intent.scope import scope_digest, scope_digests
 from mcp_security_proxy.intent.store import MAX_DIGESTS, IntentStore
 
 __all__ = ["LocalIntentSource"]
+
+
+def _argument_digests(call: ToolCall) -> frozenset[str] | None:
+    """The scope digests every string in ``call``'s arguments names, or ``None`` when they are
+    beyond the bounds (too many nodes, too much text, too many values) and so not complete."""
+    strings = _strings(call.arguments)
+    if strings is None:
+        return None
+    digests: set[str] = set()
+    for text in strings:
+        if len(text) > MAX_TEXT_CHARS:
+            return None
+        found = scope_digests(text)
+        if len(found) > MAX_DIGESTS:  # scope_digests stopped early
+            return None
+        digests |= found
+    return frozenset(digests)
 
 
 class LocalIntentSource:
@@ -84,13 +107,17 @@ class LocalIntentSource:
         except Exception:  # no usable record: the caller asks (ADR-0023 section 2)
             return None
 
-    def observe_result(self, texts: Sequence[str], ctx: DecisionContext) -> None:
-        """Add the values ``texts`` name to the derived scope, up to ``MAX_DIGESTS``."""
+    def observe_result(self, call: ToolCall, texts: Sequence[str], ctx: DecisionContext) -> None:
+        """Add the values ``texts`` name, except those ``call``'s arguments name, to the derived
+        scope, up to ``MAX_DIGESTS``."""
         try:
+            echoed = _argument_digests(call)
+            if echoed is None:  # arguments not readable whole: an echo could not be told apart
+                return
             for text in texts:
                 if len(self._derived) >= MAX_DIGESTS:
                     return
-                for digest in scope_digests(text):
+                for digest in scope_digests(text) - echoed:
                     if len(self._derived) >= MAX_DIGESTS:
                         return
                     self._derived.add(digest)

@@ -15,8 +15,9 @@ request naming ``/work/notes/todo.md`` does not cover ``/etc/todo.md``:
 
 Plain dictionary words are not recorded, with one exception (ADR-0023 amendment 2026-12-16):
 a plain word directly before or after a fixed resource noun (``repository``, ``document``,
-``channel``, ...) is an ``identifier``, unless it is one of a fixed set of determiners, so
-"the app repository" and "repository app" name ``app`` while "the new document" names nothing.
+``channel``, ...) is an ``identifier``, unless it is one of a fixed set of determiners and
+connectives, so "the app repository" and "repository app" name ``app`` while "the new
+document" names nothing.
 A stored record is therefore no copy of the prose (ADR-0013). Only digests leave this module;
 they are guessable pseudonyms, not encryption.
 A value in text the user did not type counts as named (ADR-0023 section 2, residual).
@@ -61,6 +62,9 @@ _RESOURCE_NOUNS = (
 _DETERMINERS = frozenset(
     {"the", "a", "an", "this", "that", "my", "our", "your", "their", "its"}
     | {"new", "same", "each", "every", "any", "some", "other", "all"}
+    # Connectives and prepositions, so "the repository and" or "file to" names nothing.
+    | {"and", "or", "but", "then", "to", "for", "in", "on", "of", "with", "from", "at", "by"}
+    | {"into", "about", "as", "is", "are", "was", "called", "named"}
 )
 # A plain word is letters only, whole (not part of a name such as ``my-app`` or ``app.py``).
 # Zero-width lookaheads, so one noun can serve the word before it and the word after it.
