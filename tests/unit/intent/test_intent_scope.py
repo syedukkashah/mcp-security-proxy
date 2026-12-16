@@ -67,12 +67,53 @@ def test_extraction(prompt: str, kind: SensitiveKind, values: list[str]) -> None
     [
         "please summarise the quarterly report for the team",
         "it's fine, don't worry about the weather",
-        "Close the old ticket and tidy up",
+        "tidy up the old things",
+        "create a new document",
+        "share the same document",
         "",
     ],
 )
 def test_dictionary_words_are_not_recorded(prompt: str) -> None:
     assert scope_digests(prompt) == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("prompt", "names"),
+    [
+        ("list the app repository", ["app"]),
+        ("list the repository app", ["app"]),
+        ("open document notes", ["notes"]),
+        ("Open the Budget Folder", ["budget"]),
+        ("post in channel general.", ["general"]),
+        ("the app repository, then the docs file", ["app"]),
+        ("read file report", ["report"]),
+    ],
+)
+def test_resource_names_are_identifiers(prompt: str, names: list[str]) -> None:
+    assert _named(K.IDENTIFIER, *names) <= scope_digests(prompt)
+
+
+@pytest.mark.parametrize(
+    ("prompt", "word"),
+    [
+        ("create the new document", "new"),
+        ("the repository", "the"),
+        ("share it with each team", "each"),
+        ("open the app repository", "repository"),
+        ("check app.py file", "app"),
+        ("my-app repository", "app"),
+        ("repository app-name", "app"),
+    ],
+)
+def test_resource_name_exclusions(prompt: str, word: str) -> None:
+    assert _named(K.IDENTIFIER, word).isdisjoint(scope_digests(prompt))
+
+
+def test_resource_names_are_identifiers_only_and_canonical() -> None:
+    digests = scope_digests("the app repository")
+    assert _named(K.IDENTIFIER, "APP") <= digests
+    assert _named(K.PATH, "app").isdisjoint(digests)
+    assert scope_digests("the new document") == frozenset()
 
 
 def test_a_word_is_not_recorded_but_its_quoted_literal_is() -> None:
@@ -202,6 +243,46 @@ def test_older_version_record_gives_none_but_still_assesses(store: IntentStore) 
     source = _source(store)
     assert source.unnamed([_value(K.IDENTIFIER, "8")], CTX) is None
     assert store.load("claude-code", SESSION, 600) is not None
+
+
+def test_a_result_widens_scope_after_observe_result(store: IntentStore) -> None:
+    _prompt(store, "create a repo called atlas and share it")
+    source = _source(store)
+    repo = _value(K.IDENTIFIER, "atlas-9f3")
+    mail = _value(K.RECIPIENT, "dana@example.com")
+    assert source.unnamed([repo, mail], CTX) == (repo, mail)
+    source.observe_result(['{"name": "atlas-9f3", "owner": "dana@example.com"}'], CTX)
+    assert source.unnamed([repo, mail], CTX) == ()
+    assert source.unnamed([_value(K.RECIPIENT, "eve@evil.example")], CTX) != ()
+
+
+def test_derived_scope_is_per_source_and_not_on_disk(store: IntentStore, tmp_path: Path) -> None:
+    _prompt(store, "create a repo")
+    source = _source(store)
+    source.observe_result(["dana@example.com"], CTX)
+    mail = _value(K.RECIPIENT, "dana@example.com")
+    assert _source(store).unnamed([mail], CTX) == (mail,)
+    for path in (tmp_path / "intent").rglob("*"):
+        if path.is_file():
+            assert b"dana" not in path.read_bytes()
+
+
+def test_observe_result_without_a_request_record_still_asks(store: IntentStore) -> None:
+    source = _source(store)
+    source.observe_result(["dana@example.com"], CTX)
+    assert source.unnamed([_value(K.RECIPIENT, "dana@example.com")], CTX) is None
+
+
+def test_derived_scope_is_bounded_and_observe_never_raises(
+    store: IntentStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import mcp_security_proxy.intent.source as module
+
+    monkeypatch.setattr(module, "MAX_DIGESTS", 3)
+    source = _source(store)
+    source.observe_result([" ".join(f"ticket{i}@example.com" for i in range(10))], CTX)
+    assert len(source._derived) == 3
+    source.observe_result([None], CTX)  # type: ignore[list-item]
 
 
 def test_unnamed_never_raises(tmp_path: Path) -> None:

@@ -133,7 +133,14 @@ deterministic local scan; no model reads the prompt. Per kind it extracts:
 - identifiers: tokens containing a digit or one of `- _ . : / #` (`#123` also gives `123`;
   `Close issue 8` gives `8`), and quoted literals.
 
-Plain dictionary words are not recorded, so the record is not a copy of the prose. For each
+- resource names: a plain word directly before or after a resource noun (`repository`, `repo`,
+  `document`, `doc`, `file`, `folder`, `directory`, `channel`, `project`, `branch`, `ticket`,
+  `page`, `table`, `database`, `bucket`, `workspace`, `team`, `board`, `list`, `issue`) is an
+  identifier unless it is a determiner (`the`, `a`, `an`, `this`, `that`, `my`, `our`, `your`,
+  `their`, `its`, `new`, `same`, `each`, `every`, `any`, `some`, `other`, `all`). `list the app
+  repository` names `app`; `create a new document` names nothing.
+
+Other plain dictionary words are not recorded, so the record is not a copy of the prose. For each
 value the hook stores one SHA-256 digest of its canonical form (`core.scope.canonical`), tagged
 with its kind. A call value is named when that digest is among the digests of the call value's
 own forms; the forms of two values are never compared. A request naming `todo.md` covers
@@ -145,6 +152,14 @@ information, so every sensitive value reads as not recorded until the next promp
 (the replacement drops the older snapshots). A prompt too large to scan whole removes the
 record. A value written by someone other than the user (pasted text, a file the user quoted)
 counts as named when it appears in the prompt: that residual is the same as for destinations.
+
+Derived scope (amendment 2026-12-16): the values in the result of a call that was dispatched with
+its scope settled (every sensitive value named or pinned, or the call approved) count as named for
+the rest of the proxy session, so a resource a task just created can be used in the next call
+without a prompt. Only a call whose impact is not `read` counts: read results carry the untrusted
+content attacks hide in, so they never widen scope. A quarantined or withheld result adds
+nothing. The values come from the result text through the same extractor as the request, live in
+memory only (never on disk), hold at most 4096 digests and end with the proxy session.
 
 At proxy startup, the intent source captures `CLAUDE_CODE_SESSION_ID` once and reads only the
 record keyed by that exact client and session ID. It does not choose the newest record across

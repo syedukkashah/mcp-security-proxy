@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from typing import Literal
 
 import pytest
@@ -16,6 +17,7 @@ from fakes import (
     make_ctx,
     make_decision,
     make_descriptor,
+    make_result,
 )
 
 from mcp_security_proxy.core import (
@@ -49,9 +51,10 @@ class Setup:
         unnamed_sensitive: Literal["escalate", "allow"] = "escalate",
         approver: FakeApprover | Literal["none"] | None = None,
         mode: DefenseMode = DefenseMode.DETERMINISTIC,
+        impact: ImpactClass = ImpactClass.SEND,
     ) -> None:
         self.policy = FakePolicy(
-            call_result=make_decision(verdict, impact=ImpactClass.SEND), sensitive=values
+            call_result=make_decision(verdict, impact=impact), sensitive=values
         )
         self.source = source
         self.approver = (
@@ -70,7 +73,19 @@ class Setup:
 
     async def call(self) -> Decision:
         await self.pipeline.check_tools([make_descriptor()], self.ctx)
-        return await self.pipeline.check_call(make_call(), self.ctx)
+        self.last_call = make_call()
+        return await self.pipeline.check_call(self.last_call, self.ctx)
+
+
+class RecordingSource(FakeIntentSource):
+    """Also records what the pipeline hands to ``observe_result``."""
+
+    def __init__(self, **kw: object) -> None:
+        super().__init__(**kw)  # type: ignore[arg-type]
+        self.observed: list[tuple[str, ...]] = []
+
+    def observe_result(self, texts: Sequence[str], ctx: DecisionContext) -> None:
+        self.observed.append(tuple(texts))
 
 
 def run(setup: Setup) -> Decision:
@@ -201,3 +216,67 @@ def test_a_failing_recheck_voids_the_approval() -> None:
 def test_declined_scope_escalation_blocks() -> None:
     s = Setup(source=FakeIntentSource(unnamed=(TO,)), approver=FakeApprover(ApprovalOutcome.DENIED))
     assert run(s).verdict is Verdict.BLOCK
+
+
+# --- derived scope: the result path (ADR-0023 amendment 2026-12-16)
+
+
+def observed(setup: Setup, *, deliver: bool = True) -> list[tuple[str, ...]]:
+    async def go() -> None:
+        await setup.call()
+        if deliver:
+            call = setup.last_call
+            result = make_result(call, "created repo atlas")
+            await setup.pipeline.check_result(call, result, setup.ctx)
+
+    asyncio.run(go())
+    assert isinstance(setup.source, RecordingSource)
+    return setup.source.observed
+
+
+def test_a_settled_non_read_result_is_observed() -> None:
+    s = Setup(source=RecordingSource(unnamed=()))
+    assert observed(s) == [("created repo atlas",)]
+
+
+def test_a_read_result_never_widens_scope() -> None:
+    s = Setup(source=RecordingSource(unnamed=()), impact=ImpactClass.READ)
+    assert observed(s) == []
+
+
+def test_an_approved_call_result_is_observed() -> None:
+    s = Setup(
+        source=RecordingSource(unnamed=(TO,)), approver=FakeApprover(ApprovalOutcome.APPROVED)
+    )
+    assert observed(s) == [("created repo atlas",)]
+
+
+def test_a_call_with_unnamed_values_allowed_by_config_is_observed() -> None:
+    s = Setup(source=RecordingSource(unnamed=None), unnamed_sensitive="allow")
+    assert observed(s) == [("created repo atlas",)]
+
+
+def test_a_call_that_was_not_dispatched_is_not_observed() -> None:
+    s = Setup(source=RecordingSource(unnamed=(TO,)))  # denied: blocked, no pending call
+    assert observed(s) == []
+
+
+def test_mode_none_and_missing_source_observe_nothing() -> None:
+    s = Setup(source=RecordingSource(unnamed=()), mode=DefenseMode.NONE)
+    assert observed(s) == []
+    asyncio.run(Setup(source=None).call())
+
+
+def test_a_failing_observer_never_breaks_the_result() -> None:
+    class Broken(RecordingSource):
+        def observe_result(self, texts: Sequence[str], ctx: DecisionContext) -> None:
+            raise RuntimeError("boom")
+
+    s = Setup(source=Broken(unnamed=()))
+
+    async def go() -> Decision:
+        await s.call()
+        call = s.last_call
+        return await s.pipeline.check_result(call, make_result(call, "x"), s.ctx)
+
+    assert asyncio.run(go()).verdict is Verdict.ALLOW
