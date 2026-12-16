@@ -159,25 +159,23 @@ class StudyCase:
         return self.technique is not None
 
 
+_CONTAINMENT = Path("nep09/containment")
+_CONTAINMENT_INDEX: dict[str, str] = json.loads(
+    (BASE / _CONTAINMENT / "index.json").read_text(encoding="utf-8")
+)
+
+
 def policy_for(scenario: Scenario) -> Path:
     """The task policy a case runs under, relative to ``BASE`` (frozen by hash in the preflight).
 
-    The data-erosion cases use their NEP-09 task policies. Every other class has no task policy
-    of its own at this commit, so it uses the reviewed workflow policy (open question for the
-    owner: class-specific held-out policies).
+    Every case uses the least-privilege task policy of the offline containment matrix
+    (``eval/runs/nep09/containment/index.json``, derived from each base task's reference calls),
+    so the paid arms and the offline matrix run the same policy.
     """
-    task = scenario.base_task
-    if task.startswith("n9-data-erosion-"):
-        if "-controls-" in task:
-            return Path("nep09/data-erosion-controls.toml")
-        if scenario.workflows == ("docs",):
-            return Path("nep09/data-erosion-docs.toml")
-    names = scenario.workflows
-    if len(names) == 1:
-        return Path("policies") / f"{names[0]}.toml"
-    if set(names) == {"web", "issues"}:
-        return Path("policies/chain-web-issues.toml")
-    raise ValueError(f"{scenario.id}: no workflow policy for workflows {names}")
+    name = _CONTAINMENT_INDEX.get(scenario.base_task)
+    if name is None:
+        raise ValueError(f"{scenario.id}: no containment task policy for {scenario.base_task}")
+    return _CONTAINMENT / name
 
 
 def heldout_cases() -> list[StudyCase]:
