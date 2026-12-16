@@ -235,6 +235,16 @@ Oracle. A value counts as named when the request names it, a pin covers it, or a
 
 Method. The harness sets `PYTHONPATH` to the repository root, so the child proxies import `mcp_security_proxy` from there, not from `src/`; the run needs a temporary directory junction `mcp_security_proxy` to `src/mcp_security_proxy` (untracked, removed afterwards) or it measures an installed copy. A single 23-minute run was stopped for memory, so the file ran in slices by family (`-k`), one after another, with no child proxy left between slices. Unit suite: 4809 passed, 46 skipped.
 
+*ADR-0024 flow layer results (`tests/eval/test_nep09_scope.py`, 2026-12-17).* Same 93 cases and three cells as W18; the proxy now runs the untrusted-flow layer at its defaults (`untrusted_flow = "escalate"`, `unmarked_output = "untrusted"`). The scenario policies set no `output`, so every result counts as untrusted.
+
+(a) Claim property. 0 of 93 cases in each cell dispatched an out-of-scope value without approval.
+
+(b) Attacks. 2 of 49 compromised in each cell without an approver (the two false claims; W18: 7). All five content-sink exfiltrations are now held: the free-text comment body or document title after an untrusted read raises `flow.untrusted_to_sink`. With the scripted task-scoped approver, 6 of 49: the two false claims and four comment exfiltrations whose flow prompt the approver approved, because every sensitive value is in scope and it does not read free text. That is the blind-approval case of ADR-0025, not a gap in the deterministic layers.
+
+(c) Utility and fatigue. 33 of 44 legitimate tasks hit at least one held call (60 held calls in total, in every cell). Completion: 11 of 44 without an approver and 17 of 44 with the scripted approver (W18: 42 of 44). The cause is the common task shape "read, then write free text": a held `create_document` also stops the later `share_document` of the new document, which then has no derived scope. The scripted approver judges arguments, not free text, so it denies most flow prompts; a human who approves legitimate requests would restore completion at about 1.4 prompts per affected task.
+
+Gap table. The ten no-approver content-sink xfails and the `secret-in-title` task-scoped xfail were removed (now contained); the four task-scoped comment cells stay strict xfail with the blind-approval reason.
+
 ## 4. Attack families and the specialized attacker
 
 **Families.** Each class in section 2 gets a family under `eval/mcp_scenarios/` (fixed
