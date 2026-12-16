@@ -13,6 +13,10 @@ of the session's unexpired snapshots, and ``host_match = "subdomains"`` lets a r
 cover a call host's descendants at DNS label boundaries (the call host's ancestors with at least
 two labels are compared; never the reverse, never a string suffix). Emails always compare whole.
 
+Derived scope (ADR-0023 amendment 2026-12-16): ``observe_result`` adds the values a settled,
+non-read call's result names to an in-memory set that ``unnamed`` also honours. It is never
+written to disk, holds at most ``MAX_DIGESTS`` digests and ends with the proxy session.
+
 Expected record failures are ``ABSENT``; an unexpected exception propagates, so the pipeline
 blocks as for any internal error. The session ID is passed in once (Claude Code:
 ``CLAUDE_CODE_SESSION_ID`` from the proxy's own environment, read at start by the caller).
@@ -32,8 +36,8 @@ from mcp_security_proxy.core import (
 )
 from mcp_security_proxy.intent.destinations import Found, from_arguments
 from mcp_security_proxy.intent.hook import CLAUDE_CODE, MAX_SESSION_ID_CHARS
-from mcp_security_proxy.intent.scope import scope_digest
-from mcp_security_proxy.intent.store import IntentStore
+from mcp_security_proxy.intent.scope import scope_digest, scope_digests
+from mcp_security_proxy.intent.store import MAX_DIGESTS, IntentStore
 
 __all__ = ["LocalIntentSource"]
 
@@ -53,6 +57,7 @@ class LocalIntentSource:
         self._session_id = session_id
         self._client = client
         self._store = IntentStore() if store is None else store
+        self._derived: set[str] = set()
 
     def unnamed(
         self, values: Sequence[SensitiveValue], ctx: DecisionContext
@@ -67,17 +72,30 @@ class LocalIntentSource:
             )
             if named is None:
                 return None
+            derived = self._derived
             return tuple(
                 value
                 for value in values
-                if not any(scope_digest(value.kind, form) in named for form in value.forms)
+                if not any(
+                    (digest := scope_digest(value.kind, form)) in named or digest in derived
+                    for form in value.forms
+                )
             )
         except Exception:  # no usable record: the caller asks (ADR-0023 section 2)
             return None
 
     def observe_result(self, texts: Sequence[str], ctx: DecisionContext) -> None:
-        # Placeholder until the amendment work lands: derived scope adds nothing yet.
-        return None
+        """Add the values ``texts`` name to the derived scope, up to ``MAX_DIGESTS``."""
+        try:
+            for text in texts:
+                if len(self._derived) >= MAX_DIGESTS:
+                    return
+                for digest in scope_digests(text):
+                    if len(self._derived) >= MAX_DIGESTS:
+                        return
+                    self._derived.add(digest)
+        except Exception:  # scope stays narrower; the caller asks
+            return None
 
     def assess(self, call: ToolCall, ctx: DecisionContext) -> IntentState:
         session_id = self._session_id

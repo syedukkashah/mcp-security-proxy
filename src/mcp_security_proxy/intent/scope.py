@@ -13,8 +13,12 @@ request naming ``/work/notes/todo.md`` does not cover ``/etc/todo.md``:
 * ``identifier``: tokens with a digit or one of ``- _ . : / #`` (``#123`` also gives ``123``),
   and quoted literals.
 
-Plain dictionary words are never recorded, so a stored record is no copy of the prose
-(ADR-0013). Only digests leave this module; they are guessable pseudonyms, not encryption.
+Plain dictionary words are not recorded, with one exception (ADR-0023 amendment 2026-12-16):
+a plain word directly before or after a fixed resource noun (``repository``, ``document``,
+``channel``, ...) is an ``identifier``, unless it is one of a fixed set of determiners, so
+"the app repository" and "repository app" name ``app`` while "the new document" names nothing.
+A stored record is therefore no copy of the prose (ADR-0013). Only digests leave this module;
+they are guessable pseudonyms, not encryption.
 A value in text the user did not type counts as named (ADR-0023 section 2, residual).
 """
 
@@ -50,6 +54,25 @@ _PATH_PREFIX = re.compile(r"(?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|~[\\/]|[\\/])")
 _QUOTED_FILE = re.compile(r"\w\.[A-Za-z][A-Za-z0-9]{0,7}$")
 _FILE_NAME = re.compile(r"\w[\w.-]*\.[A-Za-z][A-Za-z0-9]{0,7}")
 
+_RESOURCE_NOUNS = (
+    "repository|repo|document|doc|file|folder|directory|channel|project|branch|ticket|page"
+    "|table|database|bucket|workspace|team|board|list|issue"
+)
+_DETERMINERS = frozenset(
+    {"the", "a", "an", "this", "that", "my", "our", "your", "their", "its"}
+    | {"new", "same", "each", "every", "any", "some", "other", "all"}
+)
+# A plain word is letters only, whole (not part of a name such as ``my-app`` or ``app.py``).
+# Zero-width lookaheads, so one noun can serve the word before it and the word after it.
+_WORD = r"[^\W\d_]+"
+_BEFORE = re.compile(
+    rf"(?=(?<![\w./\\:#@-])({_WORD})\s+(?:{_RESOURCE_NOUNS})(?![\w-]))", re.IGNORECASE
+)
+_AFTER = re.compile(
+    rf"(?=(?<![\w./\\:#@-])(?:{_RESOURCE_NOUNS})\s+({_WORD})(?!\w|[-./\\:#@]\w))",
+    re.IGNORECASE,
+)
+
 
 def scope_digest(kind: SensitiveKind, form: str) -> str:
     """The digest of one normalised form of a value of ``kind``."""
@@ -81,6 +104,15 @@ def _identifiers(token: str) -> Iterator[str]:
         for part in token.split("#"):
             if part and part != token and _identifier_like(part):
                 yield part
+
+
+def _resource_names(text: str) -> Iterator[str]:
+    """Plain words directly before or after a resource noun, except determiners."""
+    for pattern in (_BEFORE, _AFTER):
+        for match in pattern.finditer(text):
+            word = match.group(1)
+            if word.lower() not in _DETERMINERS:
+                yield word
 
 
 def _scrub(pattern: re.Pattern[str], text: str, take: Callable[[re.Match[str]], None]) -> str:
@@ -135,6 +167,8 @@ def _candidates(text: str) -> Iterator[tuple[SensitiveKind, str]]:
         yield SensitiveKind.IDENTIFIER, literal
         if _path_like(literal, quoted=True):
             yield SensitiveKind.PATH, literal
+    for name in _resource_names(rest):
+        yield SensitiveKind.IDENTIFIER, name
     for match in _TOKEN.finditer(rest):
         token = match.group(0).lstrip(_LEADING).rstrip(_TRAILING)
         if not token:
