@@ -131,7 +131,10 @@ class FakePolicy:
         call_result: object = None,
         tool_error: Exception | None = None,
         call_error: Exception | None = None,
+        sensitive: tuple[SensitiveValue, ...] = (),
     ) -> None:
+        self.sensitive = sensitive
+        self.sensitive_requests: list[ToolCall] = []
         self.tool_result = tool_result if tool_result is not None else make_decision(Verdict.ALLOW)
         self.call_result = call_result if call_result is not None else make_decision(Verdict.ALLOW)
         self.tool_error = tool_error
@@ -150,7 +153,8 @@ class FakePolicy:
         return self.tool_result  # type: ignore[return-value]
 
     def sensitive_values(self, call: ToolCall) -> tuple[SensitiveValue, ...]:
-        return ()
+        self.sensitive_requests.append(call)
+        return self.sensitive
 
     def evaluate_call(
         self,
@@ -346,16 +350,20 @@ class FakeIntentSource:
         *,
         by_name: dict[str, object] | None = None,
         error: Exception | None = None,
+        unnamed: tuple[SensitiveValue, ...] | None = None,
     ) -> None:
         self.state = state
         self.by_name = by_name or {}
         self.error = error
+        self.unnamed_result = unnamed
+        self.unnamed_requests: list[tuple[tuple[SensitiveValue, ...], DecisionContext]] = []
         self.calls: list[tuple[ToolCall, DecisionContext]] = []
 
     def unnamed(
         self, values: Sequence[SensitiveValue], ctx: DecisionContext
     ) -> tuple[SensitiveValue, ...] | None:
-        return None
+        self.unnamed_requests.append((tuple(values), ctx))
+        return self.unnamed_result
 
     def assess(self, call: ToolCall, ctx: DecisionContext) -> IntentState:
         self.calls.append((call, ctx))

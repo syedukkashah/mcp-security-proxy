@@ -94,6 +94,7 @@ from mcp_security_proxy.core import (
     RouteRequest,
     SecretTaint,
     SecurityEvent,
+    SensitiveValue,
     ToolCall,
     ToolDescriptor,
     ToolInspectionRecord,
@@ -240,6 +241,12 @@ _SECRET_ECHO_INCOMPLETE = Reason(
 )
 _PROVENANCE_INCOMPLETE = Reason(
     code="provenance.coverage_incomplete", message="Destination provenance coverage is incomplete."
+)
+# ADR-0023 section 3: one reason per out-of-scope argument; the message is fixed text and the
+# argument is the operator's policy name, never a value from the call.
+_SCOPE_UNNAMED = Reason(
+    code="scope.unnamed_sensitive_value",
+    message="A sensitive argument value is not named in your request or the policy.",
 )
 # ADR-0011 section 1d: a control-audit failure latches defended tool dispatch closed.
 _DISPATCH_BLOCKED = Reason(
@@ -714,6 +721,7 @@ class DefensePipeline:
         name_collision: Literal["withhold", "warn"] = "withhold",
         taint: SecretTaint | None = None,
         secret_echo: Literal["escalate", "block"] = "escalate",  # noqa: S107 - an action
+        unnamed_sensitive: Literal["escalate", "allow"] = "escalate",
     ) -> None:
         """Wire one session's layers.
 
@@ -774,6 +782,7 @@ class DefensePipeline:
         self._provenance_failed = False
         self._taint = taint
         self._secret_echo = Verdict(secret_echo)
+        self._unnamed_sensitive = unnamed_sensitive
         self._clock = clock if clock is not None else _utc_now
         # (server_id, tool_name) -> descriptor and trust from the latest successful listing.
         self._tools: dict[tuple[str, str], tuple[ToolDescriptor, TrustStatus]] = {}
@@ -1054,6 +1063,7 @@ class DefensePipeline:
                     verdict=Verdict.ESCALATE, layer=DecisionLayer.PROVENANCE, reasons=(reason,)
                 ),
             )
+        decision = self._check_scope(call, ctx, decision)
         if ctx.mode is not DefenseMode.NONE and self._taint is not None:
             decision = self._check_secret_echo(call, decision)
         if (
@@ -1072,6 +1082,40 @@ class DefensePipeline:
             )
         fingerprint = descriptor.fingerprint() if descriptor is not None else None
         return decision, trust, fingerprint, intent_state, provenance_assessment
+
+    def _check_scope(self, call: ToolCall, ctx: DecisionContext, decision: Decision) -> Decision:
+        """Raise ``decision`` to ``ESCALATE`` for sensitive values the user did not name.
+
+        ADR-0023 section 2: without a usable request record (no source, or ``None``) every value
+        is out of scope under ``defaults.unnamed_sensitive = "escalate"`` and none under
+        ``"allow"``. Never lowers a verdict and never blocks: the call asks. A source that
+        returns anything but a subset of the values it was given raises, which blocks the call.
+        """
+        if ctx.mode is DefenseMode.NONE or decision.verdict is Verdict.BLOCK:
+            return decision
+        values = self._require_policy().sensitive_values(call)
+        if not isinstance(values, tuple) or not all(isinstance(v, SensitiveValue) for v in values):
+            raise InvalidDependencyResultError("expected a tuple of SensitiveValue")
+        if not values:
+            return decision
+        unnamed = (
+            self._intent_source.unnamed(values, ctx) if self._intent_source is not None else None
+        )
+        if unnamed is None:
+            unnamed = values if self._unnamed_sensitive == "escalate" else ()
+        elif not isinstance(unnamed, tuple) or not all(v in values for v in unnamed):
+            raise InvalidDependencyResultError("expected a subset of the sensitive values")
+        arguments = tuple(dict.fromkeys(value.argument for value in unnamed))
+        if not arguments:
+            return decision
+        return merge_decisions(
+            decision,
+            Decision(
+                verdict=Verdict.ESCALATE,
+                layer=DecisionLayer.SCOPE,
+                reasons=tuple(_SCOPE_UNNAMED.model_copy(update={"argument": a}) for a in arguments),
+            ),
+        )
 
     def _check_secret_echo(self, call: ToolCall, decision: Decision) -> Decision:
         """Raise ``decision`` to ``defaults.secret_echo`` when the arguments repeat a result secret.

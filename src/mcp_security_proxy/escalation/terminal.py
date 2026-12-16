@@ -15,7 +15,7 @@ from mcp_security_proxy.core import (
 )
 from mcp_security_proxy.escalation.ipc_frames import FrameError, encode
 from mcp_security_proxy.escalation.modes import ApprovalModeController
-from mcp_security_proxy.escalation.prompt import REASON_TEXTS, escape
+from mcp_security_proxy.escalation.prompt import REASON_TEXTS, escape, out_of_scope_lines
 from mcp_security_proxy.escalation.table import ApprovalTable, EntryState, TableFullError
 
 
@@ -31,6 +31,7 @@ def full_display(subject: ApprovalSubject) -> str:
         lines.append(
             f"- {escape(code)}: {REASON_TEXTS.get(code, 'Another check requires approval.')}"
         )
+    lines.extend(out_of_scope_lines(subject.decision))
     if subject.provenance_evidence:
         lines.append("First local observations (not proof of origin or influence):")
         lines.extend(f"- {escape(e.model_dump(mode='json'))}" for e in subject.provenance_evidence)

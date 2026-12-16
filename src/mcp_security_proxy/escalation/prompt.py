@@ -18,15 +18,17 @@ from __future__ import annotations
 
 import json
 
-from mcp_security_proxy.core import ApprovalSubject
+from mcp_security_proxy.core import ApprovalSubject, Decision
 
 __all__ = [
     "FIELD_NAME",
     "MAX_MESSAGE_CHARS",
     "MAX_VALUE_CHARS",
     "REASON_TEXTS",
+    "SCOPE_CODE",
     "build_prompt",
     "escape",
+    "out_of_scope_lines",
 ]
 
 FIELD_NAME = "approval_code"  # the form's one required string field
@@ -47,7 +49,12 @@ REASON_TEXTS: dict[str, str] = {
     ),
     "provenance.destination_observed": "A destination was first observed locally in tool content.",
     "provenance.coverage_incomplete": "Destination provenance coverage is incomplete.",
+    "scope.unnamed_sensitive_value": (
+        "A sensitive argument value is not named in your request or the policy."
+    ),
+    "policy.sensitive_unjudgeable": "A sensitive argument value could not be checked.",
 }
+SCOPE_CODE = "scope.unnamed_sensitive_value"  # never answerable by an in-chat form (ADR-0023)
 _GENERIC_REASON = "Another check requires approval for this call."
 _NO_FINGERPRINT = "unavailable (the tool was never listed)"
 _INDENT = "  "
@@ -66,6 +73,18 @@ def escape(value: object) -> str:
     return text.replace("\x7f", "\\u007f")
 
 
+def out_of_scope_lines(decision: Decision) -> list[str]:
+    """One fixed ``Out of scope: <argument>`` line per scope reason, argument names only.
+
+    The name is the operator's policy label, escaped like every other label; no value is shown
+    here (values appear only in the arguments section).
+    """
+    names = sorted(
+        {r.argument for r in decision.reasons if r.code == SCOPE_CODE and r.argument is not None}
+    )
+    return [f"Out of scope: {escape(name)}" for name in names]
+
+
 def build_prompt(subject: ApprovalSubject, code: str) -> str | None:
     """Render the complete form message for ``subject``, or ``None`` if it does not fit."""
     call, decision = subject.call, subject.decision
@@ -82,6 +101,7 @@ def build_prompt(subject: ApprovalSubject, code: str) -> str | None:
     for reason_code in sorted({reason.code for reason in decision.reasons}):
         text = REASON_TEXTS.get(reason_code, _GENERIC_REASON)
         lines.append(f"- {escape(reason_code)}: {text}")
+    lines.extend(out_of_scope_lines(decision))
     if subject.provenance_evidence:
         lines.append("First local observations (not proof of origin or influence):")
         for evidence in subject.provenance_evidence:
