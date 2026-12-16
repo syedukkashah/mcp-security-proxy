@@ -1,6 +1,10 @@
 # ADR-0023: The task-scope claim, request-derived scope and human approval
 
-- **Status:** Proposed, 2026-12-16. It takes effect only after the owner's sign-off.
+- **Status:** Accepted for implementation, 2026-12-16 (owner: "the main reason we ask for human
+  approval is to give the user more control and also making sure we aren't blocking valid tool
+  calls. keep this in mind and start implementing"). Open calls taken at the recommended
+  defaults: `unnamed_sensitive = "escalate"`, presence option A now (B a later follow-up), and
+  the starter policy marks common sensitive arguments.
 - **Deciders:** project owner; orchestrator.
 - **Related:** [ADR-0005](0005-policy-file-format.md), [ADR-0011](0011-approval.md),
   [ADR-0012](0012-terminal-approval.md), [ADR-0013](0013-intent.md),
@@ -34,6 +38,13 @@ Three gaps keep them from carrying a claim on their own:
    can drive the terminal channel too.
 
 ## Decision
+
+**Guiding rule (owner, 2026-12-16).** Approval exists to give the user control and to avoid
+blocking valid tool calls. A scope check therefore asks; it does not block, except for a call it
+cannot judge (a missing or non-string argument). Every new check is opt-in per policy: a policy
+without `[[rules.sensitive]]` behaves exactly as before. `policy validate` warns when a policy
+declares sensitive arguments but has no `[approval]` section, because every escalation then
+blocks (ADR-0011 §1).
 
 ### 1. The claim
 
