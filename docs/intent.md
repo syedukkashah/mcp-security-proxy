@@ -104,6 +104,75 @@ Use the hook command shown above exactly and keep the event configuration at the
 scope. Remove the test hook after the isolated check. The hook is not installed automatically.
 No live Codex hook or intent compatibility is claimed.
 
+## Session taint marker and the `PostToolUse` hook (ADR-0024)
+
+Each wrapped server runs its own proxy, so a proxy cannot see what another proxy, or a built-in
+client tool, delivered to the same session. A **taint marker** links them. It is one empty file in
+the intent state directory, named from the same versioned digest as the intent record plus a
+`.taint` suffix, so the client name and session ID are not readable from it. A proxy creates it
+when it delivers an untrusted source (ADR-0024 section 1) in a session linked as in ADR-0013
+section 4 (`CLAUDE_CODE_SESSION_ID` for Claude Code). Without a session link a proxy tracks taint
+in its own memory only.
+
+- **Exclusive create.** Creation uses exclusive create, so two proxies marking at once leave one
+  file and neither fails. A proxy never rewrites or removes a marker. Markers use the same
+  private-file rules as the intent records and age out with the intent retention (seven days).
+  They hold no bytes: no server, tool, URL or result text.
+- **How a proxy reads it.** If this proxy marked the session, it reports `local`. Otherwise it
+  reports `session` when the marker exists and `clean` when it does not. Any other error, such as
+  an unreadable marker, a non-private directory or a symlink, reports `unknown`, which counts as
+  tainted. Only `clean` means untainted. Each proxy also keeps the newest eight sources (server,
+  tool, time) in memory for its escalation reasons; these are never written to disk.
+- **The hook.** `mcp-security-proxy hook post-tool --client claude-code` handles Claude Code's
+  `PostToolUse` event. It reads only `tool_name` and `session_id` from stdin, within the same
+  input bounds as `user-prompt`. If the tool is in `defaults.hook_taint_tools` it creates the
+  marker. The default list is `["WebFetch", "WebSearch"]`; add `Bash` or `Read` only if their
+  output should count as untrusted in your setup. An empty list turns the hook off. The hook
+  reads that one key from the policy given with `--policy PATH`, else from the user policy file.
+  If it cannot read the key it uses the default list, which can only taint more. It prints
+  nothing and always exits 0.
+
+Add this next to the `UserPromptSubmit` entry in the same isolated project's
+`.claude/settings.json`. The JSON is the same on POSIX and Windows:
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "WebFetch|WebSearch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run mcp-security-proxy hook post-tool --client claude-code"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Keep `matcher` in step with `hook_taint_tools`. The hook checks the list itself, so a wider
+matcher is safe but runs the command more often. To test by hand, pipe a sample event in:
+
+```sh
+echo '{"session_id":"test-session","tool_name":"WebFetch"}' | uv run mcp-security-proxy hook post-tool --client claude-code
+```
+
+```powershell
+'{"session_id":"test-session","tool_name":"WebFetch"}' | uv run mcp-security-proxy hook post-tool --client claude-code
+```
+
+Use a throwaway session ID. The test leaves one empty `.taint` file in the intent state
+directory; it expires on its own.
+
+**Gap for clients without hooks.** Only Claude Code has this hook. A client without one, such as
+Codex, gets per-proxy tracking only: a proxy sees untrusted results it delivered itself, but not
+those from another server or from a built-in tool. A client with no session link also gets no
+cross-proxy marker. With the hook installed, built-in tools outside `hook_taint_tools` stay
+unseen. These gaps are not claimed as covered.
+
 ## What is stored and how it is linked
 
 The hook extracts supported email addresses and HTTP(S) authority hosts from the latest prompt.
