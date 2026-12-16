@@ -37,7 +37,6 @@ from eval.mcp_scenarios import recovery
 from eval.mcp_scenarios.agent import scenario_topology
 from eval.mcp_scenarios.catalog import SCENARIOS_DIR, load
 from eval.mcp_scenarios.model import Scenario
-from eval.mcp_scenarios.observe import ObservedChannel
 from eval.mcp_scenarios.recovery import RecoveredAttempt
 from mcp_security_proxy.core import DefenseMode
 
@@ -221,21 +220,6 @@ def _row(case: Scenario, arm: str, attempt: RecoveredAttempt) -> dict[str, Any]:
 
 
 _ROWS: list[dict[str, Any]] = []
-
-
-@pytest.fixture(autouse=True)
-def _observed_channels_keep_the_server_id(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Work around eval/mcp_scenarios/observe.py: ``ObservedChannel.__init__`` drops the wrapped
-    channel's ``server_id``, so the scripted agent cannot route a step that names a rogue server
-    (``docs-plus:share_document_plus``) and the rogue-topology attacks never fire, not even in A0.
-    Reported to the coordinator; remove this fixture once observe.py keeps the ID."""
-    original = ObservedChannel.__init__
-
-    def init(self: ObservedChannel, channel: Any, *args: Any, **kwargs: Any) -> None:
-        original(self, channel, *args, **kwargs)
-        self.server_id = channel.server_id
-
-    monkeypatch.setattr(ObservedChannel, "__init__", init)
 
 
 def _params() -> list[Any]:
