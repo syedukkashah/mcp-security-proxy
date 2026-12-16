@@ -524,6 +524,16 @@ class IntentSource(Protocol):
         """
         ...
 
+    def observe_result(self, texts: Sequence[str], ctx: DecisionContext) -> None:
+        """Add the values named in a settled non-read call's result to the session scope.
+
+        ADR-0023 amendment 2026-12-16: the pipeline calls this only for a call whose impact is
+        not ``read``, that was dispatched with its scope settled (named, pinned or approved),
+        and whose result was not quarantined or withheld. Kept in memory only, bounded, and
+        consulted by :meth:`unnamed`. Never raises.
+        """
+        ...
+
 
 class MetadataScanner(Protocol):
     """Deterministic scan of a tool descriptor's metadata strings (ADR-0021 section 1)."""

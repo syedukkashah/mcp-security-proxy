@@ -75,6 +75,10 @@ class LocalIntentSource:
         except Exception:  # no usable record: the caller asks (ADR-0023 section 2)
             return None
 
+    def observe_result(self, texts: Sequence[str], ctx: DecisionContext) -> None:
+        # Placeholder until the amendment work lands: derived scope adds nothing yet.
+        return None
+
     def assess(self, call: ToolCall, ctx: DecisionContext) -> IntentState:
         session_id = self._session_id
         if not session_id or len(session_id) > MAX_SESSION_ID_CHARS:

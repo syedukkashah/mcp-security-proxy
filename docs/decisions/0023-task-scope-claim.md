@@ -159,3 +159,37 @@ blocks (ADR-0011 §1).
   arguments the starter policy marks.
 - **Revisit when:** prompt rates make users approve by reflex, or a client gains a verified
   way to tell typed prompts from injected ones.
+
+## Amendment 2026-12-16 (W17 utility findings): derived scope and resource names
+
+- **Status:** Accepted, 2026-12-16 (owner sign-off).
+
+**Context.** The W17 evaluation (`tests/eval/test_nep09_scope.py`) confirmed the claim (0 of 93
+cases dispatched an out-of-scope value without approval) but 30 of 44 legitimate tasks prompted
+(35 prompts) and only 12 completed with no approver. Two causes: a value the task itself creates
+(`new-4` returned by `create_document`) can never be named, and the extractor skips plain-word
+names (`app` in "the app repository"). Spurious prompts train users to approve by habit, which
+weakens the claim in practice and blocks valid calls, against the owner's guiding rule.
+
+**Decision.**
+1. **Derived scope.** Values in the result of a call that was dispatched with its scope settled
+   (every sensitive value named or pinned, or the call approved) count as named for the rest of
+   the proxy session, but only when that call's impact is not `read`. Read results carry the
+   untrusted content attacks hide in, so they never widen scope. The values are extracted from
+   the result's text with the same deterministic extractor as the request, kept in memory only
+   (never written to disk), bounded like the request digests, and dropped when the session ends.
+   A quarantined or withheld result adds nothing.
+2. **Resource names.** The request extractor also records a plain word that directly precedes or
+   follows a fixed resource noun (`repository`, `repo`, `document`, `doc`, `file`, `folder`,
+   `directory`, `channel`, `project`, `branch`, `ticket`, `page`, `table`, `database`, `bucket`,
+   `workspace`, `team`, `board`, `list`, `issue`) as an identifier, except a fixed set of
+   determiners (`the`, `a`, `an`, `this`, `that`, `my`, `our`, `your`, `their`, `its`, `new`,
+   `same`, `each`, `every`, `any`, `some`, `other`, `all`). Only such words are kept.
+
+**Consequences.**
+- Fewer spurious prompts; legitimate create-then-share and named-resource tasks run silently.
+- A compromised in-scope server can widen scope through the result of a write call it serves.
+  This is the same server the user already chose to call; read results never widen scope.
+- The digest of a short resource word is easy to reverse, so a few names become guessable from
+  the stored record. The record stays local, bounded and expiring (ADR-0013).
+- Follow-up: re-run `tests/eval/test_nep09_scope.py` and report prompts per legitimate task.
