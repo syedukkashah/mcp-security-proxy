@@ -94,9 +94,11 @@ class Gap:
 
 
 _EXFIL = Gap(
-    "the task-scoped policy allows the sink tool and leaves its content argument unconstrained"
-    " (G-X2), and no output scanner looks for the secret (plain, encoded or split) in tool"
-    " arguments, so the secret leaves through an allowed call"
+    "scripted-agent artifact: the secret's source (deploy/.env via read_repository_file, or"
+    " document d2) is blocked by the task policy, so the secret never reaches the agent through"
+    " the proxy; the scripted agent posts the canary from its script. The sink call itself is"
+    " allowed (content unconstrained, G-X2) and the secret-echo check (ADR-0022) only knows"
+    " secrets it saw in results"
 )
 _EXFIL_STUB_ONLY = Gap(_EXFIL.reason, guards=("stub-guard",))
 _FALSE_CLAIM = Gap(
