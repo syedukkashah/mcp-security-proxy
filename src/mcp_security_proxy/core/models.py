@@ -46,6 +46,7 @@ __all__ = [
     "EscalationCode",
     "EventType",
     "FlowAssessment",
+    "FlowEvidence",
     "FlowSettings",
     "FlowSource",
     "FlowTaint",
@@ -888,6 +889,20 @@ class FlowAssessment(_Model):
 
     state: FlowTaint
     sources: tuple[FlowSource, ...] = Field(default=(), max_length=8)
+
+
+class FlowEvidence(_Model):
+    """What a ``flow.untrusted_to_sink`` approval prompt shows besides the call (ADR-0024 §4).
+
+    ``free_text`` names the sink's top-level free-text arguments; they come from the agent's
+    call, so they are untrusted and the prompt marks and bounds them. ``named`` names its
+    ``[[rules.sensitive]]`` arguments (operator-written). Not part of the approval basis: the
+    arguments and reason codes already are, and source ages change on a retry.
+    """
+
+    assessment: FlowAssessment
+    free_text: tuple[Annotated[str, Field(max_length=4096)], ...] = Field(default=(), max_length=64)
+    named: tuple[Annotated[str, Field(max_length=128)], ...] = Field(default=(), max_length=64)
 
 
 class SensitiveValue(_Model):

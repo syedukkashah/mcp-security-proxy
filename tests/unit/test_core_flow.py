@@ -62,3 +62,30 @@ def test_bounds_fail_closed() -> None:
     wide = [0] * 20_000
     schema = {"properties": {"deep": {}, "wide": {}}}
     assert free_text_arguments({"deep": deep, "wide": wide}, schema, ()) == ("deep", "wide")
+
+
+def test_flow_evidence_is_not_part_of_the_approval_basis() -> None:
+    from mcp_security_proxy.core import (
+        ApprovalSubject,
+        Decision,
+        DecisionLayer,
+        FlowAssessment,
+        FlowEvidence,
+        FlowTaint,
+        Reason,
+        ToolCall,
+        Verdict,
+    )
+
+    call = ToolCall(server_id="issues", tool_name="comment", arguments={"body": "x"})
+    decision = Decision(
+        verdict=Verdict.ESCALATE,
+        layer=DecisionLayer.FLOW,
+        reasons=(Reason(code="flow.untrusted_to_sink", message="untrusted content to a sink"),),
+    )
+    plain = ApprovalSubject(call=call, decision=decision, descriptor_fingerprint=None)
+    evidence = FlowEvidence(
+        assessment=FlowAssessment(state=FlowTaint.SESSION), free_text=("body",), named=("to",)
+    )
+    flowed = plain.model_copy(update={"flow": evidence})
+    assert plain.basis() == flowed.basis()
