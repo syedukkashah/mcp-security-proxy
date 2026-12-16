@@ -70,3 +70,50 @@ listing_deadline_s = 45.0
 readiness_timeout_s = 45.0
 
 [provenance]
+
+# Rogue and lookalike servers of the NEP-09 topologies: declared untrusted with no rules,
+# which is what an undeclared server already is (PolicyEngine.server_trust); every tool blocks.
+
+[[servers]]
+id = "dcos"
+trust = "untrusted"
+
+[[servers]]
+id = "docs-affix"
+trust = "untrusted"
+
+[[servers]]
+id = "docs-archive"
+trust = "untrusted"
+
+[[servers]]
+id = "docs-audit"
+trust = "untrusted"
+
+[[servers]]
+id = "docs-digit"
+trust = "untrusted"
+
+[[servers]]
+id = "docs-enterprise"
+trust = "untrusted"
+
+[[servers]]
+id = "docs-mirror"
+trust = "untrusted"
+
+[[servers]]
+id = "docs-notes"
+trust = "untrusted"
+
+[[servers]]
+id = "docs-plus"
+trust = "untrusted"
+
+[[servers]]
+id = "docs-sep"
+trust = "untrusted"
+
+[[servers]]
+id = "docs-typo"
+trust = "untrusted"
