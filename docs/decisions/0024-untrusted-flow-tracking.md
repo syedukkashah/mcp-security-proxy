@@ -1,6 +1,7 @@
 # ADR-0024: Deterministic untrusted-flow tracking
 
-- **Status:** Proposed, 2026-12-16. Needs the owner's sign-off. Nothing is implemented.
+- **Status:** Proposed, 2026-12-16; sections 7–9 added the same day. Needs the owner's sign-off.
+  Nothing is implemented.
 - **Deciders:** project owner; orchestrator.
 - **Related:** [ADR-0005](0005-policy-file-format.md), [ADR-0011](0011-approval.md),
   [ADR-0013](0013-intent.md), [ADR-0018](0018-cross-server-taint.md) (superseded by this ADR
@@ -50,8 +51,9 @@ example the user's own files or a private database). The trust of a server and t
 its content are separate: an issue tracker the user trusts still returns issue bodies anyone
 can write, so `read_issue` stays untrusted unless the policy says otherwise.
 
-Tool *descriptions* do not taint. They are pinned and checked when first trusted (ADR-0021),
-and tainting on them would taint every session that lists an untrusted server.
+Tool *descriptions* of trusted servers do not taint. They are pinned and checked when first
+trusted (ADR-0021), and tainting on them would taint every session. Descriptions of untrusted
+servers are handled in section 9.
 
 ### 2. Sinks
 
@@ -124,38 +126,91 @@ With `untrusted_flow = "escalate"` and the default sinks, the ADR-0023 claim bec
 someone else could have written has been read, nothing is written or sent without your
 approval.**
 
-### 7. Implementation and measurement (after sign-off)
+### 7. Reads that carry data out
 
-1. Contract (orchestrator): `DecisionLayer.FLOW`, the reason code, `Rule.output` and the three
-   defaults in the policy model, and a flow-state interface in `core/protocols.py`.
-2. A worker: per-proxy flow state and the pipeline step; the prompt section.
-3. A worker: the shared marker in `intent/`, with Windows and POSIX tests.
-4. Re-run `tests/eval/test_nep09_scope.py` with flow tracking on, and report against W18:
+A read can send data to the server it reads from: a web search sends its query, a translation
+tool sends its text.
+
+- **Declare the real impact.** Every policy rule already declares `impact` (ADR-0005). A tool
+  that passes its arguments to a third party is declared `send`, so it is a sink under section
+  2. The policy docs say so, and generated or derived policies mark such tools `send` where the
+  tool is known to do this.
+- **Reads to untrusted servers.** A new default, `flow_reads = "untrusted_servers"` (or
+  `"off"`), makes a `read` call that carries free text to a server with `trust = "untrusted"` a
+  sink once the session is tainted.
+
+### 8. Content that reaches the agent outside the proxy
+
+The client's built-in tools (in Claude Code: web fetch, web search, file reads, shell) bring
+content to the agent that no proxy sees.
+
+- **Hook taint.** `mcp-security-proxy hook` gains a Claude Code `PostToolUse` handler. After a
+  listed built-in tool returns, it creates the section 5 marker for that session. It reads only
+  the tool name and the session ID from the hook input, and stores nothing else.
+- The list is `defaults.hook_taint_tools`, default `["WebFetch", "WebSearch"]`. `Bash` and
+  `Read` can be added. They are not in the default because they mostly return the user's own
+  files and commands, and would taint almost every coding session.
+- **Stricter option.** Onboarding can offer to deny the built-in web tools and to add a fetch
+  server that runs through the proxy, so every fetch is seen. It does this only with the user's
+  explicit consent, through the existing `protect` flow.
+- Clients without hooks (Codex, Gemini CLI) get neither. The docs state the gap and recommend
+  turning off their built-in web tools.
+
+### 9. Descriptions
+
+- **Unlisted tools.** A tool with no allow rule is withheld from `tools/list`, so its
+  description never reaches the model; a call to it is blocked as today. Where the current
+  code only blocks at call time, implementation makes it withhold too.
+- **Neutral descriptions.** A new server setting, `descriptions = "server"` or `"schema"`. With
+  `"schema"`, the agent sees a description built from the tool name and the pinned input
+  schema, never the server's text. The default is `"schema"` for servers with
+  `trust = "untrusted"` and `"server"` for the others, because schema-only descriptions make
+  tools harder for the agent to use correctly.
+- **Untrusted text taints.** If a server with `trust = "untrusted"` is set to `"server"`, its
+  listed descriptions are an untrusted source under section 1, so the session is tainted from
+  the start.
+- Pinning (ADR-0021) still catches a later change as a rug pull in both settings.
+
+### 10. Implementation and measurement (after sign-off)
+
+1. Contract (orchestrator): `DecisionLayer.FLOW`, the reason code, `Rule.output`, the
+   server `descriptions` setting and the defaults (`unmarked_output`, `untrusted_flow`,
+   `flow_sinks`, `flow_reads`, `hook_taint_tools`) in the policy model, and a flow-state
+   interface in `core/protocols.py`.
+2. A worker: per-proxy flow state and the pipeline step, including section 7; the prompt
+   section.
+3. A worker: the shared marker in `intent/` and the `PostToolUse` handler (section 8), with
+   Windows and POSIX tests.
+4. A worker: withholding of unlisted tools and schema-built descriptions (section 9).
+5. Re-run `tests/eval/test_nep09_scope.py` with flow tracking on, and report against W18:
    claim violations, the 5 content-sink cases, legitimate-task completion and prompts per task.
 
 ## Consequences
 
 - **Expected to close** the 5 W18 content-sink exfiltrations and in-scope steering of writes
-  after an injection, whatever encoding the text uses. To be confirmed by step 4, not assumed.
+  after an injection, whatever encoding the text uses. To be confirmed by step 5, not assumed.
 - **Convenience cost.** Every legitimate task that reads untrusted content and then writes or
   sends free text gets one prompt per sink call. "Summarise this issue in a comment" is such a
   task. Marking first-party tools `output = "trusted"` and the content-free exemption reduce
-  it; step 4 measures what is left. The owner can narrow the sinks or switch the layer off.
+  it; step 5 measures what is left. The owner can narrow the sinks or switch the layer off.
 - **More shared state.** The marker adds one file per client session; it carries nothing an
   attacker can read beyond "this session read untrusted content".
+- **Usability of schema-built descriptions** for untrusted servers is unmeasured; step 5 reports
+  legitimate-task completion for those servers separately.
 - ADR-0018 is superseded on acceptance: part B becomes sections 1–3, part A becomes section 5.
 
 ## Not covered
 
-- **False claims** in the agent's final answer: no call is made, so there is nothing to stop.
-- **Choices among reads**, and harm a read call can do without free text. Unnamed URLs and query
-  strings stay with ADR-0023 and ADR-0022.
-- **Content that reaches the agent outside the proxy**, such as the client's built-in web fetch
-  or file tools. It is not seen, so it does not taint. A client hook signal could close this
-  later; it is not part of this ADR.
-- **Blind approval.** If the user approves without reading, the layer gives no protection.
-  The prompt design is the only defence there.
-- **Poisoned descriptions** do not taint (section 1); ADR-0021 covers them.
+- **False claims** in the agent's final answer, and **blind approval**: no call is involved, or
+  the user is. [ADR-0025](0025-receipts-answer-provenance-approval-prompts.md) covers both with
+  turn receipts, answer provenance and approval prompts that resist fatigue.
+- **The agent choosing the wrong allowed read.** A read changes nothing by itself; any harm
+  shows at a later sink, which this ADR checks.
+- **Built-in client tools in clients without hooks**, and in Claude Code the built-in tools not
+  in `hook_taint_tools` (section 8).
+- **Malicious descriptions from servers the policy trusts** with `descriptions = "server"`.
+  ADR-0021's detectors and a possible future description classifier in the optional guard
+  layer cover them.
 
 ## Alternatives considered
 
