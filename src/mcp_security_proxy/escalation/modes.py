@@ -91,10 +91,10 @@ def form_allowed(
 ) -> bool:
     """Whether a form may approve a call of ``impact`` (ADR-0011 sections 1 and 6).
 
-    ``scope`` marks an escalation that carries ``scope.unnamed_sensitive_value``: an agent
-    client can answer a form, so such a call is terminal-only whatever the settings say
-    (ADR-0023). The approver routes with this function and ``acceptance_paths`` describes the
-    same rule.
+    ``scope`` marks an escalation that carries ``scope.unnamed_sensitive_value`` or
+    ``flow.untrusted_to_sink``: an agent client can answer a form, so such a call is
+    terminal-only whatever the settings say (ADR-0023, ADR-0024). The approver routes with
+    this function and ``acceptance_paths`` describes the same rule.
     """
     return (
         capable
@@ -113,9 +113,9 @@ def acceptance_paths(settings: ApprovalSettings) -> frozenset[AcceptancePath]:
     terminal approval counts as allowed too. Removing a form path is therefore a tightening
     (secure to terminal-only), and adding one a weakening (secure to in-chat).
 
-    A scope escalation (``form_allowed(..., scope=True)``) never uses a form and has no form to
-    outgrow, so it accepts on the terminal exactly when ``settings.terminal`` is on. That is the
-    ``fits`` terminal path already listed for every impact, so it needs no extra case.
+    A scope or flow escalation (``form_allowed(..., scope=True)``) never uses a form and has no
+    form to outgrow, so it accepts on the terminal exactly when ``settings.terminal`` is on. That
+    is the ``fits`` terminal path already listed for every impact, so it needs no extra case.
     """
     paths: set[AcceptancePath] = set()
     for impact in _IMPACTS:

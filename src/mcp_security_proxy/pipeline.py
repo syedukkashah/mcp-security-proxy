@@ -68,6 +68,11 @@ from mcp_security_proxy.core import (
     EscalationCode,
     EventSink,
     EventType,
+    FlowAssessment,
+    FlowEvidence,
+    FlowSettings,
+    FlowState,
+    FlowTaint,
     Guard,
     GuardBusyError,
     GuardResult,
@@ -106,6 +111,7 @@ from mcp_security_proxy.core import (
     max_impact,
     uses_guard,
 )
+from mcp_security_proxy.core.flow import free_text_arguments
 from mcp_security_proxy.core.namespace import NamespaceKind, classify_names
 
 __all__ = [
@@ -247,6 +253,12 @@ _PROVENANCE_INCOMPLETE = Reason(
 _SCOPE_UNNAMED = Reason(
     code="scope.unnamed_sensitive_value",
     message="A sensitive argument value is not named in your request or the policy.",
+)
+# ADR-0024 section 3: the reason is fixed text; sources and argument names go to the prompt
+# through ``FlowEvidence``, never into the reason.
+FLOW_UNTRUSTED_TO_SINK = Reason(
+    code="flow.untrusted_to_sink",
+    message="This call sends free text after the session read untrusted content.",
 )
 # ADR-0011 section 1d: a control-audit failure latches defended tool dispatch closed.
 _DISPATCH_BLOCKED = Reason(
@@ -724,6 +736,8 @@ class DefensePipeline:
         taint: SecretTaint | None = None,
         secret_echo: Literal["escalate", "block"] = "escalate",  # noqa: S107 - an action
         unnamed_sensitive: Literal["escalate", "allow"] = "escalate",
+        flow: FlowState | None = None,
+        flow_settings: FlowSettings = FlowSettings(),  # noqa: B008 - immutable model
     ) -> None:
         """Wire one session's layers.
 
@@ -744,6 +758,10 @@ class DefensePipeline:
         ``intent_settings`` enables synchronous, local ``intent_source`` assessment
         (ADR-0013). Without settings the source is never consulted. A configured but
         missing source fails closed when checking a defended call.
+
+        ``flow`` and ``flow_settings`` serve the untrusted-flow layer (ADR-0024). Without a
+        ``flow`` state the layer is not wired and never acts; with one, ``flow_settings`` decides
+        the verdict (``off`` disables the layer); mode ``none`` never uses it.
         """
         if guard is not None:
             given = thresholds if thresholds is not None else {}
@@ -785,6 +803,8 @@ class DefensePipeline:
         self._taint = taint
         self._secret_echo = Verdict(secret_echo)
         self._unnamed_sensitive = unnamed_sensitive
+        self._flow = flow
+        self._flow_settings = flow_settings
         self._clock = clock if clock is not None else _utc_now
         # (server_id, tool_name) -> descriptor and trust from the latest successful listing.
         self._tools: dict[tuple[str, str], tuple[ToolDescriptor, TrustStatus]] = {}
@@ -1075,6 +1095,7 @@ class DefensePipeline:
         decision = self._check_scope(call, ctx, decision)
         if ctx.mode is not DefenseMode.NONE and self._taint is not None:
             decision = self._check_secret_echo(call, decision)
+        decision = self._check_flow(call, ctx, decision, descriptor)
         if (
             uses_guard(ctx.mode)
             and self._tainted
@@ -1144,6 +1165,108 @@ class DefensePipeline:
             decision,
             Decision(verdict=self._secret_echo, layer=DecisionLayer.PIPELINE, reasons=reasons),
         )
+
+    def _check_flow(
+        self,
+        call: ToolCall,
+        ctx: DecisionContext,
+        decision: Decision,
+        descriptor: ToolDescriptor | None,
+    ) -> Decision:
+        """Raise ``decision`` for a free-text sink call after an untrusted source (ADR-0024 §3).
+
+        A sink is a call whose impact is unknown or in ``flow_sinks``, or, with
+        ``flow_reads = "untrusted_servers"``, a read to an untrusted server. The call is raised
+        when the session is not ``CLEAN`` and it carries free text (``core.flow``). Never lowers
+        a verdict. Any exception in the check counts as tainted and as carrying free text.
+        """
+        settings = self._flow_settings
+        if (
+            self._flow is None
+            or settings.untrusted_flow == "off"
+            or ctx.mode is DefenseMode.NONE
+            or decision.verdict is Verdict.BLOCK
+        ):
+            return decision
+        try:
+            if not self._is_flow_sink(call, decision.impact):
+                return decision
+            if self._flow.assess(ctx).state is FlowTaint.CLEAN:
+                return decision
+            if not self._flow_free_text(call, descriptor):
+                return decision
+        except Exception:
+            logger.warning("flow check failed: %s", call.tool_name)
+        return merge_decisions(
+            decision,
+            Decision(
+                verdict=Verdict(settings.untrusted_flow),
+                layer=DecisionLayer.FLOW,
+                reasons=(FLOW_UNTRUSTED_TO_SINK,),
+            ),
+        )
+
+    def _is_flow_sink(self, call: ToolCall, impact: ImpactClass | None) -> bool:
+        if impact is None or impact in self._flow_settings.flow_sinks:
+            return True
+        return (
+            impact is ImpactClass.READ
+            and self._flow_settings.flow_reads == "untrusted_servers"
+            and self._require_policy().server_trust(call.server_id) == "untrusted"
+        )
+
+    def _flow_free_text(self, call: ToolCall, descriptor: ToolDescriptor | None) -> tuple[str, ...]:
+        return free_text_arguments(
+            call.arguments,
+            descriptor.input_schema if descriptor is not None else None,
+            self._require_policy().sensitive_arguments(call),
+        )
+
+    def _flow_evidence(self, call: ToolCall, ctx: DecisionContext) -> FlowEvidence:
+        """What the approval prompt shows for ``flow.untrusted_to_sink``; best effort, bounded.
+
+        A state that cannot be read shows as ``UNKNOWN``; arguments that cannot be classified
+        are all shown as free text.
+        """
+        try:
+            assessment = self._require_flow().assess(ctx)
+        except Exception:
+            assessment = FlowAssessment(state=FlowTaint.UNKNOWN)
+        cached = self._tools.get((call.server_id, call.tool_name))
+        try:
+            free_text = self._flow_free_text(call, cached[0] if cached is not None else None)
+            named = sorted(self._require_policy().sensitive_arguments(call))
+        except Exception:
+            free_text, named = tuple(call.arguments), []
+        return FlowEvidence(
+            assessment=assessment,
+            free_text=tuple(name[:4096] for name in free_text[:64]),
+            named=tuple(name for name in named if len(name) <= 128)[:64],
+        )
+
+    def _require_flow(self) -> FlowState:
+        if self._flow is None:
+            raise MissingDependencyError("flow state unavailable")
+        return self._flow
+
+    def _mark_flow(self, call: ToolCall, decision: Decision, ctx: DecisionContext) -> None:
+        """Record a delivered untrusted result as a flow source (ADR-0024 §1). Never raises.
+
+        Only a result that reached the agent counts: a quarantined or fully withheld one (a
+        ``BLOCK``) never did.
+        """
+        if (
+            self._flow is None
+            or self._flow_settings.untrusted_flow == "off"
+            or ctx.mode is DefenseMode.NONE
+            or decision.verdict is not Verdict.ALLOW
+        ):
+            return
+        try:
+            if self._require_policy().result_trust(call) == "untrusted":
+                self._flow.mark(call.server_id, call.tool_name, ctx)
+        except Exception:
+            logger.warning("flow mark failed: %s", call.tool_name)
 
     def _require_provenance(self) -> DestinationProvenance:
         if self._provenance_failed or self._provenance is None:
@@ -1342,6 +1465,7 @@ class DefensePipeline:
                     logger.warning("blocked delivery digest failed: %s", type(blocked_exc).__name__)
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
         self._observe_scope(call, result, decision, pending_request, ctx)
+        self._mark_flow(call, decision, ctx)
         if not self._emit(
             EventType.RESULT_CHECKED,
             ctx,
@@ -1884,6 +2008,9 @@ class DefensePipeline:
             decision=decision,
             descriptor_fingerprint=fingerprint,
             provenance_evidence=provenance_assessment.evidence if provenance_assessment else (),
+            flow=self._flow_evidence(call, ctx)
+            if any(r.code == FLOW_UNTRUSTED_TO_SINK.code for r in decision.reasons)
+            else None,
         )
         result = await self._approver.request(subject, ctx, channel)
         if not isinstance(result, ApprovalResult):
