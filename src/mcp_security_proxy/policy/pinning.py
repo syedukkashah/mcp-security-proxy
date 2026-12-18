@@ -129,29 +129,38 @@ class JsonPinStore:
         )
 
     def _write(self, document: _Document) -> None:
-        temporary: Path | None = None
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=self.path.parent,
-                prefix=f".{self.path.name}.",
-                suffix=".tmp",
-                delete=False,
-            ) as stream:
-                temporary = Path(stream.name)
-                json.dump(document.model_dump(mode="json"), stream, indent=2, sort_keys=True)
-                stream.write("\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-            # The handle is closed before replace, as required on Windows.
-            os.replace(temporary, self.path)
+            write_json_atomically(self.path, document.model_dump(mode="json"))
         except (OSError, ValueError):
             raise PinStoreError(f"Cannot write pin store: {self.path}") from None
-        finally:
-            if temporary is not None:
-                # Preserve the original write error; cleanup is best effort if
-                # the filesystem itself refuses deletion.
-                with suppress(OSError):
-                    temporary.unlink(missing_ok=True)
+
+
+def write_json_atomically(path: Path, payload: object) -> None:
+    """Replace ``path`` with ``payload`` as JSON through a synced temporary file.
+
+    Raises ``OSError`` or ``ValueError``; callers translate them into their own store error.
+    """
+    temporary: Path | None = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            json.dump(payload, stream, indent=2, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        # The handle is closed before replace, as required on Windows.
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            # Preserve the original write error; cleanup is best effort if
+            # the filesystem itself refuses deletion.
+            with suppress(OSError):
+                temporary.unlink(missing_ok=True)
