@@ -108,7 +108,7 @@ nested tool descriptions, changed input schema or a new hidden tool after the fi
 
 From `defence-evaluation.md` section 4, after the running workers report:
 
-1. E1 (claim fuzz) is merged: `python -m pytest -q tests/unit/test_claim_fuzz.py` (about 80 s). Merge the careful-approver worker and record its numbers.
+1. E1 (claim fuzz) is merged: `python -m pytest -q tests/unit/test_claim_fuzz.py` (about 80 s). The careful approver is merged too (scope cell `unpinned-careful`, `tests/eval/test_careful_approver.py`).
 2. E3: start Docker Desktop, pin and review bad-mcp and MCP-Poison-Bench, run them in a container
    with no network except a local collector, behind the proxy, with the scripted agent.
 3. Fix round for E1–E3 findings (design changes need the owner).

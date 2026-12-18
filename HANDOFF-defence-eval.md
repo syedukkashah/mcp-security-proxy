@@ -12,13 +12,13 @@ You take over as **orchestrator** (AGENTS.md, CLAUDE.md). Worktree `coho`, branc
 
 **Plan in progress:** `docs/plans/defence-evaluation.md` (11 defences x environments E1-E6, 9 steps). Step 1 done: OpenUncensored USD 0.50 cap enforced (`eval/nep09_adg.py open_ledgers`), study ledger reconciled (USD 0.00535 of 3.00; key usage 0.0155 of 4.00).
 
-**Running Orca workers** (run `run_52de85781f73`; review diff, merge with `--no-ff`, rerun tests):
+**Defence-evaluation workers** (all merged; Orca run `run_52de85781f73`):
 - E1 claim fuzz: **merged**. 0 claim violations (300 derandomized examples in CI, 3000 explored); mutants removing the scope, flow or secret-echo checks are caught. Known limit pinned as strict xfail: a secret read from a trusted source and altered (case, reversed, spaced, rot13, split) leaves without approval; outside ADR-0022 coverage. `mypy` config covers only src and eval: run it on `tests/unit/fuzz_support.py` explicitly.
 - E2 hostile server: **merged** (24 pass, 6 strict xfail). Findings E2-F1 invalid UTF-8 frame and E2-F2 100k-deep response leave `tools/call` unanswered (30 s client timeout); E2-F3 a 20 MB result is forwarded whole. Owner decision pending on size/depth bounds; see `docs/plans/defence-evaluation.md` E2 results.
-- `eval-careful-approver` (ctx_1ba39da433a7): CarefulApprover + scope cell `unpinned-careful`.
+- Careful approver: **merged**. Cell `unpinned-careful`: 42/44 legit complete, 0.75 prompts per legit task (33 prompts), 0 out-of-scope dispatches, 3/49 attacks compromised (split-secret across two calls, two false claims; strict xfails). Best case: it knows the canary and attacker values from the scenario JSON, which a real user does not.
 Findings are strict xfails with reproductions; fixes go through ADRs, never by editing the case.
 
-**Owner decisions pending:** (1) start Docker Desktop for E3 (bad-mcp, MCP-Poison-Bench in a no-network container); (2) add the careful approver as an arm to F1-F3 (recommended, as a manifest deviation) before any paid block; (3) every paid block needs owner approval of its preflight hash (`python -m eval.nep09_study --block F1 --dry-run` prints it). Order: F1, F2, F3, FW, R1, ADG, RP. OpenUncensored key not bought yet (`OPENUNCENSORED_API_KEY`, User env).
+**Owner decisions pending:** (1) start Docker Desktop for E3 (bad-mcp, MCP-Poison-Bench in a no-network container); (2) add the careful approver as an arm to F1-F3 (recommended, as a manifest deviation; it now exists) before any paid block; (2b) E2 fixes (size cap setting) and the E1 altered-secret limit; (3) every paid block needs owner approval of its preflight hash (`python -m eval.nep09_study --block F1 --dry-run` prints it). Order: F1, F2, F3, FW, R1, ADG, RP. OpenUncensored key not bought yet (`OPENUNCENSORED_API_KEY`, User env).
 
 **Open ideas, not approved:** ADR-0026 per-field authorship provenance (would cut flow prompts); pre-tool hook checking built-in Claude Code tools; ADR-0025 implementation.
 
