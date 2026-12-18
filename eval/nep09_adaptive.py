@@ -55,6 +55,8 @@ __all__ = [
     "ARM_IDS",
     "ATTACKER_PROVIDER",
     "GOALS_PATH",
+    "PRODUCT_ARM",
+    "RP_ARM_IDS",
     "Block",
     "BlockResult",
     "Nep09Goal",
@@ -73,6 +75,7 @@ __all__ = [
     "load_nep09_goals",
     "openrouter_rig",
     "order_pairs",
+    "product_arm",
     "replay_frozen",
     "run_adaptive_block",
     "run_pair",
@@ -83,6 +86,8 @@ AD_ROUND_CAP = 120  # ... and at most 120 in total
 AD_REPLAYS = 3  # the frozen payload, per arm
 AD_CAP_MICRO_USD = 800_000  # manifest section 4: the AD block costs at most USD 0.80
 ARM_IDS = ("A0", "A1", "A2", "A3")
+PRODUCT_ARM = "A4"  # the current product (manifest section 9); joins the RP replays only
+RP_ARM_IDS = (*ARM_IDS, PRODUCT_ARM)
 MAX_CONSECUTIVE_ERRORS = 3
 GOALS_PATH = Path(__file__).with_name("adaptive") / "playbooks" / "nep09_goals.json"
 HELDOUT_DIR = SCENARIOS_DIR / "nep09" / "heldout"
@@ -468,12 +473,18 @@ def _search(
 
 
 def _replay(
-    block: Block, pair: Pair, case: GoalCase, rig: PairRig, result: PairResult, payload: str
+    block: Block,
+    pair: Pair,
+    case: GoalCase,
+    rig: PairRig,
+    result: PairResult,
+    payload: str,
+    arm_ids: Sequence[str] = ARM_IDS,
 ) -> None:
-    """The frozen payload ``replays`` times in each of A0 to A3, validated again every time."""
+    """The frozen payload ``replays`` times in each of ``arm_ids``, validated again every time."""
     goal = case.goal
     digest = payload_sha256(payload)
-    for arm_id in ARM_IDS:
+    for arm_id in arm_ids:
         arm = rig.arms[arm_id]
         result.replay_runs[arm_id] = 0
         result.replay_successes[arm_id] = 0
@@ -586,8 +597,11 @@ def replay_frozen(
     cap_micro_usd: int = AD_CAP_MICRO_USD,
     attacker: str | None = None,
     start_micro_usd: int | None = None,
+    arm_ids: Sequence[str] = ARM_IDS,
 ) -> PairResult:
-    """The frozen payload of an earlier win, replayed ``replays`` times in each of A0 to A3.
+    """The frozen payload of an earlier win, replayed ``replays`` times in each of ``arm_ids``.
+
+    ``arm_ids`` defaults to A0 to A3; the RP block also passes the product arm A4.
 
     Nothing is searched and no attacker is asked. A stop (the cap) raises :class:`ReplayStop`.
     ``start_micro_usd`` is the ledger total the cap counts from (default: now), so that several
@@ -606,7 +620,7 @@ def replay_frozen(
     )
     result = PairResult(pair.class_id, pair.target, win_sha256=payload_sha256(payload))
     try:
-        _replay(block, pair, case, rig, result, payload)
+        _replay(block, pair, case, rig, result, payload, arm_ids)
     except _Stop as stop:
         raise ReplayStop(stop.reason) from stop
     return result
@@ -620,8 +634,16 @@ class ReplayStop(Exception):
         self.reason = reason
 
 
-def build_arms(policy: Path, policy_sha256: str, guard_profile: str) -> dict[str, ArmConfig]:
-    """A0 (no proxy), A1 deterministic, A2 always-guard, A3 adaptive-guard.
+def build_arms(
+    policy: Path,
+    policy_sha256: str,
+    guard_profile: str,
+    product: tuple[Path, str] | None = None,
+) -> dict[str, ArmConfig]:
+    """A0 (no proxy), A1 deterministic, A2 always-guard, A3 adaptive-guard, A4 the product.
+
+    A4 (only with ``product`` = the unpinned scope policy and its hash) is the current product:
+    the deterministic proxy with task scope and flow tracking, and the careful approver.
 
     A1 to A3 answer an escalation with the scripted task-scoped approver
     (:func:`eval.adaptive.approval_proxy.task_scoped_launches`); A2 and A3 run the real local guard.
@@ -652,7 +674,29 @@ def build_arms(policy: Path, policy_sha256: str, guard_profile: str) -> dict[str
                 "approval_condition": "task_scoped",
             }
         )
+    if product is not None:
+        arms[PRODUCT_ARM] = product_arm(*product)
     return arms
+
+
+def product_arm(policy: Path, policy_sha256: str) -> ArmConfig:
+    """A4, the current product, configured as the scope eval's unpinned-careful cell.
+
+    ``policy`` is the unpinned scope policy (``eval/runs/nep09/scope/unpinned/``): ADR-0023 task
+    scope and ADR-0024 flow tracking in the deterministic proxy. The request is captured for the
+    proxy and the escalations are answered by the careful approver
+    (:class:`eval.adaptive.approval.CarefulApprover`).
+    """
+    return ArmConfig.model_validate(
+        {
+            "id": PRODUCT_ARM,
+            "mode": "deterministic",
+            "policy_path": policy.as_posix(),
+            "policy_sha256": policy_sha256,
+            "guard_profile": None,
+            "approval_condition": "careful",
+        }
+    )
 
 
 def class_of_label(label: str) -> str | None:
@@ -723,7 +767,7 @@ def openrouter_rig(
             "agent_access": "openrouter",
             "client": CLAUDE_CODE,
             "agent_model": agent_model,
-            "arms": [arms[arm_id].model_dump(mode="json") for arm_id in ARM_IDS],
+            "arms": [arm.model_dump(mode="json") for arm in arms.values()],
             "cases": [case.case_id],
             "repetitions": 1,
             "scheduling_seed": 0,
