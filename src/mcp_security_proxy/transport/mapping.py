@@ -17,6 +17,7 @@ only variable part is the list of reason codes, which are stable identifiers we 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 import mcp_types as types
@@ -249,13 +250,112 @@ def descriptor_from_tool(tool: types.Tool, server_id: str) -> ToolDescriptor:
     )
 
 
-def client_tool(descriptor: ToolDescriptor, *, output_schema: bool = True) -> types.Tool:
+# ADR-0026 section 2: identifiers shown in neutral text. Anything else becomes positional.
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}")
+_JSON_TYPES = frozenset({"string", "number", "integer", "boolean", "array", "object", "null"})
+_MAX_LISTED_ARGUMENTS = 32
+# JSON Schema keywords that carry structure, not free text. Everything else (title,
+# description, examples, default, $comment, vendor keys) is dropped from neutral schemas.
+_SCHEMA_KEYWORDS = frozenset(
+    {
+        "type", "enum", "const", "format", "pattern", "required", "$ref", "$schema",
+        "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
+        "minLength", "maxLength", "minItems", "maxItems", "uniqueItems", "minContains",
+        "maxContains", "minProperties", "maxProperties", "dependentRequired", "nullable",
+        "readOnly", "writeOnly", "deprecated", "contentEncoding", "contentMediaType",
+    }
+)  # fmt: skip
+_SCHEMA_ONE = frozenset(
+    {
+        "items", "additionalProperties", "additionalItems", "not", "if", "then", "else",
+        "contains", "propertyNames", "unevaluatedItems", "unevaluatedProperties",
+    }
+)  # fmt: skip
+_SCHEMA_LIST = frozenset({"allOf", "anyOf", "oneOf", "prefixItems"})
+_SCHEMA_MAP = frozenset(
+    {"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"}
+)
+
+
+def _neutral_schema(schema: object) -> object:
+    """Keep only structural keywords, recursively; names of properties are kept as keys."""
+    if not isinstance(schema, dict):
+        return schema if isinstance(schema, bool) else {}
+    result: dict[str, object] = {}
+    for key, value in schema.items():
+        if key in _SCHEMA_KEYWORDS:
+            result[key] = value
+        elif key in _SCHEMA_ONE:
+            result[key] = (
+                [_neutral_schema(item) for item in value]
+                if isinstance(value, list)
+                else _neutral_schema(value)
+            )
+        elif key in _SCHEMA_LIST and isinstance(value, list):
+            result[key] = [_neutral_schema(item) for item in value]
+        elif key in _SCHEMA_MAP and isinstance(value, dict):
+            result[key] = {name: _neutral_schema(sub) for name, sub in value.items()}
+    return result
+
+
+def _type_label(schema: object) -> str:
+    kind = schema.get("type") if isinstance(schema, dict) else None
+    kinds = [kind] if isinstance(kind, str) else kind if isinstance(kind, list) else []
+    known = [k for k in kinds if isinstance(k, str) and k in _JSON_TYPES]
+    return " or ".join(known) if known and len(known) == len(kinds) else "value"
+
+
+def neutral_description(descriptor: ToolDescriptor) -> str:
+    """ADR-0026 section 2: deterministic text from names and schema structure only."""
+    name = descriptor.name if _IDENTIFIER.fullmatch(descriptor.name) else None
+    server = descriptor.server_id if _IDENTIFIER.fullmatch(descriptor.server_id) else None
+    head = f"Tool `{name}`" if name is not None else "This tool"
+    head += f" from server `{server}`." if server is not None else " from a protected server."
+    properties = descriptor.input_schema.get("properties")
+    required = descriptor.input_schema.get("required")
+    required_list = required if isinstance(required, list) else []
+    required_names = {r for r in required_list if isinstance(r, str)}
+    parts: list[str] = []
+    if isinstance(properties, dict):
+        for position, (arg, schema) in enumerate(properties.items(), start=1):
+            if position > _MAX_LISTED_ARGUMENTS:
+                parts.append(f"and {len(properties) - _MAX_LISTED_ARGUMENTS} more")
+                break
+            shown = arg if _IDENTIFIER.fullmatch(arg) else f"arg{position}"
+            flag = ", required" if arg in required_names else ""
+            parts.append(f"`{shown}` ({_type_label(schema)}{flag})")
+    arguments = "Arguments: " + "; ".join(parts) + "." if parts else "No arguments."
+    return f"{head} {arguments} Its own description is withheld until the owner reviews it."
+
+
+def client_tool(
+    descriptor: ToolDescriptor, *, output_schema: bool = True, released: bool = True
+) -> types.Tool:
     """The sanitized ``Tool`` the client receives, rebuilt from a checked descriptor.
 
     ``output_schema=False`` (``deterministic`` mode, P2-08 finding F1) omits ``outputSchema``,
     so the client does not expect ``structuredContent``. The descriptor, and with it the pin
     fingerprint, keeps the upstream's real schema.
+
+    ``released=False`` (ADR-0026) replaces every piece of upstream free text: the description
+    becomes ``neutral_description``, the title is dropped, and both schemas keep only their
+    structural keywords. Enum and const values are still forwarded.
     """
+    if not released:
+        neutral_input = _neutral_schema(descriptor.input_schema)
+        neutral_output = (
+            _neutral_schema(descriptor.output_schema)
+            if output_schema and descriptor.output_schema is not None
+            else None
+        )
+        descriptor = descriptor.model_copy(
+            update={
+                "title": None,
+                "description": neutral_description(descriptor),
+                "input_schema": neutral_input if isinstance(neutral_input, dict) else {},
+                "output_schema": neutral_output if isinstance(neutral_output, dict) else None,
+            }
+        )
     hints = descriptor.hints
     annotations = (
         types.ToolAnnotations(

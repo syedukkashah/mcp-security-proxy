@@ -81,6 +81,9 @@ class PolicyEngine:
                 return server.descriptions
         return "server" if self.server_trust(server_id) == "trusted" else "schema"
 
+    def unreviewed_description(self) -> Literal["neutral", "forward"]:
+        return self._config.defaults.unreviewed_description
+
     def sensitive_arguments(self, call: ToolCall) -> frozenset[str]:
         return frozenset(
             declaration.argument
