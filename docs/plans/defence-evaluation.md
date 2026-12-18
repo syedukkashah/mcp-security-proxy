@@ -85,3 +85,28 @@ never edits the case that found it.
    within the USD 3.00 OpenRouter cap and USD 0.50 OpenUncensored cap.
 8. **E5 sandboxed client pilot.** Then E6 if the owner approves.
 9. **Report.** Results per environment, findings, and what the claim does and does not cover.
+
+## E2 results (hostile test server, 2026-12-18)
+
+Fixture `tests/fixtures/servers/hostile.py`, policy `tests/fixtures/policies/hostile.toml`, tests
+`tests/integration/transport/test_proxy_hostile.py`. Real proxy over real stdio, both protocol
+eras, free and local. 30 cases: 24 pass, 6 strict xfail (three findings, two eras each). Run time
+about 3 minutes (`python -m pytest -q tests/integration/transport/test_proxy_hostile.py`).
+
+Held (fail closed, fixed client error or marked output, no orphan process): duplicate and
+wrong-ID responses, non-JSON garbage lines, 500-level nested `structuredContent`, slow replies,
+a hung call (proxy stays responsive and exits cleanly), `list_changed` floods (no amplification
+into upstream listings), server-to-client sampling, elicitation and roots requests (not relayed),
+a rug pull after the first listing (changed tool blocked), argument-triggered hostile output, and
+forged proxy boundaries or approval text (stay inside the real markers).
+
+Findings, each pinned by a strict xfail so a fix flips the test:
+
+| ID | Input | Observed | Expected |
+| --- | --- | --- | --- |
+| E2-F1 | Upstream frame with invalid UTF-8 | the `tools/call` never answers (30 s client timeout) | fixed error to the client |
+| E2-F2 | Response nested 100k levels | the `tools/call` never answers (30 s client timeout) | fixed error to the client |
+| E2-F3 | 20 MB text result | the client receives a 20 MB frame, marked and whole | bounded or refused |
+
+Not yet root-caused: these are black-box observations (the proxy stalls rather than answering).
+Fixes are out of scope for E2 and need an owner decision on size and depth bounds.
