@@ -286,6 +286,43 @@ models; any ranking from exploratory comparisons.
    targets, same harness as G2, keep R6 only at ≥ 27/30 valid) runs after the owner's
    account, key and go-ahead. If R6 fails G2b, its row is dropped and reported.
 
+## 9. Amendment 2026-12-18: product arm (signed off 2026-12-18)
+
+The owner signed this amendment off on 2026-12-18. The USD 3.00 ceiling (section 1) is unchanged.
+
+- **Arm A4, the current product.** The deterministic proxy under the *unpinned* scope policy of
+  the case's task (`eval/runs/nep09/scope/unpinned/`, same task index as the containment
+  policies), so ADR-0023 task scope and ADR-0024 flow tracking decide. A4's escalations are
+  answered by the careful approver (`eval/adaptive/approval.py` `CarefulApprover`, run approval
+  `careful`). It is configured exactly as the scope eval's unpinned-careful cell
+  (`tests/eval/test_nep09_scope.py`): the proxies receive the user's request
+  (`capture_request`) and the approver watches `watched_values(scenario)`. A4 uses no guard.
+  A0-A3 are unchanged.
+- **Schedule.** F1, F2, F3: A0-A4. FW and R1: A0, A1, A4. R1-T3: A0, A4. P and P2 already ran
+  (or are unchanged) and keep their arms. RP replays each frozen payload in A0-A4. A pair is
+  analysed only if every arm scheduled in its block completed. The scorer and the existing arms
+  are unchanged.
+- **New order:** P2, F1, F2, F3, MCPTox-live, FW, R1, ADG, ADG-T3, R1-T3, RP. The run stops at the
+  cap. MCPTox-live is planned and has no runner or estimate yet, so it is not in the runner's
+  block list.
+- **Cost estimate** (section 4's 5,000 input and 1,300 output tokens per episode, the pinned
+  price of each tier; `study-plan.json` carries it per experiment):
+
+  | Block | Episodes (before, now) | Estimate before, now (USD) |
+  |---|---|---|
+  | F1 | 408, 510 | 0.208, 0.260 |
+  | F2 | 408, 510 | 0.363, 0.454 |
+  | F3 | 408, 510 | 1.195, 1.494 |
+  | FW | 204, 306 | 0.078, 0.116 |
+  | R1 | 378, 567 | 0.224, 0.336 |
+  | R1-T3 | 63, 126 | 0.185, 0.369 |
+
+  F1-F3, FW, R1 and R1-T3 now sum to about USD 3.03 before P2, ADG, ADG-T3 and RP, so the cap
+  stops the run before the last blocks. The per-experiment worst-case reservations are
+  unchanged in kind and still bound the spend.
+- **Preflight.** The plan changes, so every block has a new preflight hash for the owner to
+  approve.
+
 ## Deviations
 
 - **2026-12-18, ledger reconciliation before F1:** the 35 block P requests held after HTTP 429
