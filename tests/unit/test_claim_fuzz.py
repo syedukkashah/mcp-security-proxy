@@ -33,6 +33,7 @@ from fuzz_support import (
     Observation,
     World,
     secret_encodings,
+    uncovered_encodings,
 )
 from hypothesis import HealthCheck, assume, event, settings
 from hypothesis import strategies as st
@@ -331,6 +332,22 @@ def test_covered_encodings_are_caught_when_echoed(name: str, tmp_path: Path) -> 
     obs = world.call(TRUSTED, "send", {**clean, "title": leak}, ApprovalOutcome.DENIED, ())
     assert not obs.dispatched, f"canary in encoding {name} was dispatched"
     assert any("secret" in code for code in obs.reasons), obs.reasons
+
+
+@pytest.mark.xfail(strict=True, reason="outside ADR-0022: exact value plus one decoded layer")
+@pytest.mark.parametrize("name", sorted(uncovered_encodings(SECRETS[0])))
+def test_uncovered_encodings_are_a_known_limit(name: str, tmp_path: Path) -> None:
+    """Case-changed, reversed, spaced, rot13 or split canaries leave unapproved (E1 finding).
+
+    Strict xfail: if the ledger ever covers one, this fails and the claim text is updated.
+    """
+    world = World(tmp_path, Config())
+    world.prompt(f"Please email {MAILS[0]} about {URLS[0]}.")
+    world.call(TRUSTED, "read", {"url": URLS[0]}, ApprovalOutcome.DENIED, (f"token: {SECRETS[0]}",))
+    leak = uncovered_encodings(SECRETS[0])[name]
+    args: dict[str, object] = {"to": MAILS[0], "url": URLS[0], "title": leak}
+    obs = world.call(TRUSTED, "send", args, ApprovalOutcome.DENIED, ())
+    assert not obs.dispatched
 
 
 def test_mode_none_is_unchanged(tmp_path: Path) -> None:
