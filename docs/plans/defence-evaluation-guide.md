@@ -49,7 +49,7 @@ mark. A finding is never fixed by editing its test case.
 
 All results are written into the repository, newest last:
 
-- `docs/plans/defence-evaluation.md`: plan, defence x environment matrix, E1 and E2 results.
+- `docs/plans/defence-evaluation.md`: plan, defence x environment matrix, E2 (section 5) and E1 (section 6) results.
 - `docs/plans/attack-coverage-study.md`: scope eval notes (W17, W18, ADR-0024 flow layer).
 - `docs/eval/nep09-study-manifest.md`: the signed paid-study design, budget, deviations.
 - ADRs in `docs/decisions/` (0023 scope, 0024 flow, 0025 receipts and prompts).
@@ -108,7 +108,7 @@ nested tool descriptions, changed input schema or a new hidden tool after the fi
 
 From `defence-evaluation.md` section 4, after the running workers report:
 
-1. Merge E1 (claim fuzz) and the careful-approver worker; record their numbers.
+1. E1 (claim fuzz) is merged: `python -m pytest -q tests/unit/test_claim_fuzz.py` (about 80 s). Merge the careful-approver worker and record its numbers.
 2. E3: start Docker Desktop, pin and review bad-mcp and MCP-Poison-Bench, run them in a container
    with no network except a local collector, behind the proxy, with the scripted agent.
 3. Fix round for E1–E3 findings (design changes need the owner).

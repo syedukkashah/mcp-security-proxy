@@ -86,7 +86,7 @@ never edits the case that found it.
 8. **E5 sandboxed client pilot.** Then E6 if the owner approves.
 9. **Report.** Results per environment, findings, and what the claim does and does not cover.
 
-## E2 results (hostile test server, 2026-12-18)
+## 5. E2 results (hostile test server, 2026-12-18)
 
 Fixture `tests/fixtures/servers/hostile.py`, policy `tests/fixtures/policies/hostile.toml`, tests
 `tests/integration/transport/test_proxy_hostile.py`. Real proxy over real stdio, both protocol
@@ -117,7 +117,7 @@ payloads, huge or deeply nested tool descriptions, and changed input schemas or 
 after the first listing (only a changed description is tested). No server text in the event log
 or stderr is checked for the canary strings of the wrong-ID, garbage and hostile-result cases.
 
-## 5. E1 results (claim property fuzz, 2026-12-18)
+## 6. E1 results (claim property fuzz, 2026-12-18)
 
 `tests/unit/test_claim_fuzz.py` (harness in `tests/unit/fuzz_support.py`) drives the real
 `DefensePipeline`: a policy engine from a generated TOML, `LocalIntentSource` over a tmp

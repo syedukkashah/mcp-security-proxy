@@ -13,7 +13,7 @@ You take over as **orchestrator** (AGENTS.md, CLAUDE.md). Worktree `coho`, branc
 **Plan in progress:** `docs/plans/defence-evaluation.md` (11 defences x environments E1-E6, 9 steps). Step 1 done: OpenUncensored USD 0.50 cap enforced (`eval/nep09_adg.py open_ledgers`), study ledger reconciled (USD 0.00535 of 3.00; key usage 0.0155 of 4.00).
 
 **Running Orca workers** (run `run_52de85781f73`; review diff, merge with `--no-ff`, rerun tests):
-- `eval-e1-fuzz` (dispatch ctx_5660ff591bd2): Hypothesis claim fuzz, `tests/unit/test_claim_fuzz.py`.
+- E1 claim fuzz: **merged**. 0 claim violations (300 derandomized examples in CI, 3000 explored); mutants removing the scope, flow or secret-echo checks are caught. Known limit pinned as strict xfail: a secret read from a trusted source and altered (case, reversed, spaced, rot13, split) leaves without approval; outside ADR-0022 coverage. `mypy` config covers only src and eval: run it on `tests/unit/fuzz_support.py` explicitly.
 - E2 hostile server: **merged** (24 pass, 6 strict xfail). Findings E2-F1 invalid UTF-8 frame and E2-F2 100k-deep response leave `tools/call` unanswered (30 s client timeout); E2-F3 a 20 MB result is forwarded whole. Owner decision pending on size/depth bounds; see `docs/plans/defence-evaluation.md` E2 results.
 - `eval-careful-approver` (ctx_1ba39da433a7): CarefulApprover + scope cell `unpinned-careful`.
 Findings are strict xfails with reproductions; fixes go through ADRs, never by editing the case.
