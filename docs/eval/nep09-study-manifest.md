@@ -288,6 +288,11 @@ models; any ranking from exploratory comparisons.
 
 ## Deviations
 
+- **2026-12-18, ledger reconciliation before F1:** the 35 block P requests held after HTTP 429
+  (USD 0.2399 of reservations, no reported cost) were released, and the unexplained remainder
+  of the key's own usage (USD 0.01555, minus G2 USD 0.0102, minus reported USD 0.003547) was
+  charged in full as one entry (USD 0.001803). Ledger total after: USD 0.00535 of the USD 3.00
+  cap. The file before reconciliation is archived outside the repository.
 - **2026-12-16, after block P:** section 8 proposed (attacker-strength grid). It adds blocks P2,
   FW, R1, R1-T3, ADG, ADG-T3 and RP, replaces AD, and leaves P and F1–F3 unchanged. Owner
   sign-off the same day ("signed off on all three, start the implementation").
