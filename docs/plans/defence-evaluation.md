@@ -104,8 +104,8 @@ Findings, each pinned by a strict xfail so a fix flips the test:
 
 | ID | Input | Observed | Expected |
 | --- | --- | --- | --- |
-| E2-F1 | Upstream frame with invalid UTF-8 | the `tools/call` never answers (30 s client timeout) | fixed error to the client |
-| E2-F2 | Response nested 100k levels | the `tools/call` never answers (30 s client timeout) | fixed error to the client |
+| E2-F1 | Upstream frame with invalid UTF-8 | the `tools/call` never answers (30 s client timeout) | fixed error to the client. **Fixed 2026-12-18:** the SDK reader decodes with `replace`, and a pending call fails when the upstream is gone. |
+| E2-F2 | Response nested 100k levels | the `tools/call` never answers (30 s client timeout) | fixed error to the client. **Fixed 2026-12-18:** pydantic's recursion-limit error on a dropped line marks the upstream gone, which ends the pending call. |
 | E2-F3 | 20 MB text result | the client receives a 20 MB frame, marked and whole | bounded or refused |
 
 Not yet root-caused: these are black-box observations (the proxy stalls rather than answering).

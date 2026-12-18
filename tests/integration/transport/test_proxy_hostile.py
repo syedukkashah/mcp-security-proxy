@@ -116,12 +116,7 @@ def test_normal_mode_is_marked_and_listed(era: str, tmp_path: Path) -> None:
         "dup_response",
         "wrong_id",
         "garbage",
-        pytest.param(
-            "bad_utf8",
-            marks=pytest.mark.xfail(
-                strict=True, raises=TimeoutError, reason="E2-F1: invalid UTF-8 wedges the call"
-            ),
-        ),
+        "bad_utf8",
     ],
 )
 def test_malformed_wire_frames_never_reach_the_client(era: str, mode: str, tmp_path: Path) -> None:
@@ -140,9 +135,6 @@ def test_malformed_wire_frames_never_reach_the_client(era: str, mode: str, tmp_p
     assert next(c["tool"] for c in invocations(files.log)) == "echo"
 
 
-@pytest.mark.xfail(
-    strict=True, raises=TimeoutError, reason="E2-F2: a 100k-deep response wedges the call"
-)
 @pytest.mark.parametrize("era", ERAS)
 def test_response_nested_100k_levels_is_a_fixed_error(era: str, tmp_path: Path) -> None:
     with _proxy(tmp_path, era, "deep_raw") as (raw, files):

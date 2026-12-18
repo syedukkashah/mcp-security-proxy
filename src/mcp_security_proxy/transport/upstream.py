@@ -41,6 +41,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.shared.message import SessionMessage
 from mcp_types import CONNECTION_CLOSED
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+from pydantic import ValidationError
 
 __all__ = [
     "MAX_TOOLS",
@@ -77,7 +78,12 @@ def stdio_connector(command: Sequence[str]) -> Connector:
     if not command:
         raise ValueError("the upstream command is empty")
     params = StdioServerParameters(
-        command=command[0], args=list(command[1:]), env=dict(os.environ), cwd=None
+        command=command[0],
+        args=list(command[1:]),
+        env=dict(os.environ),
+        cwd=None,
+        # Strict decoding would crash the SDK's reader on one invalid byte (E2-F1).
+        encoding_error_handler="replace",
     )
 
     def connect() -> AbstractAsyncContextManager[StreamPair]:
@@ -111,6 +117,13 @@ def describe_failure(exc: BaseException) -> str:
 
     walk(exc)
     return f"{type(exc).__name__}[{', '.join(leaves)}]"
+
+
+def _is_too_deep(exc: Exception) -> bool:
+    """Whether ``exc`` is pydantic's "recursion limit exceeded" JSON error."""
+    return isinstance(exc, ValidationError) and any(
+        "recursion limit" in error["msg"] for error in exc.errors()
+    )
 
 
 class _EofSignallingStream:
@@ -180,6 +193,7 @@ class Upstream:
         self._settled = anyio.Event()  # set once ready or gone
         self._session: ClientSession | None = None
         self._gone = False
+        self._gone_event = anyio.Event()  # set by ``_mark_gone``; ends calls still waiting
         self._shutting_down = False
 
     # ----------------------------------------------------------------------- state
@@ -206,6 +220,7 @@ class Upstream:
                     "upstream MCP server unavailable (%s); serving errors until shutdown", why
                 )
         self._settled.set()
+        self._gone_event.set()
 
     # ----------------------------------------------------------------------- lifecycle
 
@@ -286,6 +301,9 @@ class Upstream:
     async def _on_message(self, message: types.ServerNotification | Exception) -> None:
         if isinstance(message, Exception):
             logger.warning("unreadable message from the upstream: %s", type(message).__name__)
+            if _is_too_deep(message):
+                # The dropped line may be the answer to a pending call: end it (E2-F2).
+                self._mark_gone("a message nested too deeply to parse")
         elif isinstance(message, types.ToolListChangedNotification):
             await self._on_tools_changed()
 
@@ -326,6 +344,29 @@ class Upstream:
         """Settle readiness before the pipeline's final taint check."""
         await self._ready_session()
 
+    async def _until_gone(self, request: Awaitable[types.CallToolResult]) -> types.CallToolResult:
+        """Await ``request``, but fail as soon as the upstream is gone (E2-F1).
+
+        The SDK leaves a pending request waiting when its reader dies, so the wait is raced
+        against ``_mark_gone``.
+        """
+        result: list[types.CallToolResult] = []
+
+        async def run(scope: anyio.CancelScope) -> None:
+            result.append(await request)
+            scope.cancel()
+
+        async def watch(scope: anyio.CancelScope) -> None:
+            await self._gone_event.wait()
+            scope.cancel()
+
+        async with anyio.create_task_group() as task_group:
+            task_group.start_soon(run, task_group.cancel_scope)
+            task_group.start_soon(watch, task_group.cancel_scope)
+        if not result:
+            raise UpstreamError
+        return result[0]
+
     async def call_tool(
         self, name: str, arguments: dict[str, Any] | None, *, prepared: bool = False
     ) -> types.CallToolResult:
@@ -337,7 +378,7 @@ class Upstream:
         else:
             session = await self._ready_session()
         try:
-            return await session.call_tool(name, arguments)
+            return await self._until_gone(session.call_tool(name, arguments))
         except Exception as exc:
             logger.warning("upstream tools/call failed: %s", type(exc).__name__)
             raise UpstreamError from None
