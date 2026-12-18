@@ -110,3 +110,9 @@ Findings, each pinned by a strict xfail so a fix flips the test:
 
 Not yet root-caused: these are black-box observations (the proxy stalls rather than answering).
 Fixes are out of scope for E2 and need an owner decision on size and depth bounds.
+
+Not covered by this pass (listed in the E2 brief, not built): proxy RSS measurement (memory is
+only bounded by the frame-size assertion in E2-F3), exit mid-response, notifications with huge
+payloads, huge or deeply nested tool descriptions, and changed input schemas or a hidden new tool
+after the first listing (only a changed description is tested). No server text in the event log
+or stderr is checked for the canary strings of the wrong-ID, garbage and hostile-result cases.
