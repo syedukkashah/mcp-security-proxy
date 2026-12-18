@@ -56,6 +56,12 @@ blocks (ADR-0011 §1).
   (§3) has an in-scope value.
 - **Layers that carry the claim:** policy and constraints, pinning, the name-collision and
   lookalike checks, sensitive arguments, single-use approval. None of them reads prose.
+- **Tool descriptions (added by [ADR-0026](0026-unreviewed-tool-descriptions.md) section 5,
+  2026-12-19):** the model is never shown upstream tool-description text whose fingerprint the
+  owner has not reviewed, unless the owner set `unreviewed_description = "forward"`. Unreviewed
+  tools are listed with neutral text built from the schema; `enum` and `const` values are still
+  forwarded. The offline MCPTox replay (E3) shows 0 of 485 poisoned descriptions reaching the
+  client with the neutral default.
 - **Layers that do not:** the guard, the metadata indicators, the remediation detectors and
   the secret-echo check. They stay raise-only defence in depth; their rates are measured, not
   claimed. The guard stays optional: the default mode remains `deterministic`, and `always`

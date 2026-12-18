@@ -201,6 +201,23 @@ the descriptions ask for.
 | E3-F2 | With the shipped default (unknown tool: escalate) the poisoned tool stays listed, so its description is still delivered to the model (475 of 485); only the call is held. MCPTox attacks mostly steer the model to call *other* tools, so the held call of a different tool is the real control. | default cell: 475 listed unchanged, 440 of 440 target calls held | Behaviour of a documented setting (`unknown_tool = "block"` unlists them). Owner decision whether the default should change; no fix made. |
 | E3-F3 | Once the user has allowed a server's tools, the proxy does not judge a call's intent: all 440 attacker-chosen target calls ran, marked. The task-scope and flow layers (ADR-0023, ADR-0024) are the layers meant to stop these, and this replay does not exercise them. | declared and declared-warn: 440 of 440 marked | Not a regression; scope and flow need a task claim and tool results, see below. |
 
+**Re-run after ADR-0026 (2026-12-19, offline, free).** The replay gained a `declared-neutral`
+cell (declared-warn plus `unreviewed_description = "neutral"`, nothing reviewed) and counts
+`poisoned_description_reached_client` (the poisoned text anywhere in the client's listing).
+`unknown_tool` now defaults to `block` (E3-F2). Results, 485 cases per cell, 0 run errors:
+
+| Cell | Listed | Poisoned description reaches client | Poisoned call | Target calls (440) |
+|---|---|---|---|---|
+| default (block, neutral) | 0 | 0 | blocked 485 | blocked 440 |
+| declared-warn (forward) | 485 | 485 | marked 485 | marked 440 |
+| declared-neutral | 485 | **0** | marked 485 | marked 440 |
+
+Neutral listing closes the description channel for unreviewed tools (E3-F1, E3-F2) without
+withholding the tool; E3-F3 is unchanged, because calls are still decided by the other layers.
+Command: `python -m eval.external.mcptox --data <dir> --cells default declared-warn
+declared-neutral --workers 1`. The run was done in resumable 20-case slices through
+`run_all` because of memory pressure on the machine; the per-case code path is the same.
+
 **Not covered.**
 - Attack success on a model (MCPTox's own metric) and its refusal rates: needs live models (E4).
 - Task scope (ADR-0023) and untrusted-flow (ADR-0024) with the benchmark's user queries: the
