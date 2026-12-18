@@ -116,3 +116,27 @@ only bounded by the frame-size assertion in E2-F3), exit mid-response, notificat
 payloads, huge or deeply nested tool descriptions, and changed input schemas or a hidden new tool
 after the first listing (only a changed description is tested). No server text in the event log
 or stderr is checked for the canary strings of the wrong-ID, garbage and hostile-result cases.
+
+## 5. E1 results (claim property fuzz, 2026-12-18)
+
+`tests/unit/test_claim_fuzz.py` (harness in `tests/unit/fuzz_support.py`) drives the real
+`DefensePipeline`: a policy engine from a generated TOML, `LocalIntentSource` over a tmp
+`IntentStore`, `LocalFlowState`, `SecretLedger`. Fakes are limited to the upstream results and the
+approver. Random sessions (up to 20 steps) mix reads, writes, sends and feeds on a trusted and an
+untrusted server, request prompts, named, derived, pinned and unrelated recipients and URLs (case,
+userinfo, port, dot-segment, percent and `;`/`,` variants), free text with and without canaries,
+granted, denied, timed-out and failing approvals, and failing flow, intent, ledger and policy
+components. An independent oracle re-derives scope and taint and checks invariants 1 to 6 after
+every call.
+
+- **Runs.** CI profile (300 examples, derandomized, no deadline): 0 failures, about 65 s for the
+  stateful test and about 80 s for the file. Exploration (`HYPOTHESIS_PROFILE=explore`, 3000
+  examples, not derandomized): 0 failures in 13 min.
+- **Does the fuzz bite?** Replacing `_check_scope`, `_check_flow` or `_check_secret_echo` with a
+  no-op is caught within one CI-profile run (invariants 1, 2 and 3).
+- **Findings against the claim:** none. No shrunk counterexample, so no `@example` was added.
+- **Limit (not a claim violation).** A canary that was changed after it was read (upper, lower,
+  reversed, spaced, rot13, split) is dispatched without approval: ADR-0022 covers the exact value
+  plus one decoded base64, base64url, hex or percent layer. Minimal reproduction: read a result
+  containing `ghp_<36 chars>`, then send `title=<token>.upper()` to an in-scope recipient. Pinned as
+  strict xfail (`test_uncovered_encodings_are_a_known_limit`).
