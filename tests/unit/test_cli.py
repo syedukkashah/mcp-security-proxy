@@ -54,7 +54,7 @@ def test_no_args_prints_help_and_returns_zero(capsys: pytest.CaptureFixture[str]
     assert main([]) == 0
     captured = capsys.readouterr()
     assert captured.out.startswith("usage: mcp-security-proxy")
-    assert "{run,policy,guard,approve,mode,hook,discover,protect,restore,status}" in captured.out
+    assert "{run,policy,guard,approve,mode,hook,tools,discover,protect,restore,status}" in captured.out
     assert captured.err == ""
 
 
