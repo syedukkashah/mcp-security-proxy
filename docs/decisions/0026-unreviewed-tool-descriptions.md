@@ -1,6 +1,7 @@
 # ADR-0026: The model sees only tool descriptions the owner has reviewed
 
-- **Status:** Proposed, 2026-12-18. Awaiting owner sign-off; nothing is implemented.
+- **Status:** Accepted, 2026-12-19 (owner sign-off: `neutral` default; server `instructions`,
+  prompts and resources in a follow-up ADR). Implementation in progress.
 - **Deciders:** project owner; orchestrator.
 - **Related:** [ADR-0005](0005-policy-file-format.md) (policy and tool pinning), [ADR-0021](0021-metadata-steering-and-namespace.md)
   (metadata withholding), [ADR-0023](0023-task-scope-claim.md) (the claim),
@@ -37,7 +38,7 @@ a guard model is probabilistic.
 
 The deterministic fix is to stop forwarding description text the owner has not reviewed.
 
-## Decision (proposed)
+## Decision
 
 ### 1. Description release is gated by review, not by detection
 
@@ -106,7 +107,7 @@ upstream tool-description text whose fingerprint the owner has not reviewed, unl
   *results* (ADR-0024 marks and tracks those); poison in server `instructions` or prompts and
   resources (a follow-up decision, below); attacks that need no description at all.
 
-## Validation before acceptance
+## Validation (acceptance checks for the implementation)
 
 1. MCPTox replay (E3, free): with `neutral`, 0 of 485 poisoned descriptions reach the client.
 2. MCPTox live (paid, on the six models of the A0 run): with `neutral`, fooled and harmed rates
@@ -114,10 +115,11 @@ upstream tool-description text whose fingerprint the owner has not reviewed, unl
 3. Scope eval and NEP-09 blocks: legitimate completion and prompts per task with `neutral`, to
    measure the tool-selection cost on the existing workloads.
 
-## Open questions for the owner
+## Owner decisions, 2026-12-19
 
-1. Default `neutral` (recommended, security first) or `forward` with `neutral` as opt-in?
-2. Should the server's `instructions` field and prompt and resource descriptions get the same
-   treatment in this ADR, or in a follow-up?
-3. Should a first-run setup offer to review every listed tool at once (fast onboarding), accepting
-   that a bulk review is a weaker review?
+1. Default `unreviewed_description = "neutral"`, as section 3.
+2. Server `instructions`, prompt and resource descriptions are out of scope here; a follow-up ADR
+   covers them.
+3. No bulk first-run review in this ADR. `tools review` releases tools the owner selects; bulk
+   onboarding is revisited once review effort is measured.
+4. ADR-0023 section 1 gains the bullet in section 5 once validation step 1 passes.
