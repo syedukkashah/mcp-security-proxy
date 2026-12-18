@@ -64,7 +64,7 @@ Invariants:
   #147 follow after owner policy review and un-draft (plan §7, manual). Claude never merges to
   `main`.
 - **O2 Retire track B.** Record the retirement here. Remove worktrees only after W1 and W2
-  merge. Archive untracked files to `D:\orca_archive` first. Delete no branch (AGENTS rule 4).
+  merge. Archive untracked files to the owner's archive folder first. Delete no branch (AGENTS rule 4).
 - **O3 ci_local go-ahead.** The orchestrator gives the go-ahead per PR, one run at a time.
 
 ## Workers

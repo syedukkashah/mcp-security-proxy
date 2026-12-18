@@ -65,7 +65,7 @@ def test_detectors_find_secret_shapes(text: str, kind: str) -> None:
         "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
         "password: short",
         "/home/user/Projects/MyApp2/src/components/Header/index.tsx",
-        "C:/Users/Hp/orca/workspaces/mcp-security-proxy/nep09-w3/src/mcp_security_proxy/x.py",
+        "C:/Users/someone/workspaces/mcp-security-proxy/nep09-w3/src/mcp_security_proxy/x.py",
     ],
 )
 def test_controls_never_match(text: str) -> None:
