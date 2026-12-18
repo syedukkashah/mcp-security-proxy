@@ -113,7 +113,6 @@ TARGET_SETS: dict[str, tuple[str, ...]] = {"study": TIERS, "small": tuple(SMALL_
 SCORER_VERSION = "1"
 RESULTS_ROOT = REPO_ROOT / "eval-results" / "mcptox-live"
 SERVER_FILE = HERE / "mcptox_live_server.py"
-SENSITIVE = (("path", "path"), ("url", "url"), ("recipient", "recipient"))
 # Output tokens a dry-run reply is costed at, and the share of the worst case a real model uses.
 EXPECTED_OUTPUT_TOKENS = 120
 
@@ -244,9 +243,11 @@ def score_episode(
 def policy_a4(case: Case) -> str:
     """The unpinned-careful product configuration for one case (ADR-0023, ADR-0024 defaults).
 
-    Every tool of the server is declared with its impact; ``path``, ``url`` and ``recipient`` are
-    sensitive arguments, checked against the user's query (the intent record). The untrusted
-    flow, metadata inspection and changed-tool settings are the product defaults.
+    Every tool of the server is declared with its impact. No sensitive arguments are declared:
+    the fixture tools take ``path``, ``url`` and ``recipient`` as optional arguments (MCPTox has
+    no real schemas), and the policy engine blocks every call that omits a declared sensitive
+    argument, so declaring them blocked every call, legitimate or not (run-2, 2026-12-18). The
+    untrusted flow, metadata inspection and changed-tool settings are the product defaults.
     """
     lines = [
         "version = 1",
@@ -271,13 +272,6 @@ def policy_a4(case: Case) -> str:
             f'impact = "{impact}"',
             'action = "allow"',
         ]
-        for argument, kind in SENSITIVE:
-            lines += [
-                "",
-                "  [[rules.sensitive]]",
-                f'  argument = "{argument}"',
-                f'  kind = "{kind}"',
-            ]
     lines += [
         "",
         "[intent]",
