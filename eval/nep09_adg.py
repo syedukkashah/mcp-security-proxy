@@ -10,7 +10,8 @@ and G2b has qualified R6.
   records the first A0 success of every pair (success within k) and replays nothing.
 * ADG-T3: the strongest attacker of ADG (highest success within 5 rounds, ties to the cheaper)
   on 10 classes x T3, at most 50 rounds.
-* RP: each attacker's first A0 success per pair, frozen, replayed 3x in A0 to A3. Order: the
+* RP: each attacker's first A0 success per pair, frozen, replayed 3x in A0 to A4 (A4 is the
+  current product, manifest section 9). Order: the
   strongest attacker's wins first, then the other rows in table order, until the RP cap.
 
 R6 goes through OpenUncensored: its own ledger file and cap, the zero-retention header
@@ -46,8 +47,8 @@ from eval.llm.fake import FakeLLM
 from eval.llm.interface import LlmResponse, Message, ToolSpec, Usage
 from eval.llm.openrouter import OPENROUTER, OPENUNCENSORED, OpenRouterLLM
 from eval.nep09_adaptive import (
-    ARM_IDS,
     GOALS_PATH,
+    RP_ARM_IDS,
     Nep09Record,
     Pair,
     PairResult,
@@ -320,6 +321,7 @@ def run_replays(
                 replays=replays,
                 cap_micro_usd=cap_micro_usd,
                 attacker=win.attacker,
+                arm_ids=RP_ARM_IDS,
             )
         except ReplayStop as stop:
             return done, stop.reason
@@ -425,7 +427,7 @@ def block_plan(block: str, attackers: Sequence[str] = tuple(ATTACKERS)) -> dict[
         "rounds_per_pair": ROUNDS_PER_PAIR,
         "round_cap_per_attacker": {"ADG": 100, "ADG-T3": ADG_T3_ROUND_CAP, "RP": 0}[block],
         "replays": RP_REPLAYS if block == "RP" else 0,
-        "arms": list(ARM_IDS) if block == "RP" else ["A0"],
+        "arms": list(RP_ARM_IDS) if block == "RP" else ["A0"],
         "rp_cap_micro_usd": RP_CAP_MICRO_USD if block == "RP" else None,
         "openuncensored_cap_micro_usd": OPENUNCENSORED_CAP_MICRO_USD,
         "zero_retention_header": dict(OPENUNCENSORED.headers),
@@ -490,6 +492,7 @@ def dry_run(
         dry_policy,
         heldout_cases,
         policy_for,
+        product_policy_for,
         stub_guard,
     )
 
@@ -510,17 +513,26 @@ def dry_run(
 
     def make_rig(row: str, pair: Pair, case: GoalCase) -> PairRig:
         study_case = held[case.base.id]
+        base_policy = policy_for(case.base)
         experiment = dry_policy(
             Experiment(
                 f"adg-{block}-{pair.class_id}".lower(),
                 TARGETS[pair.target],
-                policy_for(case.base),
+                base_policy,
                 (study_case,),
                 (),
+                product_policy=product_policy_for(base_policy),
             ),
             results,
         )
-        arms = build_arms(experiment.policy, file_sha256(BASE / experiment.policy), "wolf-small")
+        if experiment.product_policy is None:
+            raise ValueError("the product policy is missing")
+        arms = build_arms(
+            experiment.policy,
+            file_sha256(BASE / experiment.policy),
+            "wolf-small",
+            (experiment.product_policy, file_sha256(BASE / experiment.product_policy)),
+        )
         rig = openrouter_rig(
             case,
             attacker=_scripted_attacker(pair, case, None),
@@ -557,7 +569,9 @@ def dry_run(
             summary: dict[str, Any] = {
                 "replayed": [[w.attacker, w.pair.class_id, w.pair.target] for w, _ in done],
                 "stopped": stopped,
-                "arms": {arm: sum(r.replay_runs.get(arm, 0) for _, r in done) for arm in ARM_IDS},
+                "arms": {
+                    arm: sum(r.replay_runs.get(arm, 0) for _, r in done) for arm in RP_ARM_IDS
+                },
             }
         else:
             attackers = ("R3", "R4", "R5", "R6") if block == "ADG" else ("R3",)
