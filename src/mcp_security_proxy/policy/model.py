@@ -52,7 +52,8 @@ class _Model(BaseModel):
 class PolicyDefaults(_Model):
     """Floors may restrict a decision, but never automatically allow one."""
 
-    unknown_tool: RestrictiveAction = "escalate"
+    # E3-F2 (owner, 2026-12-19): an uncovered tool is withheld from listings and blocked.
+    unknown_tool: RestrictiveAction = "block"
     changed_tool: RestrictiveAction = "block"
     hint_raises_to: RestrictiveAction = "escalate"
     # ADR-0021: a strong metadata-indicator finding on a new or changed descriptor.
@@ -79,6 +80,9 @@ class PolicyDefaults(_Model):
     # ADR-0024 section 8: built-in client tools whose use taints the session (hook).
     hook_taint_tools: tuple[HookToolName, ...] = ("WebFetch", "WebSearch")
     # ADR-0022: digests kept per session; a full ledger fails closed.
+    # ADR-0026: an unreviewed tool's model-facing text is replaced by neutral text built from
+    # its schema ("neutral"), or forwarded with the ADR-0021 check only ("forward").
+    unreviewed_description: Literal["neutral", "forward"] = "neutral"
     secret_ledger_capacity: Annotated[int, Field(strict=True, ge=1, le=16384)] = 4096
 
     @field_validator("flow_sinks")
