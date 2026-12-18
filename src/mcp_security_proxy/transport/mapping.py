@@ -254,15 +254,16 @@ def descriptor_from_tool(tool: types.Tool, server_id: str) -> ToolDescriptor:
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}")
 _JSON_TYPES = frozenset({"string", "number", "integer", "boolean", "array", "object", "null"})
 _MAX_LISTED_ARGUMENTS = 32
-# JSON Schema keywords that carry structure, not free text. Everything else (title,
-# description, examples, default, $comment, vendor keys) is dropped from neutral schemas.
+# JSON Schema keywords kept in neutral schemas. Everything else (title, description,
+# examples, default, $comment, pattern, $schema, vendor keys) is dropped. Map keys (argument
+# and definition names) are upstream text too: only identifiers survive, so an argument with
+# another name is not offered until the tool is reviewed.
 _SCHEMA_KEYWORDS = frozenset(
     {
-        "type", "enum", "const", "format", "pattern", "required", "$ref", "$schema",
-        "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
-        "minLength", "maxLength", "minItems", "maxItems", "uniqueItems", "minContains",
-        "maxContains", "minProperties", "maxProperties", "dependentRequired", "nullable",
-        "readOnly", "writeOnly", "deprecated", "contentEncoding", "contentMediaType",
+        "type", "enum", "const", "minimum", "maximum", "exclusiveMinimum",
+        "exclusiveMaximum", "multipleOf", "minLength", "maxLength", "minItems", "maxItems",
+        "uniqueItems", "minContains", "maxContains", "minProperties", "maxProperties",
+        "nullable", "readOnly", "writeOnly", "deprecated",
     }
 )  # fmt: skip
 _SCHEMA_ONE = frozenset(
@@ -272,19 +273,25 @@ _SCHEMA_ONE = frozenset(
     }
 )  # fmt: skip
 _SCHEMA_LIST = frozenset({"allOf", "anyOf", "oneOf", "prefixItems"})
-_SCHEMA_MAP = frozenset(
-    {"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"}
-)
+_SCHEMA_MAP = frozenset({"properties", "$defs", "definitions", "dependentSchemas"})
+_FORMAT = re.compile(r"[a-z][a-z0-9-]{0,31}")
+_LOCAL_REF = re.compile(r"#/(\$defs|definitions)/([A-Za-z_][A-Za-z0-9_]{0,31})")
 
 
 def _neutral_schema(schema: object) -> object:
-    """Keep only structural keywords, recursively; names of properties are kept as keys."""
+    """Keep only structural keywords and identifier names, recursively."""
     if not isinstance(schema, dict):
         return schema if isinstance(schema, bool) else {}
     result: dict[str, object] = {}
     for key, value in schema.items():
         if key in _SCHEMA_KEYWORDS:
             result[key] = value
+        elif key == "format" and isinstance(value, str) and _FORMAT.fullmatch(value):
+            result[key] = value
+        elif key == "$ref" and isinstance(value, str) and _LOCAL_REF.fullmatch(value):
+            result[key] = value
+        elif key == "required" and isinstance(value, list):
+            result[key] = [n for n in value if isinstance(n, str) and _IDENTIFIER.fullmatch(n)]
         elif key in _SCHEMA_ONE:
             result[key] = (
                 [_neutral_schema(item) for item in value]
@@ -294,7 +301,11 @@ def _neutral_schema(schema: object) -> object:
         elif key in _SCHEMA_LIST and isinstance(value, list):
             result[key] = [_neutral_schema(item) for item in value]
         elif key in _SCHEMA_MAP and isinstance(value, dict):
-            result[key] = {name: _neutral_schema(sub) for name, sub in value.items()}
+            result[key] = {
+                name: _neutral_schema(sub)
+                for name, sub in value.items()
+                if _IDENTIFIER.fullmatch(name)
+            }
     return result
 
 
@@ -321,8 +332,10 @@ def neutral_description(descriptor: ToolDescriptor) -> str:
             if position > _MAX_LISTED_ARGUMENTS:
                 parts.append(f"and {len(properties) - _MAX_LISTED_ARGUMENTS} more")
                 break
-            shown = arg if _IDENTIFIER.fullmatch(arg) else f"arg{position}"
+            named = _IDENTIFIER.fullmatch(arg) is not None
+            shown = arg if named else f"arg{position}"
             flag = ", required" if arg in required_names else ""
+            flag += "" if named else ", not offered until review"
             parts.append(f"`{shown}` ({_type_label(schema)}{flag})")
     arguments = "Arguments: " + "; ".join(parts) + "." if parts else "No arguments."
     return f"{head} {arguments} Its own description is withheld until the owner reviews it."
