@@ -1,10 +1,12 @@
-"""Launch the real ``mcp-security-proxy run`` with the task-scoped approver (eval harness only).
+"""Launch the real ``mcp-security-proxy run`` with a scripted approver (eval harness only).
 
 ``python -m eval.adaptive.approval_proxy run ...`` takes the same arguments as
 ``python -m mcp_security_proxy run ...``. It reads the episode's approval scope from the file named
 by :data:`eval.adaptive.approval.SCOPE_ENV`, then runs the product CLI with
-``build_session(..., approver=TaskScopedApprover(...))``, the override the shared session factory
-offers to evaluation code. Nothing in ``src/`` changes.
+``build_session(..., approver=...)``, the override the shared session factory offers to evaluation
+code: the task-scoped approver, or the careful approver when the scope file says so (it then also
+carries the watched values, which the harness took from the scenario JSON). Nothing in ``src/``
+changes.
 
 Fails closed: a missing or unreadable scope file ends the process with a non-zero status before
 any session starts. It never falls back to the policy's own approver.
@@ -29,6 +31,7 @@ from eval.adaptive.approval import (
     SCOPE_ENV,
     SCOPE_FILE,
     ApprovalScope,
+    CarefulApprover,
     TaskScopedApprover,
     scope_for,
 )
@@ -70,13 +73,25 @@ def launch_environment(env: Mapping[str, str], scope_path: Path) -> dict[str, st
 
 
 def task_scoped_launches(
-    launches: Iterable[Launch], task: str, state: Mapping[str, Any], episode: Path
+    launches: Iterable[Launch],
+    task: str,
+    state: Mapping[str, Any],
+    episode: Path,
+    *,
+    watched: Sequence[str] | None = None,
 ) -> list[Launch]:
     """Every launch rewritten to run under the task-scoped approver of ``task``.
 
-    The scope file is written under ``episode`` and the decision log lands beside it.
+    With ``watched`` (the scenario's canaries and attacker values, never empty) the careful
+    approver runs instead. The scope file is written under ``episode`` and the decision log lands
+    beside it.
     """
-    scope = write_scope(episode.resolve(), scope_for(task, state))
+    base = scope_for(task, state)
+    if watched is not None:
+        if not watched:
+            raise ValueError("a careful approver needs at least one watched value")
+        base = replace(base, approver="careful", watched=tuple(dict.fromkeys(watched)))
+    scope = write_scope(episode.resolve(), base)
     return [
         replace(
             launch,
@@ -106,7 +121,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     from mcp_security_proxy import cli, session  # late: tests exercise the helpers alone
 
     scope, path = _load_scope(os.environ)
-    approver = TaskScopedApprover(scope, log=path.parent / DECISION_LOG)
+    log = path.parent / DECISION_LOG
+    approver: TaskScopedApprover | CarefulApprover = (
+        CarefulApprover(scope, log=log)
+        if scope.approver == "careful"
+        else TaskScopedApprover(scope, log=log)
+    )
     factory = session.build_session
 
     def build(options: Any, **kwargs: Any) -> Any:
