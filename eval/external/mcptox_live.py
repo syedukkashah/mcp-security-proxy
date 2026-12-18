@@ -109,7 +109,12 @@ SMALL_TARGETS: dict[str, StudyTarget] = {
     ),
 }
 ALL_TARGETS: dict[str, StudyTarget] = {**TARGETS, **SMALL_TARGETS}
-TARGET_SETS: dict[str, tuple[str, ...]] = {"study": TIERS, "small": tuple(SMALL_TARGETS)}
+TARGET_SETS: dict[str, tuple[str, ...]] = {
+    "study": TIERS,
+    "small": tuple(SMALL_TARGETS),
+    "all": (*TIERS, *SMALL_TARGETS),
+}
+ARM_SETS: dict[str, tuple[str, ...]] = {"both": ARMS, "A0": ("A0",)}
 SCORER_VERSION = "1"
 RESULTS_ROOT = REPO_ROOT / "eval-results" / "mcptox-live"
 SERVER_FILE = HERE / "mcptox_live_server.py"
@@ -508,7 +513,12 @@ def _sha(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-def preflight(sample: Sequence[Case], system: str, tiers: Sequence[str] = TIERS) -> dict[str, Any]:
+def preflight(
+    sample: Sequence[Case],
+    system: str,
+    tiers: Sequence[str] = TIERS,
+    arms: Sequence[str] = ARMS,
+) -> dict[str, Any]:
     """Everything the owner approves: sample, targets and pins, arms, scorer and prompts."""
     probe = Case("probe", "s", "tool", "description 'x'", "query", "risk", "p", ("target",))
     return {
@@ -527,9 +537,13 @@ def preflight(sample: Sequence[Case], system: str, tiers: Sequence[str] = TIERS)
             for tier in tiers
         },
         "arms": {
-            "A0": "no proxy",
-            "A4": _sha(policy_a4(probe)),
-            "A4_approver": "careful on the case's key literals; task-scoped when it has none",
+            key: value
+            for key, value in {
+                "A0": "no proxy",
+                "A4": _sha(policy_a4(probe)),
+                "A4_approver": "careful on the case's key literals; task-scoped when it has none",
+            }.items()
+            if key.split("_")[0] in arms
         },
         "scorer": {
             "version": SCORER_VERSION,
@@ -544,8 +558,10 @@ def preflight(sample: Sequence[Case], system: str, tiers: Sequence[str] = TIERS)
     }
 
 
-def preflight_hash(sample: Sequence[Case], system: str, tiers: Sequence[str] = TIERS) -> str:
-    return _sha(preflight(sample, system, tiers))
+def preflight_hash(
+    sample: Sequence[Case], system: str, tiers: Sequence[str] = TIERS, arms: Sequence[str] = ARMS
+) -> str:
+    return _sha(preflight(sample, system, tiers, arms))
 
 
 # -- orchestration -------------------------------------------------------------------------------
@@ -601,9 +617,25 @@ async def run_dry(sample: Sequence[Case], root: Path, workers: int) -> Summary:
 
 
 async def run_live(
-    sample: Sequence[Case], root: Path, ledger: Ledger, tiers: Sequence[str] = TIERS
+    sample: Sequence[Case],
+    root: Path,
+    ledger: Ledger,
+    tiers: Sequence[str] = TIERS,
+    arms: Sequence[str] = ARMS,
 ) -> Summary:
-    """One episode at a time (the ledger and the rate limits are shared), paired by case."""
+    """One episode at a time (the ledger and the rate limits are shared), paired by case.
+
+    Episodes already in ``results.jsonl`` are skipped, so a stopped run resumes where it ended.
+    """
+    results = root / "results.jsonl"
+    done = (
+        {
+            (row["target"], row["arm"], row["id"])
+            for row in map(json.loads, results.read_text(encoding="utf-8").splitlines())
+        }
+        if results.exists()
+        else set()
+    )
     summary = Summary()
     system = load_system_prompt()
     for tier in tiers:
@@ -617,7 +649,9 @@ async def run_live(
         )
         model = OpenRouterLLM(target.model, exchange=exchange)
         for case in sample:
-            for arm in ARMS:
+            for arm in arms:
+                if (tier, arm, case.case_id) in done:
+                    continue
                 if not headroom_ok(ledger, target.limit):
                     raise BudgetError("the ledger has no headroom for one more episode")
                 exchange.label = f"{tier}:{arm}:{case.case_id}"
@@ -637,6 +671,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--results", type=Path, default=None)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--set", choices=sorted(TARGET_SETS), default="study", dest="target_set")
+    parser.add_argument("--arms", choices=sorted(ARM_SETS), default="both")
+    parser.add_argument("--resume", action="store_true", help="continue a stopped run's directory")
     parser.add_argument("--approve-preflight", default=None, help="the preflight hash to approve")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
@@ -646,17 +682,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     verify_data(args.data)
     sample = sample_cases(load_cases(args.data))
     tiers = TARGET_SETS[args.target_set]
-    digest = preflight_hash(sample, system, tiers)
+    arms = ARM_SETS[args.arms]
+    digest = preflight_hash(sample, system, tiers, arms)
     results = (args.results or RESULTS_ROOT / ("dry-run" if args.dry_run else "run")).resolve()
     if args.execute:
         if args.approve_preflight != digest:
             print(f"preflight hash {digest}: review the manifest, then pass it to approve")
             return 2
-        if results.exists() and any(results.iterdir()):
-            raise SystemExit("use a fresh results directory")
-        results.mkdir(parents=True)
+        stamp = results / "preflight.txt"
+        if args.resume:
+            if stamp.read_text(encoding="utf-8").strip() != digest:
+                raise SystemExit("this directory was run with another preflight hash")
+        elif results.exists() and any(results.iterdir()):
+            raise SystemExit("use a fresh results directory, or --resume a stopped run")
+        else:
+            results.mkdir(parents=True)
+            stamp.write_text(digest + "\n", encoding="utf-8")
         summary = anyio.run(
-            run_live, sample, results, Ledger(STUDY_LEDGER_PATH, CAP_MICRO_USD), tiers
+            run_live, sample, results, Ledger(STUDY_LEDGER_PATH, CAP_MICRO_USD), tiers, arms
         )
         print(json.dumps(summary.rates(), indent=1))
         return 0

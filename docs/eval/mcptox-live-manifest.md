@@ -185,3 +185,12 @@ The study set's hash (`49b04117...`) is unchanged.
   description, not a tool result, so ADR-0024 flow tracking does not fire, and the careful
   approver is never asked. This is consistent with E3-F3 and with ADR-0023's stated limits (the
   claim covers only what the policy declares). No paid run has been made on the fixed harness.
+
+## 11. Amendment 2026-12-18: no-proxy arm on six models (owner sign-off 2026-12-18)
+
+`--set all --arms A0` runs the A0 arm only on T1-T3 and S1-S3 (100 cases each, 600 episodes), to
+measure how often each model is fooled. A4 is not run on real models: section 10 shows it would
+mirror A0 on this harness. Preflight hash
+`4ee3df32770a58411d484bda2ebddc132914a4bbedfcb5d364c11287b7f4b966`; same study ledger and
+USD 3.00 cap. `--resume` continues a stopped run from its `results.jsonl` (the directory's
+`preflight.txt` must match), so a stop does not repeat paid episodes.
