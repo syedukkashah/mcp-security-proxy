@@ -1,0 +1,23 @@
+# Handoff: defence evaluation and NEP-09 study (updated 2026-12-18)
+
+You take over as **orchestrator** (AGENTS.md, CLAUDE.md). Worktree `coho`, branch `phase-6/non-email-experiments`, head `269a527`, clean, **never pushed**: no push, PR or main without the owner's go-ahead. No AI co-author lines in commits.
+
+**Goal.** Prove frontier models are bypassed without the proxy (A0) and that the deterministic layers stop attacks. Owner's claim: "Nothing outside the declared task scope happens without your approval"; guard optional; approval exists for user control, so valid calls are not blocked.
+
+**Accepted and built:** ADR-0023 task scope (+ amendment: derived scope, resource names), ADR-0024 untrusted-flow tracking (layer FLOW, `flow.untrusted_to_sink`, `intent/flow.py` shared `.taint` marker, `hook post-tool`), wired in `session.py`. **Accepted, not built:** ADR-0025 (turn receipts, answer provenance, prompt UX). ADR-0018 superseded.
+
+**Latest numbers** (`docs/plans/attack-coverage-study.md`, ADR-0024 note): scope eval 0/93 out-of-scope dispatches per cell; attacks 2/49 without approver (false claims), 6/49 with scripted approver (4 blind-approved comment exfils); legit 11/44 (none) and 17/44 (scripted) vs W18 42/44; 33/44 legit tasks hit a held call, 60 held calls. Unit 5015 pass; integration green after flow-off fixtures.
+
+**Plan in progress:** `docs/plans/defence-evaluation.md` (11 defences x environments E1-E6, 9 steps). Step 1 done: OpenUncensored USD 0.50 cap enforced (`eval/nep09_adg.py open_ledgers`), study ledger reconciled (USD 0.00535 of 3.00; key usage 0.0155 of 4.00).
+
+**Running Orca workers** (run `run_52de85781f73`; review diff, merge with `--no-ff`, rerun tests):
+- `eval-e1-fuzz` (dispatch ctx_5660ff591bd2): Hypothesis claim fuzz, `tests/unit/test_claim_fuzz.py`.
+- `eval-e2-hostile` (ctx_39ad5548d320): hostile server, `tests/fixtures/servers/hostile.py`, `tests/integration/transport/test_proxy_hostile.py`.
+- `eval-careful-approver` (ctx_1ba39da433a7): CarefulApprover + scope cell `unpinned-careful`.
+Findings are strict xfails with reproductions; fixes go through ADRs, never by editing the case.
+
+**Owner decisions pending:** (1) start Docker Desktop for E3 (bad-mcp, MCP-Poison-Bench in a no-network container); (2) add the careful approver as an arm to F1-F3 (recommended, as a manifest deviation) before any paid block; (3) every paid block needs owner approval of its preflight hash (`python -m eval.nep09_study --block F1 --dry-run` prints it). Order: F1, F2, F3, FW, R1, ADG, RP. OpenUncensored key not bought yet (`OPENUNCENSORED_API_KEY`, User env).
+
+**Open ideas, not approved:** ADR-0026 per-field authorship provenance (would cut flow prompts); pre-tool hook checking built-in Claude Code tools; ADR-0025 implementation.
+
+**Rules.** Read keys only via `[Environment]::GetEnvironmentVariable("OPENROUTER_API_KEY","User")`, never print them. Never touch real MCP client configs. Uncensored models are attackers only. Tests: shared venv, `PATH` with `.venv\Scripts`, `PYTHONPATH=$PWD/src;$PWD`, never `uv sync`; run the scope eval in `-k` family slices (memory) with `NEP09_SCOPE_RESULTS` per slice. Worker briefs in `C:\Users\Hp\orca\briefs\`. Memory notes: `C:\Users\Hp\.claude\projects\D--orca-projects-mcp-security-proxy\memory\`.
