@@ -221,3 +221,20 @@ def test_kept_keywords_keep_only_their_value_type() -> None:
 def test_format_names_come_from_the_json_schema_list(value: str, kept: bool) -> None:
     seen = _neutral_schema_of({"x": {"type": "string", "format": value}})["x"]
     assert ("format" in seen) is kept
+
+
+def test_status_counts_the_store_beside_the_given_pins(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from mcp_security_proxy import cli
+    from mcp_security_proxy.policy.review import review_store_beside
+
+    pins = tmp_path / "custom" / "pins.json"
+    review_store_beside(pins).note_pending(poisoned())
+    parsed = cli._build_parser().parse_args(["status", "--pins", str(pins)])
+    assert parsed.pins == pins
+
+    cli._print_review_status(parsed.pins)
+    assert "1 tool(s) waiting" in capsys.readouterr().out
+    cli._print_review_status(tmp_path / "other" / "pins.json")
+    assert "no tools waiting" in capsys.readouterr().out

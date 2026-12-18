@@ -283,11 +283,15 @@ def _guard_command(parsed: argparse.Namespace) -> int:
     return _guard_validate_command(parsed.profile, parsed.output)
 
 
-def _print_review_status() -> None:
-    """ADR-0026 section 4: how many tools wait for review (default state directory)."""
+def _print_review_status(pins: Path | None) -> None:
+    """ADR-0026 section 4: how many tools wait for review.
+
+    The review store sits beside the pin store the proxy uses: ``status --pins`` names it as
+    ``run --pins`` does, and the default is the one ``protect`` wraps servers with.
+    """
     from mcp_security_proxy.policy.review_ui import waiting_count
 
-    count = waiting_count()
+    count = waiting_count(pins)
     if count is None:
         print("Tool review: the review store cannot be read; unreviewed tools stay neutral.")
     elif count:
@@ -590,7 +594,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         code = run_command(parsed, _client_hooks())
         if parsed.command == "status":
-            _print_review_status()
+            _print_review_status(parsed.pins)
         return code
     parser.print_help(sys.stderr)
     return EXIT_USAGE

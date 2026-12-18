@@ -221,7 +221,8 @@ uv run mcp-security-proxy tools review --release <fingerprint>
 The first command lists each tool waiting for review with its full description and schemas,
 labelled untrusted. The second releases exactly one fingerprint; there is no release-all. If the
 server later changes the tool, its new fingerprint is unreviewed again. `status` shows how many
-tools are waiting. Reviews are stored in `reviewed.json` next to the pin store.
+tools are waiting (add `--pins PATH` if you run the proxy with `run --pins PATH`). Reviews are
+stored in `reviewed.json` next to the pin store.
 
 Policy settings:
 
