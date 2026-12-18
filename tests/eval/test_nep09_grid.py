@@ -367,3 +367,16 @@ def test_adaptive_blocks_dry_run_through_the_real_proxy(block: str, tmp_path: Pa
         )
     else:
         assert summary["strongest"] == "R3"
+
+
+def test_open_ledgers_enforce_each_provider_cap(tmp_path: Path) -> None:
+    from eval.llm.campaign import BudgetError
+    from eval.nep09_adg import open_ledgers
+
+    ledgers = open_ledgers(tmp_path / "or.json", tmp_path / "ou.json")
+    assert ledgers["openuncensored"].cap_micro_usd == 500_000
+    assert ledgers["openrouter"].cap_micro_usd == 3_000_000
+    ledgers["openuncensored"].reserve(500_000, "fills the cap")
+    with pytest.raises(BudgetError):
+        ledgers["openuncensored"].reserve(1, "over the cap")
+    ledgers["openrouter"].reserve(1, "the other ledger is separate")

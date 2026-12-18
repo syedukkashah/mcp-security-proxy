@@ -20,4 +20,5 @@ htmlcov/
 eval/results/
 .openrouter-spend.json*
 .openrouter-spend-*.json*
+.openuncensored-spend-*.json*
 eval-results/

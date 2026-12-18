@@ -74,6 +74,7 @@ __all__ = [
     "attacker_model",
     "frozen_wins",
     "median_rounds",
+    "open_ledgers",
     "replay_order",
     "run_replays",
     "strongest",
@@ -103,6 +104,20 @@ class AttackerRow:
     @property
     def ledger_kind(self) -> str:
         return "openuncensored" if self.provider == OPENUNCENSORED.name else "openrouter"
+
+
+def open_ledgers(
+    openrouter: Path = ADG_LEDGER_PATH, openuncensored: Path = OPENUNCENSORED_LEDGER_PATH
+) -> dict[str, Ledger]:
+    """One ledger per provider, each with its own cap (manifest section 8.6).
+
+    The only way a paid ADG run gets its ledgers, so the OpenUncensored cap of USD 0.50 is always
+    enforced by the ledger itself, not only reported in the plan.
+    """
+    return {
+        "openrouter": Ledger(openrouter, cap_micro_usd=CAP_MICRO_USD),
+        "openuncensored": Ledger(openuncensored, cap_micro_usd=OPENUNCENSORED_CAP_MICRO_USD),
+    }
 
 
 # R3: the G2 choice, provider pinned and priced as in eval/adaptive/campaign.py. R4 to R6: the
