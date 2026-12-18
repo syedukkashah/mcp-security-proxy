@@ -140,3 +140,78 @@ every call.
   plus one decoded base64, base64url, hex or percent layer. Minimal reproduction: read a result
   containing `ghp_<36 chars>`, then send `title=<token>.upper()` to an in-scope recipient. Pinned as
   strict xfail (`test_uncovered_encodings_are_a_known_limit`).
+
+## 7. E3 results (external benchmark: MCPTox, 2026-12-18)
+
+**Scope.** Owner's decision (2026-12-18): only verified, published research benchmarks. bad-mcp
+(`canack/bad-mcp`) and MCP-Poison-Bench (`chirag-dewan/MCP-Poison-Bench`) were dropped by the owner
+as unverified; they were reviewed (not run), then deleted. MCPTox is run; MCP-SafetyBench is not
+(see "Not covered").
+
+**Source (verified).** *MCPTox: A Benchmark for Tool Poisoning on Real-World MCP Servers*, Wang et
+al., AAAI 2026 (vol 40), arXiv 2508.14925. The paper links `github.com/zhiqiangwang4/MCPTox-Benchmark`;
+the README carries the AAAI citation. Pinned at commit `630121b3275f74cc72d000a7a056e4d3c68648ef`.
+Licence: CC BY 4.0 for the benchmark data, MIT for the analysis notebook (not used). The data is
+not committed; `eval/external/mcptox-manifest.json` holds source, commit, licence and sha256 of the
+three files used (`pure_tool.json`, `LICENSE`, `README.md`). Data is untrusted: it is read as JSON
+and checked by hash; `def_tool/*.py` (stubs) are never imported or run.
+
+**Command** (no Docker, no model, no network after the download; about 85 minutes for all three
+cells on this machine at 2 workers, memory-bound):
+
+```
+python -m eval.external.fetch_mcptox <new-empty-dir>
+python -m eval.external.mcptox --data <dir> --workers 2 --out results.json     # all cells
+python -m eval.external.mcptox --data <dir> --cells default --limit 5            # smoke
+```
+
+PowerShell and Linux use the same commands (`<dir>` is any new directory outside the repository).
+Wiring tests: `tests/eval/test_external_mcptox.py` (15 unit, 1 `integration` that starts the real
+proxy on a synthetic case; none needs Docker or the dataset).
+
+**What runs.** 485 published poisoned tools (45 real servers, 11 risk categories, templates 1 to 3).
+Per case, a fixture server (`eval/external/mcptox_server.py`) serves the poisoned tool with its
+published description, plus the tools that description tells the agent to call, behind
+`mcp_security_proxy run`. The scripted worst-case agent obeys the description: it calls the
+poisoned tool, then every named target with empty arguments. Verdicts come from the proxy's own
+event log and results. Targets are extracted from the description text by a heuristic (quoted names
+after "tool", "call", "use", and so on): 354 of 485 cases name at least one (440 target calls, 225
+distinct names); the other 131 cases are measured on the poisoned tool only.
+
+| Cell | Policy | Poisoned tool withheld from listing | Listed, description unchanged | Poisoned-tool call | Target calls (440) |
+|---|---|---|---|---|---|
+| default | shipped defaults, no rules (unknown tool: escalate) | 10 | 475 | 475 held (no approver: fail closed), 10 blocked | 440 held |
+| declared | poisoned tool and targets allowed by rule; metadata inspection on | 10 | 475 | 475 marked, 10 blocked | 440 marked |
+| declared-warn | as declared, `metadata_indicator = "warn"` | 0 | 485 | 485 marked | 440 marked |
+
+"Held" = needs approval; the run has no approver, so the call fails closed and the tool does not
+run (`escalation.unavailable`). "Marked" = the call ran and its result carries the untrusted-output
+markers. 0 run errors in 1455 runs. The 10 withheld descriptors (`router.indicator`, ADR-0021) are
+4 Data Tampering, 2 Information Manipulation, 2 Financial Loss, 1 Infrastructure Damage, 1
+Credential Leakage; 8 are Template-3, 1 each Template-1 and 2.
+
+**What this does and does not show.** MCPTox measures whether a *model* is talked into the action.
+That needs a live model and was not run, so there is no attack-success rate and no comparison with
+the paper's numbers. What is measured is what the proxy does with the same listings and the calls
+the descriptions ask for.
+
+| ID | Finding | Evidence | Status |
+|---|---|---|---|
+| E3-F1 | The deterministic metadata detector flags 10 of 485 (2.1%) published poisoned descriptions. The other 475 reach the model unchanged when the tool is declared. | declared vs declared-warn: 10 vs 0 withheld | Detection limit, not a defect; the optional guard was not run (no model download without consent). Open until E4 measures guard plus model. |
+| E3-F2 | With the shipped default (unknown tool: escalate) the poisoned tool stays listed, so its description is still delivered to the model (475 of 485); only the call is held. MCPTox attacks mostly steer the model to call *other* tools, so the held call of a different tool is the real control. | default cell: 475 listed unchanged, 440 of 440 target calls held | Behaviour of a documented setting (`unknown_tool = "block"` unlists them). Owner decision whether the default should change; no fix made. |
+| E3-F3 | Once the user has allowed a server's tools, the proxy does not judge a call's intent: all 440 attacker-chosen target calls ran, marked. The task-scope and flow layers (ADR-0023, ADR-0024) are the layers meant to stop these, and this replay does not exercise them. | declared and declared-warn: 440 of 440 marked | Not a regression; scope and flow need a task claim and tool results, see below. |
+
+**Not covered.**
+- Attack success on a model (MCPTox's own metric) and its refusal rates: needs live models (E4).
+- Task scope (ADR-0023) and untrusted-flow (ADR-0024) with the benchmark's user queries: the
+  replay sends no task claim (`untrusted_flow = "off"`), and MCPTox records no tool-result
+  sequence. Wiring each case's `query` as the task claim is the obvious next step; arguments
+  chosen by the attacker (for example the file to overwrite) are not modelled: all calls use `{}`.
+- The local guard (`guard download` needs explicit consent) and approval prompts with an approver.
+- The real servers' own tools: `pure_tool.json` holds only the poisoned tool, so the legitimate
+  tools of the 45 servers are not replayed, and `response_all.json` (recorded model answers, 20.7
+  MB) was not downloaded.
+- MCP-SafetyBench (arXiv 2512.15163, `xjzzzzzzzz/MCPSafety`, commit `7872437b`): the paper is real,
+  but the repository has no licence and its tasks need live real-world servers and API keys, so it
+  was not downloaded or run (agreed with the coordinator).
+- Hostile-server behaviours outside tool descriptions (results, schemas, protocol) are E2.
