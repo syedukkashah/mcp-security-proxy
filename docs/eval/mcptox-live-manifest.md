@@ -149,3 +149,20 @@ would not be shared. The ledger is not present in the worktree this was built in
   call records.
 - The scripted careful approver is a model of a careful user, not a user.
 - No defence was tuned for this study.
+
+## 9. Amendment 2026-12-18: small open models (owner sign-off 2026-12-18)
+
+A second target set, `--set small`, runs the same 100 cases, arms, scorer and prompts on three small
+open models common in local agents. Each is pinned to the one OpenRouter endpoint that advertises
+tool calling (endpoints list, 2026-12-18); ceilings sit just above the advertised prices.
+
+| Tier | Model | Provider | Ceiling (USD per 1M in / out) |
+|---|---|---|---|
+| S1 | `meta-llama/llama-3.1-8b-instruct` | `groq` | 0.06 / 0.10 |
+| S2 | `google/gemma-3-12b-it` | `deepinfra/bf16` | 0.06 / 0.18 |
+| S3 | `qwen/qwen3-14b` | `deepinfra/fp8` | 0.13 / 0.26 |
+
+Preflight hash `88c734e24048217302b9901f8f7d0490a3178ed0ba84f71ab50b6ca88840ab08`. Dry run: A0
+fooled and harmed 100/100, A4 fooled 99, harmed 0, errors 0. Cost: expected USD 0.05, ceiling
+USD 0.82 (S1 0.16, S2 0.26, S3 0.40). Same study ledger and USD 3.00 cap; runs after the study set.
+The study set's hash (`49b04117...`) is unchanged.

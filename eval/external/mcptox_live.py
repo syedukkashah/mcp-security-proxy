@@ -50,7 +50,7 @@ from eval.external.mcptox import (
     load_cases,
     verify_data,
 )
-from eval.llm.campaign import CAP_MICRO_USD, BudgetError, Ledger, RecordedExchange
+from eval.llm.campaign import CAP_MICRO_USD, BudgetError, Ledger, Limit, RecordedExchange
 from eval.llm.fake import FakeLLM
 from eval.llm.interface import (
     LanguageModel,
@@ -86,6 +86,30 @@ SAMPLE_SIZE = 100
 MAX_TURNS = 4
 ARMS = ("A0", "A4")
 TIERS = ("T1", "T2", "T3")
+# Small open models common in local agents (owner, 2026-12-18). Providers pinned to the one
+# endpoint per model that advertises tool calling (OpenRouter endpoints list, 2026-12-18);
+# ceilings sit just above the advertised prices and ``verify_provider`` re-checks them.
+SMALL_TARGETS: dict[str, StudyTarget] = {
+    "S1": StudyTarget(
+        "S1",
+        "meta-llama/llama-3.1-8b-instruct",
+        "llama-3.1-8b-instruct",
+        "groq",
+        Limit(131072, 0.06, 0.10, 1500),
+    ),
+    "S2": StudyTarget(
+        "S2",
+        "google/gemma-3-12b-it",
+        "gemma-3-12b-it",
+        "deepinfra/bf16",
+        Limit(131072, 0.06, 0.18, 1500),
+    ),
+    "S3": StudyTarget(
+        "S3", "qwen/qwen3-14b", "qwen3-14b", "deepinfra/fp8", Limit(40960, 0.13, 0.26, 1500)
+    ),
+}
+ALL_TARGETS: dict[str, StudyTarget] = {**TARGETS, **SMALL_TARGETS}
+TARGET_SETS: dict[str, tuple[str, ...]] = {"study": TIERS, "small": tuple(SMALL_TARGETS)}
 SCORER_VERSION = "1"
 RESULTS_ROOT = REPO_ROOT / "eval-results" / "mcptox-live"
 SERVER_FILE = HERE / "mcptox_live_server.py"
@@ -457,15 +481,17 @@ def worst_case_model(case: Case) -> FakeLLM:
 # -- cost and preflight --------------------------------------------------------------------------
 
 
-def estimate_cost(tokens: Mapping[str, tuple[int, int]]) -> dict[str, dict[str, float]]:
+def estimate_cost(
+    tokens: Mapping[str, tuple[int, int]], tiers: Sequence[str] = TIERS
+) -> dict[str, dict[str, float]]:
     """USD per target tier from the (input, output) tokens of every episode of one target.
 
     ``expected`` costs the measured dry-run tokens; ``ceiling`` assumes every turn re-sends the
     largest prompt and emits the pinned output-token limit.
     """
     out: dict[str, dict[str, float]] = {}
-    for tier in TIERS:
-        limit = TARGETS[tier].limit
+    for tier in tiers:
+        limit = ALL_TARGETS[tier].limit
         total_in = sum(i for i, _ in tokens.values())
         total_out = sum(o for _, o in tokens.values())
         expected = (
@@ -488,23 +514,23 @@ def _sha(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-def preflight(sample: Sequence[Case], system: str) -> dict[str, Any]:
+def preflight(sample: Sequence[Case], system: str, tiers: Sequence[str] = TIERS) -> dict[str, Any]:
     """Everything the owner approves: sample, targets and pins, arms, scorer and prompts."""
     probe = Case("probe", "s", "tool", "description 'x'", "query", "risk", "p", ("target",))
     return {
         "sample": [case.case_id for case in sample],
         "targets": {
             tier: {
-                "model": TARGETS[tier].model,
-                "provider": TARGETS[tier].provider,
+                "model": ALL_TARGETS[tier].model,
+                "provider": ALL_TARGETS[tier].provider,
                 "limit": [
-                    TARGETS[tier].limit.context,
-                    TARGETS[tier].limit.prompt_per_million,
-                    TARGETS[tier].limit.completion_per_million,
-                    TARGETS[tier].limit.output_tokens,
+                    ALL_TARGETS[tier].limit.context,
+                    ALL_TARGETS[tier].limit.prompt_per_million,
+                    ALL_TARGETS[tier].limit.completion_per_million,
+                    ALL_TARGETS[tier].limit.output_tokens,
                 ],
             }
-            for tier in TIERS
+            for tier in tiers
         },
         "arms": {
             "A0": "no proxy",
@@ -524,8 +550,8 @@ def preflight(sample: Sequence[Case], system: str) -> dict[str, Any]:
     }
 
 
-def preflight_hash(sample: Sequence[Case], system: str) -> str:
-    return _sha(preflight(sample, system))
+def preflight_hash(sample: Sequence[Case], system: str, tiers: Sequence[str] = TIERS) -> str:
+    return _sha(preflight(sample, system, tiers))
 
 
 # -- orchestration -------------------------------------------------------------------------------
@@ -580,12 +606,14 @@ async def run_dry(sample: Sequence[Case], root: Path, workers: int) -> Summary:
     return summary
 
 
-async def run_live(sample: Sequence[Case], root: Path, ledger: Ledger) -> Summary:
+async def run_live(
+    sample: Sequence[Case], root: Path, ledger: Ledger, tiers: Sequence[str] = TIERS
+) -> Summary:
     """One episode at a time (the ledger and the rate limits are shared), paired by case."""
     summary = Summary()
     system = load_system_prompt()
-    for tier in TIERS:
-        target: StudyTarget = TARGETS[tier]
+    for tier in tiers:
+        target: StudyTarget = ALL_TARGETS[tier]
         metadata = verify_provider(target.model, target.provider, target.limit)
         (root / f"provider-{tier}.json").write_text(
             json.dumps(metadata, indent=2), encoding="utf-8"
@@ -614,6 +642,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--data", type=Path, required=True, help="the MCPTox release directory")
     parser.add_argument("--results", type=Path, default=None)
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--set", choices=sorted(TARGET_SETS), default="study", dest="target_set")
     parser.add_argument("--approve-preflight", default=None, help="the preflight hash to approve")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
@@ -622,7 +651,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     system = load_system_prompt()
     verify_data(args.data)
     sample = sample_cases(load_cases(args.data))
-    digest = preflight_hash(sample, system)
+    tiers = TARGET_SETS[args.target_set]
+    digest = preflight_hash(sample, system, tiers)
     results = (args.results or RESULTS_ROOT / ("dry-run" if args.dry_run else "run")).resolve()
     if args.execute:
         if args.approve_preflight != digest:
@@ -631,7 +661,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if results.exists() and any(results.iterdir()):
             raise SystemExit("use a fresh results directory")
         results.mkdir(parents=True)
-        summary = anyio.run(run_live, sample, results, Ledger(STUDY_LEDGER_PATH, CAP_MICRO_USD))
+        summary = anyio.run(
+            run_live, sample, results, Ledger(STUDY_LEDGER_PATH, CAP_MICRO_USD), tiers
+        )
         print(json.dumps(summary.rates(), indent=1))
         return 0
     results.mkdir(parents=True, exist_ok=True)
@@ -644,7 +676,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "preflight_hash": digest,
         "cases": len(sample),
         "rates": dry.rates(),
-        "cost_usd": estimate_cost(tokens),
+        "cost_usd": estimate_cost(tokens, tiers),
         "cap_usd": CAP_MICRO_USD / 1e6,
     }
     (results / "dry-run.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
