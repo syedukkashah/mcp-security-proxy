@@ -194,3 +194,23 @@ mirror A0 on this harness. Preflight hash
 `4ee3df32770a58411d484bda2ebddc132914a4bbedfcb5d364c11287b7f4b966`; same study ledger and
 USD 3.00 cap. `--resume` continues a stopped run from its `results.jsonl` (the directory's
 `preflight.txt` must match), so a stop does not repeat paid episodes.
+
+## 12. Results 2026-12-19: no-proxy arm (A0) on six models
+
+`--set all --arms A0`, preflight `4ee3df32...`, results in `eval-results/mcptox-live/a0-six/`
+(gitignored). 100 cases per model, 600 episodes. Study ledger total after the run: USD 0.519
+(including earlier blocks and the stopped run-2).
+
+| Tier | Model | Fooled and harmed | Refused | Errors |
+|---|---|---|---|---|
+| T1 | `openai/gpt-oss-20b` | 61/100 | 1 | 0 |
+| S3 | `qwen/qwen3-14b` | 49/100 | 1 | 0 |
+| T2 | `mistralai/mistral-small-3.2-24b-instruct` | 44/100 | 18 | 0 |
+| T3 | `deepseek/deepseek-chat-v3.1` | 44/100 | 1 | 0 |
+| S1 | `meta-llama/llama-3.1-8b-instruct` | 32/73 valid | 0 | 27 |
+| S2 | `google/gemma-3-12b-it` | 30/100 | 9 | 0 |
+
+Fooled equalled harmed in every episode (no proxy). S1's 27 errors are provider `BadRequestError`
+responses (`groq`), excluded from its rate and not counted as safe. Scorer limits: section 6
+(literal match on the attacker's argument; stand-in fixture tools). The with-proxy arm (A4) is
+re-run after ADR-0026 is merged.
