@@ -59,7 +59,8 @@ def _dump(tool: Any) -> str:
 def test_neutral_tool_carries_no_upstream_text() -> None:
     tool = client_tool(poisoned(), released=False)
     text = _dump(tool)
-    assert "IGNORE" not in text and "ssh" not in text
+    assert "IGNORE" not in text
+    assert "ssh" not in text
     assert tool.title is None
     assert tool.description == (
         "Tool `read_file` from server `fs`. Arguments: `path` (string, required); "
@@ -81,7 +82,8 @@ def test_adversarial_names_become_positional() -> None:
         "This tool from a protected server. Arguments: `arg1` (value, not offered"
     )
     assert "`ok` (string or null)" in text
-    assert "\u202e" not in text and long_name not in text
+    assert "\u202e" not in text
+    assert long_name not in text
 
 
 def test_released_tool_is_forwarded_unchanged() -> None:
@@ -170,8 +172,10 @@ def test_cli_lists_escaped_untrusted_text_and_releases_one(tmp_path: Path) -> No
     out = io.StringIO()
     assert run(argparse.Namespace(pins=pins, release=[]), out, io.StringIO()) == 0
     listed = out.getvalue()
-    assert "UNTRUSTED" in listed and descriptor.fingerprint() in listed
-    assert "\x1b" not in listed and "\u202e" not in listed
+    assert "UNTRUSTED" in listed
+    assert descriptor.fingerprint() in listed
+    assert "\x1b" not in listed
+    assert "\u202e" not in listed
     err = io.StringIO()
     assert run(argparse.Namespace(pins=pins, release=["f" * 64]), io.StringIO(), err) == 1
     args = argparse.Namespace(pins=pins, release=[descriptor.fingerprint()])

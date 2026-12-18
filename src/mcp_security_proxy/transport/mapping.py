@@ -278,17 +278,19 @@ _FORMAT = re.compile(r"[a-z][a-z0-9-]{0,31}")
 _LOCAL_REF = re.compile(r"#/(\$defs|definitions)/([A-Za-z_][A-Za-z0-9_]{0,31})")
 
 
+def _plain_reference(key: str, value: object) -> bool:
+    """A ``format`` name or a local ``$ref`` that carries no free text."""
+    pattern = {"format": _FORMAT, "$ref": _LOCAL_REF}.get(key)
+    return pattern is not None and isinstance(value, str) and bool(pattern.fullmatch(value))
+
+
 def _neutral_schema(schema: object) -> object:
     """Keep only structural keywords and identifier names, recursively."""
     if not isinstance(schema, dict):
         return schema if isinstance(schema, bool) else {}
     result: dict[str, object] = {}
     for key, value in schema.items():
-        if key in _SCHEMA_KEYWORDS:
-            result[key] = value
-        elif key == "format" and isinstance(value, str) and _FORMAT.fullmatch(value):
-            result[key] = value
-        elif key == "$ref" and isinstance(value, str) and _LOCAL_REF.fullmatch(value):
+        if key in _SCHEMA_KEYWORDS or _plain_reference(key, value):
             result[key] = value
         elif key == "required" and isinstance(value, list):
             result[key] = [n for n in value if isinstance(n, str) and _IDENTIFIER.fullmatch(n)]
