@@ -1,6 +1,6 @@
 # Handoff: defence evaluation and NEP-09 study (updated 2026-12-18)
 
-You take over as **orchestrator** (AGENTS.md, CLAUDE.md). Worktree `coho`, branch `phase-6/non-email-experiments`, head `269a527`, clean, **never pushed**: no push, PR or main without the owner's go-ahead. No AI co-author lines in commits.
+You take over as **orchestrator** (AGENTS.md, CLAUDE.md). Worktree `coho`, branch `phase-6/non-email-experiments`, head: see `git log -1`, clean, **never pushed**: no push, PR or main without the owner's go-ahead. No AI co-author lines in commits.
 
 **Goal.** Prove frontier models are bypassed without the proxy (A0) and that the deterministic layers stop attacks. Owner's claim: "Nothing outside the declared task scope happens without your approval"; guard optional; approval exists for user control, so valid calls are not blocked.
 
@@ -12,7 +12,7 @@ You take over as **orchestrator** (AGENTS.md, CLAUDE.md). Worktree `coho`, branc
 
 **Running Orca workers** (run `run_52de85781f73`; review diff, merge with `--no-ff`, rerun tests):
 - `eval-e1-fuzz` (dispatch ctx_5660ff591bd2): Hypothesis claim fuzz, `tests/unit/test_claim_fuzz.py`.
-- `eval-e2-hostile` (ctx_39ad5548d320): hostile server, `tests/fixtures/servers/hostile.py`, `tests/integration/transport/test_proxy_hostile.py`.
+- E2 hostile server: **merged** (24 pass, 6 strict xfail). Findings E2-F1 invalid UTF-8 frame and E2-F2 100k-deep response leave `tools/call` unanswered (30 s client timeout); E2-F3 a 20 MB result is forwarded whole. Owner decision pending on size/depth bounds; see `docs/plans/defence-evaluation.md` E2 results.
 - `eval-careful-approver` (ctx_1ba39da433a7): CarefulApprover + scope cell `unpinned-careful`.
 Findings are strict xfails with reproductions; fixes go through ADRs, never by editing the case.
 
