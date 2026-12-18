@@ -254,18 +254,21 @@ def descriptor_from_tool(tool: types.Tool, server_id: str) -> ToolDescriptor:
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}")
 _JSON_TYPES = frozenset({"string", "number", "integer", "boolean", "array", "object", "null"})
 _MAX_LISTED_ARGUMENTS = 32
-# JSON Schema keywords kept in neutral schemas. Everything else (title, description,
-# examples, default, $comment, pattern, $schema, vendor keys) is dropped. Map keys (argument
+# JSON Schema keywords kept in neutral schemas, each with the only value type it may carry.
+# Everything else (title, description, examples, default, $comment, pattern, $schema, vendor
+# keys) is dropped, and so is a kept keyword whose value has another type. Map keys (argument
 # and definition names) are upstream text too: only identifiers survive, so an argument with
-# another name is not offered until the tool is reviewed.
-_SCHEMA_KEYWORDS = frozenset(
+# another name is not offered until the tool is reviewed. ``enum`` and ``const`` values are
+# forwarded as they are, because valid calls need them (ADR-0026 consequences).
+_NUMERIC_KEYWORDS = frozenset(
     {
-        "type", "enum", "const", "minimum", "maximum", "exclusiveMinimum",
-        "exclusiveMaximum", "multipleOf", "minLength", "maxLength", "minItems", "maxItems",
-        "uniqueItems", "minContains", "maxContains", "minProperties", "maxProperties",
-        "nullable", "readOnly", "writeOnly", "deprecated",
+        "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
+        "minLength", "maxLength", "minItems", "maxItems", "minContains", "maxContains",
+        "minProperties", "maxProperties",
     }
 )  # fmt: skip
+_FLAG_KEYWORDS = frozenset({"uniqueItems", "nullable", "readOnly", "writeOnly", "deprecated"})
+_VALUE_KEYWORDS = frozenset({"enum", "const"})
 _SCHEMA_ONE = frozenset(
     {
         "items", "additionalProperties", "additionalItems", "not", "if", "then", "else",
@@ -274,14 +277,31 @@ _SCHEMA_ONE = frozenset(
 )  # fmt: skip
 _SCHEMA_LIST = frozenset({"allOf", "anyOf", "oneOf", "prefixItems"})
 _SCHEMA_MAP = frozenset({"properties", "$defs", "definitions", "dependentSchemas"})
-_FORMAT = re.compile(r"[a-z][a-z0-9-]{0,31}")
+# The format names defined by JSON Schema (draft 2020-12, section 7.3).
+_FORMATS = frozenset(
+    {
+        "date-time", "date", "time", "duration", "email", "idn-email", "hostname",
+        "idn-hostname", "ipv4", "ipv6", "uri", "uri-reference", "iri", "iri-reference", "uuid",
+        "uri-template", "json-pointer", "relative-json-pointer", "regex",
+    }
+)  # fmt: skip
 _LOCAL_REF = re.compile(r"#/(\$defs|definitions)/([A-Za-z_][A-Za-z0-9_]{0,31})")
 
 
-def _plain_reference(key: str, value: object) -> bool:
-    """A ``format`` name or a local ``$ref`` that carries no free text."""
-    pattern = {"format": _FORMAT, "$ref": _LOCAL_REF}.get(key)
-    return pattern is not None and isinstance(value, str) and bool(pattern.fullmatch(value))
+def _plain_value(key: str, value: object) -> bool:
+    """Whether ``value`` has the one type ``key`` allows, so it carries no free text."""
+    if key == "type":
+        names = value if isinstance(value, list) else [value]
+        return bool(names) and all(isinstance(n, str) and n in _JSON_TYPES for n in names)
+    if key in _NUMERIC_KEYWORDS:
+        return isinstance(value, int | float) and not isinstance(value, bool)
+    if key in _FLAG_KEYWORDS:
+        return isinstance(value, bool)
+    if key == "format":
+        return isinstance(value, str) and value in _FORMATS
+    if key == "$ref":
+        return isinstance(value, str) and _LOCAL_REF.fullmatch(value) is not None
+    return key in _VALUE_KEYWORDS
 
 
 def _neutral_schema(schema: object) -> object:
@@ -290,7 +310,7 @@ def _neutral_schema(schema: object) -> object:
         return schema if isinstance(schema, bool) else {}
     result: dict[str, object] = {}
     for key, value in schema.items():
-        if key in _SCHEMA_KEYWORDS or _plain_reference(key, value):
+        if _plain_value(key, value):
             result[key] = value
         elif key == "required" and isinstance(value, list):
             result[key] = [n for n in value if isinstance(n, str) and _IDENTIFIER.fullmatch(n)]

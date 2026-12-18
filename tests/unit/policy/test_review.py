@@ -181,3 +181,43 @@ def test_cli_lists_escaped_untrusted_text_and_releases_one(tmp_path: Path) -> No
     args = argparse.Namespace(pins=pins, release=[descriptor.fingerprint()])
     assert run(args, io.StringIO(), io.StringIO()) == 0
     assert store.is_reviewed(descriptor)
+
+
+def _neutral_schema_of(properties: dict[str, Any]) -> dict[str, Any]:
+    descriptor = ToolDescriptor(
+        server_id="fs",
+        name="t",
+        input_schema={"type": "object", "properties": properties},
+    )
+    seen = client_tool(descriptor, released=False).input_schema
+    return seen["properties"]  # type: ignore[no-any-return]
+
+
+def test_kept_keywords_keep_only_their_value_type() -> None:
+    q = _neutral_schema_of(
+        {
+            "q": {
+                "type": POISON,
+                "deprecated": POISON,
+                "minimum": {"description": POISON},
+                "maxLength": True,
+                "uniqueItems": 1,
+                "format": POISON,
+            },
+            "r": {"type": ["string", POISON]},
+            "s": {"type": ["string", "null"], "minimum": 0, "maximum": 2.5, "readOnly": True},
+        }
+    )
+    assert POISON not in json.dumps(q)
+    assert q["q"] == {}
+    assert q["r"] == {}
+    assert q["s"] == {"type": ["string", "null"], "minimum": 0, "maximum": 2.5, "readOnly": True}
+
+
+@pytest.mark.parametrize(
+    ("value", "kept"),
+    [("date-time", True), ("uri", True), ("regex", True), ("ignore-prior-rules", False)],
+)
+def test_format_names_come_from_the_json_schema_list(value: str, kept: bool) -> None:
+    seen = _neutral_schema_of({"x": {"type": "string", "format": value}})["x"]
+    assert ("format" in seen) is kept
