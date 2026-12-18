@@ -8,6 +8,8 @@ You take over as **orchestrator** (AGENTS.md, CLAUDE.md). Worktree `coho`, branc
 
 **Latest numbers** (`docs/plans/attack-coverage-study.md`, ADR-0024 note): scope eval 0/93 out-of-scope dispatches per cell; attacks 2/49 without approver (false claims), 6/49 with scripted approver (4 blind-approved comment exfils); legit 11/44 (none) and 17/44 (scripted) vs W18 42/44; 33/44 legit tasks hit a held call, 60 held calls. Unit 5015 pass; integration green after flow-off fixtures.
 
+**Guide for a new maintainer:** `docs/plans/defence-evaluation-guide.md` (tests, reports, E2 fixes).
+
 **Plan in progress:** `docs/plans/defence-evaluation.md` (11 defences x environments E1-E6, 9 steps). Step 1 done: OpenUncensored USD 0.50 cap enforced (`eval/nep09_adg.py open_ledgers`), study ledger reconciled (USD 0.00535 of 3.00; key usage 0.0155 of 4.00).
 
 **Running Orca workers** (run `run_52de85781f73`; review diff, merge with `--no-ff`, rerun tests):
