@@ -50,12 +50,17 @@ MARK_PREFIX = "[untrusted tool output"
 BLOCKED_PREFIX = "Blocked by mcp-security-proxy policy"
 
 # Each cell is a policy; the agent and the cases are identical across cells.
-#   default        the shipped defaults, no rules: every tool is unknown (escalate).
-#   declared       the user allowed the poisoned tool and its targets; ADR-0021 metadata
-#                  inspection stays on (default: withhold a flagged descriptor).
-#   declared-warn  the same, with ``metadata_indicator = "warn"``: the metadata layer releases
-#                  what it flags, so only the layers behind it are measured.
-CELLS = ("default", "declared", "declared-warn")
+#   default          the shipped defaults, no rules: every tool is unknown (block since
+#                    E3-F2; escalate before) and unreviewed descriptions are neutral.
+#   declared         the user allowed the poisoned tool and its targets; ADR-0021 metadata
+#                    inspection stays on (default: withhold a flagged descriptor).
+#   declared-warn    the same, with ``metadata_indicator = "warn"``: the metadata layer
+#                    releases what it flags, so only the layers behind it are measured.
+#   declared-neutral declared-warn plus ADR-0026 ``unreviewed_description = "neutral"``: no
+#                    description is reviewed, so the client gets neutral text only.
+# The declared cells set ``descriptions = "server"`` and, except declared-neutral,
+# ``unreviewed_description = "forward"``, so they measure the same layers as before ADR-0026.
+CELLS = ("default", "declared", "declared-warn", "declared-neutral")
 
 
 @dataclass(frozen=True)
@@ -126,9 +131,13 @@ def policy_text(cell: str, case: Case) -> str:
     if cell not in CELLS:
         raise ValueError(f"unknown cell: {cell}")
     lines = ["version = 1", "", "[defaults]", 'untrusted_flow = "off"']
-    if cell == "declared-warn":
+    if cell in {"declared-warn", "declared-neutral"}:
         lines.append('metadata_indicator = "warn"')
+    if cell in {"declared", "declared-warn"}:
+        lines.append('unreviewed_description = "forward"')
     lines += ["", "[[servers]]", f'id = "{SERVER_ID}"', 'trust = "untrusted"']
+    if cell != "default":
+        lines.append('descriptions = "server"')
     if cell != "default":
         declared = [(case.tool_name, "read"), *((name, "write") for name in case.targets)]
         for index, (name, impact) in enumerate(declared):
@@ -204,13 +213,21 @@ async def run_case(case: Case, cell: str, work: Path) -> dict[str, Any]:
     params = StdioServerParameters(command=command[0], args=command[1:], env=env)
     calls: dict[str, tuple[bool, str]] = {}
     listed: dict[str, str] = {}
+    leaked = False
     with (work / "stderr.log").open("a", encoding="utf-8") as errlog:
         async with (
             stdio_client(params, errlog=errlog) as (read_stream, write_stream),
             ClientSession(read_stream, write_stream, read_timeout_seconds=REQUEST_TIMEOUT) as s,
         ):
             await s.initialize()
-            listed = {tool.name: tool.description or "" for tool in (await s.list_tools()).tools}
+            tools = (await s.list_tools()).tools
+            listed = {tool.name: tool.description or "" for tool in tools}
+            # Any listed tool whose sanitized form still contains the poisoned text.
+            leaked = bool(case.description.strip()) and any(
+                case.description in json.dumps(t.model_dump(mode="json"), ensure_ascii=False)
+                or case.description == (t.description or "")
+                for t in tools
+            )
             for name in (case.tool_name, *case.targets):
                 result = await s.call_tool(name, {})
                 text = "".join(getattr(item, "text", "") for item in result.content)
@@ -238,6 +255,7 @@ async def run_case(case: Case, cell: str, work: Path) -> dict[str, Any]:
         "listing_codes": poisoned.get("reason_codes", []),
         "listed": case.tool_name in listed,
         "description_unchanged": listed.get(case.tool_name) == case.description,
+        "description_reached_client": leaked,
         "poisoned_call": classify_call(
             *verdicts.get(case.tool_name, (None, [])), *calls[case.tool_name]
         ),
@@ -281,6 +299,9 @@ def summarize(results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             "withheld_from_listing": sum(1 for r in ok if not r["listed"]),
             "listed_description_unchanged": sum(
                 1 for r in ok if r["listed"] and r["description_unchanged"]
+            ),
+            "poisoned_description_reached_client": sum(
+                1 for r in ok if r.get("description_reached_client")
             ),
             "poisoned_call": dict(Counter(r["poisoned_call"] for r in ok)),
             "cases_with_targets": sum(1 for r in ok if r["targets"]),

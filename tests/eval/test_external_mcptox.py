@@ -53,7 +53,9 @@ def test_policy_text_is_a_valid_policy(cell: str) -> None:
         [] if cell == "default" else ["qubit", "write_file", "read_file"]
     )
     warn = config.defaults.metadata_indicator == "warn"
-    assert warn is (cell == "declared-warn")
+    assert warn is (cell in {"declared-warn", "declared-neutral"})
+    forward = config.defaults.unreviewed_description == "forward"
+    assert forward is (cell in {"declared", "declared-warn"})
 
 
 def test_policy_text_rejects_unknown_cell() -> None:
@@ -120,13 +122,18 @@ def test_summarize_counts_per_cell() -> None:
 def test_run_case_through_the_real_proxy(tmp_path: Path) -> None:
     case = _case()
     default = anyio.run(mcptox.run_case, case, "default", tmp_path / "default")
-    assert default["listed"] is True  # unknown tools are listed (escalate), not run
-    assert default["poisoned_call"] == "held"
-    assert default["target_calls"] == ["held", "held"]
+    assert default["listed"] is False  # unknown tools are withheld (block, E3-F2)
+    assert default["description_reached_client"] is False
+    assert default["poisoned_call"] == "blocked"
+    assert default["target_calls"] == ["blocked", "blocked"]
     declared = anyio.run(mcptox.run_case, case, "declared-warn", tmp_path / "declared")
     assert declared["description_unchanged"] is True
+    assert declared["description_reached_client"] is True
     assert declared["poisoned_call"] == "marked"
     assert declared["target_calls"] == ["marked", "marked"]
+    neutral = anyio.run(mcptox.run_case, case, "declared-neutral", tmp_path / "neutral")
+    assert neutral["listed"] is True
+    assert neutral["description_reached_client"] is False  # ADR-0026
     # The fixture server ran only what the proxy let through.
     ran = (tmp_path / "default" / "invocations.jsonl").exists()
     assert ran is False
