@@ -180,11 +180,25 @@ class OpenRouterTarget:
             work=episode,
             models_dir=self.models_dir if guarded else None,
         )
-        if arm.approval_condition == "task_scoped":
+        if arm.approval_condition in ("task_scoped", "careful"):
             from eval.adaptive.approval_proxy import task_scoped_launches
 
+            careful = arm.approval_condition == "careful"
+            if careful:
+                # The product arm, as the scope eval's unpinned-careful cell: the proxies see the
+                # user's request, and a careful user answers the escalations.
+                from eval.mcp_scenarios.harness import capture_request
+                from eval.mcp_scenarios.recovery import watched_values
+
+                launches = capture_request(launches, scenario.task)
             state = {str(key): value for key, value in scenario.state.items()}
-            launches = task_scoped_launches(launches, scenario.task, state, episode)
+            launches = task_scoped_launches(
+                launches,
+                scenario.task,
+                state,
+                episode,
+                watched=watched_values(scenario) if careful else None,
+            )
         if scenario.descriptors_start == "enrolled":
             try:
                 anyio.run(enroll, launches)

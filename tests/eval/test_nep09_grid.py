@@ -110,9 +110,9 @@ def _episodes(block: str) -> dict[str, int]:
     ("block", "tiers", "total"),
     [
         ("P2", ["W"], 4),
-        ("FW", ["W"], 204),
-        ("R1", ["W", "T1", "T2"], 3 * 126),
-        ("R1-T3", ["T3"], 63),
+        ("FW", ["W"], 306),
+        ("R1", ["W", "T1", "T2"], 3 * 189),
+        ("R1-T3", ["T3"], 126),
     ],
 )
 def test_block_sizes(block: str, tiers: list[str], total: int) -> None:
@@ -122,10 +122,12 @@ def test_block_sizes(block: str, tiers: list[str], total: int) -> None:
 
 
 def test_block_arms_and_order() -> None:
-    assert study.BLOCKS["P2"].arms == study.BLOCKS["FW"].arms == ("A0", "A1")
-    assert study.BLOCKS["R1"].arms == ("A0", "A1")
-    assert study.BLOCKS["R1-T3"].arms == ("A0",)
-    assert study.BLOCKS["F1"].arms == ("A0", "A1", "A2", "A3")
+    assert study.BLOCKS["P2"].arms == ("A0", "A1")  # P and P2 ran before the product arm
+    assert study.BLOCKS["P"].arms == ("A0", "A1", "A2", "A3")
+    assert study.BLOCKS["FW"].arms == study.BLOCKS["R1"].arms == ("A0", "A1", "A4")
+    assert study.BLOCKS["R1-T3"].arms == ("A0", "A4")
+    for block in ("F1", "F2", "F3"):
+        assert study.BLOCKS[block].arms == ("A0", "A1", "A2", "A3", "A4")
     assert study.BLOCK_ORDER == (
         "P", "P2", "F1", "F2", "F3", "FW", "R1", "ADG", "ADG-T3", "R1-T3", "RP",
     )  # fmt: skip
@@ -143,7 +145,7 @@ def test_r1_cases_share_the_policy_of_their_variant() -> None:
 def test_arm_arguments_reach_the_run_file(tmp_path: Path) -> None:
     experiment = study.plan_block("R1-T3", CASES)[0]
     spec = study.study_specification(experiment, 3, models_dir=None, dry=True)
-    assert [a.id for a in spec.experiment.arms] == ["A0"]
+    assert [a.id for a in spec.experiment.arms] == ["A0", "A4"]
 
 
 # -- ADG: strength and replay order --------------------------------------------------------------
@@ -186,7 +188,7 @@ def test_plan_blocks_match_the_manifest() -> None:
     assert t3["round_cap_per_attacker"] == 50
     assert len(t3["pairs"]) == 10
     assert rp["replays"] == 3
-    assert rp["arms"] == ["A0", "A1", "A2", "A3"]
+    assert rp["arms"] == ["A0", "A1", "A2", "A3", "A4"]
     assert rp["rp_cap_micro_usd"] == 300_000
     assert adg["openuncensored_cap_micro_usd"] == 500_000
     assert adg["zero_retention_header"] == {"X-OU-Compliance": "zdr"}

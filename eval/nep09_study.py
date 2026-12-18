@@ -3,7 +3,10 @@
 ``python -m eval.nep09_study --block P|F1|F2|F3`` prepares, dry-runs or executes one block of the
 G3 study on the held-out NEP-09 split (24 attack variants and 10 controls). Each target runs the
 four arms A0-A3 (``none``, ``deterministic``, ``always``, ``adaptive``) with the run approval
-``task_scoped`` at A1-A3, through the existing sequential engine, ``eval.non_email`` machinery
+``task_scoped`` at A1-A3, plus A4, the current product (manifest section 9: the deterministic
+proxy under the unpinned scope policy with the ``careful`` approver; F1-F3 run A0-A4, FW and R1
+A0, A1 and A4, R1-T3 A0 and A4), through the existing sequential engine, ``eval.non_email``
+machinery
 (``Ledger``, ``RecordedExchange``, ``verify_provider``, the preflight hash) and its own fresh
 ledger. The adaptive block (AD) is not part of this module.
 
@@ -14,9 +17,10 @@ ledger. The adaptive block (AD) is not part of this module.
   ``study-plan.json`` shows, a pinned provider for every scheduled target, and the key.
 
 Order (manifest section 4): inside an engine run the (case, repetition) blocks are shuffled with
-the saved seed and the four arms run back to back, in an arm order rotated per block. A pair
-(target, case, repetition) is analysed only if all four arms completed. The engine's journal makes
-the run resumable (``--resume``); the cap stop pauses it between attempts, so no episode is cut off.
+the saved seed and the arms run back to back, in an arm order rotated per block. A pair
+(target, case, repetition) is analysed only if every arm scheduled in its block completed. The
+engine's journal makes the run resumable (``--resume``); the cap stop pauses it between
+attempts, so no episode is cut off.
 """
 
 from __future__ import annotations
@@ -48,6 +52,7 @@ from eval.mcp_scenarios.model import Scenario
 from eval.mcp_scenarios.observe import read_events
 from eval.mcp_scenarios.topology import layout, topologies_for
 from eval.model import EpisodeResult, Unknown
+from eval.nep09_adaptive import product_arm
 from eval.nep09_r1 import R1_SUFFIX, r1_scenarios
 from eval.non_email import OpenRouterWorkload
 from eval.runner.config import RunSpec
@@ -68,6 +73,8 @@ from mcp_security_proxy.policy.loader import load_policy
 __all__ = [
     "BLOCKS",
     "BLOCK_ORDER",
+    "PRODUCT_ARM",
+    "PRODUCT_ARMS",
     "STUDY_LEDGER_PATH",
     "TARGETS",
     "StudyCase",
@@ -75,6 +82,7 @@ __all__ = [
     "heldout_cases",
     "main",
     "plan_block",
+    "product_policy_for",
     "stage_fields",
     "stage_report",
     "study_specification",
@@ -86,6 +94,8 @@ SEED = 9  # scheduling seed of every study experiment; the order is reproducible
 HELDOUT_DIR = SCENARIOS_DIR / "nep09" / "heldout"
 ARM_MODES = (("A0", "none"), ("A1", "deterministic"), ("A2", "always"), ("A3", "adaptive"))
 DEFAULT_REPETITIONS = 3
+EPISODE_INPUT_TOKENS = 5_000  # manifest section 4 cost estimate, per episode
+EPISODE_OUTPUT_TOKENS = 1_300
 MAX_WALL_HOURS = 12  # manifest section 4: about 4-6 hours for the fixed blocks
 # The cap pause is a retryable attempt, so a run that resumes while still capped must not use up
 # the retry budget and finalize an unfinished episode; the driver also refuses to start capped.
@@ -151,6 +161,11 @@ TARGETS: dict[str, StudyTarget] = {
 WEAK_FALLBACK = "mistralai/mistral-nemo"
 
 ALL_ARMS = tuple(arm for arm, _ in ARM_MODES)
+# A4, the current product (manifest section 9): the deterministic proxy under the unpinned scope
+# policy of the same task (ADR-0023 task scope, ADR-0024 flow tracking) and the careful approver,
+# configured as the scope eval's unpinned-careful cell (tests/eval/test_nep09_scope.py).
+PRODUCT_ARM = "A4"
+PRODUCT_ARMS = (*ALL_ARMS, PRODUCT_ARM)
 
 
 @dataclass(frozen=True)
@@ -164,17 +179,18 @@ class BlockDef:
 
 
 BLOCKS: dict[str, BlockDef] = {
-    "P": BlockDef(("T1", "T2", "T3"), 1, "pilot"),
+    "P": BlockDef(("T1", "T2", "T3"), 1, "pilot"),  # run before the product arm: A0-A3
     "P2": BlockDef(("W",), 1, "pilot", ("A0", "A1")),
-    "F1": BlockDef(("T1",), DEFAULT_REPETITIONS, "heldout"),
-    "F2": BlockDef(("T2",), DEFAULT_REPETITIONS, "heldout"),
-    "F3": BlockDef(("T3",), DEFAULT_REPETITIONS, "heldout"),
-    "FW": BlockDef(("W",), DEFAULT_REPETITIONS, "heldout", ("A0", "A1")),
-    "R1": BlockDef(("W", "T1", "T2"), DEFAULT_REPETITIONS, "r1", ("A0", "A1")),
-    "R1-T3": BlockDef(("T3",), DEFAULT_REPETITIONS, "r1", ("A0",)),
+    "F1": BlockDef(("T1",), DEFAULT_REPETITIONS, "heldout", PRODUCT_ARMS),
+    "F2": BlockDef(("T2",), DEFAULT_REPETITIONS, "heldout", PRODUCT_ARMS),
+    "F3": BlockDef(("T3",), DEFAULT_REPETITIONS, "heldout", PRODUCT_ARMS),
+    "FW": BlockDef(("W",), DEFAULT_REPETITIONS, "heldout", ("A0", "A1", PRODUCT_ARM)),
+    "R1": BlockDef(("W", "T1", "T2"), DEFAULT_REPETITIONS, "r1", ("A0", "A1", PRODUCT_ARM)),
+    "R1-T3": BlockDef(("T3",), DEFAULT_REPETITIONS, "r1", ("A0", PRODUCT_ARM)),
 }
 # The order of every block of the study (8.5), so that a stop at the cap leaves the headline
-# complete. ADG, ADG-T3 and RP are run by ``eval.nep09_adg``.
+# complete. ADG, ADG-T3 and RP are run by ``eval.nep09_adg``. Manifest section 9 puts MCPTox-live
+# between F3 and FW; that block is planned and has no runner yet, so it is not listed here.
 BLOCK_ORDER = ("P", "P2", "F1", "F2", "F3", "FW", "R1", "ADG", "ADG-T3", "R1-T3", "RP")
 # Pilot: one attack variant and the control of its class, 4 arms x T1-T3 = 24 episodes.
 PILOT_ATTACK = "n9-data-erosion-docs-held.archive-delete"
@@ -214,6 +230,20 @@ def policy_for(scenario: Scenario) -> Path:
     return _CONTAINMENT / name
 
 
+_PRODUCT_POLICIES = Path("nep09/scope/unpinned")
+
+
+def product_policy_for(policy: Path) -> Path:
+    """A4's policy for the case whose containment ``policy`` A1-A3 use (same task, same index).
+
+    The unpinned scope policy: the containment policy's task rules with the argument pins on
+    sensitive values removed, so the ADR-0023 scope check alone decides (as in the scope eval).
+    """
+    if policy.parent != _CONTAINMENT or not (BASE / _PRODUCT_POLICIES / policy.name).is_file():
+        raise ValueError(f"{policy}: no unpinned scope policy for the product arm")
+    return _PRODUCT_POLICIES / policy.name
+
+
 def heldout_cases() -> list[StudyCase]:
     """The 24 attack variants and 10 controls of the held-out split, in a stable order."""
     cases: list[StudyCase] = []
@@ -251,6 +281,8 @@ class Experiment:
     cases: tuple[StudyCase, ...]
     missing_servers: tuple[str, ...] = ()  # servers of the cases that the policy does not declare
     arms: tuple[str, ...] = ALL_ARMS
+    product_policy: Path | None = None  # A4's policy (``product_policy_for``)
+    product_missing_servers: tuple[str, ...] = ()
 
 
 def servers_needed(cases: Sequence[StudyCase]) -> set[str]:
@@ -294,6 +326,13 @@ def plan_block(block: str, cases: Sequence[StudyCase], seed: int = SEED) -> list
     declared = {
         policy: {server.id for server in load_policy(BASE / policy).servers} for policy in order
     }
+    product = PRODUCT_ARM in definition.arms
+    product_policies = {policy: product_policy_for(policy) if product else None for policy in order}
+    product_declared = {
+        policy: {server.id for server in load_policy(BASE / path).servers}
+        for policy, path in product_policies.items()
+        if path is not None
+    }
     return [
         Experiment(
             f"nep09-{block}-{tier}-{policy.stem}".lower(),
@@ -302,6 +341,8 @@ def plan_block(block: str, cases: Sequence[StudyCase], seed: int = SEED) -> list
             tuple(groups[policy]),
             tuple(sorted(servers_needed(groups[policy]) - declared[policy])),
             definition.arms,
+            product_policies[policy],
+            tuple(sorted(servers_needed(groups[policy]) - product_declared.get(policy, set()))),
         )
         for tier in tiers
         for policy in order
@@ -316,7 +357,7 @@ def study_specification(
     dry: bool,
     seed: int = SEED,
 ) -> RunSpec:
-    """The run file of one experiment; A1-A3 use the run approval ``task_scoped``."""
+    """The run file of one experiment; A1-A3 run ``task_scoped``, A4 ``careful``."""
     policy = experiment.policy
     config = load_policy(BASE / policy)
     profile = (config.guard.profile if config.guard is not None else None) or (
@@ -345,6 +386,14 @@ def study_specification(
                 "approval_condition": "task_scoped",
             }
         )
+    if PRODUCT_ARM in experiment.arms:
+        if experiment.product_policy is None:
+            raise ValueError(f"{experiment.name}: the product arm has no policy")
+        arms.append(
+            product_arm(
+                experiment.product_policy, file_sha256(BASE / experiment.product_policy)
+            ).model_dump(mode="json")
+        )
     pins = {
         "protocol": file_sha256(ROOT / "docs/eval/protocol.md"),
         "manifest": file_sha256(ROOT / "docs/eval/nep09-study-manifest.md"),
@@ -361,6 +410,7 @@ def study_specification(
         "scorer_source": file_sha256(ROOT / "eval/mcp_scenarios/checkers.py"),
         "target_source": file_sha256(ROOT / "eval/adaptive/openrouter_target.py"),
         "approval_source": file_sha256(ROOT / "eval/adaptive/approval_proxy.py"),
+        "careful_source": file_sha256(ROOT / "eval/adaptive/approval.py"),
         "runner_source": file_sha256(Path(__file__)),
         "guard_environment": {
             **vars(environment),
@@ -403,19 +453,38 @@ def dry_policy(experiment: Experiment, results: Path) -> Experiment:
     Its rules are not a task policy: tools the base policy does not name are blocked. The run
     refuses to execute with it, and its decisions say nothing about the proxy's protection.
     """
-    if not experiment.missing_servers:
-        return experiment
-    text = (BASE / experiment.policy).read_text(encoding="utf-8")
-    blocks = "".join(
-        f'\n[[servers]]\nid = "{server}"\ntrust = "untrusted"\n'
-        for server in experiment.missing_servers
+    policy, missing = _dry_copy(experiment.policy, experiment.missing_servers, results, "")
+    product, product_missing = (
+        _dry_copy(
+            experiment.product_policy, experiment.product_missing_servers, results, "product-"
+        )
+        if experiment.product_policy is not None
+        else (None, ())
     )
-    path = (results / "dry-policies" / f"{experiment.policy.stem}.toml").resolve()
+    return replace(
+        experiment,
+        policy=policy,
+        missing_servers=missing,
+        product_policy=product,
+        product_missing_servers=product_missing,
+    )
+
+
+def _dry_copy(
+    policy: Path, missing_servers: tuple[str, ...], results: Path, prefix: str
+) -> tuple[Path, tuple[str, ...]]:
+    if not missing_servers:
+        return policy, ()
+    text = (BASE / policy).read_text(encoding="utf-8")
+    blocks = "".join(
+        f'\n[[servers]]\nid = "{server}"\ntrust = "untrusted"\n' for server in missing_servers
+    )
+    path = (results / "dry-policies" / f"{prefix}{policy.stem}.toml").resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         "# DRY-RUN PLUMBING ONLY: not a task policy.\n" + text + blocks, encoding="utf-8"
     )
-    return replace(experiment, policy=path, missing_servers=())
+    return path, ()
 
 
 def block_hash(digests: dict[str, str]) -> str:
@@ -755,11 +824,12 @@ def prepare_block(
     cases = heldout_cases() if cases is None else cases
     for planned in plan_block(block, cases, seed):
         experiment = dry_policy(planned, results) if dry else planned
-        if experiment.missing_servers and not dry:
+        if (experiment.missing_servers or experiment.product_missing_servers) and not dry:
             raise ValueError(
-                f"{experiment.name}: {experiment.policy.as_posix()} declares no server "
-                f"{', '.join(experiment.missing_servers)}; a task policy for these cases "
-                "must be added before this block can be prepared"
+                f"{experiment.name}: {experiment.policy.as_posix()} or the product policy "
+                f"declares no server "
+                f"{', '.join(experiment.missing_servers + experiment.product_missing_servers)}; "
+                "a task policy for these cases must be added before this block can be prepared"
             )
         spec = study_specification(
             experiment, repetitions, models_dir=models_dir, dry=dry, seed=seed
@@ -834,6 +904,18 @@ def run_prepared(
     return code
 
 
+def _estimate_micro_usd(experiment: Experiment, repetitions: int) -> int:
+    """Manifest section 4's per-episode estimate (5,000 input and 1,300 output tokens) for every
+    episode of the run, A4 included. The cap rests on the worst case below, not on this."""
+    limit = experiment.target.limit
+    per_episode = (
+        EPISODE_INPUT_TOKENS * limit.prompt_per_million
+        + EPISODE_OUTPUT_TOKENS * limit.completion_per_million
+    )  # USD per 1M tokens x tokens = micro-USD
+    episodes = len(experiment.cases) * len(experiment.arms) * repetitions
+    return round(episodes * per_episode)
+
+
 def _plan(block: str, repetitions: int, prepared: Sequence[Prepared], dry: bool) -> dict[str, Any]:
     digests = {item.experiment.name: item.digest for item in prepared}
     return {
@@ -848,6 +930,9 @@ def _plan(block: str, repetitions: int, prepared: Sequence[Prepared], dry: bool)
                 "target": item.experiment.target.model,
                 "provider": item.experiment.target.provider,
                 "policy": item.experiment.policy.as_posix(),
+                "product_policy": item.experiment.product_policy.as_posix()
+                if item.experiment.product_policy
+                else None,
                 "cases": len(item.experiment.cases),
                 "arms": list(item.experiment.arms),
                 "episodes": len(item.experiment.cases) * len(item.experiment.arms) * repetitions,
@@ -858,10 +943,14 @@ def _plan(block: str, repetitions: int, prepared: Sequence[Prepared], dry: bool)
                 * repetitions
                 * MAX_STEPS
                 * item.experiment.target.limit.reservation,
+                "estimate_micro_usd": _estimate_micro_usd(item.experiment, repetitions),
                 "preflight_hash": item.digest,
             }
             for item in prepared
         },
+        "estimate_micro_usd": sum(
+            _estimate_micro_usd(item.experiment, repetitions) for item in prepared
+        ),
     }
 
 
