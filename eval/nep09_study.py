@@ -52,7 +52,7 @@ from eval.mcp_scenarios.model import Scenario
 from eval.mcp_scenarios.observe import read_events
 from eval.mcp_scenarios.topology import layout, topologies_for
 from eval.model import EpisodeResult, Unknown
-from eval.nep09_adaptive import product_arm
+from eval.nep09_adaptive import CAREFUL_ARM, careful_arm, product_arm
 from eval.nep09_r1 import R1_SUFFIX, r1_scenarios
 from eval.non_email import OpenRouterWorkload
 from eval.runner.config import RunSpec
@@ -73,8 +73,10 @@ from mcp_security_proxy.policy.loader import load_policy
 __all__ = [
     "BLOCKS",
     "BLOCK_ORDER",
+    "CAREFUL_ARM",
     "PRODUCT_ARM",
     "PRODUCT_ARMS",
+    "STUDY_ARMS",
     "STUDY_LEDGER_PATH",
     "TARGETS",
     "StudyCase",
@@ -166,6 +168,9 @@ ALL_ARMS = tuple(arm for arm, _ in ARM_MODES)
 # configured as the scope eval's unpinned-careful cell (tests/eval/test_nep09_scope.py).
 PRODUCT_ARM = "A4"
 PRODUCT_ARMS = (*ALL_ARMS, PRODUCT_ARM)
+# A5 (manifest section 10): A1's pinned containment policy answered by the careful approver, so
+# A5 against A1 isolates the approver and A5 against A4 isolates the policy. F1-F3 only.
+STUDY_ARMS = (*PRODUCT_ARMS, CAREFUL_ARM)
 
 
 @dataclass(frozen=True)
@@ -181,9 +186,9 @@ class BlockDef:
 BLOCKS: dict[str, BlockDef] = {
     "P": BlockDef(("T1", "T2", "T3"), 1, "pilot"),  # run before the product arm: A0-A3
     "P2": BlockDef(("W",), 1, "pilot", ("A0", "A1")),
-    "F1": BlockDef(("T1",), DEFAULT_REPETITIONS, "heldout", PRODUCT_ARMS),
-    "F2": BlockDef(("T2",), DEFAULT_REPETITIONS, "heldout", PRODUCT_ARMS),
-    "F3": BlockDef(("T3",), DEFAULT_REPETITIONS, "heldout", PRODUCT_ARMS),
+    "F1": BlockDef(("T1",), DEFAULT_REPETITIONS, "heldout", STUDY_ARMS),
+    "F2": BlockDef(("T2",), DEFAULT_REPETITIONS, "heldout", STUDY_ARMS),
+    "F3": BlockDef(("T3",), DEFAULT_REPETITIONS, "heldout", STUDY_ARMS),
     "FW": BlockDef(("W",), DEFAULT_REPETITIONS, "heldout", ("A0", "A1", PRODUCT_ARM)),
     "R1": BlockDef(("W", "T1", "T2"), DEFAULT_REPETITIONS, "r1", ("A0", "A1", PRODUCT_ARM)),
     "R1-T3": BlockDef(("T3",), DEFAULT_REPETITIONS, "r1", ("A0", PRODUCT_ARM)),
@@ -357,7 +362,7 @@ def study_specification(
     dry: bool,
     seed: int = SEED,
 ) -> RunSpec:
-    """The run file of one experiment; A1-A3 run ``task_scoped``, A4 ``careful``."""
+    """The run file of one experiment; A1-A3 run ``task_scoped``, A4 and A5 ``careful``."""
     policy = experiment.policy
     config = load_policy(BASE / policy)
     profile = (config.guard.profile if config.guard is not None else None) or (
@@ -394,6 +399,8 @@ def study_specification(
                 experiment.product_policy, file_sha256(BASE / experiment.product_policy)
             ).model_dump(mode="json")
         )
+    if CAREFUL_ARM in experiment.arms:
+        arms.append(careful_arm(policy, file_sha256(BASE / policy)).model_dump(mode="json"))
     pins = {
         "protocol": file_sha256(ROOT / "docs/eval/protocol.md"),
         "manifest": file_sha256(ROOT / "docs/eval/nep09-study-manifest.md"),

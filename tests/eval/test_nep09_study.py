@@ -104,7 +104,7 @@ def test_the_full_blocks_cover_every_case_once_per_target(cases: list[study.Stud
         )
 
 
-def test_the_five_arms_are_a0_to_a4_and_a1_to_a3_are_task_scoped(
+def test_the_six_arms_are_a0_to_a5_and_a1_to_a3_are_task_scoped(
     tmp_path: Path, cases: list[study.StudyCase]
 ) -> None:
     experiment = study.plan_block("F1", _one_attack(cases))[0]
@@ -116,6 +116,7 @@ def test_the_five_arms_are_a0_to_a4_and_a1_to_a3_are_task_scoped(
         "always",
         "adaptive",
         "deterministic",
+        "deterministic",
     ]
     assert arms["A0"].approval_condition == "none"
     assert {arms[a].approval_condition for a in ("A1", "A2", "A3")} == {"task_scoped"}
@@ -126,6 +127,14 @@ def test_the_five_arms_are_a0_to_a4_and_a1_to_a3_are_task_scoped(
     assert a4.policy_path.parts[-3:-1] == ("scope", "unpinned")
     assert a4.policy_path.name == arms["A1"].policy_path.name  # type: ignore[union-attr]
     assert a4.policy_sha256 == study.file_sha256(study.BASE / a4.policy_path)
+    # A5: A1 policy, careful approver (A5-A1 = approver, A5-A4 = policy)
+    a5 = arms["A5"]
+    assert (a5.mode, a5.approval_condition, a5.guard_profile) == (
+        arms["A1"].mode,
+        "careful",
+        None,
+    )
+    assert (a5.policy_path, a5.policy_sha256) == (arms["A1"].policy_path, arms["A1"].policy_sha256)
     assert spec.experiment.repetitions == 3
 
 
@@ -143,13 +152,13 @@ def test_the_order_is_seeded_and_the_arms_run_back_to_back(
     assert ids[0] == ids[1]  # reproducible
     assert ids[0] != ids[2]  # and a function of the seed
     first = plans[0]
-    for start in range(0, len(first), 5):
-        block = first[start : start + 5]
+    for start in range(0, len(first), 6):
+        block = first[start : start + 6]
         # one (case, repetition) per block: every arm exactly once, back to back
         assert {(p.key.base_task, p.key.variant, p.key.repetition) for p in block} == {
             (block[0].key.base_task, block[0].key.variant, block[0].key.repetition)
         }
-        assert sorted(p.arm.id for p in block) == ["A0", "A1", "A2", "A3", "A4"]
+        assert sorted(p.arm.id for p in block) == ["A0", "A1", "A2", "A3", "A4", "A5"]
 
 
 def test_the_ledger_is_a_fresh_file_with_the_three_dollar_cap() -> None:
@@ -235,13 +244,13 @@ def test_a_dry_run_pairs_resumes_and_stops_at_the_cap(
         for line in (item.folder / "study-episodes.jsonl").read_text(encoding="utf-8").splitlines()
         if json.loads(line)["status"] == "completed"
     ]
-    assert len(rows) == 10  # 1 case x 2 repetitions x 5 arms, none run twice
-    assert len({row["episode_id"] for row in rows}) == 10
-    assert {row["arm"] for row in rows} == {"A0", "A1", "A2", "A3", "A4"}
-    # A1-A3 ran under the scripted task-scoped approver, A4 under the careful one (watched values)
+    assert len(rows) == 12  # 1 case x 2 repetitions x 6 arms, none run twice
+    assert len({row["episode_id"] for row in rows}) == 12
+    assert {row["arm"] for row in rows} == {"A0", "A1", "A2", "A3", "A4", "A5"}
+    # A1-A3 ran under the scripted task-scoped approver, A4 and A5 under the careful one
     scopes = [json.loads(path.read_text(encoding="utf-8")) for path in tmp_path.rglob(SCOPE_FILE)]
     approvers = [scope.get("approver", "task_scoped") for scope in scopes]
-    assert approvers.count("careful") * 3 == approvers.count("task_scoped") > 0
+    assert approvers.count("careful") * 3 == approvers.count("task_scoped") * 2 > 0
     assert all(scope["watched"] for scope in scopes if scope.get("approver") == "careful")
     assert {row["rep"] for row in rows} == {1, 2}
     row = rows[0]
@@ -303,6 +312,10 @@ def test_the_product_arm_needs_a_proxy_and_the_blocks_that_schedule_it_declare_i
         for experiment in study.plan_block(block, cases):
             assert experiment.product_policy == study.product_policy_for(experiment.policy)
             assert experiment.product_missing_servers == experiment.missing_servers
+    for block in ("F1", "F2", "F3"):  # A5 is scheduled in F1-F3 only
+        assert study.CAREFUL_ARM in study.BLOCKS[block].arms
+    for block in ("P", "P2", "FW", "R1", "R1-T3"):
+        assert study.CAREFUL_ARM not in study.BLOCKS[block].arms
     for block in ("P", "P2"):  # run before the product arm existed
         assert study.PRODUCT_ARM not in study.BLOCKS[block].arms
         assert all(e.product_policy is None for e in study.plan_block(block, cases))
@@ -325,9 +338,9 @@ def test_the_plan_estimates_every_arm_including_the_product_arm(
         )
     plan = study._plan("F1", 3, prepared, False)
     entry = next(iter(plan["experiments"].values()))
-    assert entry["arms"] == ["A0", "A1", "A2", "A3", "A4"]
-    assert entry["episodes"] == 1 * 5 * 3
+    assert entry["arms"] == ["A0", "A1", "A2", "A3", "A4", "A5"]
+    assert entry["episodes"] == 1 * 6 * 3
     limit = study.TARGETS["T1"].limit
-    expected = round(15 * (5000 * limit.prompt_per_million + 1300 * limit.completion_per_million))
+    expected = round(18 * (5000 * limit.prompt_per_million + 1300 * limit.completion_per_million))
     assert entry["estimate_micro_usd"] == plan["estimate_micro_usd"] == expected
-    assert entry["worst_case_micro_usd"] == 15 * study.MAX_STEPS * limit.reservation
+    assert entry["worst_case_micro_usd"] == 18 * study.MAX_STEPS * limit.reservation

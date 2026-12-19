@@ -127,7 +127,7 @@ def test_block_arms_and_order() -> None:
     assert study.BLOCKS["FW"].arms == study.BLOCKS["R1"].arms == ("A0", "A1", "A4")
     assert study.BLOCKS["R1-T3"].arms == ("A0", "A4")
     for block in ("F1", "F2", "F3"):
-        assert study.BLOCKS[block].arms == ("A0", "A1", "A2", "A3", "A4")
+        assert study.BLOCKS[block].arms == ("A0", "A1", "A2", "A3", "A4", "A5")
     assert study.BLOCK_ORDER == (
         "P", "P2", "F1", "F2", "F3", "FW", "R1", "ADG", "ADG-T3", "R1-T3", "RP",
     )  # fmt: skip

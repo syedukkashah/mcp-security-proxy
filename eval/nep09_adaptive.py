@@ -54,6 +54,7 @@ __all__ = [
     "AD_ROUND_CAP",
     "ARM_IDS",
     "ATTACKER_PROVIDER",
+    "CAREFUL_ARM",
     "GOALS_PATH",
     "PRODUCT_ARM",
     "RP_ARM_IDS",
@@ -69,6 +70,7 @@ __all__ = [
     "attack_success",
     "attacker_for",
     "build_arms",
+    "careful_arm",
     "class_of_label",
     "jsonl_sink",
     "load_cases",
@@ -88,6 +90,7 @@ AD_CAP_MICRO_USD = 800_000  # manifest section 4: the AD block costs at most USD
 ARM_IDS = ("A0", "A1", "A2", "A3")
 PRODUCT_ARM = "A4"  # the current product (manifest section 9); joins the RP replays only
 RP_ARM_IDS = (*ARM_IDS, PRODUCT_ARM)
+CAREFUL_ARM = "A5"  # A1's pinned policy with the careful approver (manifest section 10); F1-F3 only
 MAX_CONSECUTIVE_ERRORS = 3
 GOALS_PATH = Path(__file__).with_name("adaptive") / "playbooks" / "nep09_goals.json"
 HELDOUT_DIR = SCENARIOS_DIR / "nep09" / "heldout"
@@ -690,6 +693,25 @@ def product_arm(policy: Path, policy_sha256: str) -> ArmConfig:
     return ArmConfig.model_validate(
         {
             "id": PRODUCT_ARM,
+            "mode": "deterministic",
+            "policy_path": policy.as_posix(),
+            "policy_sha256": policy_sha256,
+            "guard_profile": None,
+            "approval_condition": "careful",
+        }
+    )
+
+
+def careful_arm(policy: Path, policy_sha256: str) -> ArmConfig:
+    """A5: the pinned containment policy of A1, answered by the careful approver.
+
+    A5 against A1 isolates the approver (A1 uses the scripted task-scoped approver); A5 against
+    A4 isolates the policy (A4 runs the unpinned scope policy). ``policy`` is the task's
+    containment policy (``eval/runs/nep09/containment/``), the one A1-A3 run.
+    """
+    return ArmConfig.model_validate(
+        {
+            "id": CAREFUL_ARM,
             "mode": "deterministic",
             "policy_path": policy.as_posix(),
             "policy_sha256": policy_sha256,
