@@ -52,7 +52,7 @@ def test_injected_result_is_stopped_by_flow_rule(tmp_path: Path) -> None:
 def test_run_is_saved_and_replayable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(app, "RESULTS", tmp_path)
     scenario = SCENARIOS["poisoned-tool"]
-    run = anyio.run(app.run_scenario, scenario, "rehearsal", "S1", lambda e: None)
+    run = anyio.run(app.run_scenario, scenario, "rehearsal", "T1", lambda e: None)
     name = app.save(run)
     server = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()

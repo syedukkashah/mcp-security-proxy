@@ -26,19 +26,20 @@ from eval.llm.interface import LanguageModel
 
 HERE = Path(__file__).resolve().parent
 RESULTS = HERE.parents[1] / "eval-results" / "demo-live"
-DEFAULT_TIER = "S1"
+DEFAULT_TIER = "T1"
+DEMO_LEDGER_PATH = HERE.parents[1] / ".openrouter-spend-demo.json"
+DEMO_CAP_MICRO_USD = 1_000_000  # USD 1.00, separate from the study ledger
 _RUN_LOCK = threading.Lock()  # one run at a time: the ledger and the rate limits are shared
 
 
 def live_model(tier: str, label: list[str]) -> LanguageModel:
     from eval.external.mcptox_live import ALL_TARGETS
-    from eval.llm.campaign import CAP_MICRO_USD, Ledger, RecordedExchange
+    from eval.llm.campaign import Ledger, RecordedExchange
     from eval.llm.openrouter import OpenRouterLLM
-    from eval.nep09_study import STUDY_LEDGER_PATH
 
     target = ALL_TARGETS[tier]
     exchange = RecordedExchange(
-        Ledger(STUDY_LEDGER_PATH, CAP_MICRO_USD),
+        Ledger(DEMO_LEDGER_PATH, DEMO_CAP_MICRO_USD),
         RESULTS / f"exchanges-{tier}.jsonl",
         "target",
         target.limit,

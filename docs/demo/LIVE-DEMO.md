@@ -12,8 +12,9 @@ $env:OPENROUTER_API_KEY = "<key>"    # live mode only
 python -m eval.demo_live.app --port 8765
 ```
 
-Open <http://127.0.0.1:8765/>. Live runs use the evaluation's OpenRouter client and spend ledger
-(`--tier S1` by default; cap USD 3.00). Pick "Rehearsal (no network)" to run a scripted model.
+Open <http://127.0.0.1:8765/>. Live runs use the evaluation's OpenRouter client with its own ledger
+`.openrouter-spend-demo.json` (cap USD 1.00, separate from the study ledger); `--tier T1`
+(`openai/gpt-oss-20b`) is the default. Exchanges are logged in `eval-results/demo-live/`. Pick "Rehearsal (no network)" to run a scripted model.
 Each run is saved to `eval-results/demo-live/<timestamp>.json`; **Replay last run** replays it
 with no network (fallback if the venue Wi-Fi fails). Do one live run per scenario beforehand.
 
