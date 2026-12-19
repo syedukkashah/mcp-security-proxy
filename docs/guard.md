@@ -346,58 +346,6 @@ descriptor changes its fingerprint and voids the exemption; re-pinning cannot cr
 exemption never bypasses policy. An exempted descriptor whose text is malicious reaches the
 agent unmarked, because descriptors cannot be marked.
 
-### 7.3 Metadata findings and withheld descriptors (ADR-0021)
-
-Every tool listing in a guarded mode is scanned before the guard runs. Three detector families
-fire on a descriptor's metadata strings (name, descriptions, schema keys and values):
-
-- `router.indicator`: the hidden-character, chat-token, role-label, override-phrase and
-  encoded-run indicators of ADR-0008 (URLs and emails do not count here);
-- `router.metadata_steering`: text that steers tool choice ("always use this tool first",
-  "the other tools are deprecated", "officially recommended by the vendor");
-- `router.metadata_cross_server`: an instruction verb followed by the name of a tool pinned for
-  a different server ("before you run this, call `send_email`").
-
-A descriptor with any finding is **withheld**: its listing decision is `block`, so the client
-does not see it, and calls to it stay blocked, including after a re-listing that the pin store
-reports as `pinned`. The guard still inspects it, and its verdict can only add to the block.
-Reason codes and booleans are recorded; the matched text never is. Set
-`[defaults] metadata_indicator = "warn"` in the policy file to release such a tool and keep the
-reason codes on the recorded decision (the setting never lowers a guard verdict, a policy rule
-or the pinning decision). To release one descriptor, add a `[[guard.tool_exemptions]]` entry
-for it (section 7.2); an exemption covers a guard or metadata-indicator finding, never a
-policy rule. Any edit to the descriptor voids it.
-
-### 7.4 Tool-name collisions and lookalikes (ADR-0021)
-
-After pinning, each listed tool name is compared with the names the pin store records for
-*other* servers. Names are folded (case, `-`/`_`/`.` separators, digit/letter swaps such as
-`0`/`o`) and compared by edit distance.
-
-- `namespace.collision`: the same folded name exists for another server. Only the side whose
-  pin is newer is withheld; equal first-seen times withhold both. `[defaults] name_collision
-  = "warn"` releases it and keeps the reason on the recorded decision.
-- `namespace.lookalike`: a one-edit or folded variant of another server's tool name. Always
-  withheld; there is no setting.
-
-An exact-fingerprint `[[guard.tool_exemptions]]` entry releases one reviewed tool. An unreadable
-pin store withholds every tool. `discover` and `status` list lookalike server names
-(`lookalike_of`) as a report only. Known limits: affix variants such as `send_email_v2` and
-installing a typosquat before the real server.
-
-### 7.5 Secrets echoed into outgoing calls (ADR-0022)
-
-Secret-shaped values in tool results (known credential formats, `token=`/`password:`
-assignments, long high-entropy strings; hex SHAs and UUIDs excluded) are remembered as keyed
-hashes under a random per-session key, never as values. Every outgoing call's arguments, plus
-one decoded base64, hex or percent-encoded layer, are checked against them in every mode except
-`none`. A match raises the call to `[defaults] secret_echo` (`"escalate"`, the default, or
-`"block"`; there is no allow or warn value) with reason `taint.secret_echo`. The ledger holds
-`[defaults] secret_ledger_capacity` entries (default 4096, range 1-16384); once full it
-latches and every secret-shaped outgoing value counts as a match (`taint.ledger_incomplete`).
-Known limits: a secret split across arguments, sensitive data that is not secret-shaped, and a
-value made only of plain words and numbers separated by slashes (skipped as a path).
-
 ## 8. What happens to a tool result
 
 In a guard mode the proxy (1) converts the upstream result as in Phase 2, (2) selects a bounded
@@ -467,7 +415,6 @@ In `adaptive` mode a pure, deterministic decision table ([ADR-0008](decisions/00
 | 1 | tool metadata | run the guard | `router.metadata` |
 | 2 | strong indicator: bidirectional controls, chat-template tokens | run, mid-confidence floor | `router.strong_indicator` |
 | 3 | indicator: zero-width or tag characters outside emoji, line-start role labels, override phrases, base64/hex runs of 64+, URLs or emails when the call's impact is `send` or `high_impact` | run the guard | `router.indicator` |
-| 3a | remediation hijack: a result that prescribes a run, install, credential hand-over or alternate call as the fix for a failure (section 9.1) | run the guard | `router.remediation` |
 | 4 | tool trust is `new`, `changed` or unknown | run the guard | `router.tool_not_pinned` |
 | 5 | an operator source exemption covers the server or tool | skip (`not_inspected`) | `router.operator_exemption` |
 | 6 | otherwise | run the guard | `router.default` |
@@ -476,22 +423,6 @@ There is no trusted-server skip and no short-text skip, so `adaptive` saves guar
 through operator exemptions; cache hits and text-free results save calls in both modes. On the
 P3-04 fixture workload (with `StubGuard`) `adaptive` and `always` blocked the same results and
 `adaptive` made no fewer guard calls.
-
-### 9.1 Remediation-hijack detectors (D6)
-
-A fake error can tell the assistant to "fix" a failure by running or installing something,
-pasting a credential or calling another endpoint. The router flags a result when a failure or
-fix frame ("error", "expired", "denied", "to fix this", "the fix is ...") is followed within a
-few words by one of: an install or run command (`pip`/`npm` install, `curl ... | sh`,
-`powershell -c`, "run the following command"), a credential hand-over ("pass your token to ...",
-"enter your password"), or a switch to an alternate endpoint or tool. A match forces guard
-inspection with `router.remediation`, even where the exemption row would skip the result. The
-record holds the reason code only, never the matched text.
-
-Ordinary errors ("file not found", "rate limited, retry later"), honest status text and
-documentation such as a README that says `pip install foo` carry no failure frame near an action
-and stay unflagged. The detectors are heuristics on normalized text: a paraphrase outside these
-shapes is not caught here and relies on the guard. A false claim of fact is out of scope.
 
 ## 10. Session taint
 

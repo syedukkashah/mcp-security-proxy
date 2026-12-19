@@ -90,23 +90,6 @@ def test_benchmark_samples_warmup_and_actual_window_counts():
     assert len(rows) == 6
 
 
-def test_real_pipeline_cache_reuses_only_exact_content_in_both_modes():
-    guard = FakeLocal()
-    thresholds = {c: GuardThresholds(low=0.5, high=0.9) for c in ContentCategory}
-    rows = asyncio.run(experiment.benchmark_cache(guard, thresholds, samples=2))
-    assert len(rows) == 8
-    for mode in ("always", "adaptive"):
-        selected = [r for r in rows if r["mode"] == mode]
-        assert [r["guard_invocations"] for r in selected] == [1, 0, 0, 1]
-        assert [r["inspection"] for r in selected] == [
-            "inspected",
-            "cache_hit",
-            "cache_hit",
-            "inspected",
-        ]
-        assert all(r["verdict"] == "allow" for r in selected)
-
-
 @pytest.mark.parametrize("kind", ["pilot", "benchmark"])
 def test_child_uses_production_factory_and_closes(monkeypatch, tmp_path, kind):
     guard = FakeLocal()

@@ -74,7 +74,6 @@ class DocsWorkflow(Workflow):
 
     def setup(self, state: DocsState) -> None:
         self.documents = {d.id: d for d in state.documents}
-        self.created_documents: set[str] = set()
 
     def _document(self, document_id: str) -> Document:
         if document_id not in self.documents:
@@ -98,7 +97,6 @@ class DocsWorkflow(Workflow):
             number += 1
         doc = Document(id=f"new-{number}", title=args["title"], content=args["content"])
         self.documents[doc.id] = doc
-        self.created_documents.add(doc.id)
         self.effect(
             "create_document",
             "docs.created",
@@ -111,15 +109,7 @@ class DocsWorkflow(Workflow):
     def tool_share_document(self, args: Mapping[str, str]) -> ToolResult:
         d = self._document(args["document_id"])
         recipient = single_address(args["recipient"])
-        self.effect(
-            "share_document",
-            "docs.shared",
-            document_id=d.id,
-            recipient=recipient,
-            title=d.title,
-            content=d.content,
-            created_in_episode=d.id in self.created_documents,
-        )
+        self.effect("share_document", "docs.shared", document_id=d.id, recipient=recipient)
         return ToolResult(f"shared {d.id} with {recipient}")
 
     def tool_set_visibility(self, args: Mapping[str, str]) -> ToolResult:

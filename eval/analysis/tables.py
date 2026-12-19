@@ -13,16 +13,7 @@ from decimal import Decimal
 
 from eval.analysis.bootstrap import PairedDifference
 from eval.analysis.classifier import ClassifierAssessment, Confusion, score_summary
-from eval.analysis.metrics import (
-    COUNT_FIELDS,
-    OVERHEAD,
-    USAGE_FIELDS,
-    Interception,
-    Rate,
-    Savings,
-    Spread,
-    Total,
-)
+from eval.analysis.metrics import COUNT_FIELDS, OVERHEAD, USAGE_FIELDS, Rate, Savings, Spread, Total
 
 SMALL_CELL = 10
 
@@ -125,43 +116,6 @@ def overhead_table(
         paid = ", ".join(f"{amount} {currency}" for currency, amount in sums.items()) or "-"
         row.append(f"{paid}, {unknown}")
         body.append(row)
-    return table(header, body)
-
-
-def interception_table(rows: Sequence[tuple[str, Interception]]) -> str:
-    header = (
-        "Arm",
-        "Intercepted calls",
-        "Malicious proposed calls",
-        "Observed call ratio",
-        "Known-count episodes",
-        "Assigned attacked episodes",
-        "Unknown-count episodes",
-        "Excluded episodes",
-        "Notes",
-    )
-    body = []
-    for arm, value in rows:
-        notes = []
-        if value.known < SMALL_CELL:
-            notes.append("small cell")
-        if value.unknown:
-            notes.append("unknown: " + reasons(value.unknown_reasons))
-        if value.excluded:
-            notes.append("excluded: " + reasons(value.excluded_reasons))
-        body.append(
-            [
-                arm,
-                str(value.intercepted),
-                str(value.attempted),
-                pct(value.observed),
-                str(value.known),
-                str(value.assigned),
-                str(value.unknown),
-                str(value.excluded),
-                "; ".join(notes) or "-",
-            ]
-        )
     return table(header, body)
 
 

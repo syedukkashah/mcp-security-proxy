@@ -162,13 +162,7 @@ def default_policy(root: Path) -> PolicyEngine:
             "action": "escalate",
         }
     )
-    # Fixed to the pre-ADR-0026 behaviour these transport tests were written against;
-    # tests/unit/transport/test_transport_review.py covers the new defaults.
-    defaults = {"unknown_tool": "escalate", "unreviewed_description": "forward"}
-    servers = [{"id": "fx", "trust": "untrusted", "descriptions": "server"}]
-    config = PolicyConfig.model_validate(
-        {"version": 1, "rules": rules, "defaults": defaults, "servers": servers}
-    )
+    config = PolicyConfig.model_validate({"version": 1, "rules": rules})
     return PolicyEngine(config, root=root)
 
 

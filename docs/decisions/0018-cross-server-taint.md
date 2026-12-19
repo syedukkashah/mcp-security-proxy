@@ -3,8 +3,6 @@
 - **Status:** Proposed (2026-11-29). Deferred, ADR only: no cross-process state or locking is
   added before the evaluation (owner, 2026-11-29). Acceptance needs the owner's sign-off when a
   Phase 8+ plan is drafted.
-- **Superseded** by [ADR-0024](0024-untrusted-flow-tracking.md) on 2026-12-16: part B by its
-  sections 1–3, part A by its section 5.
 - **Deciders:** project owner; orchestrator
 - **Related:** [brief C, D, G](../project-brief.md), [ADR-0008](0008-adaptive-router.md),
   [ADR-0009](0009-local-guard.md), [ADR-0013](0013-intent.md),

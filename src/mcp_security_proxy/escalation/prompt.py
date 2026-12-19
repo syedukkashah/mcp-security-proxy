@@ -9,9 +9,7 @@ one fixed text from ``REASON_TEXTS``; nothing outside the approval basis is disp
 
 Nothing is ever cut. If one rendered value exceeds ``MAX_VALUE_CHARS`` or the whole message
 exceeds ``MAX_MESSAGE_CHARS`` (both counted after escaping, template included),
-``build_prompt`` returns ``None`` and the call cannot be approved with a form. The one
-exception is ``flow_lines``, the terminal-only flow section (ADR-0024), which cuts with a
-visible note.
+``build_prompt`` returns ``None`` and the call cannot be approved with a form.
 
 The message contains the code: it is shown to the client, never logged.
 """
@@ -19,23 +17,16 @@ The message contains the code: it is shown to the client, never logged.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 
-from mcp_security_proxy.core import ApprovalSubject, Decision, FlowTaint
+from mcp_security_proxy.core import ApprovalSubject
 
 __all__ = [
     "FIELD_NAME",
-    "FLOW_CODE",
-    "MAX_FLOW_TEXT_CHARS",
     "MAX_MESSAGE_CHARS",
     "MAX_VALUE_CHARS",
     "REASON_TEXTS",
-    "SCOPE_CODE",
-    "TERMINAL_ONLY_CODES",
     "build_prompt",
     "escape",
-    "flow_lines",
-    "out_of_scope_lines",
 ]
 
 FIELD_NAME = "approval_code"  # the form's one required string field
@@ -56,19 +47,7 @@ REASON_TEXTS: dict[str, str] = {
     ),
     "provenance.destination_observed": "A destination was first observed locally in tool content.",
     "provenance.coverage_incomplete": "Destination provenance coverage is incomplete.",
-    "scope.unnamed_sensitive_value": (
-        "A sensitive argument value is not named in your request or the policy."
-    ),
-    "policy.sensitive_unjudgeable": "A sensitive argument value could not be checked.",
-    "flow.untrusted_to_sink": (
-        "This call sends free text after the session read untrusted content."
-    ),
 }
-SCOPE_CODE = "scope.unnamed_sensitive_value"  # never answerable by an in-chat form (ADR-0023)
-FLOW_CODE = "flow.untrusted_to_sink"  # never answerable by an in-chat form (ADR-0024)
-# Escalations an agent client could answer itself: terminal only, whatever the settings say.
-TERMINAL_ONLY_CODES = frozenset({SCOPE_CODE, FLOW_CODE})
-MAX_FLOW_TEXT_CHARS = 1024  # one free-text value or name shown in the flow section
 _GENERIC_REASON = "Another check requires approval for this call."
 _NO_FINGERPRINT = "unavailable (the tool was never listed)"
 _INDENT = "  "
@@ -87,79 +66,6 @@ def escape(value: object) -> str:
     return text.replace("\x7f", "\\u007f")
 
 
-def out_of_scope_lines(decision: Decision) -> list[str]:
-    """One fixed ``Out of scope: <argument>`` line per scope reason, argument names only.
-
-    The name is the operator's policy label, escaped like every other label; no value is shown
-    here (values appear only in the arguments section).
-    """
-    names = sorted(
-        {r.argument for r in decision.reasons if r.code == SCOPE_CODE and r.argument is not None}
-    )
-    return [f"Out of scope: {escape(name)}" for name in names]
-
-
-def _cut(text: str) -> str:
-    """``text`` limited to ``MAX_FLOW_TEXT_CHARS``, with a visible note when it was cut."""
-    if len(text) <= MAX_FLOW_TEXT_CHARS:
-        return text
-    return (
-        f"{text[:MAX_FLOW_TEXT_CHARS]} ... [cut: {len(text) - MAX_FLOW_TEXT_CHARS} more characters]"
-    )
-
-
-def _age(seconds: float) -> str:
-    whole = max(0, int(seconds))
-    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
-        if whole >= size:
-            return f"{whole // size}{unit}"
-    return f"{whole}s"
-
-
-def flow_lines(subject: ApprovalSubject, now: datetime | None = None) -> list[str]:
-    """The ``flow.untrusted_to_sink`` section of the terminal display (ADR-0024 section 4).
-
-    Sources (server, tool, age; a shared-marker or unreadable state says so), the named values
-    of the sink and the free-text arguments as sent, marked untrusted and cut at
-    ``MAX_FLOW_TEXT_CHARS`` with a visible note. Empty when the subject carries no flow evidence.
-    Displayed only: never stored or logged. Every agent-controlled string is escaped.
-    """
-    evidence = subject.flow
-    if evidence is None:
-        return []
-    moment = now if now is not None else datetime.now(UTC)
-    assessment = evidence.assessment
-    lines = ["Untrusted sources seen in this session:"]
-    if assessment.state is FlowTaint.SESSION:
-        lines.append("- another server or a built-in tool in this session")
-    elif assessment.state is FlowTaint.UNKNOWN:
-        lines.append("- the flow state could not be read; treated as untrusted")
-    elif not assessment.sources:
-        lines.append("- an untrusted result delivered by this proxy")
-    lines.extend(
-        f"- {escape(f'{source.server_id}/{source.tool_name}')}, "
-        f"{_age((moment - source.seen_at).total_seconds())} ago"
-        for source in assessment.sources
-    )
-    arguments = subject.call.arguments
-    if evidence.named:
-        lines.append("Named values of this call (policy-declared):")
-        lines.extend(
-            f"{_INDENT}{escape(name)}: {_cut(escape(arguments.get(name)))}"
-            for name in evidence.named
-        )
-    if evidence.free_text:
-        lines.append(
-            "Free-text arguments, UNTRUSTED data from the agent's call, shown as sent "
-            f"(each cut at {MAX_FLOW_TEXT_CHARS} characters):"
-        )
-        lines.extend(
-            f"{_INDENT}[untrusted] {_cut(escape(name))}: {_cut(escape(arguments.get(name)))}"
-            for name in evidence.free_text
-        )
-    return lines
-
-
 def build_prompt(subject: ApprovalSubject, code: str) -> str | None:
     """Render the complete form message for ``subject``, or ``None`` if it does not fit."""
     call, decision = subject.call, subject.decision
@@ -176,7 +82,6 @@ def build_prompt(subject: ApprovalSubject, code: str) -> str | None:
     for reason_code in sorted({reason.code for reason in decision.reasons}):
         text = REASON_TEXTS.get(reason_code, _GENERIC_REASON)
         lines.append(f"- {escape(reason_code)}: {text}")
-    lines.extend(out_of_scope_lines(decision))
     if subject.provenance_evidence:
         lines.append("First local observations (not proof of origin or influence):")
         for evidence in subject.provenance_evidence:

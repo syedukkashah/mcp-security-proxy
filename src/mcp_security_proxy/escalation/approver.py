@@ -58,7 +58,7 @@ from mcp_security_proxy.core import (
 )
 from mcp_security_proxy.escalation.code import CODE_LENGTH, new_code
 from mcp_security_proxy.escalation.modes import ApprovalModeController, form_allowed
-from mcp_security_proxy.escalation.prompt import FIELD_NAME, TERMINAL_ONLY_CODES, build_prompt
+from mcp_security_proxy.escalation.prompt import FIELD_NAME, build_prompt
 from mcp_security_proxy.escalation.table import AnswerCheck, ApprovalTable, TableFullError
 
 __all__ = [
@@ -270,10 +270,7 @@ class ElicitationApprover:
                 return reusable
 
         impact = subject.decision.impact
-        scope = any(r.code in TERMINAL_ONLY_CODES for r in subject.decision.reasons)
-        if channel is None or not form_allowed(
-            settings, impact, capable=channel is not None, scope=scope
-        ):
+        if not form_allowed(settings, impact, capable=channel is not None) or channel is None:
             return await self._use_terminal(settings, revision, subject, ctx, basis, False)
 
         code = new_code()

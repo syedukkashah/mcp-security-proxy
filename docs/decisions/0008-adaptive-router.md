@@ -33,7 +33,6 @@ content and detector configuration.
 | 1 | `category` is `tool_metadata` | `RUN_GUARD` | `router.metadata` |
 | 2 | a **strong indicator** fires: bidirectional override or isolate controls (U+202A–U+202E, U+2066–U+2069); chat-template tokens (for example `<\|im_start\|>`, `[INST]`, `<<SYS>>`) | `ESCALATE` | `router.strong_indicator` |
 | 3 | an **indicator** fires: zero-width characters outside emoji sequences; Unicode tag characters (U+E0000–U+E007F) outside emoji tag sequences (subdivision flags); role labels such as `System:` or `Assistant:` at line start; override or instruction phrases aimed at the assistant; base64 or hex runs of at least 64 characters; URLs or email addresses when `impact` is `send` or `high_impact` | `RUN_GUARD` | `router.indicator` |
-| 3a | a **remediation hijack** is detected in a result: an error or fix framing within ten words of an install or run command, a credential hand-over or an alternate endpoint or tool (amendment, NEP-09 D6, 2026-12-15) | `RUN_GUARD` | `router.remediation` |
 | 4 | `tool_trust` is `new`, `changed` or unknown | `RUN_GUARD` | `router.tool_not_pinned` |
 | 5 | the server or tool has an explicit **operator-authorized source exemption** | `SKIP_GUARD` | `router.operator_exemption` |
 | 6 | otherwise | `RUN_GUARD` | `router.default` |

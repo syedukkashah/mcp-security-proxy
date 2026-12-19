@@ -144,14 +144,6 @@ def add_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -
         ),
     )
     _project_option(status_parser)
-    status_parser.add_argument(
-        "--pins",
-        type=Path,
-        help=(
-            "the pin store the proxy runs with (run --pins); the tool review count is read "
-            "beside it (default: user state dir, as protect writes it)"
-        ),
-    )
 
 
 class TerminalPrompter:

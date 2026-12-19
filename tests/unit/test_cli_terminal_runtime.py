@@ -14,8 +14,6 @@ from mcp_security_proxy.escalation.endpoint import new_instance
 from mcp_security_proxy.transport import stdio
 
 POLICY = """version = 1
-[defaults]
-unknown_tool = "escalate"
 [[rules]]
 id = "ask"
 server = "fs"

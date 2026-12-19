@@ -12,8 +12,6 @@ import math
 import uuid
 import zlib
 from collections.abc import Sequence
-from datetime import UTC, datetime
-from typing import Literal
 
 from mcp_security_proxy.core import (
     ApprovalAnswer,
@@ -32,21 +30,16 @@ from mcp_security_proxy.core import (
     DecisionContext,
     DecisionLayer,
     EscalationCode,
-    FlowAssessment,
-    FlowSource,
-    FlowTaint,
     GuardBusyError,
     GuardResult,
     GuardThresholds,
     ImpactClass,
     IntentState,
-    PinnedTool,
     Reason,
     RouteAction,
     RouteDecision,
     RouteRequest,
     SecurityEvent,
-    SensitiveValue,
     ToolCall,
     ToolDescriptor,
     ToolInspectionRecord,
@@ -136,16 +129,7 @@ class FakePolicy:
         call_result: object = None,
         tool_error: Exception | None = None,
         call_error: Exception | None = None,
-        sensitive: tuple[SensitiveValue, ...] = (),
-        declared: frozenset[str] = frozenset(),
-        trust: Literal["trusted", "untrusted"] = "trusted",
-        output: Literal["trusted", "untrusted"] = "trusted",
     ) -> None:
-        self.sensitive = sensitive
-        self.declared = declared
-        self.trust: Literal["trusted", "untrusted"] = trust
-        self.output: Literal["trusted", "untrusted"] = output
-        self.sensitive_requests: list[ToolCall] = []
         self.tool_result = tool_result if tool_result is not None else make_decision(Verdict.ALLOW)
         self.call_result = call_result if call_result is not None else make_decision(Verdict.ALLOW)
         self.tool_error = tool_error
@@ -162,22 +146,6 @@ class FakePolicy:
         if self.tool_error is not None:
             raise self.tool_error
         return self.tool_result  # type: ignore[return-value]
-
-    def sensitive_values(self, call: ToolCall) -> tuple[SensitiveValue, ...]:
-        self.sensitive_requests.append(call)
-        return self.sensitive
-
-    def sensitive_arguments(self, call: ToolCall) -> frozenset[str]:
-        return self.declared
-
-    def server_trust(self, server_id: str) -> Literal["trusted", "untrusted"]:
-        return self.trust
-
-    def result_trust(self, call: ToolCall) -> Literal["trusted", "untrusted"]:
-        return self.output
-
-    def descriptions(self, server_id: str) -> Literal["server", "schema"]:
-        return "server" if self.trust == "trusted" else "schema"
 
     def evaluate_call(
         self,
@@ -201,12 +169,10 @@ class FakeIdentityStore:
         *,
         by_name: dict[str, object] | None = None,
         error: Exception | None = None,
-        pinned: tuple[PinnedTool, ...] = (),
     ) -> None:
         self.status = status
         self.by_name = by_name or {}
         self.error = error
-        self.pinned = pinned
         self.checked: list[ToolDescriptor] = []
         self.repinned: list[ToolDescriptor] = []
 
@@ -218,11 +184,6 @@ class FakeIdentityStore:
 
     def repin(self, descriptor: ToolDescriptor) -> None:
         self.repinned.append(descriptor)
-
-    def pinned_tools(self) -> tuple[PinnedTool, ...]:
-        if self.error is not None:
-            raise self.error
-        return self.pinned
 
 
 class FakeInspectionStore:
@@ -373,23 +334,11 @@ class FakeIntentSource:
         *,
         by_name: dict[str, object] | None = None,
         error: Exception | None = None,
-        unnamed: tuple[SensitiveValue, ...] | None = None,
     ) -> None:
         self.state = state
         self.by_name = by_name or {}
         self.error = error
-        self.unnamed_result = unnamed
-        self.unnamed_requests: list[tuple[tuple[SensitiveValue, ...], DecisionContext]] = []
         self.calls: list[tuple[ToolCall, DecisionContext]] = []
-
-    def unnamed(
-        self, values: Sequence[SensitiveValue], ctx: DecisionContext
-    ) -> tuple[SensitiveValue, ...] | None:
-        self.unnamed_requests.append((tuple(values), ctx))
-        return self.unnamed_result
-
-    def observe_result(self, call: ToolCall, texts: Sequence[str], ctx: DecisionContext) -> None:
-        return None
 
     def assess(self, call: ToolCall, ctx: DecisionContext) -> IntentState:
         self.calls.append((call, ctx))
@@ -600,23 +549,3 @@ class PlanningGuard(LocalGuard):
 def all_thresholds(low: float = 0.5, high: float = 0.9) -> dict[ContentCategory, GuardThresholds]:
     """The same thresholds for every content category."""
     return {category: GuardThresholds(low=low, high=high) for category in ContentCategory}
-
-
-class FakeFlowState:
-    """In-memory ``FlowState``: ``state`` is returned as is; ``marks`` records every mark."""
-
-    def __init__(self, state: FlowTaint = FlowTaint.CLEAN) -> None:
-        self.state = state
-        self.marks: list[tuple[str, str, DecisionContext]] = []
-
-    def mark(self, server_id: str, tool_name: str, ctx: DecisionContext) -> None:
-        self.marks.append((server_id, tool_name, ctx))
-        if self.state is FlowTaint.CLEAN:
-            self.state = FlowTaint.LOCAL
-
-    def assess(self, ctx: DecisionContext) -> FlowAssessment:
-        sources = tuple(
-            FlowSource(server_id=server, tool_name=tool, seen_at=datetime(2026, 12, 16, tzinfo=UTC))
-            for server, tool, _ in reversed(self.marks[-8:])
-        )
-        return FlowAssessment(state=self.state, sources=sources)

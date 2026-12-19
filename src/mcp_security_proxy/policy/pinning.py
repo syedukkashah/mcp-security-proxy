@@ -19,7 +19,7 @@ from typing import Annotated, Literal
 import platformdirs
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from mcp_security_proxy.core import PinnedTool, ToolDescriptor, TrustStatus
+from mcp_security_proxy.core import ToolDescriptor, TrustStatus
 
 _Key = Annotated[str, Field(min_length=1)]
 
@@ -108,59 +108,35 @@ class JsonPinStore:
 
     def repin(self, descriptor: ToolDescriptor) -> None:
         document = self._read()
-        tools = document.pins.setdefault(descriptor.server_id, {})
-        existing = tools.get(descriptor.name)
-        # first_seen records the first sighting of the name; accepting a new fingerprint must
-        # not make an established tool look newer than a later copycat (ADR-0021).
-        first_seen = existing.first_seen if existing is not None else datetime.now(UTC).isoformat()
-        tools[descriptor.name] = _Pin(fingerprint=descriptor.fingerprint(), first_seen=first_seen)
+        document.pins.setdefault(descriptor.server_id, {})[descriptor.name] = _Pin(
+            fingerprint=descriptor.fingerprint(), first_seen=datetime.now(UTC).isoformat()
+        )
         self._write(document)
 
-    def pinned_tools(self) -> tuple[PinnedTool, ...]:
-        document = self._read()
-        return tuple(
-            PinnedTool(
-                server_id=server_id,
-                tool_name=tool_name,
-                first_seen=datetime.fromisoformat(pin.first_seen),
-            )
-            for server_id, tools in sorted(document.pins.items())
-            for tool_name, pin in sorted(tools.items())
-        )
-
     def _write(self, document: _Document) -> None:
+        temporary: Path | None = None
         try:
-            write_json_atomically(self.path, document.model_dump(mode="json"))
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self.path.parent,
+                prefix=f".{self.path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as stream:
+                temporary = Path(stream.name)
+                json.dump(document.model_dump(mode="json"), stream, indent=2, sort_keys=True)
+                stream.write("\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            # The handle is closed before replace, as required on Windows.
+            os.replace(temporary, self.path)
         except (OSError, ValueError):
             raise PinStoreError(f"Cannot write pin store: {self.path}") from None
-
-
-def write_json_atomically(path: Path, payload: object) -> None:
-    """Replace ``path`` with ``payload`` as JSON through a synced temporary file.
-
-    Raises ``OSError`` or ``ValueError``; callers translate them into their own store error.
-    """
-    temporary: Path | None = None
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as stream:
-            temporary = Path(stream.name)
-            json.dump(payload, stream, indent=2, sort_keys=True)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        # The handle is closed before replace, as required on Windows.
-        os.replace(temporary, path)
-    finally:
-        if temporary is not None:
-            # Preserve the original write error; cleanup is best effort if
-            # the filesystem itself refuses deletion.
-            with suppress(OSError):
-                temporary.unlink(missing_ok=True)
+        finally:
+            if temporary is not None:
+                # Preserve the original write error; cleanup is best effort if
+                # the filesystem itself refuses deletion.
+                with suppress(OSError):
+                    temporary.unlink(missing_ok=True)

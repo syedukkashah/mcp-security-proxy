@@ -13,7 +13,6 @@ from mcp_security_proxy.core import (
     DecisionLayer,
     ImpactClass,
     Reason,
-    SensitiveValue,
     ToolCall,
     ToolDescriptor,
     TrustStatus,
@@ -21,23 +20,16 @@ from mcp_security_proxy.core import (
     combine_verdicts,
     max_impact,
 )
-from mcp_security_proxy.core.scope import canonical, forms
 from mcp_security_proxy.policy.constraints import constraint_satisfied
 from mcp_security_proxy.policy.loader import load_policy
 from mcp_security_proxy.policy.matching import matching_rules
-from mcp_security_proxy.policy.model import PolicyConfig, SensitiveArgument
+from mcp_security_proxy.policy.model import PolicyConfig
 
 _RULE_MESSAGES = {
     Verdict.ALLOW: "A matching policy rule permits the operation.",
     Verdict.ESCALATE: "A matching policy rule requires approval.",
     Verdict.BLOCK: "A matching policy rule prohibits the operation.",
 }
-
-
-def _call_forms(declaration: SensitiveArgument, call: ToolCall) -> tuple[str, ...]:
-    """Normalised forms of the call's value; empty if it is missing, not a string or unjudgeable."""
-    value = call.arguments.get(declaration.argument)
-    return forms(declaration.kind, value) if isinstance(value, str) else ()
 
 
 class PolicyEngine:
@@ -64,54 +56,10 @@ class PolicyEngine:
                 return server.trust
         return "untrusted"
 
-    def result_trust(self, call: ToolCall) -> Literal["trusted", "untrusted"]:
-        if self.server_trust(call.server_id) == "untrusted":
-            return "untrusted"
-        unmarked = self._config.defaults.unmarked_output
-        rules = matching_rules(self._config, call.server_id, call.tool_name)
-        if not rules:
-            return unmarked
-        if all((rule.output or unmarked) == "trusted" for rule in rules):
-            return "trusted"
-        return "untrusted"
-
-    def descriptions(self, server_id: str) -> Literal["server", "schema"]:
-        for server in self._config.servers:
-            if server.id == server_id and server.descriptions is not None:
-                return server.descriptions
-        return "server" if self.server_trust(server_id) == "trusted" else "schema"
-
-    def unreviewed_description(self) -> Literal["neutral", "forward"]:
-        return self._config.defaults.unreviewed_description
-
-    def sensitive_arguments(self, call: ToolCall) -> frozenset[str]:
-        return frozenset(
-            declaration.argument
-            for rule in matching_rules(self._config, call.server_id, call.tool_name)
-            for declaration in rule.sensitive
-        )
-
     def evaluate_tool(
         self, descriptor: ToolDescriptor, trust: TrustStatus, ctx: DecisionContext
     ) -> Decision:
         return self._evaluate(descriptor.server_id, descriptor.name, descriptor, trust, None)
-
-    def sensitive_values(self, call: ToolCall) -> tuple[SensitiveValue, ...]:
-        found: list[SensitiveValue] = []
-        for rule in matching_rules(self._config, call.server_id, call.tool_name):
-            for declaration in rule.sensitive:
-                call_forms = _call_forms(declaration, call)
-                if not call_forms:
-                    continue  # unjudgeable: evaluate_call blocks it
-                # One-directional (core.scope): only a pinned value's canonical form counts.
-                pinned = {canonical(declaration.kind, value) for value in declaration.values}
-                if pinned.isdisjoint(call_forms):
-                    entry = SensitiveValue(
-                        argument=declaration.argument, kind=declaration.kind, forms=call_forms
-                    )
-                    if entry not in found:
-                        found.append(entry)
-        return tuple(found)
 
     def evaluate_call(
         self,
@@ -176,21 +124,16 @@ class PolicyEngine:
                 )
             if call is not None:
                 for rule in rules:
-                    violations: list[Verdict] = []
-                    for constraint in rule.constraints:
-                        value = call.arguments.get(constraint.argument)
-                        if not constraint_satisfied(
-                            constraint, value, root=self._root, windows_paths=self._windows_paths
-                        ):
-                            # A missing or non-string argument cannot be judged: always block.
-                            escalate = constraint.on_violation == "escalate"
-                            violations.append(
-                                Verdict.ESCALATE
-                                if escalate and isinstance(value, str)
-                                else Verdict.BLOCK
-                            )
-                    if violations:
-                        verdict = combine_verdicts(verdict, *violations)
+                    if any(
+                        not constraint_satisfied(
+                            constraint,
+                            call.arguments.get(constraint.argument),
+                            root=self._root,
+                            windows_paths=self._windows_paths,
+                        )
+                        for constraint in rule.constraints
+                    ):
+                        verdict = combine_verdicts(verdict, Verdict.BLOCK)
                         reasons.append(
                             Reason(
                                 code="policy.constraint_violation",
@@ -198,17 +141,6 @@ class PolicyEngine:
                                 rule_id=rule.id,
                             )
                         )
-                    for declaration in rule.sensitive:
-                        if not _call_forms(declaration, call):
-                            verdict = combine_verdicts(verdict, Verdict.BLOCK)
-                            reasons.append(
-                                Reason(
-                                    code="policy.sensitive_unjudgeable",
-                                    message="A sensitive argument is missing or cannot be judged.",
-                                    rule_id=rule.id,
-                                    argument=declaration.argument,
-                                )
-                            )
         if trust == TrustStatus.CHANGED:
             verdict = combine_verdicts(verdict, Verdict(self._config.defaults.changed_tool))
             reasons.append(
