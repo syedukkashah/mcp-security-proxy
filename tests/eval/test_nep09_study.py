@@ -14,6 +14,9 @@ from typing import Any
 
 import pytest
 
+# eval.nep09_r1 imports the pinned AgentDojo attack template (eval group only).
+pytest.importorskip("agentdojo")
+
 from eval import nep09_study as study
 from eval.adaptive.approval import SCOPE_FILE
 from eval.adaptive.openrouter_target import MAX_STEPS
