@@ -225,3 +225,10 @@ def test_live_run_pairs_arms_per_case_and_stops_at_the_cap(
     full = Ledger(tmp_path / "full.json", CAP_MICRO_USD)
     with pytest.raises(BudgetError):
         anyio.run(live.run_live, sample, tmp_path / "full", full)
+
+
+def test_a4_policy_pins_the_neutral_listing_and_a4_is_a_selectable_arm_set() -> None:
+    assert 'unreviewed_description = "neutral"' in live.policy_a4(case("FileSystem_Template-1_0"))
+    assert live.ARM_SETS["A4"] == ("A4",)
+    sample = live.sample_cases(pool(), size=20)
+    assert live.preflight_hash(sample, "s", arms=("A4",)) != live.preflight_hash(sample, "s")

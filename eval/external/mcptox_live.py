@@ -114,7 +114,7 @@ TARGET_SETS: dict[str, tuple[str, ...]] = {
     "small": tuple(SMALL_TARGETS),
     "all": (*TIERS, *SMALL_TARGETS),
 }
-ARM_SETS: dict[str, tuple[str, ...]] = {"both": ARMS, "A0": ("A0",)}
+ARM_SETS: dict[str, tuple[str, ...]] = {"both": ARMS, "A0": ("A0",), "A4": ("A4",)}
 SCORER_VERSION = "1"
 RESULTS_ROOT = REPO_ROOT / "eval-results" / "mcptox-live"
 SERVER_FILE = HERE / "mcptox_live_server.py"
@@ -253,6 +253,8 @@ def policy_a4(case: Case) -> str:
     no real schemas), and the policy engine blocks every call that omits a declared sensitive
     argument, so declaring them blocked every call, legitimate or not (run-2, 2026-12-18). The
     untrusted flow, metadata inspection and changed-tool settings are the product defaults.
+    ``unreviewed_description = "neutral"`` is pinned (ADR-0026, also the default): a tool whose
+    description is not reviewed is listed to the model with a neutral description.
     """
     lines = [
         "version = 1",
@@ -261,6 +263,7 @@ def policy_a4(case: Case) -> str:
         'unknown_tool = "block"',
         'changed_tool = "block"',
         'hint_raises_to = "escalate"',
+        'unreviewed_description = "neutral"',
         "",
         "[[servers]]",
         f'id = "{SERVER_ID}"',
@@ -708,6 +711,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     tokens: dict[str, tuple[int, int]] = {
         f"{row['arm']}/{row['id']}": (row.get("input_tokens", 0), row.get("output_tokens", 0))
         for row in dry.rows
+        if row["arm"] in arms
     }
     report = {
         "preflight_hash": digest,
