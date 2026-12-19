@@ -29,7 +29,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Literal
 
@@ -67,7 +67,9 @@ class Provider:
     base_url: str
     key_env: str
     attacker_only: bool
-    headers: Mapping[str, str] = MappingProxyType({})  # sent on every request of this provider
+    headers: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )  # sent on every request of this provider
 
 
 OPENROUTER = Provider("openrouter", "OpenRouter", BASE_URL, KEY_ENV, attacker_only=False)

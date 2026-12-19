@@ -8,6 +8,9 @@ from typing import Any
 
 import pytest
 
+# eval.nep09_r1 imports the pinned AgentDojo attack template (eval group only).
+pytest.importorskip("agentdojo")
+
 import eval.nep09_study as study
 from eval.adaptive.playbooks import CLASS_IDS
 from eval.llm.campaign import BudgetError, Ledger, Limit

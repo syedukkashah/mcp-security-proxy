@@ -436,10 +436,10 @@ from eval.adaptive.replay import render
 snapshot = Path("docs/demo/recorded-demo.html")
 original = snapshot.read_text(encoding="utf-8")
 prefix = "let D="
-data, _ = json.JSONDecoder().raw_decode(original[original.index(prefix) + len(prefix):])
+data, _ = json.JSONDecoder().raw_decode(original[original.index(prefix) + len(prefix) :])
 assert len(data["episodes"]) == 1171
 updated = render(data)  # Reads the edited template; escapes and scans the data.
-check, _ = json.JSONDecoder().raw_decode(updated[updated.index(prefix) + len(prefix):])
+check, _ = json.JSONDecoder().raw_decode(updated[updated.index(prefix) + len(prefix) :])
 assert check == data  # UI refinements must not alter the recorded observations.
 snapshot.write_text(updated, encoding="utf-8")
 ```
