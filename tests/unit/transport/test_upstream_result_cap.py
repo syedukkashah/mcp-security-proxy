@@ -76,7 +76,7 @@ def test_payload_size_survives_deep_nesting() -> None:
     value: Any = "x" * 10
     for _ in range(100_000):
         value = [value]
-    assert _payload_bytes(value, CAP) == 10
+    assert _payload_bytes(value, CAP) == 100_000 * 3 + 13  # each list: separator + brackets
 
 
 def test_payload_size_stops_once_past_the_limit() -> None:
@@ -91,3 +91,32 @@ def test_policy_default_and_bounds() -> None:
     for bad in (0, -1, 1023, MAX_RESULT_BYTES_LIMIT + 1, True, 4.5, "4096"):
         with pytest.raises(ValidationError):
             PolicyDefaults(max_result_bytes=bad)  # type: ignore[arg-type]
+
+
+def _structured(request_id: int, structured: Any) -> SessionMessage:
+    result = {"content": [], "structuredContent": structured}
+    return SessionMessage(types.JSONRPCResponse(jsonrpc="2.0", id=request_id, result=result))
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "filler",
+    [1, 1.5, True, None, "", {}, []],
+    ids=["int", "float", "bool", "null", "empty-str", "empty-dict", "empty-list"],
+)
+async def test_a_20_mb_array_of_non_text_values_is_refused(filler: Any) -> None:
+    # 10 million items of at least 2 JSON bytes each: 20 MB or more on the wire.
+    refused = await _through(_structured(4, [filler] * 10_000_000))
+    assert isinstance(refused.message, types.JSONRPCError)
+    assert refused.message.id == 4
+
+
+@pytest.mark.anyio
+async def test_a_small_array_of_numbers_passes() -> None:
+    message = _structured(5, [1] * 100_000)
+    assert await _through(message) is message
+
+
+def test_every_node_counts_at_least_one_byte() -> None:
+    assert _payload_bytes([{}, {}, {}], 10**9) >= 3
+    assert _payload_bytes([], 10**9) >= 1

@@ -129,24 +129,31 @@ def _is_too_deep(exc: Exception) -> bool:
 
 
 def _payload_bytes(value: Any, limit: int) -> int:
-    """Bytes of string content (keys and values) in a JSON value; stops once past ``limit``.
+    """Approximate JSON size in bytes of ``value``; stops as soon as it is past ``limit``.
 
-    Iterative, so a deeply nested value cannot exhaust the stack. Numbers and punctuation are
-    not counted: this bounds a result's size, it does not measure the frame exactly.
+    Every visited node counts at least one byte (its separator), so a huge array of numbers,
+    empty strings, dicts or lists cannot pass as size zero. Strings count their UTF-8 bytes plus
+    quotes, containers their brackets, other scalars the length of their text. Iterative, so a
+    deeply nested value cannot exhaust the stack. This bounds a result; it is not exact.
     """
     total = 0
     stack = [value]
     while stack:
+        if total > limit:
+            return total
         item = stack.pop()
+        total += 1
         if isinstance(item, str):
-            total += len(item) if item.isascii() else len(item.encode("utf-8", "replace"))
-            if total > limit:
-                return total
+            total += (len(item) if item.isascii() else len(item.encode("utf-8", "replace"))) + 2
         elif isinstance(item, dict):
+            total += 2
             stack.extend(item.keys())
             stack.extend(item.values())
         elif isinstance(item, list):
+            total += 2
             stack.extend(item)
+        else:
+            total += len(str(item))
     return total
 
 
