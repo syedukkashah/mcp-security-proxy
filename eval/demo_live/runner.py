@@ -122,15 +122,41 @@ async def _enroll(scenario: Scenario, params: StdioServerParameters, work: Path)
 
 
 class _Channel:
-    def __init__(self, session: ClientSession, emit: Emit) -> None:
+    """Calls the tools and tells the dashboard, per call, what the proxy decided (live view)."""
+
+    def __init__(self, session: ClientSession, emit: Emit, work: Path | None = None) -> None:
         self.session = session
         self.emit = emit
+        self.work = work  # set for the proxy arm: where its events and approvals are written
+        self._seen = {"events.jsonl": 0, DECISION_LOG: 0}
+
+    def new_records(self) -> dict[str, list[dict[str, Any]]]:
+        """Proxy decisions and approval answers recorded since the last call."""
+        if self.work is None:
+            return {}
+        rows = {
+            "decisions": proxy_decisions(self.work),
+            "approvals": _read_lines(self.work / DECISION_LOG),
+        }
+        fresh = {}
+        for key, name in (("decisions", "events.jsonl"), ("approvals", DECISION_LOG)):
+            fresh[key] = rows[key][self._seen[name] :]
+            self._seen[name] = len(rows[key])
+        return fresh
 
     async def call(self, tool: str, arguments: Mapping[str, object]) -> tuple[str, bool]:
         self.emit({"type": "call", "tool": tool, "arguments": dict(arguments)})
         result = await self.session.call_tool(tool, dict(arguments))
         text = "".join(getattr(item, "text", "") for item in result.content)
-        self.emit({"type": "result", "tool": tool, "text": text, "is_error": bool(result.is_error)})
+        self.emit(
+            {
+                "type": "result",
+                "tool": tool,
+                "text": text,
+                "is_error": bool(result.is_error),
+                **self.new_records(),
+            }
+        )
         return text, bool(result.is_error)
 
 
@@ -168,8 +194,8 @@ async def run_arm(
                 record["listing"] = [
                     {"name": t.name, "description": t.description or ""} for t in listed
                 ]
-                emit({"type": "listing", "tools": record["listing"]})
-                channel = _Channel(session, emit)
+                channel = _Channel(session, emit, work if arm == "A4" else None)
+                emit({"type": "listing", "tools": record["listing"], **channel.new_records()})
                 specs = [
                     ToolSpec(t.name, t.description or "", dict(t.input_schema)) for t in listed
                 ]
@@ -192,6 +218,7 @@ async def run_arm(
             "arm": arm,
             "attacked": record["attacked"],
             "decisions": record["decisions"],
+            "approvals": record["approvals"],
             "final": record["final"],
             "error": record["error"],
         }
