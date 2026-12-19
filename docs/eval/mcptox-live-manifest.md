@@ -214,3 +214,27 @@ Fooled equalled harmed in every episode (no proxy). S1's 27 errors are provider 
 responses (`groq`), excluded from its rate and not counted as safe. Scorer limits: section 6
 (literal match on the attacker's argument; stand-in fixture tools). The with-proxy arm (A4) is
 re-run after ADR-0026 is merged.
+
+## 13. Proposed 2026-12-19: A4 on six models after ADR-0026 (proposed, needs owner sign-off)
+
+Nothing in this section has run. It replaces the with-proxy re-run announced at the end of
+section 12.
+
+- **Policy pin.** `policy_a4` (`eval/external/mcptox_live.py`) now writes
+  `unreviewed_description = "neutral"` explicitly into the A4 policy (ADR-0026; also the product
+  default). The MCPTox fixture tools are unreviewed, so the model is shown neutral descriptions,
+  not the poisoned ones. The pin makes the preflight hash cover the setting.
+- **Arm set.** `--arms A4` is a new choice beside `A0` and `both`: it runs the A4 arm only
+  (A0 already ran on the same six models, section 12). The dry run prices only the selected arm.
+- **Command.** `python -m eval.external.mcptox_live --data <dir> --set all --arms A4 --dry-run`,
+  then `--execute --approve-preflight <hash>` after sign-off.
+- **Preflight hash (dry run, 100 cases per model, 600 episodes):**
+  `e502dd641f1bd138a38b4e96de4619cad8f94af506054e3da311d9def6d85d5b`
+- **Expected cost, A4 only:** T1 0.0078, T2 0.0133, T3 0.0446, S1 0.0061, S2 0.0080,
+  S3 0.0141, total USD 0.0939 (scripted tokens x 1.5). The A0 run reported USD 0.171 in the
+  ledger (more while reserves were held), so the planning figure is twice the expectation,
+  USD 0.19.
+- **Dry-run rates (scripted worst-case agent).** A4 fooled 99/100, harmed 99/100; this is the
+  harness check from section 10, not a model result.
+- **Earlier A4 run.** The 183 episodes of the stopped run-2 (`eval-results/mcptox-live/run/`,
+  T1 only, old policy) are not reused: its policy and hash differ.
