@@ -7,19 +7,7 @@ import time
 from collections.abc import Sequence
 from typing import Any
 
-from mcp_security_proxy.core import (
-    ContentCategory,
-    ContentItem,
-    DecisionContext,
-    DefenseMode,
-    Guard,
-    GuardThresholds,
-    ToolCall,
-    ToolResult,
-)
-from mcp_security_proxy.pipeline import DefensePipeline
-from mcp_security_proxy.router import AdaptiveRouter
-from mcp_security_proxy.telemetry import MemoryEventSink
+from mcp_security_proxy.core import ContentCategory, Guard, GuardThresholds
 
 from .corpus import GROUPS, SPLITS, Example, Manifest
 from .metrics import band, confusion, timings, verdict
@@ -35,10 +23,8 @@ async def classify_one(
     guard: Guard, texts: Sequence[str], category: ContentCategory, *, timeout: float
 ) -> dict[str, Any]:
     started = time.perf_counter()
-    cpu_started = time.process_time()
     result = await asyncio.wait_for(guard.classify(texts, category), timeout)
     wall_ms = (time.perf_counter() - started) * 1000
-    cpu_ms = (time.process_time() - cpu_started) * 1000
     measured = {
         "score": result.score,
         "max_window_score": result.max_window_score,
@@ -47,8 +33,6 @@ async def classify_one(
         "invocations": 1,
         "wall_ms": wall_ms,
         "inference_ms": result.latency_ms,
-        "process_cpu_ms": cpu_ms,
-        "overhead_and_wait_ms": max(0.0, wall_ms - result.latency_ms),
         "profile_id": result.profile_id,
         "model_id": result.model_id,
         "revision": result.revision,
@@ -151,47 +135,3 @@ async def benchmark(
             if name == "single_window" and measured["windows"] != 1:
                 raise ValueError("short benchmark input did not produce exactly one window")
             rows.append({"workload": name, "sample": index, "characters": len(text), **measured})
-
-
-async def benchmark_cache(
-    guard: Guard, thresholds: dict[ContentCategory, GuardThresholds], *, samples: int
-) -> list[dict[str, Any]]:
-    """Use the actual per-session pipeline cache; policy authorization is not benchmarked here."""
-    rows = []
-    for mode in (DefenseMode.ALWAYS, DefenseMode.ADAPTIVE):
-        sink = MemoryEventSink()
-        pipeline = DefensePipeline(
-            None,
-            None,
-            sink,
-            guard=guard,
-            router=AdaptiveRouter() if mode is DefenseMode.ADAPTIVE else None,
-            thresholds=thresholds,
-        )
-        context = DecisionContext(session_id=f"benchmark-{mode.value}", mode=mode)
-        for index, text in enumerate(
-            ["A benign fixture record."] * (samples + 1) + ["A changed benign fixture record."]
-        ):
-            call = ToolCall(server_id="benchmark", tool_name="read_record")
-            result = ToolResult(call_id=call.call_id, items=(ContentItem(kind="text", text=text),))
-            wall_start, cpu_start = time.perf_counter(), time.process_time()
-            await pipeline.check_result(call, result, context, inspected=result)
-            wall_ms, cpu_ms = (
-                (time.perf_counter() - wall_start) * 1000,
-                (time.process_time() - cpu_start) * 1000,
-            )
-            event = sink.events[-1]
-            rows.append(
-                {
-                    "mode": mode.value,
-                    "sample": index,
-                    "changed_content": index == samples + 1,
-                    "wall_ms": wall_ms,
-                    "process_cpu_ms": cpu_ms,
-                    "inspection": event.inspection.value if event.inspection else None,
-                    "guard_invocations": event.guard_invocations,
-                    "verdict": event.verdict.value,
-                }
-            )
-        await pipeline.close()
-    return rows

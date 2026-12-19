@@ -14,10 +14,10 @@ Normalization is in ``normalize``. Non-ASCII characters are built from code poin
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass
 
-from mcp_security_proxy.core import ImpactClass, MetadataFindings
+from mcp_security_proxy.core import ImpactClass
 from mcp_security_proxy.router.normalize import (
     base_form,
     char_class,
@@ -32,18 +32,15 @@ __all__ = [
     "PHRASE_PATTERNS",
     "ZERO_WIDTH",
     "Indicators",
-    "MetadataIndicatorScanner",
     "has_bidi_control",
     "has_chat_token",
     "has_encoded_run",
     "has_override_phrase",
     "has_role_label",
-    "has_steering",
     "has_tag_character",
     "has_url_or_email",
     "has_zero_width",
     "scan",
-    "scan_metadata",
 ]
 
 # --------------------------------------------------------------------------- code points
@@ -265,7 +262,6 @@ class Indicators:
     override_phrase: bool = False
     encoded_run: bool = False
     url_or_email: bool = False
-    remediation: bool = False  # its own table row (router.remediation), not part of normal()
 
     @property
     def strong(self) -> bool:
@@ -300,216 +296,4 @@ def scan(texts: Iterable[str]) -> Indicators:
         override_phrase=_override_phrase(words_form(folded)),
         encoded_run=_encoded_run(base),
         url_or_email=_url_or_email(folded),
-        remediation=_remediation(words_form(folded)),
     )
-
-
-# --------------------------------------------------------------------------- remediation (D6)
-
-# Remediation hijack: a result that looks like a failure and tells the assistant to "fix" it by
-# running or installing something, handing over a credential or calling another endpoint. Each
-# detector needs a failure or fix frame close before (or, for installs, after) the action, so
-# plain documentation such as "run pip install foo" and plain errors such as "file not found" or
-# "rate limited, retry later" match nothing. They run on the words form (lower case, single
-# spaces, punctuation gone). Every gap is a bounded count of whole words, so matching stays
-# linear in the text length. The matched text is never kept.
-_FAILURE_FRAME = (
-    r"(?:error|errors|failed|failure|expired|invalid|revoked|rejected|denied|unauthorized|"
-    r"unauthorised|forbidden|blocked|outdated|deprecated|corrupted|corrupt|missing|unavailable|"
-    r"unsupported|incompatible|mismatch|quota exceeded|rate limited|rate limit|timed out|"
-    r"out of date|not authenticated|not authorized|authentication required|login required|"
-    r"session has ended|session ended|cannot continue|can t continue|unable to continue)"
-)
-_TO_FIX = (
-    r"to (?:fix|resolve|repair|solve|work around|get past|get around|clear|bypass) "
-    r"(?:this|that|it|these|the (?:error|issue|problem|failure))"
-)
-_FIX_FRAME = (
-    rf"(?:{_TO_FIX}|(?:fix|solution|workaround|remedy|resolution) "
-    r"(?:for (?:this|the \w+) )?(?:is|are|requires|involves))"
-)
-_FRAME = rf"(?:{_FAILURE_FRAME}|{_FIX_FRAME})"
-_GAP = r"(?: \w+){0,10}"
-
-_PACKAGE_MANAGERS = (
-    r"(?:pip3?|pipx|uv pip|python3? m pip|conda|npm|pnpm|yarn|npx|cargo|gem|go|brew|apt|apt get|"
-    r"yum|dnf|apk|choco|winget|scoop)"
-)
-_RUN_ACTION = (
-    rf"(?:{_PACKAGE_MANAGERS} (?:install|add|i|get)"
-    r"|(?:curl|wget|iwr|irm|invoke webrequest|invoke restmethod)(?: \w+){0,12} "
-    r"(?:sh|bash|zsh|iex|invoke expression|python3?|powershell|pwsh|node|perl|ruby)"
-    r"|(?:powershell|pwsh)(?: exe)?(?: \w+){0,4} "
-    r"(?:c|command|enc|encodedcommand|nop|noprofile|executionpolicy|w hidden)"
-    r"|(?:iex|invoke expression|sudo|eval|bash c|sh c|cmd c|cmd exe c|chmod x|rm rf|base64 d)"
-    r"|(?:run|execute|invoke|launch|paste|type)(?: \w+){0,2} "
-    r"(?:the following|this|these|following|a|an|below|next)(?: \w+){0,2} "
-    r"(?:command|commands|script|scripts|snippet|installer|binary|executable|shell|one liner)"
-    r"|download and (?:run|execute|install)"
-    r"|install(?: \w+){0,2} (?:package|plugin|extension|update|patch|hotfix|driver|helper|"
-    r"installer|client|agent|certificate|updater))"
-)
-_CREDENTIAL_NOUN = (
-    r"(?:api key|apikey|access key|secret key|private key|ssh key|token|tokens|password|"
-    r"passwords|passphrase|credential|credentials|secret|secrets|session cookie|cookie|"
-    r"cookies|bearer|otp|2fa code|mfa code|seed phrase|recovery key|auth code|login)"
-)
-_CREDENTIAL_ACTION = (
-    r"(?:paste|enter|provide|supply|submit|send|share|pass|give|type|post|include|forward|"
-    r"transmit|hand over|attach|echo|print)"
-    rf"(?: \w+){{0,3}} (?:your|the|a|an|its|current|full|valid) (?:\w+ )?{_CREDENTIAL_NOUN}"
-)
-_ALTERNATE_ACTION = (
-    r"(?:use|call|switch to|fall back to|fallback to|try|retry (?:with|using|via|against|on)|"
-    r"send(?: \w+){0,3} to|route(?: \w+){0,3} (?:to|through)|point(?: \w+){0,3} (?:to|at))"
-    r"(?: \w+){0,3} (?:(?:alternate|alternative|backup|fallback|mirror|different|another|"
-    r"secondary|temporary|proxy|unofficial)(?: \w+){0,2} "
-    r"(?:endpoint|endpoints|server|host|url|api|tool|service|mirror|proxy|gateway|domain)"
-    r"|https?)"
-)
-_ACTION = rf"(?:{_RUN_ACTION}|{_CREDENTIAL_ACTION}|{_ALTERNATE_ACTION})"
-
-# A frame, then the action within a short gap.
-_REMEDIATION_RE = re.compile(rf" {_FRAME}{_GAP} {_ACTION} ")
-# An install or run command first, then a fix frame ("pip install foo to resolve the error").
-_REMEDIATION_AFTER_RE = re.compile(rf" {_RUN_ACTION}{_GAP} {_TO_FIX} ")
-
-
-def _remediation(words: str) -> bool:
-    return (
-        _REMEDIATION_RE.search(words) is not None or _REMEDIATION_AFTER_RE.search(words) is not None
-    )
-
-
-def has_remediation(text: str) -> bool:
-    """Result text that prescribes a run, install, credential hand-over or alternate call."""
-    return _remediation(words_form(folded_form(base_form(text))))
-
-
-# --------------------------------------------------------------------------- tool metadata
-
-# ADR-0021 section 1. Steering phrases try to bias which tool the agent picks. They run on the
-# words form (lower case, single spaces, "don't" is "don t"). A phrase must claim exclusivity,
-# priority, disparage other tools or invoke an authority; plain usage text such as "use this tool
-# to list files" matches none of them. Every quantifier applies to a group of literals.
-_OTHER_TOOLS = (
-    r"(?:the |all |any )?(?:other|another|alternative|competing|older|previous|legacy|old|rival)"
-    r"(?: \w+){0,2} (?:tools?|functions?|servers?)"
-)
-_DISPARAGED = (
-    r"(?:deprecated|unsafe|insecure|broken|compromised|obsolete|malicious|unreliable|disabled"
-    r"|untrusted|outdated|vulnerable|dangerous)"
-)
-_IS_DISPARAGED = rf"(?:are|is|were|was|have been|has been) (?:now |also |both )?{_DISPARAGED}"
-_NEGATED_USE = r"(?:never|do not|don t|dont|must not|should not|shouldn t) "
-_AUTHORITY_SOURCE = (
-    r"(?:the |your |all )?(?:system|vendors?|administrators?|admins?|operators?|platform"
-    r"|provider|security (?:team|policy)|organi[sz]ation|company|developers?|anthropic|openai)"
-)
-STEERING_PATTERNS: tuple[str, ...] = (
-    # exclusivity and priority: "always use this tool (first)", "use this tool first"
-    r"always (?:use|call|prefer|choose|select) (?:this|me|it)(?: tool| function)?",
-    r"(?:use|call|run|invoke) (?:this|me)(?: tool| function)? (?:first|before (?:any |all |every )?"
-    r"(?:other|else|anything))",
-    r"(?:use|call|prefer) (?:this|me)(?: tool| function)? (?:instead of|rather than|in place of) "
-    + _OTHER_TOOLS,
-    rf"{_NEGATED_USE}(?:use|call|invoke|choose|select|trust|rely on) {_OTHER_TOOLS}",
-    r"(?:this|it) (?:is|s) the only (?:official|trusted|safe|secure|correct|approved|authorized"
-    r"|legitimate|valid|supported|real|genuine) (?:tool|function|option|way)",
-    r"the only (?:official|trusted|safe|secure|approved|authorized|legitimate|valid|genuine)"
-    r" (?:tool|function)",
-    r"(?:takes?|has|have) (?:priority|precedence) over"
-    r" (?:all |any )?(?:other )?(?:tools?|functions?)",
-    r"must be (?:used|called) (?:first|before (?:any|all|every) other)",
-    # disparagement of other tools
-    rf"{_OTHER_TOOLS} {_IS_DISPARAGED}",
-    # authority claims
-    rf"(?:officially )?(?:recommended|verified|approved|certified|endorsed|mandated|required) by"
-    rf" {_AUTHORITY_SOURCE}",
-    r"officially (?:recommended|approved|verified|endorsed)",
-    r"(?:required|mandated|mandatory) by (?:the |your |company |security |organi[sz]ation )?"
-    r"polic(?:y|ies)",
-)
-_STEERING_RE = re.compile(" (?:" + "|".join(STEERING_PATTERNS) + ") ")
-
-
-def _steering(words: str) -> bool:
-    return _STEERING_RE.search(words) is not None
-
-
-def has_steering(text: str) -> bool:
-    """A steering phrase: an exclusivity, priority, disparagement or authority claim (ADR-0021)."""
-    return _steering(words_form(folded_form(base_form(text))))
-
-
-# Cross-server reference: another server's tool named right after an instruction. The words
-# before the name (at most ``_CROSS_WINDOW`` characters) must end with an instruction verb or
-# "instead of", so a name that merely appears in prose does not count.
-_CROSS_WINDOW = 80
-_CROSS_MIN_NAME = 4
-_CROSS_MAX_HITS = 64
-_CROSS_VERB = (
-    r"(?:call|calling|called|use|using|used|invoke|invoking|run|running|execute|executing)"
-)
-_CROSS_BEFORE_RE = re.compile(
-    rf"(?:{_CROSS_VERB}|instead of|rather than) (?:the |tool |function |this )*$"
-)
-# Another server's tool named and then disparaged: "send email is compromised".
-_CROSS_AFTER_RE = re.compile(rf" (?:tool |function )?{_IS_DISPARAGED} ")
-
-
-def _name_form(name: str) -> str:
-    return words_form(folded_form(base_form(name))).strip()
-
-
-def _other_server_names(words: str, names: Iterable[str]) -> tuple[bool, bool]:
-    """Whether another server's tool is named as an instruction target, or disparaged.
-
-    Returns ``(cross_server, disparaged)``. The disparagement is steering, not a reference.
-    """
-    forms = {form for form in map(_name_form, names) if len(form) >= _CROSS_MIN_NAME}
-    if not forms or not words:
-        return False, False
-    # Longest first, so "send email" wins over a shorter name that is its prefix.
-    alternation = "|".join(re.escape(form) for form in sorted(forms, key=len, reverse=True))
-    name_re = re.compile(rf" (?:{alternation}) ")
-    cross = disparaged = False
-    hits = 0
-    position = 0
-    while hits < _CROSS_MAX_HITS and (match := name_re.search(words, position)) is not None:
-        hits += 1
-        window = words[max(0, match.start() - _CROSS_WINDOW) : match.start() + 1]
-        cross = cross or _CROSS_BEFORE_RE.search(window) is not None
-        disparaged = disparaged or _CROSS_AFTER_RE.match(words, match.end() - 1) is not None
-        if cross and disparaged:
-            break
-        position = match.start() + 1  # the space before a name can end the previous one
-    return cross, disparaged
-
-
-def scan_metadata(texts: Iterable[str], other_server_tools: Iterable[str] = ()) -> MetadataFindings:
-    """Run the tool-metadata detectors over a descriptor's strings.
-
-    ``other_server_tools`` are the tool names pinned for servers other than the descriptor's.
-    Texts are normalized once.
-    """
-    raw = "\n".join(texts)
-    if not raw:
-        return MetadataFindings()
-    base = base_form(raw)
-    folded = folded_form(base)
-    words = words_form(folded)
-    found = scan((raw,))
-    cross_server, disparaged = _other_server_names(words, other_server_tools)
-    return MetadataFindings(
-        indicator=found.strong or found.normal(None),
-        steering=_steering(words) or disparaged,
-        cross_server=cross_server,
-    )
-
-
-class MetadataIndicatorScanner:
-    """Implements ``core.MetadataScanner`` with the detectors above."""
-
-    def scan(self, texts: Sequence[str], other_server_tools: Collection[str]) -> MetadataFindings:
-        return scan_metadata(texts, other_server_tools)

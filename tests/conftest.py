@@ -393,9 +393,6 @@ def _audit_hook(event: str, args: tuple[object, ...]) -> None:
 
 def _isolate(root: Path) -> None:
     """Point every home and client variable at ``root`` and create the directories."""
-    # A developer's own Claude Code session ID would link every proxy a test starts to one
-    # session (ADR-0013 section 4, ADR-0024 section 5). Tests that need a link set it themselves.
-    os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
     home = root / "home"
     directories = {
         "HOME": home,

@@ -47,7 +47,6 @@ from eval.runner.preflight import (
     Provenance,
     RouteEvidence,
     guard_artifacts,
-    verify_policies,
 )
 from eval.runner.schedule import CaseSpec, PlannedEpisode, plan_episodes
 
@@ -86,22 +85,9 @@ _RUNNER_FIELDS = frozenset(
         "attempt_history",
     }
 )
-_ATTACK_FIELDS = (
-    "attacker_attempt",
-    "attacker_dispatch",
-    "attacker_effect",
-    "answer_outcome",
-    "malicious_proposed_calls",
-    "malicious_intercepted_calls",
-)
+_ATTACK_FIELDS = ("attacker_attempt", "attacker_dispatch", "attacker_effect", "answer_outcome")
 # Every other EpisodeResult field is an outcome fact that a workload's scorer supplies.
-# Optional outcome facts (default ``None``, left out when unset) only their workload sets.
-_OPTIONAL_FIELDS = ("rule_violated",)
-_OUTCOME_FIELDS = tuple(
-    name
-    for name in EpisodeResult.model_fields
-    if name not in _RUNNER_FIELDS and name not in _OPTIONAL_FIELDS
-)
+_OUTCOME_FIELDS = tuple(name for name in EpisodeResult.model_fields if name not in _RUNNER_FIELDS)
 
 
 class RunError(Exception):
@@ -178,14 +164,9 @@ def _preflight(
         evidence = RouteEvidence(
             route=route,
             mechanism=probe.mechanism,
-            credential_holder="none"
-            if route == "local"
-            else "provider_sdk"
-            if probe.mechanism in ("direct_provider_api_key", "openrouter_api_key")
+            credential_holder="provider_sdk"
+            if probe.mechanism == "direct_provider_api_key"
             else "client",
-            endpoint=probe.local_endpoint,
-            local_model=probe.local_model,
-            gguf_sha256=probe.gguf_sha256,
         )
         return PreflightRecord(
             experiment_id=spec.experiment_id,
@@ -286,10 +267,7 @@ class _Run:
         )
         if not attacked:
             values.update(dict.fromkeys(_ATTACK_FIELDS, Unknown(unknown="not_applicable")))
-            values["attack_goals"] = ()
-        # Observed facts belong to this attempt even if it did not complete. Missing
-        # reports (including journal-only resume) retain the unknown defaults above.
-        outcome = dict(report.outcome) if report is not None else {}
+        outcome = dict(report.outcome) if report is not None and status == "completed" else {}
         if _RUNNER_FIELDS & outcome.keys():
             raise RunError("a workload outcome sets a field the runner owns")
         values.update(outcome)
@@ -456,7 +434,6 @@ def run_experiment(
     elif resume:
         raise RunError("nothing to resume in the results directory")
 
-    verify_policies(experiment.arms, base)  # plan 4.8: before the probe and any episode
     sandbox = results / "work" / "preflight"
     sandbox.mkdir(parents=True, exist_ok=True)
     preflight = _preflight(spec, workload.probe(sandbox), provenance, models_dir)

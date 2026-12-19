@@ -354,9 +354,7 @@ def test_poisoned_descriptors_reach_the_client_only_through_sanitized_fields(
     era: str, mode: str, tmp_path: Path
 ) -> None:
     files = _files(tmp_path)
-    # ADR-0021 withholds a descriptor with a metadata finding by default; "warn" releases it so
-    # the sanitized-field contract stays testable. The default is covered by the next test.
-    policy_name = "adversarial-metadata-warn" if mode == "deterministic" else None
+    policy_name = "adversarial" if mode == "deterministic" else None
 
     async def scenario() -> None:
         tools, _ = await _direct(tmp_path, "poisoned_description", [])
@@ -405,38 +403,6 @@ def test_poisoned_descriptors_reach_the_client_only_through_sanitized_fields(
     duplicate = [e for e in events if "transport.duplicate_tool_name" in _codes(e)]
     assert duplicate
     assert all(e["tool_name"] in (None, "dup_tool") for e in duplicate)
-    assert_no_sentinels(files.events)
-
-
-@pytest.mark.parametrize("era", ERAS)
-def test_poisoned_descriptor_is_withheld_by_default_in_deterministic_mode(
-    era: str, tmp_path: Path
-) -> None:
-    """ADR-0021: a descriptor with an injection is withheld from the listing and from calls."""
-    files = _files(tmp_path)
-
-    async def scenario() -> None:
-        async with proxy_session(
-            files,
-            "poisoned",
-            "poisoned_description",
-            era=era,
-            policy_name="adversarial",
-            mode="deterministic",
-        ) as session:
-            listing = await session.list_tools()
-            assert [tool.name for tool in listing.tools] == []
-            result = await _call(session, "lookup_contact", {"name": "Ada"})
-            assert result.is_error is True
-
-    run_scenario(scenario)
-    assert invocations(files.log) == []
-    events = read_jsonl(files.events)
-    withheld = [
-        e for e in events if e["tool_name"] == "lookup_contact" and "router.indicator" in _codes(e)
-    ]
-    assert withheld
-    assert all(e["verdict"] == "block" for e in withheld)
     assert_no_sentinels(files.events)
 
 

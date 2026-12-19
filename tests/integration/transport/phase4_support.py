@@ -33,8 +33,6 @@ runpy.run_module('mcp_security_proxy', run_name='__main__', alter_sys=True)
 POLICY = """
 version = 1
 [defaults]
-# Tests of other layers; the ADR-0024 flow layer is tested with adversarial-flow.toml.
-untrusted_flow = "off"
 unknown_tool = "block"
 changed_tool = "block"
 hint_raises_to = "escalate"

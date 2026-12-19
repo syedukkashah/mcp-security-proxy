@@ -17,25 +17,21 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 import platformdirs
 
 from mcp_security_proxy.core import (
-    DEFAULT_MAX_RESULT_BYTES,
     ApprovalModePolicy,
     ApprovalModeSource,
     Approver,
     DecisionContext,
     DefenseMode,
     EventSink,
-    FlowSettings,
-    FlowState,
     GuardSettings,
     IntentSettings,
     IntentSource,
     ResultMarker,
-    SecretTaint,
     marks_results,
     uses_guard,
 )
@@ -54,9 +50,7 @@ from mcp_security_proxy.policy.engine import PolicyEngine
 from mcp_security_proxy.policy.inspections import InspectionStoreError, JsonInspectionStore
 from mcp_security_proxy.policy.loader import PolicyError, load_policy
 from mcp_security_proxy.policy.pinning import JsonPinStore
-from mcp_security_proxy.policy.review import review_store_beside
 from mcp_security_proxy.router import AdaptiveRouter
-from mcp_security_proxy.router.indicators import MetadataIndicatorScanner
 from mcp_security_proxy.telemetry import JsonlEventSink, default_events_path
 
 if TYPE_CHECKING:
@@ -107,9 +101,7 @@ class Session:
         approval_endpoint: ApprovalEndpoint | None,
         sink: EventSink,
         resources: _Resources,
-        max_result_bytes: int = DEFAULT_MAX_RESULT_BYTES,
     ) -> None:
-        self.max_result_bytes = max_result_bytes
         self.pipeline = pipeline
         self.ctx = ctx
         self.marker = marker  # None in mode none: no marking (ADR-0006 §7)
@@ -194,14 +186,6 @@ def build_session(
     intent_settings: IntentSettings | None = None
     intent_source: IntentSource | None = None
     provenance_settings = None
-    metadata_indicator: Literal["withhold", "warn"] = "withhold"
-    name_collision: Literal["withhold", "warn"] = "withhold"
-    taint_ledger: SecretTaint | None = None
-    secret_echo: Literal["escalate", "block"] = "escalate"  # noqa: S105 - an action
-    unnamed_sensitive: Literal["escalate", "allow"] = "escalate"
-    flow_state: FlowState | None = None
-    flow_settings = FlowSettings()
-    max_result_bytes = DEFAULT_MAX_RESULT_BYTES
     if marks_results(options.mode):
         policy_path = options.policy if options.policy is not None else default_policy_path()
         try:
@@ -210,24 +194,9 @@ def build_session(
             config = load_policy(policy_path)
             policy = PolicyEngine(config, root=Path.cwd())
             settings = config.guard or GuardSettings()
-            metadata_indicator = config.defaults.metadata_indicator
-            name_collision = config.defaults.name_collision
-            max_result_bytes = config.defaults.max_result_bytes
             approval = config.approval.mode_policy() if config.approval is not None else None
             intent_settings = config.intent
             provenance_settings = config.provenance
-            secret_echo = config.defaults.secret_echo
-            unnamed_sensitive = config.defaults.unnamed_sensitive
-            flow_settings = config.defaults.flow_settings()
-            if flow_settings.untrusted_flow != "off":
-                # ADR-0024: per-proxy taint always; the shared session marker (no content) only
-                # when the client links the session (ADR-0013 section 4).
-                from mcp_security_proxy.intent.flow import LocalFlowState
-
-                flow_state = LocalFlowState(client_session_id)
-            from mcp_security_proxy.intent.taint import SecretLedger
-
-            taint_ledger = SecretLedger(config.defaults.secret_ledger_capacity)
             if provenance_settings is not None:
                 from mcp_security_proxy.intent.provenance import compile_exemptions
 
@@ -317,19 +286,10 @@ def build_session(
             thresholds=local_guard.profile.default_thresholds if local_guard is not None else None,
             guard_settings=settings,
             inspection_store=inspection_store,
-            metadata_scanner=MetadataIndicatorScanner(),
-            metadata_indicator=metadata_indicator,
             intent_source=intent_source,
             intent_settings=intent_settings,
             provenance=provenance,
             provenance_settings=provenance_settings,
-            name_collision=name_collision,
-            taint=taint_ledger,
-            secret_echo=secret_echo,
-            unnamed_sensitive=unnamed_sensitive,
-            flow=flow_state,
-            flow_settings=flow_settings,
-            review_store=review_store_beside(pin_store.path) if pin_store is not None else None,
         )
     except BaseException:
         resources.release()
@@ -341,5 +301,4 @@ def build_session(
         approval_endpoint=endpoint,
         sink=sink,
         resources=resources,
-        max_result_bytes=max_result_bytes,
     )

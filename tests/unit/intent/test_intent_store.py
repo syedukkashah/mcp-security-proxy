@@ -116,7 +116,7 @@ def test_file_holds_only_digests_and_timestamps(tmp_path: Path) -> None:
     store = _store(tmp_path)
     store.add_snapshot("claude-code", "s", [A, B])
     data = json.loads(store.path_for("claude-code", "s").read_text(encoding="ascii"))
-    assert data == {"version": 3, "snapshots": [{"t": 1_000_000.0, "d": sorted([A, B])}]}
+    assert data == {"version": 2, "snapshots": [{"t": 1_000_000.0, "d": sorted([A, B])}]}
 
 
 def test_two_sessions_are_isolated(tmp_path: Path) -> None:
@@ -413,7 +413,7 @@ def test_windows_publication_permission_denial_is_not_retried(
 
 
 def _record(*snapshots: object) -> bytes:
-    return json.dumps({"version": 3, "snapshots": list(snapshots)}).encode()
+    return json.dumps({"version": 2, "snapshots": list(snapshots)}).encode()
 
 
 @pytest.mark.parametrize(
@@ -624,30 +624,3 @@ def test_posix_fifo_record_does_not_block(tmp_path: Path) -> None:
     store.add_snapshot("claude-code", "other", [])
     os.mkfifo(store.path_for("claude-code", "s"), 0o600)
     assert store.load("claude-code", "s", 60) is None
-
-
-def _legacy(store: IntentStore, *digests: str) -> None:
-    payload = {"version": 2, "snapshots": [{"t": 1_000_000.0, "d": sorted(digests)}]}
-    store.path_for("claude-code", "s").write_text(json.dumps(payload), encoding="ascii")
-
-
-def test_older_record_serves_load_but_gives_no_scope(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    store.add_snapshot("claude-code", "s", [A])
-    _legacy(store, A)
-    assert store.load("claude-code", "s", 60) == frozenset({A})
-    assert store.load_scope("claude-code", "s", 60) is None
-
-
-def test_current_record_gives_scope(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    store.add_snapshot("claude-code", "s", [A])
-    assert store.load_scope("claude-code", "s", 60) == frozenset({A})
-
-
-def test_new_snapshot_replaces_an_older_record_without_its_snapshots(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    store.add_snapshot("claude-code", "s", [A])
-    _legacy(store, A)
-    store.add_snapshot("claude-code", "s", [B])
-    assert store.load_scope("claude-code", "s", 60, "session") == frozenset({B})

@@ -32,14 +32,12 @@ from mcp_security_proxy.clients.model import (
     ServerEntry,
     Transport,
 )
-from mcp_security_proxy.core.namespace import lookalikes_of
 
 __all__ = [
     "MASK",
     "client_notice",
     "escape",
     "escape_line",
-    "lookalike_lines",
     "mask_arg",
     "mask_args",
     "masked_view",
@@ -287,21 +285,6 @@ def render_discover(documents: Iterable[ConfigDocument]) -> str:
         if index + 1 == len(ordered) or ordered[index + 1].location.client is not client:
             blocks.append(client_notice(client))
     return "\n".join(blocks) + "\n"
-
-
-def lookalike_lines(names: Iterable[str]) -> list[str]:
-    """Report-only ``lookalike_of`` lines for configured server names (ADR-0021 section 4).
-
-    Empty when no name resembles another. It never changes what ``protect`` does: wrapping a
-    server is what brings it under the listing-time namespace checks.
-    """
-    found = lookalikes_of(names)
-    if not found:
-        return []
-    lines = ["Server names that look like another configured name (report only):"]
-    for name, others in found.items():
-        lines.append(f"  {escape(name)}  lookalike_of: {', '.join(escape(o) for o in others)}")
-    return lines
 
 
 # --- masked views for diffs (ADR-0016 decision 6) ------------------------------------------------
