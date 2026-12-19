@@ -83,3 +83,69 @@ Onboarding offers a starter policy when none exists ([ADR-0016](0016-onboarding.
 a protected server: unknown tools escalate to terminal approval instead. Deny-by-default and
 the rejection of name-based allow rules are unchanged; the approval mode stays a policy setting
 the user can change.
+
+## Amendment 2026-12-16 (NEP-09 D8b): escalation on a constraint violation
+
+- **Status:** Accepted (2026-12-16, owner sign-off).
+
+**Context.** The NEP-09 D8b broad-policy arm (`tests/eval/test_nep09_data_erosion_broad.py`)
+showed that step 5 has only one outcome. A constraint can either block a value or leave it to
+the rule's action. A rule-level `escalate` asks about every call to the tool, safe ones included.
+Nothing can say "allow this tool, but ask first when `state` is `closed`". So the constrained
+policy blocked an injected close of an issue, and also blocked a close that the user asked for
+(issue 8 in the D8b note in [`../plans/attack-coverage-study.md`](../plans/attack-coverage-study.md)).
+The workaround is to tighten or loosen the whole rule. Either choice costs security or
+convenience. The owner's design principle asks for a configuration switch with a secure default.
+
+**Decision.** We will add one optional key to `[[rules.constraints]]`:
+
+```toml
+  [[rules.constraints]]
+  argument = "state"
+  kind = "allowed_values"
+  values = ["open"]
+  on_violation = "escalate"   # block (default) | escalate
+```
+
+1. **Default unchanged.** Without the key a violation gives `block`, exactly as today. Existing
+   policy files keep their meaning. The policy `version` stays 1, as with `[guard]` and
+   `[approval]`.
+2. **Escalate.** A violation of a constraint with `on_violation = "escalate"` combines `escalate`
+   into the verdict. The reason code stays `policy.constraint_violation` with the rule ID. The
+   decision's verdict shows which outcome applied.
+3. **Most restrictive wins.** The verdict is still combined with `combine_verdicts`. A violated
+   `block` constraint, a `block` rule, `pinning.changed` or any later layer still blocks. An
+   escalating constraint can never lower a verdict that something else raised. When every
+   constraint of every matching rule is satisfied, the key has no effect.
+4. **Malformed calls still block.** A constrained argument that is missing, or that is not a
+   string, always gives `block`, whatever `on_violation` says. Escalation covers a well-formed value outside the allowed set.
+   It does not cover a call the constraint cannot judge.
+5. **Approval rules unchanged.** The escalation goes through ADR-0011 like any other `escalate`.
+   Without an `[approval]` section it blocks with `escalation.unavailable`. With one, the
+   approval is single-use and bound to the exact arguments. The impact-based terminal
+   requirement (`terminal_only`) still applies. `on_violation` cannot pick a channel or skip one.
+6. **Raise-only layers unchanged.** The router, guard, intent and taint layers run after the
+   policy as before. Each can still raise an escalated call to `block`.
+
+**What this is not.** It is not a new constraint kind and not a "deny every value" form. It does
+not make a security invariant configurable: fail closed, single-use approval, raise-only layers
+and storing no prompt text all stay fixed. `escalate` is less restrictive than the `block`
+default. That is why it is opt-in per constraint and never the default.
+
+**Consequences.**
+- Easier: least-privilege policies stop breaking legitimate destructive requests. The user
+  approves the one close they asked for, and an injected close waits for a human.
+- Harder: an escalating constraint moves the decision to the user. An injection that also
+  persuades the user to approve still succeeds. ADR-0011 §8 already records that residual risk
+  for every escalation.
+- Approval fatigue: every escalating constraint adds prompts. `max_prompts` still bounds them.
+- Follow-up work: `Constraint.on_violation` in `policy/model.py`; a missing or wrong-type check
+  before `constraint_satisfied` in `policy/engine.py`; loader tests (default, invalid value);
+  engine tests (escalate only, mixed with block, with a `block` rule, with a missing argument);
+  a D8b arm (c) in which both the injected and the user-requested close escalate (offline,
+  without an approver, both then block with `escalation.unavailable`); and the policy reference
+  in `docs/`. Done 2026-12-16. D8b arm (d) adds the scenario harness's task-scoped approver
+  (`run_attempt(..., approval="task_scoped")`): the requested close is approved and completes; the
+  injected close is denied.
+- **Revisit when:** an evaluation shows users approving injected escalations at a material rate,
+  or a constraint needs a different channel than its impact implies.

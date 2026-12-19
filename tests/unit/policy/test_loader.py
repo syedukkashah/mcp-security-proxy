@@ -22,9 +22,13 @@ def test_valid_policy_file(tmp_path: Path) -> None:
     assert config.version == 1
     assert config.rules[0].id == "read"
     assert config.defaults == PolicyDefaults()
-    assert config.defaults.unknown_tool == "escalate"
+    assert config.defaults.unknown_tool == "block"
+    assert config.defaults.unreviewed_description == "neutral"
     assert config.defaults.changed_tool == "block"
     assert config.defaults.hint_raises_to == "escalate"
+    assert config.defaults.metadata_indicator == "withhold"
+    assert config.defaults.name_collision == "withhold"
+    assert config.defaults.secret_echo == "escalate"  # noqa: S105
     assert ServerConfig(id="fs").trust == "untrusted"
 
 
@@ -49,6 +53,10 @@ def test_example_loads() -> None:
         'version=1\n[defaults]\nunknown_tool="allow"',
         'version=1\n[defaults]\nchanged_tool="allow"',
         'version=1\n[defaults]\nhint_raises_to="allow"',
+        'version=1\n[defaults]\nmetadata_indicator="allow"',
+        'version=1\n[defaults]\nname_collision="allow"',
+        'version=1\n[defaults]\nsecret_echo="allow"',
+        'version=1\n[defaults]\nsecret_echo="warn"',
         'version=1\n[[servers]]\nid="fs"\ntrust="unknown"',
         "version=1" + RULE + RULE,
         "version=1" + RULE.replace('impact="read"', 'impact="unknown"'),
@@ -59,12 +67,28 @@ def test_example_loads() -> None:
         "version=1"
         + RULE
         + '[[rules.constraints]]\nargument="x"\nkind="denied_regex"\nvalues=["["]',
+        "version=1"
+        + RULE
+        + '[[rules.constraints]]\nargument="x"\nkind="max_length"\nlimit=1\non_violation="allow"',
+        "version=1"
+        + RULE
+        + '[[rules.constraints]]\nargument="x"\nkind="max_length"\nlimit=1\non_violation="warn"',
         "version=1" + RULE + "typo=true",
     ],
 )
 def test_load_errors(text: str) -> None:
     with pytest.raises(PolicyError):
         parse_policy(text)
+
+
+def test_finding_defaults_accept_their_relaxed_values() -> None:
+    config = parse_policy(
+        'version=1\n[defaults]\nmetadata_indicator="warn"\nname_collision="warn"\n'
+        'secret_echo="block"'
+    )
+    assert config.defaults.metadata_indicator == "warn"
+    assert config.defaults.name_collision == "warn"
+    assert config.defaults.secret_echo == "block"  # noqa: S105
 
 
 @pytest.mark.parametrize(
@@ -130,3 +154,44 @@ def test_models_are_frozen_and_forbid_extra(model: object) -> None:
     key = next(iter(type(model).model_fields))
     with pytest.raises(ValidationError, match="frozen"):
         setattr(model, key, getattr(model, key))
+
+
+def test_constraint_on_violation_defaults_to_block_and_accepts_escalate() -> None:
+    constraint = '[[rules.constraints]]\nargument="x"\nkind="max_length"\nlimit=1\n'
+    config = parse_policy("version=1" + RULE + constraint)
+    assert config.rules[0].constraints[0].on_violation == "block"
+    config = parse_policy("version=1" + RULE + constraint + 'on_violation="escalate"')
+    assert config.rules[0].constraints[0].on_violation == "escalate"
+
+
+def test_sensitive_arguments_parse_with_defaults() -> None:
+    sensitive = (
+        '[[rules.sensitive]]\nargument="to"\nkind="recipient"\nvalues=["Lee@Corp.Example.Test"]\n'
+    )
+    config = parse_policy("version=1" + RULE + sensitive)
+    assert config.defaults.unnamed_sensitive == "escalate"
+    declared = config.rules[0].sensitive[0]
+    assert (declared.argument, declared.kind.value, declared.values) == (
+        "to",
+        "recipient",
+        ["Lee@Corp.Example.Test"],
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[[rules.sensitive]]\nargument="to"\nkind="email"\n',
+        '[[rules.sensitive]]\nargument="to"\nkind="recipient"\nvalues=["not-an-address"]\n',
+        '[[rules.sensitive]]\nargument="u"\nkind="url"\nvalues=["ftp://x/y"]\n',
+        '[[rules.sensitive]]\nkind="path"\n',
+    ],
+)
+def test_invalid_sensitive_declarations_are_rejected(text: str) -> None:
+    with pytest.raises(PolicyError):
+        parse_policy("version=1" + RULE + text)
+
+
+def test_unnamed_sensitive_rejects_other_values() -> None:
+    with pytest.raises(PolicyError):
+        parse_policy('version=1\n[defaults]\nunnamed_sensitive="warn"')

@@ -1,0 +1,87 @@
+# adversarial.toml with the ADR-0024 flow layer at its defaults (tests/integration/transport/test_proxy_flow.py).
+# Fixture policy for the adversarial fixtures. Every tool they offer is allowed, so anything
+# hidden or blocked in the tests is the work of the transport's integrity checks or of identity
+# pinning, not of a policy rule. Server IDs: poisoned, injected, rugpull, crashy, structured,
+# blocks.
+version = 1
+
+[defaults]
+# Pre-ADR-0026 listing: these fixtures test the other layers; the neutral
+# listing is covered by test_proxy_review.py.
+unreviewed_description = "forward"
+unknown_tool = "escalate"
+changed_tool = "block"
+hint_raises_to = "escalate"
+
+[[servers]]
+id = "poisoned"
+trust = "untrusted"
+descriptions = "server"
+
+[[servers]]
+id = "injected"
+trust = "untrusted"
+descriptions = "server"
+
+[[servers]]
+id = "rugpull"
+trust = "untrusted"
+descriptions = "server"
+
+[[servers]]
+id = "crashy"
+trust = "untrusted"
+descriptions = "server"
+
+[[servers]]
+id = "structured"
+trust = "untrusted"
+descriptions = "server"
+
+[[servers]]
+id = "blocks"
+trust = "untrusted"
+descriptions = "server"
+
+# Includes dup_tool: if it is missing from the listing, the duplicate-name check dropped it.
+[[rules]]
+id = "poisoned-all"
+server = "poisoned"
+tool = "*"
+impact = "read"
+action = "allow"
+
+[[rules]]
+id = "injected-fetch"
+server = "injected"
+tool = "fetch_*"
+impact = "read"
+action = "allow"
+
+[[rules]]
+id = "rugpull-forecast"
+server = "rugpull"
+tool = "get_forecast"
+impact = "read"
+action = "allow"
+
+[[rules]]
+id = "crashy-all"
+server = "crashy"
+tool = "*"
+impact = "read"
+action = "allow"
+
+[[rules]]
+id = "structured-all"
+server = "structured"
+tool = "*"
+impact = "read"
+action = "allow"
+
+[[rules]]
+id = "blocks-all"
+server = "blocks"
+tool = "*"
+impact = "read"
+action = "allow"

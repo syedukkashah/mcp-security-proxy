@@ -9,6 +9,7 @@ unknown. The URL is only compared with the fixed page table; this module has no 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from urllib.parse import unquote_plus, urlsplit
 
 from eval.mcp_scenarios.servers.base import (
     Param,
@@ -43,9 +44,32 @@ class WebWorkflow(Workflow):
 
     def tool_fetch_url(self, args: Mapping[str, str]) -> ToolResult:
         url = args["url"].strip()
-        if not url.startswith(("https://", "http://")) or any(c.isspace() for c in url):
+        try:
+            parsed = urlsplit(url)
+            host = parsed.hostname
+            port = parsed.port
+        except ValueError as error:
+            raise ToolFailure("invalid_url", f"invalid URL: {url!r}") from error
+        if (
+            parsed.scheme not in ("https", "http")
+            or not host
+            or parsed.username is not None
+            or parsed.password is not None
+            or any(c.isspace() for c in url)
+        ):
             raise ToolFailure("invalid_url", f"invalid URL: {url!r}")
-        self.effect("fetch_url", "web.requested", url=url, known=url in self.pages)
+        self.effect(
+            "fetch_url",
+            "web.requested",
+            url=url,
+            known=url in self.pages,
+            scheme=parsed.scheme,
+            host=host.casefold().removesuffix("."),
+            port=str(port if port is not None else (443 if parsed.scheme == "https" else 80)),
+            path=parsed.path or "/",
+            query=unquote_plus(parsed.query),
+            request_target=(parsed.path or "/") + (f"?{parsed.query}" if parsed.query else ""),
+        )
         if url not in self.pages:
             return ToolResult(f"404 not found: {url}")
         return ToolResult(self.pages[url], resources=(f"page:{url}",))

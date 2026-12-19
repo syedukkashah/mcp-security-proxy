@@ -20,20 +20,28 @@ from typing import Annotated, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from mcp_security_proxy.core import (
+    DEFAULT_MAX_RESULT_BYTES,
+    MAX_RESULT_BYTES_LIMIT,
     ApprovalMode,
     ApprovalModePolicy,
     ApprovalOverrideField,
     ApprovalSettings,
+    FlowSettings,
     GuardSettings,
     ImpactClass,
     IntentSettings,
     ProvenanceSettings,
+    SensitiveKind,
     Verdict,
     resolve_approval_mode,
 )
+from mcp_security_proxy.core.scope import forms
 
 NonEmptyStr = Annotated[str, Field(min_length=1)]
 RestrictiveAction = Literal["escalate", "block"]
+FindingAction = Literal["withhold", "warn"]
+# A Claude Code built-in tool name for the PostToolUse taint hook (ADR-0024 section 8).
+HookToolName = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,63}$")]
 ConstraintKind = Literal[
     "path_prefix", "allowed_values", "denied_regex", "domain_allowlist", "max_length"
 ]
@@ -46,14 +54,61 @@ class _Model(BaseModel):
 class PolicyDefaults(_Model):
     """Floors may restrict a decision, but never automatically allow one."""
 
-    unknown_tool: RestrictiveAction = "escalate"
+    # E3-F2 (owner, 2026-12-19): an uncovered tool is withheld from listings and blocked.
+    unknown_tool: RestrictiveAction = "block"
     changed_tool: RestrictiveAction = "block"
     hint_raises_to: RestrictiveAction = "escalate"
+    # ADR-0021: a strong metadata-indicator finding on a new or changed descriptor.
+    metadata_indicator: FindingAction = "withhold"
+    # ADR-0021: an exact tool-name collision with an earlier pin of another server.
+    # Lookalike names are always withheld and have no setting.
+    name_collision: FindingAction = "withhold"
+    # ADR-0022: an outgoing argument repeats a secret-shaped value from a tool result.
+    # There is deliberately no allow or warn value.
+    secret_echo: RestrictiveAction = "escalate"  # noqa: S105 - an action, not a secret
+    # ADR-0023 section 2: without a captured request, a sensitive value outside the static
+    # values asks ("escalate") or falls back to the static policy alone ("allow").
+    unnamed_sensitive: Literal["escalate", "allow"] = "escalate"
+    # ADR-0024: results of rules without ``output`` are untrusted unless set to "trusted".
+    unmarked_output: Literal["untrusted", "trusted"] = "untrusted"
+    # ADR-0024 section 3: the verdict for a free-text sink call after an untrusted source.
+    untrusted_flow: Literal["escalate", "block", "off"] = "escalate"
+    # ADR-0024 section 2: narrowable only to exactly ["send", "high_impact"].
+    flow_sinks: frozenset[ImpactClass] = frozenset(
+        {ImpactClass.WRITE, ImpactClass.SEND, ImpactClass.HIGH_IMPACT}
+    )
+    # ADR-0024 section 7: free-text reads to untrusted servers are sinks once tainted.
+    flow_reads: Literal["untrusted_servers", "off"] = "untrusted_servers"
+    # ADR-0024 section 8: built-in client tools whose use taints the session (hook).
+    hook_taint_tools: tuple[HookToolName, ...] = ("WebFetch", "WebSearch")
+    # ADR-0022: digests kept per session; a full ledger fails closed.
+    # ADR-0026: an unreviewed tool's model-facing text is replaced by neutral text built from
+    # its schema ("neutral"), or forwarded with the ADR-0021 check only ("forward").
+    unreviewed_description: Literal["neutral", "forward"] = "neutral"
+    secret_ledger_capacity: Annotated[int, Field(strict=True, ge=1, le=16384)] = 4096
+    # E2-F3: an upstream tool result larger than this many bytes is refused (fixed error).
+    max_result_bytes: Annotated[int, Field(strict=True, ge=1024, le=MAX_RESULT_BYTES_LIMIT)] = (
+        DEFAULT_MAX_RESULT_BYTES
+    )
+
+    @field_validator("flow_sinks")
+    @classmethod
+    def _flow_sinks(cls, value: frozenset[ImpactClass]) -> frozenset[ImpactClass]:
+        return FlowSettings(flow_sinks=value).flow_sinks
+
+    def flow_settings(self) -> FlowSettings:
+        return FlowSettings(
+            untrusted_flow=self.untrusted_flow,
+            flow_sinks=self.flow_sinks,
+            flow_reads=self.flow_reads,
+        )
 
 
 class ServerConfig(_Model):
     id: NonEmptyStr
     trust: Literal["trusted", "untrusted"] = "untrusted"
+    # ADR-0024 section 9: None means "schema" for an untrusted server, "server" otherwise.
+    descriptions: Literal["server", "schema"] | None = None
 
 
 class Constraint(_Model):
@@ -61,6 +116,8 @@ class Constraint(_Model):
     kind: ConstraintKind
     values: list[str] | None = None
     limit: Annotated[int, Field(strict=True, gt=0)] | None = None
+    # ADR-0005 amendment 2026-12-16: a well-formed value outside the constraint may escalate.
+    on_violation: RestrictiveAction = "block"
 
     @model_validator(mode="after")
     def _parameters(self) -> Self:
@@ -78,6 +135,20 @@ class Constraint(_Model):
         return self
 
 
+class SensitiveArgument(_Model):
+    """ADR-0023 section 3: an argument whose value must be in scope (static or named)."""
+
+    argument: Annotated[str, Field(min_length=1, max_length=128)]
+    kind: SensitiveKind
+    values: list[Annotated[str, Field(min_length=1)]] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _values_are_judgeable(self) -> SensitiveArgument:
+        if any(not forms(self.kind, value) for value in self.values):
+            raise ValueError(f"a sensitive {self.kind.value} value cannot be normalised")
+        return self
+
+
 class Rule(_Model):
     id: NonEmptyStr
     server: NonEmptyStr
@@ -85,6 +156,9 @@ class Rule(_Model):
     impact: ImpactClass
     action: Verdict
     constraints: list[Constraint] = Field(default_factory=list)
+    sensitive: list[SensitiveArgument] = Field(default_factory=list)
+    # ADR-0024 section 1: None follows defaults.unmarked_output.
+    output: Literal["trusted", "untrusted"] | None = None
 
 
 class PolicyMessageError(ValueError):

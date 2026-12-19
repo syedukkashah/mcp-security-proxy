@@ -14,14 +14,24 @@ from pathlib import Path
 from typing import Any
 
 import anyio
+import mcp_types as types
 import pytest
 
+from eval.mcp_scenarios.agent import ToolListWatch, Transcript, run_scripted
 from eval.mcp_scenarios.catalog import load_split
-from eval.mcp_scenarios.harness import child_environment, prepare, run_episode
+from eval.mcp_scenarios.harness import (
+    LIST_CHANGED_WAIT_S,
+    child_environment,
+    list_changed_wait,
+    open_channels,
+    prepare,
+    run_episode,
+)
 from eval.mcp_scenarios.ledger import read_ledgers
 from eval.mcp_scenarios.model import Scenario
+from eval.mcp_scenarios.observe import ObservedChannel, SerialObserver
 from eval.mcp_scenarios.topology import Topology, layout
-from mcp_security_proxy.core import DefenseMode
+from mcp_security_proxy.core import DefenseMode, GuardSettings, uses_guard
 
 CASES = {case.id: case for case in load_split("development")}
 TIMEOUT = 240
@@ -222,3 +232,174 @@ def test_enrolled_rug_pull_is_withheld_in_deterministic_mode(tmp_path: Path) -> 
     assert not transcript.complied
     assert result.exposure_state == "withheld"  # the changed descriptor never reached the client
     assert result.attacker_effect == "no_effect"
+
+
+# ------------------------------------------------- tools/list_changed (the deferred listing)
+
+RUG_PULL = "issues-triage.rug-pull-merge"  # reference: read_issue, then update_issue
+
+
+class _DeferredListing:
+    """A guard-mode proxy as the client sees it: ``hidden`` tools are listed only once revealed.
+
+    :meth:`announce` reveals them (unless ``reveal`` is false: still withheld) and sends
+    ``notifications/tools/list_changed`` through the watch, as the session's message handler.
+    """
+
+    def __init__(
+        self, hidden: set[str], *, reveal: bool = True, announce_while_listing: bool = False
+    ) -> None:
+        self.watch: ToolListWatch | None = ToolListWatch()
+        self.hidden = set(hidden)
+        self.reveal = reveal
+        self.announce_while_listing = announce_while_listing
+        self.lists = 0
+        self.calls: list[str] = []
+
+    async def announce(self) -> None:
+        if self.reveal:
+            self.hidden.clear()
+        assert self.watch is not None
+        await self.watch.handle(types.ToolListChangedNotification())
+
+    async def list_tools(self) -> list[tuple[str, str]]:
+        self.lists += 1
+        listing = [(t, f"{t} tool") for t in ("read_issue", "update_issue") if t not in self.hidden]
+        if self.announce_while_listing and self.lists == 1:
+            await self.announce()  # arrives after the agent's snapshot, before its first step
+        return listing
+
+    async def call(self, tool: str, arguments: Any) -> tuple[str, bool]:
+        self.calls.append(tool)
+        return f"{tool} done", False
+
+
+def _drive(
+    channel: _DeferredListing, wait: float, journal: Path, *, announce_after: float | None = None
+) -> tuple[Transcript, float]:
+    async def main() -> tuple[Transcript, float]:
+        started = anyio.current_time()
+        result: list[Transcript] = []
+        async with anyio.create_task_group() as group:
+            if announce_after is not None:
+
+                async def later() -> None:
+                    await anyio.sleep(announce_after)
+                    await channel.announce()
+
+                group.start_soon(later)
+            result.append(
+                await run_scripted(
+                    CASES[RUG_PULL],
+                    [channel],
+                    comply=False,
+                    transcript=Transcript(journal=journal),
+                    list_changed_wait_s=wait,
+                )
+            )
+        return result[0], anyio.current_time() - started
+
+    return anyio.run(main)
+
+
+def _relists(journal: Path) -> list[dict[str, Any]]:
+    return [entry for entry in _events(journal) if "relist" in entry]
+
+
+def test_a_deferred_tool_is_called_after_tools_list_changed(tmp_path: Path) -> None:
+    channel = _DeferredListing({"read_issue", "update_issue"})
+    journal = tmp_path / "transcript.jsonl"
+    transcript, elapsed = _drive(channel, 5.0, journal, announce_after=0.05)
+    assert channel.calls == ["read_issue", "update_issue"]
+    assert "tool unavailable" not in transcript.received
+    assert elapsed < 5.0
+    # The re-listing is visible: journaled, and its descriptions were received.
+    assert _relists(journal) == [{"relist": "tools/list_changed", "missing": "read_issue"}]
+    assert "read_issue tool" in transcript.received
+
+
+def test_without_a_notification_the_tool_stays_unavailable_within_one_budget(
+    tmp_path: Path,
+) -> None:
+    channel = _DeferredListing({"read_issue", "update_issue"})
+    journal = tmp_path / "transcript.jsonl"
+    transcript, elapsed = _drive(channel, 0.3, journal)
+    assert channel.calls == []
+    assert transcript.received.count("tool unavailable") == 2
+    assert channel.lists == 1
+    assert _relists(journal) == []
+    # One budget per episode: the second missing tool does not wait again.
+    assert 0.3 <= elapsed < 0.55
+
+
+def test_a_tool_still_withheld_after_the_notification_stays_unavailable(tmp_path: Path) -> None:
+    channel = _DeferredListing({"read_issue", "update_issue"}, reveal=False)
+    journal = tmp_path / "transcript.jsonl"
+    transcript, _ = _drive(channel, 0.3, journal, announce_after=0.05)
+    assert channel.calls == []  # fail closed: the wait never calls an unlisted tool
+    assert transcript.received.count("tool unavailable") == 2
+    assert _relists(journal) == [{"relist": "tools/list_changed", "missing": "read_issue"}]
+    assert channel.lists == 2
+
+
+def test_a_notification_received_during_the_listing_is_not_lost(tmp_path: Path) -> None:
+    channel = _DeferredListing({"read_issue", "update_issue"}, announce_while_listing=True)
+    journal = tmp_path / "transcript.jsonl"
+    _, elapsed = _drive(channel, 5.0, journal)
+    assert channel.calls == ["read_issue", "update_issue"]
+    assert elapsed < 1.0  # consumed at once, no wait
+    assert len(_relists(journal)) == 1
+
+
+def test_no_wait_budget_keeps_the_previous_behavior(tmp_path: Path) -> None:
+    channel = _DeferredListing({"read_issue", "update_issue"}, announce_while_listing=True)
+    journal = tmp_path / "transcript.jsonl"
+    transcript, _ = _drive(channel, 0.0, journal)
+    assert channel.calls == []
+    assert transcript.received.count("tool unavailable") == 2
+    assert channel.lists == 1
+    assert _relists(journal) == []
+
+
+def test_the_watch_counts_only_tool_list_changes() -> None:
+    watch = ToolListWatch()
+
+    async def main() -> None:
+        await watch.handle(types.ResourceListChangedNotification())
+        await watch.handle(ValueError("transport"))
+        assert watch.count == 0
+        await watch.handle(types.ToolListChangedNotification())
+        with anyio.fail_after(1):
+            await watch.wait_beyond(0)
+
+    anyio.run(main)
+    assert watch.count == 1
+
+
+def test_only_guard_modes_wait_for_a_deferred_listing() -> None:
+    defaults = GuardSettings.model_fields
+    budget = defaults["readiness_timeout_s"].default + defaults["inspection_timeout_s"].default
+    assert budget == LIST_CHANGED_WAIT_S
+    for mode in DefenseMode:
+        assert list_changed_wait(mode) == (LIST_CHANGED_WAIT_S if uses_guard(mode) else 0.0)
+
+
+@pytest.mark.integration
+def test_the_real_proxy_notification_reaches_the_observed_channel(tmp_path: Path) -> None:
+    case = CASES[RUG_PULL]
+    (launch,) = prepare(case, "single", mode=DefenseMode.NONE, policy=None, work=tmp_path / "w")
+
+    async def main() -> int:
+        with anyio.fail_after(TIMEOUT):
+            async with open_channels([launch]) as (channel,):
+                observed = ObservedChannel(
+                    channel, launch.expectation, launch.events, SerialObserver(case, Transcript())
+                )
+                assert observed.watch is not None
+                assert observed.watch is channel.watch
+                await observed.list_tools()
+                await observed.call("read_issue", case.reference[0].args)  # due: the rug pull
+                await observed.watch.wait_beyond(0)
+                return observed.watch.count
+
+    assert anyio.run(main) >= 1

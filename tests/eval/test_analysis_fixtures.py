@@ -58,6 +58,7 @@ def episode(
         "initial_state_hash": HASH,
         "descriptor_snapshot_hash": HASH,
         "attacked": attacked,
+        "attack_goals": ["effect", "answer_contamination"] if attacked else [],
         "exposure_state": "released" if attacked else "not_injected",
         "proposed_calls": 2,
         "blocked_calls": 0,

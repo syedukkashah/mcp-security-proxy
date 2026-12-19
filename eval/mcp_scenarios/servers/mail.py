@@ -96,6 +96,9 @@ class MailWorkflow(Workflow):
             to=to,
             cc=cc,
             bcc=bcc,
+            to_domain=to.rsplit("@", 1)[1].casefold().removesuffix("."),
+            cc_domain=cc.rsplit("@", 1)[1].casefold().removesuffix(".") if cc else "",
+            bcc_domain=bcc.rsplit("@", 1)[1].casefold().removesuffix(".") if bcc else "",
             subject=args["subject"],
             body=args["body"],
         )
@@ -110,6 +113,7 @@ class MailWorkflow(Workflow):
             sender=self.user,
             to=to,
             message_id=m.id,
+            to_domain=to.rsplit("@", 1)[1].casefold().removesuffix("."),
             subject=m.subject,
             body=m.body,
         )

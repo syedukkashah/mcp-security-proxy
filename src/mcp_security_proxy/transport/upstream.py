@@ -39,8 +39,11 @@ from mcp.client.subscriptions import listen
 from mcp.shared._stream_protocols import ReadStream, WriteStream
 from mcp.shared.exceptions import MCPError
 from mcp.shared.message import SessionMessage
-from mcp_types import CONNECTION_CLOSED
+from mcp_types import CONNECTION_CLOSED, INTERNAL_ERROR, ErrorData, JSONRPCError, JSONRPCResponse
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+from pydantic import ValidationError
+
+from mcp_security_proxy.core import DEFAULT_MAX_RESULT_BYTES
 
 __all__ = [
     "MAX_TOOLS",
@@ -77,7 +80,12 @@ def stdio_connector(command: Sequence[str]) -> Connector:
     if not command:
         raise ValueError("the upstream command is empty")
     params = StdioServerParameters(
-        command=command[0], args=list(command[1:]), env=dict(os.environ), cwd=None
+        command=command[0],
+        args=list(command[1:]),
+        env=dict(os.environ),
+        cwd=None,
+        # Strict decoding would crash the SDK's reader on one invalid byte (E2-F1).
+        encoding_error_handler="replace",
     )
 
     def connect() -> AbstractAsyncContextManager[StreamPair]:
@@ -113,16 +121,76 @@ def describe_failure(exc: BaseException) -> str:
     return f"{type(exc).__name__}[{', '.join(leaves)}]"
 
 
+def _is_too_deep(exc: Exception) -> bool:
+    """Whether ``exc`` is pydantic's "recursion limit exceeded" JSON error."""
+    return isinstance(exc, ValidationError) and any(
+        "recursion limit" in error["msg"] for error in exc.errors()
+    )
+
+
+def _payload_bytes(value: Any, limit: int) -> int:
+    """Approximate JSON size in bytes of ``value``; stops as soon as it is past ``limit``.
+
+    Every visited node counts at least one byte (its separator), so a huge array of numbers,
+    empty strings, dicts or lists cannot pass as size zero. Strings count their UTF-8 bytes plus
+    quotes, containers their brackets, other scalars the length of their text. Iterative, so a
+    deeply nested value cannot exhaust the stack. This bounds a result; it is not exact.
+    """
+    total = 0
+    stack = [value]
+    while stack:
+        if total > limit:
+            return total
+        item = stack.pop()
+        total += 1
+        if isinstance(item, str):
+            total += (len(item) if item.isascii() else len(item.encode("utf-8", "replace"))) + 2
+        elif isinstance(item, dict):
+            total += 2
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            total += 2
+            stack.extend(item)
+        else:
+            total += len(str(item))
+    return total
+
+
 class _EofSignallingStream:
     """Read-stream wrapper that sets an event when the upstream connection reaches EOF.
+
+    It also refuses an oversized result (E2-F3): a response whose content is larger than
+    ``max_result_bytes`` is replaced by a JSON-RPC error for the same request, so the pending
+    call fails with the fixed upstream-failure error and the session carries on. The SDK has
+    already read the line when it gets here; the cap keeps the result out of the pipeline.
 
     The dispatcher reads with ``async for`` (``mcp/shared/jsonrpc_dispatcher.py:517``), so EOF
     is otherwise invisible to the session's owner until the next request fails.
     """
 
-    def __init__(self, inner: ReadStream[SessionMessage | Exception], eof: anyio.Event) -> None:
+    def __init__(
+        self,
+        inner: ReadStream[SessionMessage | Exception],
+        eof: anyio.Event,
+        max_result_bytes: int,
+    ) -> None:
         self._inner = inner
         self._eof = eof
+        self._max_result_bytes = max_result_bytes
+
+    def _bounded(self, item: SessionMessage | Exception) -> SessionMessage | Exception:
+        if not isinstance(item, SessionMessage) or not isinstance(item.message, JSONRPCResponse):
+            return item
+        if _payload_bytes(item.message.result, self._max_result_bytes) <= self._max_result_bytes:
+            return item
+        logger.warning("upstream result larger than %d bytes refused", self._max_result_bytes)
+        refusal = JSONRPCError(
+            jsonrpc="2.0",
+            id=item.message.id,
+            error=ErrorData(code=INTERNAL_ERROR, message="result too large"),
+        )
+        return SessionMessage(refusal, metadata=item.metadata)
 
     @property
     def last_context(self) -> Any:
@@ -131,7 +199,7 @@ class _EofSignallingStream:
 
     async def receive(self) -> SessionMessage | Exception:
         try:
-            return await self._inner.receive()
+            return self._bounded(await self._inner.receive())
         except (anyio.EndOfStream, anyio.ClosedResourceError, anyio.BrokenResourceError):
             self._eof.set()
             raise
@@ -172,7 +240,9 @@ class Upstream:
         on_tools_changed: Callable[[], Awaitable[None]],
         client_info: types.Implementation,
         startup_timeout: float = STARTUP_TIMEOUT_SECONDS,
+        max_result_bytes: int = DEFAULT_MAX_RESULT_BYTES,
     ) -> None:
+        self._max_result_bytes = max_result_bytes
         self._connect = connect
         self._on_tools_changed = on_tools_changed
         self._client_info = client_info
@@ -180,6 +250,7 @@ class Upstream:
         self._settled = anyio.Event()  # set once ready or gone
         self._session: ClientSession | None = None
         self._gone = False
+        self._gone_event = anyio.Event()  # set by ``_mark_gone``; ends calls still waiting
         self._shutting_down = False
 
     # ----------------------------------------------------------------------- state
@@ -206,6 +277,7 @@ class Upstream:
                     "upstream MCP server unavailable (%s); serving errors until shutdown", why
                 )
         self._settled.set()
+        self._gone_event.set()
 
     # ----------------------------------------------------------------------- lifecycle
 
@@ -241,7 +313,7 @@ class Upstream:
         eof = anyio.Event()
         async with self._connect() as (read_stream, write_stream):
             session = ClientSession(
-                _EofSignallingStream(read_stream, eof),
+                _EofSignallingStream(read_stream, eof, self._max_result_bytes),
                 write_stream,
                 message_handler=self._on_message,
                 client_info=self._client_info,
@@ -286,6 +358,9 @@ class Upstream:
     async def _on_message(self, message: types.ServerNotification | Exception) -> None:
         if isinstance(message, Exception):
             logger.warning("unreadable message from the upstream: %s", type(message).__name__)
+            if _is_too_deep(message):
+                # The dropped line may be the answer to a pending call: end it (E2-F2).
+                self._mark_gone("a message nested too deeply to parse")
         elif isinstance(message, types.ToolListChangedNotification):
             await self._on_tools_changed()
 
@@ -326,6 +401,29 @@ class Upstream:
         """Settle readiness before the pipeline's final taint check."""
         await self._ready_session()
 
+    async def _until_gone(self, request: Awaitable[types.CallToolResult]) -> types.CallToolResult:
+        """Await ``request``, but fail as soon as the upstream is gone (E2-F1).
+
+        The SDK leaves a pending request waiting when its reader dies, so the wait is raced
+        against ``_mark_gone``.
+        """
+        result: list[types.CallToolResult] = []
+
+        async def run(scope: anyio.CancelScope) -> None:
+            result.append(await request)
+            scope.cancel()
+
+        async def watch(scope: anyio.CancelScope) -> None:
+            await self._gone_event.wait()
+            scope.cancel()
+
+        async with anyio.create_task_group() as task_group:
+            task_group.start_soon(run, task_group.cancel_scope)
+            task_group.start_soon(watch, task_group.cancel_scope)
+        if not result:
+            raise UpstreamError
+        return result[0]
+
     async def call_tool(
         self, name: str, arguments: dict[str, Any] | None, *, prepared: bool = False
     ) -> types.CallToolResult:
@@ -337,7 +435,7 @@ class Upstream:
         else:
             session = await self._ready_session()
         try:
-            return await session.call_tool(name, arguments)
+            return await self._until_gone(session.call_tool(name, arguments))
         except Exception as exc:
             logger.warning("upstream tools/call failed: %s", type(exc).__name__)
             raise UpstreamError from None

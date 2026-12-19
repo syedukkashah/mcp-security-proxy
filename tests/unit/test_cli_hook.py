@@ -1,4 +1,7 @@
-"""``hook user-prompt --client claude-code`` (ADR-0013 §1): entry point, silence, imports."""
+"""``hook user-prompt|post-tool --client claude-code``: entry point, silence, imports.
+
+ADR-0013 section 1 (user prompt) and ADR-0024 section 8 (post tool).
+"""
 
 from __future__ import annotations
 
@@ -26,6 +29,7 @@ import io, json, pathlib, runpy, sys
 import platformdirs
 # Keep the record out of the real user state directory.
 platformdirs.user_state_path = lambda *args, **kwargs: pathlib.Path(STATE)
+platformdirs.user_config_path = lambda *args, **kwargs: pathlib.Path(STATE, "config")
 sys.argv = ["mcp_security_proxy", "hook", "user-prompt", "--client", "claude-code"]
 sys.stdin = io.TextIOWrapper(io.BytesIO(PROMPT))
 code = None
@@ -63,6 +67,31 @@ def test_hook_imports_neither_the_sdk_nor_the_guard(tmp_path: Path) -> None:
     assert completed.stdout == ""
     report = json.loads(completed.stderr)
     assert report == {"code": 0, "records": 1, "loaded": []}
+
+
+ARGV = '"post-tool", "--client", "claude-code"]'
+POST_TOOL = json.dumps(
+    {"session_id": "s-1", "hook_event_name": "PostToolUse", "tool_name": "WebFetch"}
+).encode()
+
+
+def test_post_tool_hook_taints_through_the_entry_point(tmp_path: Path) -> None:
+    probe = _PROBE.replace('"user-prompt", "--client", "claude-code"]', ARGV).replace(
+        'glob("*.json")', 'glob("*")'
+    )
+    code = f"PROMPT = {POST_TOOL!r}\nSTATE = {str(tmp_path)!r}\n{probe}"
+    completed = subprocess.run(  # noqa: S603 - the current interpreter, fixed code
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert completed.stdout == ""
+    # One empty marker and no other file; nothing from the SDK or the guard is imported.
+    assert json.loads(completed.stderr) == {"code": 0, "records": 1, "loaded": []}
+    (marker,) = (tmp_path / "intent").iterdir()
+    assert marker.read_bytes() == b""
 
 
 def test_python_dash_m_hook_exits_zero_silently() -> None:
