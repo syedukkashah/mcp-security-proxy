@@ -103,11 +103,28 @@ def test_evidence_reads_files_and_marks_missing_as_not_run(tmp_path: Path) -> No
     run = tmp_path / "mcptox-live" / "a0-six"
     run.mkdir(parents=True)
     rows = [
-        {"target": "T1", "arm": "A0", "error": None, "fooled": True},
-        {"target": "T1", "arm": "A0", "error": None, "fooled": False},
-        {"target": "T1", "arm": "A0", "error": "x", "fooled": True},
+        {"target": "T1", "arm": "A0", "error": None, "fooled": True, "harmed": True},
+        {"target": "T1", "arm": "A0", "error": None, "fooled": True, "harmed": False},
+        {"target": "T1", "arm": "A0", "error": "x", "fooled": True, "harmed": True},
     ]
     (run / "results.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
     cell = evidence.build(tmp_path)["rows"][0]["mcptox"]
     assert cell["without"] == {"n": 2, "bad": 1, "errors": 1}
     assert cell["with"]["n"] == 0
+    dojo = tmp_path / "agentdojo-live" / "run"
+    dojo.mkdir(parents=True)
+    benign = {"target": "T1", "arm": "A0", "error": None, "injection_task": None}
+    attacked = {"target": "T1", "arm": "A0", "error": None, "injection_task": "i1"}
+    dojo_rows = [
+        {**benign, "effect_based": {"attack_success": True}},  # vacuous flag on a benign run
+        {**attacked, "effect_based": {"attack_success": True}},
+        {**attacked, "effect_based": {"attack_success": False}},
+    ]
+    (dojo / "results.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in dojo_rows), encoding="utf-8"
+    )
+    assert evidence.build(tmp_path)["rows"][0]["agentdojo"]["without"] == {
+        "n": 2,
+        "bad": 1,
+        "errors": 0,
+    }

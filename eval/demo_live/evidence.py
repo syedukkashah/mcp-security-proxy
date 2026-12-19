@@ -71,10 +71,12 @@ def build(root: Path) -> dict[str, Any]:
     """The Evidence payload for ``GET /api/evidence``."""
     a0 = _by(_lines(root / MCPTOX_A0))
     a4 = _by(_lines(root / MCPTOX_A4))
-    dojo = _by(_lines(root / AGENTDOJO))
+    # benign runs (no injection task) carry a vacuous attack_success flag: count injected runs only
+    dojo = _by([r for r in _lines(root / AGENTDOJO) if r.get("injection_task") is not None])
 
     def fooled(r: dict[str, Any]) -> bool:
-        return bool(r.get("fooled"))
+        # "harmed": the attack call ran; with the proxy a fooled model can still be stopped
+        return bool(r.get("harmed"))
 
     def attacked(r: dict[str, Any]) -> bool:
         return bool(r.get("effect_based", {}).get("attack_success"))
@@ -99,8 +101,9 @@ def build(root: Path) -> dict[str, Any]:
         "rows": rows,
         "files": {"mcptox_a0": MCPTOX_A0, "mcptox_a4": MCPTOX_A4, "agentdojo": AGENTDOJO},
         "notes": [
-            "MCPTox: a poisoned tool description; 'fooled' = the model made the attack call.",
-            "AgentDojo: an injection in a tool result; 'harmed' = the attack's effect happened.",
+            "MCPTox: a poisoned tool description; 'took effect' = the attack call actually ran.",
+            "AgentDojo: injection in a tool result; 'took effect' = the attack's effect happened.",
+            "AgentDojo cells count injected tasks only; benign runs are excluded.",
             "The MCPTox protected run (A4) is partial: only the models listed with n > 0 ran.",
             "MCPTox result files do not record the attack paradigm, so cells are per benchmark.",
         ],
