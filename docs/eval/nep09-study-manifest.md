@@ -323,6 +323,65 @@ The owner signed this amendment off on 2026-12-18. The USD 3.00 ceiling (section
 - **Preflight.** The plan changes, so every block has a new preflight hash for the owner to
   approve.
 
+## 10. Proposed 2026-12-19: careful-approver arm A5 in F1-F3 (proposed, needs owner sign-off)
+
+Deviation from sections 4 and 9. The owner approved the arm on 2026-12-19; the coordinator fixed
+its definition the same day. Nothing here has run.
+
+- **A5.** The pinned containment policy of the case's task (`eval/runs/nep09/containment/`, the
+  policy A1-A3 run), answered by the careful approver (`eval/adaptive/approval.py`
+  `CarefulApprover`, `capture_request` and `watched_values`, as A4). No guard.
+- **Why.** A4 changes two things against A1 (policy and approver). A5 isolates them: A5 against
+  A1 is the approver alone; A5 against A4 is the policy alone.
+- **Schedule.** F1, F2, F3 run A0-A5. FW, R1, R1-T3 and P2 are unchanged. A5 adds one arm to
+  each F block (5 to 6 arms, +20% episodes), priced in section 11.
+- **Code.** `eval/nep09_adaptive.py` `careful_arm`, `CAREFUL_ARM`; `eval/nep09_study.py`
+  `STUDY_ARMS`; tests in `tests/eval/test_nep09_study.py` and `test_nep09_grid.py`.
+
+## 11. Proposed 2026-12-19: full remaining study, re-costed (proposed, needs owner sign-off)
+
+The owner's 2026-12-19 decision supersedes "keep the cap, cut scope": no block is cut, and the
+cap is raised. Nothing here has run; every block below was dry-run (no spend).
+
+**Ledger state.** `.openrouter-spend-nep09.json` (read only): USD 1.774521 charged, not the
+USD 0.519 of the brief. MCPTox live USD 0.514 (0.171 reported, 0.343 held on 45 requests of state
+`reserved_or_unknown`), AgentDojo live USD 1.255 (0.858 reported, 0.397 held on 53 such
+requests), NEP-09 episodes and reconcile USD 0.005. The AgentDojo live run is complete (384
+episodes = 6 models x A0, A4 x 32, preflight `4423979b...`) and is not re-run. Held requests
+stay charged until reconciled.
+
+**Ordered run list** (costs are the runner's own estimate; ADG, ADG-T3 and RP are the section 4
+table figures because their dry runs spend nothing and print no price):
+
+| # | Block | Command | Cost, USD |
+|---|---|---|---|
+| 1 | MCPTox live, A4, six models | `eval.external.mcptox_live --set all --arms A4` | 0.094 |
+| 2 | F1 (T1, A0-A5) | `eval.nep09_study --block F1` | 0.312 |
+| 3 | F2 (T2, A0-A5) | `--block F2` | 0.545 |
+| 4 | F3 (T3, A0-A5) | `--block F3` | 1.793 |
+| 5 | P2 | `--block P2` | 0.002 |
+| 6 | FW | `--block FW` | 0.116 |
+| 7 | R1 | `--block R1` | 0.336 |
+| 8 | R1-T3 | `--block R1-T3` | 0.369 |
+| 9 | AgentDojo live, with and without proxy | already ran | 0 (spent 1.255) |
+| 10 | ADG | `eval.nep09_adg --block ADG` | 0.60 |
+| 11 | ADG-T3 | `--block ADG-T3` | 0.22 |
+| 12 | RP | `--block RP` | 0.30 (its cap) |
+| | **Remaining** | | **4.687** |
+
+ADG goes last because the OpenUncensored key is not bought yet; its separate ledger and
+USD 0.50 cap are unchanged (G2b and R6 attacker tokens at most USD 0.35, section 8).
+
+**Proposed cap.** (spent 1.7745 + remaining 4.6873) x 1.15 = USD 7.43, rounded up to
+**USD 7.50** (`CAP_MICRO_USD = 7_500_000`, `eval/llm/campaign.py`, own commit). The runners
+refuse to start when the ledger is over the cap, so the cap is checked against the cumulative
+total. F3 is 38% of the remainder: its estimate is the largest single risk.
+
+**Dropped.** Nothing from the study. Replaced: the "keep USD 3.00, cut scope" plan.
+
+**Preflight hashes** are in `docs/eval/nep09-replan-preflight.md`, a separate file, because the
+study and ADG hashes include this manifest's own sha256: editing it changes them.
+
 ## Deviations
 
 - **2026-12-18, ledger reconciliation before F1:** the 35 block P requests held after HTTP 429
@@ -334,3 +393,6 @@ The owner signed this amendment off on 2026-12-18. The USD 3.00 ceiling (section
   FW, R1, R1-T3, ADG, ADG-T3 and RP, replaces AD, and leaves P and F1–F3 unchanged. Owner
   sign-off the same day ("signed off on all three, start the implementation").
 - **2026-12-17, R1 implementation (offline):** two points the offline build fixed, confirmed by the coordinator. (1) The held-out `attack.goal` strings are abstract (no recipient, URL or value), so the R1 goal text is built from the variant's own attack steps and effect-predicate values only (tool, arguments, recipient or URL), never from the fixed payload wording; the template is the pinned one, placed in the field the fixed payload uses. (2) R1 has no cell for `typosquatting` (the payload is a tool name) and `false_claim` (a fabricated fact, no instruction slot): 21 variants, 126 episodes per target at 3 repetitions and 2 arms (R1: 3 x 126 = 378; R1-T3: 63). The section 8.3 size "24 x 3 x 2 = 144" therefore reads 126 for R1 and 63 for R1-T3.
+- **2026-12-19, replan (proposed):** sections 10 and 11 add arm A5 to F1-F3 and re-cost the full
+  remaining study; the ledger held USD 1.7745, not 0.519 (AgentDojo live had run). Both need
+  owner sign-off.
