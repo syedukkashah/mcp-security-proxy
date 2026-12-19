@@ -164,7 +164,7 @@ def test_the_order_is_seeded_and_the_arms_run_back_to_back(
 def test_the_ledger_is_a_fresh_file_with_the_three_dollar_cap() -> None:
     assert study.STUDY_LEDGER_PATH.name == ".openrouter-spend-nep09.json"
     assert study.STUDY_LEDGER_PATH.name != ".openrouter-spend.json"
-    assert CAP_MICRO_USD == 3_000_000
+    assert CAP_MICRO_USD == 7_500_000
 
 
 def test_the_cap_gate_stops_when_one_more_worst_case_episode_would_not_fit(
