@@ -231,9 +231,8 @@ section 12.
 - **Preflight hash (dry run, 100 cases per model, 600 episodes):**
   `e502dd641f1bd138a38b4e96de4619cad8f94af506054e3da311d9def6d85d5b`
 - **Expected cost, A4 only:** T1 0.0078, T2 0.0133, T3 0.0446, S1 0.0061, S2 0.0080,
-  S3 0.0141, total USD 0.0939 (scripted tokens x 1.5). The A0 run reported USD 0.171 in the
-  ledger (more while reserves were held), so the planning figure is twice the expectation,
-  USD 0.19.
+  S3 0.0141, total USD 0.0939 (the dry run's scripted-token estimate; the ledger records real
+  usage, which the study plan prices with the 15% headroom of the cap proposal).
 - **Dry-run rates (scripted worst-case agent).** A4 fooled 99/100, harmed 99/100; this is the
   harness check from section 10, not a model result.
 - **Earlier A4 run.** The 183 episodes of the stopped run-2 (`eval-results/mcptox-live/run/`,
