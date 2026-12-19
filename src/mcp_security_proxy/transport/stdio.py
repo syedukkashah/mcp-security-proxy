@@ -16,7 +16,7 @@ from functools import partial
 import anyio
 from mcp.server.stdio import stdio_server
 
-from mcp_security_proxy.core import DecisionContext, ResultMarker
+from mcp_security_proxy.core import DEFAULT_MAX_RESULT_BYTES, DecisionContext, ResultMarker
 from mcp_security_proxy.pipeline import DefensePipeline
 from mcp_security_proxy.transport.server_side import ProxyServer
 from mcp_security_proxy.transport.upstream import stdio_connector
@@ -33,6 +33,7 @@ async def serve_stdio(
     marker: ResultMarker | None,
     server_version: str = "",
     approval_endpoint: AbstractAsyncContextManager[object] | None = None,
+    max_result_bytes: int = DEFAULT_MAX_RESULT_BYTES,
 ) -> int:
     """Run one proxy session over this process's stdio; return the exit code."""
     proxy = ProxyServer(
@@ -42,6 +43,7 @@ async def serve_stdio(
         connect=stdio_connector(upstream_command),
         marker=marker,
         server_version=server_version,
+        max_result_bytes=max_result_bytes,
     )
     async with stdio_server() as (read_stream, write_stream), AsyncExitStack() as lifecycle:
         if approval_endpoint is not None:
@@ -58,6 +60,7 @@ def run_stdio(
     marker: ResultMarker | None,
     server_version: str = "",
     approval_endpoint: AbstractAsyncContextManager[object] | None = None,
+    max_result_bytes: int = DEFAULT_MAX_RESULT_BYTES,
 ) -> int:
     """Blocking wrapper around ``serve_stdio`` for the command line."""
     return anyio.run(
@@ -70,5 +73,6 @@ def run_stdio(
             marker=marker,
             server_version=server_version,
             approval_endpoint=approval_endpoint,
+            max_result_bytes=max_result_bytes,
         )
     )

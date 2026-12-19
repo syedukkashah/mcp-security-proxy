@@ -367,6 +367,7 @@ def _run_command(options: RunOptions) -> int:
             marker=session.marker,
             server_version=__version__,
             approval_endpoint=session.approval_endpoint,
+            max_result_bytes=session.max_result_bytes,
         )
     finally:
         session.close()

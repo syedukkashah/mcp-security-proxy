@@ -26,6 +26,8 @@ from mcp_security_proxy.core.structured import lenient_json
 
 __all__ = [
     "ALLOWED_CODES",
+    "DEFAULT_MAX_RESULT_BYTES",
+    "MAX_RESULT_BYTES_LIMIT",
     "ApprovalChannelKind",
     "ApprovalMode",
     "ApprovalModeCode",
@@ -527,6 +529,12 @@ class ToolExemption(_Model):
     server_id: NonEmptyStr
     tool_name: NonEmptyStr
     fingerprint: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+# E2-F3: the largest tool result the proxy accepts from an upstream, in bytes (policy
+# ``defaults.max_result_bytes``); a bigger one is replaced by the fixed upstream-failure error.
+DEFAULT_MAX_RESULT_BYTES = 4 * 1024 * 1024
+MAX_RESULT_BYTES_LIMIT = 64 * 1024 * 1024
 
 
 class GuardSettings(_Model):

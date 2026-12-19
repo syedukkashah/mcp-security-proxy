@@ -44,6 +44,7 @@ from mcp_types import INTERNAL_ERROR
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 from mcp_security_proxy.core import (
+    DEFAULT_MAX_RESULT_BYTES,
     ApprovalOutcome,
     DecisionContext,
     EventType,
@@ -127,6 +128,7 @@ class ProxyServer:
         marker: ResultMarker | None = None,
         server_version: str = "",
         startup_timeout: float = STARTUP_TIMEOUT_SECONDS,
+        max_result_bytes: int = DEFAULT_MAX_RESULT_BYTES,
     ) -> None:
         if marks_results(ctx.mode) and marker is None:
             raise ValueError("a marker is required in a mode that marks results")
@@ -145,6 +147,7 @@ class ProxyServer:
             on_tools_changed=self._upstream_tools_changed,
             client_info=types.Implementation(name=SERVER_NAME, version=server_version),
             startup_timeout=startup_timeout,
+            max_result_bytes=max_result_bytes,
         )
 
     # ----------------------------------------------------------------------- serving

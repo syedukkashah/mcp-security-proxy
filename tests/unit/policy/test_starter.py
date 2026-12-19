@@ -52,6 +52,9 @@ version = 1
 unknown_tool = "escalate"
 # A tool whose description changed is blocked until you accept the change.
 changed_tool = "block"
+# The largest tool result accepted from a server, in bytes (1 KiB to 64 MiB, default
+# 4 MiB). A bigger result is refused: the client gets the fixed upstream-failure error.
+# max_result_bytes = 4194304
 # A server's own hints may raise a tool's risk, never lower it.
 hint_raises_to = "escalate"
 

@@ -11,6 +11,8 @@ from mcp_security_proxy.core.identifiers import (
 )
 from mcp_security_proxy.core.models import (
     ALLOWED_CODES,
+    DEFAULT_MAX_RESULT_BYTES,
+    MAX_RESULT_BYTES_LIMIT,
     ApprovalChannelKind,
     ApprovalMode,
     ApprovalModeCode,
@@ -104,6 +106,8 @@ from mcp_security_proxy.core.structured import canonical_json, lenient_json
 
 __all__ = [
     "ALLOWED_CODES",
+    "DEFAULT_MAX_RESULT_BYTES",
+    "MAX_RESULT_BYTES_LIMIT",
     "SERVER_ID_PATTERN",
     "TOOL_NAME_PATTERN",
     "ApprovalAnswer",

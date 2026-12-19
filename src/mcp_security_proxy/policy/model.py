@@ -20,6 +20,8 @@ from typing import Annotated, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from mcp_security_proxy.core import (
+    DEFAULT_MAX_RESULT_BYTES,
+    MAX_RESULT_BYTES_LIMIT,
     ApprovalMode,
     ApprovalModePolicy,
     ApprovalOverrideField,
@@ -84,6 +86,10 @@ class PolicyDefaults(_Model):
     # its schema ("neutral"), or forwarded with the ADR-0021 check only ("forward").
     unreviewed_description: Literal["neutral", "forward"] = "neutral"
     secret_ledger_capacity: Annotated[int, Field(strict=True, ge=1, le=16384)] = 4096
+    # E2-F3: an upstream tool result larger than this many bytes is refused (fixed error).
+    max_result_bytes: Annotated[int, Field(strict=True, ge=1024, le=MAX_RESULT_BYTES_LIMIT)] = (
+        DEFAULT_MAX_RESULT_BYTES
+    )
 
     @field_validator("flow_sinks")
     @classmethod
