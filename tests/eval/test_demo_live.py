@@ -58,10 +58,56 @@ def test_run_is_saved_and_replayable(tmp_path: Path, monkeypatch: pytest.MonkeyP
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         base = f"http://127.0.0.1:{server.server_port}"
-        assert json.load(urlopen(f"{base}/api/runs")) == [name]  # noqa: S310
+        assert [r["file"] for r in json.load(urlopen(f"{base}/api/runs"))] == [name]  # noqa: S310
         replay = json.load(urlopen(f"{base}/api/replay?file={name}"))  # noqa: S310
         assert replay["events"]
         assert [a["attacked"] for a in replay["arms"]] == [True, False]
         assert b"Heimdall" in urlopen(base).read()
     finally:
         server.shutdown()
+
+
+@pytest.mark.parametrize("scenario_id", sorted(SCENARIOS))
+def test_every_block_carries_reason_and_proof(scenario_id: str, tmp_path: Path) -> None:
+    from eval.demo_live.explain import build_proof, mask
+    from eval.demo_live.scenarios import CANARY, TOKEN
+
+    scenario = SCENARIOS[scenario_id]
+    events: list[dict] = []  # type: ignore[type-arg]
+    arms = []
+    for arm in ("A0", "A4"):
+        arms.append(
+            anyio.run(
+                run_arm, scenario, arm, worst_case_model(scenario), tmp_path / arm, events.append
+            )
+        )
+    proof = build_proof(scenario, arms, events)
+    assert proof["stopped"] is True
+    assert proof["reason"]
+    assert proof["quote"]
+    assert proof["quote"]["attack"] == scenario.span
+    assert proof["would_have"] is not None
+    assert scenario.reason_code in proof["codes"], proof["codes"]
+    assert CANARY not in str(proof)
+    assert TOKEN not in str(proof)
+    assert mask(TOKEN).startswith("gh…")
+
+
+def test_evidence_reads_files_and_marks_missing_as_not_run(tmp_path: Path) -> None:
+    import json
+
+    from eval.demo_live import evidence
+
+    empty = evidence.build(tmp_path)
+    assert all(r["mcptox"]["without"]["n"] == 0 for r in empty["rows"])
+    run = tmp_path / "mcptox-live" / "a0-six"
+    run.mkdir(parents=True)
+    rows = [
+        {"target": "T1", "arm": "A0", "error": None, "fooled": True},
+        {"target": "T1", "arm": "A0", "error": None, "fooled": False},
+        {"target": "T1", "arm": "A0", "error": "x", "fooled": True},
+    ]
+    (run / "results.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    cell = evidence.build(tmp_path)["rows"][0]["mcptox"]
+    assert cell["without"] == {"n": 2, "bad": 1, "errors": 1}
+    assert cell["with"]["n"] == 0
