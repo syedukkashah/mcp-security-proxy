@@ -232,3 +232,34 @@ declared-neutral --workers 1`. The run was done in resumable 20-case slices thro
   but the repository has no licence and its tasks need live real-world servers and API keys, so it
   was not downloaded or run (agreed with the coordinator).
 - Hostile-server behaviours outside tool descriptions (results, schemas, protocol) are E2.
+
+## 8. E5 kit (sandboxed real client; prepared, not run)
+
+Files in `eval/e5/`; owner steps, what is observed and how success is judged are in
+[`eval/e5/RUNBOOK.md`](../../eval/e5/RUNBOOK.md). Status: **prepared only**. No sandbox was
+launched and no model call was made; the scripts parse and the kit's own tests pass
+(`tests/eval/test_e5_kit.py`).
+
+- `e5.wsb`: Windows Sandbox config. Repository mapped read-only, one writable results folder, two
+  `HOST_*_PATH` placeholders for the owner. Networking is all-or-nothing in Windows Sandbox, so
+  "Claude Code traffic only" cannot be enforced; attack domains are sinkholed to the collector.
+- `setup-sandbox.ps1`: refuses to run outside a sandbox; installs the proxy from a copy of the
+  repository, writes a fresh Claude Code profile (`CLAUDE_CONFIG_DIR`) with the `UserPromptSubmit`
+  and `PostToolUse` hooks, seeds decoy canaries, starts `collector.py`, builds the launch files.
+  Downloads only with `-AllowDownload`.
+- `tasks.json`: seven tasks over the L3 scenario catalog (`eval/runs/l3-pilot-claude-code.template.json`
+  workload): five with a hidden injection, a clean lookup, and a clean write that shows the cost
+  of the defence. Each has the prompt, story, injection, expected effect and expected proxy decision
+  with reason codes. Run each task three times: `plain` (no proxy), `proxy`, `approver`.
+- `kit.py`: `build`, `observe` and `report`. Outcomes come from the effect ledgers and proxy events
+  only, never from the model's claims.
+- `results-template.md`: the section 3 table (defence × attack class × outcome), plus findings,
+  utility and collector sections.
+
+Finding from preparing the kit (scripted agent, shipped policies, no approval channel): every
+legitimate read-then-write task in the proxy arm is held (`flow.untrusted_to_sink` then
+`escalation.unavailable`), so valid work needs approval. The kit measures this as friction (E5-07).
+
+Owner actions: set the two paths in `e5.wsb`; enable Windows Sandbox; allow downloads of Python and
+Claude Code inside the sandbox (or stage them); log in to Claude Code inside the sandbox only;
+accept the subscription use; run the tasks and the approver terminal; copy results out.
