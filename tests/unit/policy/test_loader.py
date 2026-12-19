@@ -22,7 +22,8 @@ def test_valid_policy_file(tmp_path: Path) -> None:
     assert config.version == 1
     assert config.rules[0].id == "read"
     assert config.defaults == PolicyDefaults()
-    assert config.defaults.unknown_tool == "escalate"
+    assert config.defaults.unknown_tool == "block"
+    assert config.defaults.unreviewed_description == "neutral"
     assert config.defaults.changed_tool == "block"
     assert config.defaults.hint_raises_to == "escalate"
     assert config.defaults.metadata_indicator == "withhold"

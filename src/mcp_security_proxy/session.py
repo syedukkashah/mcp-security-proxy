@@ -53,6 +53,7 @@ from mcp_security_proxy.policy.engine import PolicyEngine
 from mcp_security_proxy.policy.inspections import InspectionStoreError, JsonInspectionStore
 from mcp_security_proxy.policy.loader import PolicyError, load_policy
 from mcp_security_proxy.policy.pinning import JsonPinStore
+from mcp_security_proxy.policy.review import review_store_beside
 from mcp_security_proxy.router import AdaptiveRouter
 from mcp_security_proxy.router.indicators import MetadataIndicatorScanner
 from mcp_security_proxy.telemetry import JsonlEventSink, default_events_path
@@ -323,6 +324,7 @@ def build_session(
             unnamed_sensitive=unnamed_sensitive,
             flow=flow_state,
             flow_settings=flow_settings,
+            review_store=review_store_beside(pin_store.path) if pin_store is not None else None,
         )
     except BaseException:
         resources.release()

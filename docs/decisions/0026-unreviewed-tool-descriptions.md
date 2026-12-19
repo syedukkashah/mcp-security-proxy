@@ -106,6 +106,14 @@ upstream tool-description text whose fingerprint the owner has not reviewed, unl
 - **Does not cover:** a description the owner reviewed and approved while poisoned; poison in tool
   *results* (ADR-0024 marks and tracks those); poison in server `instructions` or prompts and
   resources (a follow-up decision, below); attacks that need no description at all.
+- **Residual text in neutral schemas (implementation, 2026-12-19).** `enum` and `const` values
+  are still forwarded, because valid calls need them, so an upstream can still put text there.
+  Argument and definition names are kept only when they are plain identifiers; other
+  arguments are listed by position and not offered until review.
+- **Activates ADR-0024 section 9.** The same neutral builder serves `descriptions = "schema"`,
+  raise-only: a tool is listed neutral if its server's setting is `"schema"` (the default for
+  untrusted servers) or if it is unreviewed under `unreviewed_description = "neutral"`. A
+  reviewed tool on an untrusted server reaches the model only with `descriptions = "server"`.
 
 ## Validation (acceptance checks for the implementation)
 

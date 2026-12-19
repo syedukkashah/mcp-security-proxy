@@ -178,7 +178,8 @@ than the bare name, and the extra options by flag only, no values) and drops the
 `protect` needs a valid policy to exist afterwards and refuses to wrap anything otherwise.
 
 - If **no policy exists**, `protect` shows and writes a starter policy at the default policy
-  path (shown in `protect --dry-run` and `status`): `version = 1`, the default `[defaults]`, one
+  path (shown in `protect --dry-run` and `status`): `version = 1`, a `[defaults]` table with
+  `unknown_tool = "escalate"` (the built-in default is `"block"`; see below), one
   `[[servers]]` entry per protected ID with `trust = "untrusted"`, **no allow rules**, and
   `[approval] mode = "terminal-only"`.
 - If a policy **already exists**, `protect` validates it and never edits it.
@@ -194,6 +195,46 @@ never by its name alone) are yours to write: see
 can change; the starter only picks the secure default. `approve` and Claude Desktop were
 checked end to end in the spike; `approve` with a Codex-started proxy was **not run**
 (**unverified**, expected to work).
+
+### Tool descriptions you have not reviewed ([ADR-0026](decisions/0026-unreviewed-tool-descriptions.md))
+
+A tool's description and schema text go straight into the model's context, so a poisoned
+description can steer the model without the tool ever being called. By default the proxy lists
+a tool whose exact descriptor you have not reviewed with neutral text built from its schema:
+
+> Tool `read_file` from server `fs`. Arguments: `path` (string, required). Its own description is
+> withheld until the owner reviews it.
+
+The title, and every free-text keyword of the input and output schemas (`description`, `title`,
+`examples`, `default`, `pattern` and similar), are dropped. An argument whose name is not a plain
+identifier is listed by position and is not offered until review. `enum` and `const` values are
+still forwarded, because valid calls need them, so they can still carry text. Calls are
+unaffected; the policy still decides them.
+
+To review, run (PowerShell and POSIX alike):
+
+```
+uv run mcp-security-proxy tools review
+uv run mcp-security-proxy tools review --release <fingerprint>
+```
+
+The first command lists each tool waiting for review with its full description and schemas,
+labelled untrusted. The second releases exactly one fingerprint; there is no release-all. If the
+server later changes the tool, its new fingerprint is unreviewed again. `status` shows how many
+tools are waiting (add `--pins PATH` if you run the proxy with `run --pins PATH`). Reviews are
+stored in `reviewed.json` next to the pin store.
+
+Policy settings:
+
+- `[defaults] unreviewed_description = "neutral"` (default) or `"forward"`. `"forward"` sends
+  unreviewed descriptions on, checked only by the metadata inspection of ADR-0021.
+- `[defaults] unknown_tool = "block"` (default) or `"escalate"`. With `"block"` a tool no rule
+  covers is not listed at all. The starter policy uses `"escalate"` because it has no rules yet;
+  those tools are then listed with neutral text and every call asks for approval.
+- `[[servers]] descriptions = "schema"` (the default for `trust = "untrusted"`) or `"server"`
+  ([ADR-0024](decisions/0024-untrusted-flow-tracking.md) section 9). `"schema"` always lists
+  neutral text, even for reviewed tools; set `"server"` for a server whose reviewed descriptions
+  should reach the model.
 
 ### Sensitive arguments (policy reference, [ADR-0023](decisions/0023-task-scope-claim.md))
 

@@ -86,7 +86,7 @@ def test_rule_order_independent(rules: list[Rule]) -> None:
 def test_globs_are_case_sensitive(server: str, tool: str) -> None:
     descriptor = ToolDescriptor(server_id=server, name=tool)
     decision = engine(rule()).evaluate_tool(descriptor, TrustStatus.NEW, CTX)
-    assert decision.verdict == Verdict.ESCALATE
+    assert decision.verdict == Verdict.BLOCK  # the unknown_tool default (E3-F2)
     assert decision.impact is None
     assert decision.reasons[0].code == "policy.unknown_tool"
 

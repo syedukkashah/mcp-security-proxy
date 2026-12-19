@@ -93,6 +93,7 @@ from mcp_security_proxy.core import (
     ProvenanceState,
     Reason,
     ResultNote,
+    ReviewStatus,
     RouteAction,
     RouteDecision,
     Router,
@@ -733,6 +734,7 @@ class DefensePipeline:
         metadata_scanner: MetadataScanner | None = None,
         metadata_indicator: Literal["withhold", "warn"] = "withhold",
         name_collision: Literal["withhold", "warn"] = "withhold",
+        review_store: ReviewStatus | None = None,
         taint: SecretTaint | None = None,
         secret_echo: Literal["escalate", "block"] = "escalate",  # noqa: S107 - an action
         unnamed_sensitive: Literal["escalate", "allow"] = "escalate",
@@ -790,6 +792,7 @@ class DefensePipeline:
         self._policy = policy
         self._name_collision = name_collision
         self._identity_store = identity_store
+        self._review_store = review_store
         self._sink = sink
         self._approver = approver
         self._mode_source = mode_source
@@ -2354,6 +2357,36 @@ class DefensePipeline:
             )
             return False
         return True
+
+    def description_released(self, descriptor: ToolDescriptor, ctx: DecisionContext) -> bool:
+        """Whether the upstream's own text for ``descriptor`` may reach the model (ADR-0026).
+
+        Raise-only: ``False`` when the server's ``descriptions`` is ``schema`` (ADR-0024
+        section 9), or when ``unreviewed_description`` is ``neutral`` and the exact fingerprint
+        is not reviewed. A missing policy, a missing or unreadable review store all count as
+        not reviewed. Mode ``none`` forwards everything, like its other layers.
+        """
+        if ctx.mode is DefenseMode.NONE:
+            return True
+        if self._policy is None:
+            return False
+        try:
+            if self._policy.descriptions(descriptor.server_id) == "schema":
+                return False
+            if self._policy.unreviewed_description() == "forward":
+                return True
+            if self._review_store is None:
+                return False
+            if self._review_store.is_reviewed(descriptor):
+                return True
+        except Exception:
+            logger.warning("Review status unavailable; listing neutral text (ADR-0026)")
+            return False
+        try:
+            self._review_store.note_pending(descriptor)
+        except Exception:
+            logger.warning("Cannot record a tool waiting for review (ADR-0026)")
+        return False
 
     def check_namespace(
         self,

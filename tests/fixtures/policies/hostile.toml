@@ -4,6 +4,9 @@
 version = 1
 
 [defaults]
+# Pre-ADR-0026 listing: these fixtures test the other layers; the neutral
+# listing is covered by test_proxy_review.py.
+unreviewed_description = "forward"
 untrusted_flow = "off"
 unknown_tool = "block"
 changed_tool = "block"
@@ -12,6 +15,7 @@ hint_raises_to = "escalate"
 [[servers]]
 id = "hostile"
 trust = "untrusted"
+descriptions = "server"
 
 [[rules]]
 id = "hostile-echo"

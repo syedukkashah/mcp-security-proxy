@@ -149,6 +149,22 @@ class Policy(Protocol):
         """
         ...
 
+    def unreviewed_description(self) -> Literal["neutral", "forward"]:
+        """``defaults.unreviewed_description`` (ADR-0026): how unreviewed tools are listed."""
+        ...
+
+
+class ReviewStatus(Protocol):
+    """Owner-reviewed tool descriptions (ADR-0026)."""
+
+    def is_reviewed(self, descriptor: ToolDescriptor) -> bool:
+        """True only if the owner released this exact fingerprint; raises if unreadable."""
+        ...
+
+    def note_pending(self, descriptor: ToolDescriptor) -> None:
+        """Record an unreviewed descriptor so the owner can review it later."""
+        ...
+
 
 class IdentityStore(Protocol):
     """Tool-identity pinning (trust on first use)."""

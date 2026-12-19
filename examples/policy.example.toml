@@ -3,8 +3,13 @@
 version = 1
 
 [defaults]
-# Uncovered tools need approval; until approval exists, the pipeline blocks them.
-unknown_tool = "escalate"
+# Tools no rule covers are not listed and their calls are blocked (default).
+# "escalate" lists them and asks for approval on every call instead.
+unknown_tool = "block"
+# The model sees a tool's own description only after you review that exact
+# version with `mcp-security-proxy tools review` (ADR-0026). Until then it gets
+# neutral text built from the schema. "forward" sends unreviewed descriptions on.
+unreviewed_description = "neutral"
 # A descriptor change stays blocked until explicitly accepted with repin().
 changed_tool = "block"
 # Server hints may raise risk, never lower it or authorize an operation.
@@ -14,6 +19,9 @@ hint_raises_to = "escalate"
 id = "filesystem"
 # This records server trust for the planned router; it does not bypass policy.
 trust = "untrusted"
+# Untrusted servers default to descriptions = "schema": always neutral text.
+# "server" lets descriptions you reviewed reach the model (ADR-0024 section 9).
+descriptions = "server"
 
 [[servers]]
 id = "mail"

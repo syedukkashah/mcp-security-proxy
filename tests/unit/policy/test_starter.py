@@ -45,7 +45,10 @@ EXPECTED_ONE = """\
 version = 1
 
 [defaults]
-# A tool that no rule covers asks for approval.
+# A tool that no rule covers asks for approval. The built-in default is "block"
+# (the tool is not listed at all); this starter has no rules yet, so it asks
+# instead. Until you review a tool, the model sees only neutral text built from
+# its schema, never the server's own description (ADR-0026).
 unknown_tool = "escalate"
 # A tool whose description changed is blocked until you accept the change.
 changed_tool = "block"

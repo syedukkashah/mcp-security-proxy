@@ -307,8 +307,13 @@ class ProxyServer:
         # Marking modes: no outputSchema, so the client never expects unmarked structured output
         # (P2-08 F1); the pins were computed above from the real schema.
         output_schema = not marks_results(self._ctx.mode)
+        # ADR-0026: unreviewed tools are listed with neutral text built from their schema.
         listed = [
-            client_tool(descriptor, output_schema=output_schema)
+            client_tool(
+                descriptor,
+                output_schema=output_schema,
+                released=self._pipeline.description_released(descriptor, self._ctx),
+            )
             for descriptor, decision in checked
             if decision.verdict is not Verdict.BLOCK
         ]

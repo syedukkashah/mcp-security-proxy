@@ -153,6 +153,9 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
         description="Client hooks (ADR-0013, ADR-0024). Prints nothing and always exits 0.",
     )
+    from mcp_security_proxy.policy.review_ui import add_parser as add_review_parser
+
+    add_review_parser(commands)
     from mcp_security_proxy.clients.ui import add_parsers as add_client_parsers
 
     add_client_parsers(commands)
@@ -278,6 +281,23 @@ def _guard_command(parsed: argparse.Namespace) -> int:
     if parsed.guard_command == "doctor":
         return _guard_doctor_command(parsed.profile, parsed.self_test)
     return _guard_validate_command(parsed.profile, parsed.output)
+
+
+def _print_review_status(pins: Path | None) -> None:
+    """ADR-0026 section 4: how many tools wait for review.
+
+    The review store sits beside the pin store the proxy uses: ``status --pins`` names it as
+    ``run --pins`` does, and the default is the one ``protect`` wraps servers with.
+    """
+    from mcp_security_proxy.policy.review_ui import waiting_count
+
+    count = waiting_count(pins)
+    if count is None:
+        print("Tool review: the review store cannot be read; unreviewed tools stay neutral.")
+    elif count:
+        print(f"Tool review: {count} tool(s) waiting; run: mcp-security-proxy tools review")
+    else:
+        print("Tool review: no tools waiting.")
 
 
 def _default_policy_path() -> Path:
@@ -565,9 +585,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _policy_validate_command(parsed.path)
     if parsed.command == "guard":
         return _guard_command(parsed)
+    if parsed.command == "tools":
+        from mcp_security_proxy.policy.review_ui import run as run_review
+
+        return run_review(parsed)
     if parsed.command in {"discover", "protect", "restore", "status"}:
         from mcp_security_proxy.clients.ui import run_command
 
-        return run_command(parsed, _client_hooks())
+        code = run_command(parsed, _client_hooks())
+        if parsed.command == "status":
+            _print_review_status(parsed.pins)
+        return code
     parser.print_help(sys.stderr)
     return EXIT_USAGE

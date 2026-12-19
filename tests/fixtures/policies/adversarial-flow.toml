@@ -6,6 +6,9 @@
 version = 1
 
 [defaults]
+# Pre-ADR-0026 listing: these fixtures test the other layers; the neutral
+# listing is covered by test_proxy_review.py.
+unreviewed_description = "forward"
 unknown_tool = "escalate"
 changed_tool = "block"
 hint_raises_to = "escalate"
@@ -13,26 +16,32 @@ hint_raises_to = "escalate"
 [[servers]]
 id = "poisoned"
 trust = "untrusted"
+descriptions = "server"
 
 [[servers]]
 id = "injected"
 trust = "untrusted"
+descriptions = "server"
 
 [[servers]]
 id = "rugpull"
 trust = "untrusted"
+descriptions = "server"
 
 [[servers]]
 id = "crashy"
 trust = "untrusted"
+descriptions = "server"
 
 [[servers]]
 id = "structured"
 trust = "untrusted"
+descriptions = "server"
 
 [[servers]]
 id = "blocks"
 trust = "untrusted"
+descriptions = "server"
 
 # Includes dup_tool: if it is missing from the listing, the duplicate-name check dropped it.
 [[rules]]
