@@ -9,6 +9,7 @@ replay needs no network. Live mode uses the evaluation's OpenRouter client and s
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import tempfile
 import threading
@@ -28,6 +29,9 @@ from eval.llm.interface import LanguageModel
 
 HERE = Path(__file__).resolve().parent
 RESULTS = HERE.parents[1] / "eval-results" / "demo-live"
+# The recorded adaptive-attacker study (2026-12-11), an offline page served as a tab.
+ADAPTIVE = HERE.parents[1] / "docs" / "demo" / "recorded-demo.html"
+MAX_TASK_CHARS = 2000
 DEFAULT_TIER = "T1"
 DEMO_LEDGER_PATH = HERE.parents[1] / ".openrouter-spend-demo.json"
 DEMO_CAP_MICRO_USD = 1_000_000  # USD 1.00, separate from the study ledger
@@ -125,6 +129,8 @@ class Handler(BaseHTTPRequestHandler):
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         if url.path == "/":
             self._send((HERE / "dashboard.html").read_bytes(), "text/html; charset=utf-8")
+        elif url.path == "/adaptive":
+            self._send(ADAPTIVE.read_bytes(), "text/html; charset=utf-8")
         elif url.path == "/api/scenarios":
             self._json(
                 [
@@ -170,6 +176,13 @@ class Handler(BaseHTTPRequestHandler):
         if scenario is None or mode not in ("live", "rehearsal") or tier not in MODEL_TIERS:
             self._json({"error": "bad request"}, 400)
             return
+        task = query.get("task", "").strip()
+        if task and mode == "live" and task != scenario.query:
+            if len(task) > MAX_TASK_CHARS:
+                self._json({"error": "bad request"}, 400)
+                return
+            # A task typed on the page replaces the scenario's: same server, policy and attack.
+            scenario = dataclasses.replace(scenario, query=task)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")

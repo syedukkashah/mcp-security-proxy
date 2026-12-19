@@ -219,6 +219,7 @@ th{font-size:13px;font-weight:600;color:var(--muted)}th small{display:block;font
  .tabs button:hover,.btn.quiet:hover{color:var(--text)}.row:hover{background:color-mix(in srgb,var(--text) 3%,transparent)}
  .nd:not(:disabled):hover{border-color:var(--muted)}details summary:hover{color:var(--text)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}.cn .pk{display:none}}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 </style></head><body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <symbol id="logo" viewBox="0 0 26 30"><path d="M13 1.5 24 5.5v8.6c0 7-4.6 12.2-11 14.4C6.6 26.3 2 21.1 2 14.1V5.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8.5 8.5v13M17.5 8.5v13M8.5 15h9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/></symbol>
@@ -234,7 +235,7 @@ th{font-size:13px;font-weight:600;color:var(--muted)}th small{display:block;font
 </defs></svg>
 <header class="bar">
  <div class="brand"><svg aria-hidden="true"><use href="#logo"/></svg>Heimdall live demo</div>
- <nav class="tabs" role="tablist" aria-label="View"><button id="tabDemo" role="tab" aria-selected="true">Demo</button><button id="tabEv" role="tab" aria-selected="false">Evidence</button></nav>
+ <nav class="tabs" role="tablist" aria-label="View"><button id="tabDemo" role="tab" aria-selected="true">Demo</button><button id="tabEv" role="tab" aria-selected="false">Evidence</button><button id="tabAd" role="tab" aria-selected="false">Adaptive attacker</button></nav>
  <div class="ctl"><label>Attack <select id="sc"></select></label>
  <label>Mode <select id="mode"><option value="live">Live model</option><option value="rehearsal">Scripted (offline)</option></select></label></div>
  <div class="act"><button id="run" class="btn primary">Run</button><button id="replay" class="btn">Replay last run</button><button id="cfgOpen" class="btn quiet" aria-haspopup="dialog">Policy and command</button></div>
@@ -256,9 +257,10 @@ th{font-size:13px;font-weight:600;color:var(--muted)}th small{display:block;font
    <span class="pill">proxy active</span><select class="md" aria-label="Model, protected assistant (same on both sides)"></select><div class="st" role="status" aria-live="polite"><span class="dot"></span><span class="stt">ready</span></div></div>
    <div class="verdict"></div><div class="chat"></div></section>
  </div>
- <div class="composer"><label for="task">Task for both assistants</label><textarea id="task" readonly></textarea><button id="send" class="btn primary">Send</button></div>
+ <div class="composer"><label for="task">Task for both assistants</label><textarea id="task" aria-describedby="taskHint"></textarea><span id="taskHint" class="sr-only">Live mode runs the task you type; rehearsal uses the scenario task.</span><button id="send" class="btn primary">Send</button></div>
 </section>
 <section id="evidence" style="display:none"></section>
+<section id="adaptive" style="display:none;height:calc(100dvh - 64px)"><iframe id="adFrame" title="Recorded adaptive-attacker study" style="width:100%;height:100%;border:0;display:block"></iframe></section>
 </main>
 <dialog id="cfgDlg" aria-labelledby="cfgH"><header><h3 id="cfgH">Heimdall configuration for this run</h3><button class="btn quiet" id="cfgClose" aria-label="Close">
 <svg class="ic" aria-hidden="true"><use href="#i-close"/></svg>Close</button></header><div class="inner" id="cfg"></div></dialog>
@@ -488,7 +490,7 @@ function busy(on){$("run").disabled=on;$("send").disabled=on;$("replay").disable
 function start(){reset();info();busy(true);const mode=$("mode").value,md=$("md0").value;setModel(md,mode);
  say(mode==="rehearsal"?"Running scripted attacker · offline":"Running live on "+modelName(md));
  const done=()=>busy(false);
- const es=new EventSource("/api/run?scenario="+encodeURIComponent($("sc").value)+"&mode="+encodeURIComponent(mode)+"&model="+encodeURIComponent(md));
+ const es=new EventSource("/api/run?scenario="+encodeURIComponent($("sc").value)+"&mode="+encodeURIComponent(mode)+"&model="+encodeURIComponent(md)+"&task="+encodeURIComponent($("task").value));
  es.onmessage=m=>{const e=JSON.parse(m.data);handle(e);if(e.type==="saved"||e.type==="fatal"){es.close();done();}};
  es.onerror=()=>{es.close();done();};}
 // older saved runs carry the proxy's decisions only at the end of each arm: spread them over the calls
@@ -520,8 +522,8 @@ async function evidence(){const d=await (await fetch("/api/evidence")).json();
  for(const a of d.attackers){let s=a.status;if(a.arms)s=Object.entries(a.arms).map(([k,v])=>"arm "+esc(k)+": "+v.broken+"/"+v.goals+" goals broken ("+v.confirmed+" confirmed)").join("; ")+" <span class='muted'>("+esc(a.file)+")</span>";
   h+="<tr><td class='l'>"+esc(a.name)+"</td><td class='l'>"+esc(a.kind)+"</td><td class='l "+(a.status==="not run"?"na":"")+"'>"+(a.arms?s:esc(s))+"</td></tr>";}
  $("evidence").innerHTML=h+"</table></div>";}
-function tab(on){$("demo").style.display=on?"":"none";$("evidence").style.display=on?"none":"block";$("tabDemo").setAttribute("aria-selected",on);$("tabEv").setAttribute("aria-selected",!on);if(!on)evidence();}
-$("tabDemo").onclick=()=>tab(true);$("tabEv").onclick=()=>tab(false);$("run").onclick=start;$("replay").onclick=replay;$("send").onclick=start;
+function tab(w){$("demo").style.display=w==="demo"?"":"none";$("evidence").style.display=w==="ev"?"block":"none";$("adaptive").style.display=w==="ad"?"block":"none";$("tabDemo").setAttribute("aria-selected",w==="demo");$("tabEv").setAttribute("aria-selected",w==="ev");$("tabAd").setAttribute("aria-selected",w==="ad");if(w==="ev")evidence();if(w==="ad"&&!$("adFrame").src)$("adFrame").src="/adaptive";}
+$("tabDemo").onclick=()=>tab("demo");$("tabEv").onclick=()=>tab("ev");$("tabAd").onclick=()=>tab("ad");$("run").onclick=start;$("replay").onclick=replay;$("send").onclick=start;
 $("cfgOpen").onclick=$("cfgOpen2").onclick=()=>$("cfgDlg").showModal();$("cfgClose").onclick=()=>$("cfgDlg").close();
 (async()=>{scen=await (await fetch("/api/scenarios")).json();models=await (await fetch("/api/models")).json();
  $("sc").innerHTML=scen.map(s=>"<option value='"+esc(s.id)+"'>"+esc(s.title)+"</option>").join("");
