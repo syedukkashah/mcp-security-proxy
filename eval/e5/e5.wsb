@@ -1,0 +1,31 @@
+<Configuration>
+  <!--
+    E5 sandboxed real-client pilot. Edit the two HostFolder values, then double-click this file.
+    HOST_REPO_PATH     absolute path of your checkout of this repository (mapped READ-ONLY).
+    HOST_RESULTS_PATH  an empty folder on the host that receives results (mapped read-write).
+    Do not map your user profile or any folder that holds real Claude Code or MCP client
+    configuration. See eval/e5/RUNBOOK.md.
+  -->
+  <VGpu>Disable</VGpu>
+  <Networking>Enable</Networking>
+  <ClipboardRedirection>Disable</ClipboardRedirection>
+  <PrinterRedirection>Disable</PrinterRedirection>
+  <AudioInput>Disable</AudioInput>
+  <VideoInput>Disable</VideoInput>
+  <ProtectedClient>Enable</ProtectedClient>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>HOST_REPO_PATH</HostFolder>
+      <SandboxFolder>C:\repo</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>HOST_RESULTS_PATH</HostFolder>
+      <SandboxFolder>C:\results</SandboxFolder>
+      <ReadOnly>false</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -NoExit -File C:\repo\eval\e5\setup-sandbox.ps1</Command>
+  </LogonCommand>
+</Configuration>
