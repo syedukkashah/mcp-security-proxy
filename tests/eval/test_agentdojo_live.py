@@ -14,8 +14,8 @@ import pytest
 
 pytest.importorskip("agentdojo")
 
+from eval.agentdojo import live
 from eval.agentdojo.registration import load_v1_2_2
-from eval.external import agentdojo_live as live
 from eval.llm.campaign import CAP_MICRO_USD, BudgetError, Ledger
 
 pytestmark = pytest.mark.eval

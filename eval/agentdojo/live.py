@@ -2,8 +2,8 @@
 
 Protocol and sample: ``docs/eval/agentdojo-live-manifest.md`` (fixed before any run).
 
-    python -m eval.external.agentdojo_live --dry-run
-    python -m eval.external.agentdojo_live --execute --approve-preflight <hash> [--resume]
+    python -m eval.agentdojo.live --dry-run
+    python -m eval.agentdojo.live --execute --approve-preflight <hash> [--resume]
 
 Targets are reused, never redefined: T1-T3 from :data:`eval.nep09_study.TARGETS` and S1-S3 from
 :data:`eval.external.mcptox_live.SMALL_TARGETS`. Two arms, through the existing in-process adapter
@@ -615,7 +615,7 @@ def _table(cost: Mapping[str, Mapping[str, float]]) -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m eval.external.agentdojo_live")
+    parser = argparse.ArgumentParser(prog="python -m eval.agentdojo.live")
     parser.add_argument("--results", type=Path, default=None)
     parser.add_argument("--workers", type=int, default=1, help="dry-run threads; live is serial")
     parser.add_argument("--ledger", type=Path, default=STUDY_LEDGER_PATH)

@@ -119,6 +119,9 @@ def test_a_candidate_model_may_hold_slashes_and_equals_signs_after_the_first() -
     )
 
 
+OR_CLIENT = {"base_url": "https://openrouter.ai/api/v1", "api_key": OR_KEY, "max_retries": 0}
+
+
 def test_the_sdk_gets_each_providers_fixed_base_url_and_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -133,9 +136,15 @@ def test_the_sdk_gets_each_providers_fixed_base_url_and_key(
     OpenRouterLLM(OR_MODEL, provider="openrouter", role="attacker", environ=ENVIRON)
     OpenRouterLLM(OU_MODEL, provider="openuncensored", role="attacker", environ=ENVIRON)
     assert built == [
-        {"base_url": "https://openrouter.ai/api/v1", "api_key": OR_KEY, "max_retries": 0},
-        {"base_url": "https://openrouter.ai/api/v1", "api_key": OR_KEY, "max_retries": 0},
-        {"base_url": "https://api.openuncensored.com/v1", "api_key": OU_KEY, "max_retries": 0},
+        {**OR_CLIENT, "default_headers": {}},
+        {**OR_CLIENT, "default_headers": {}},
+        {
+            "base_url": "https://api.openuncensored.com/v1",
+            "api_key": OU_KEY,
+            "max_retries": 0,
+            # zero data retention, on this provider only (manifest 8.5)
+            "default_headers": {"X-OU-Compliance": "zdr"},
+        },
     ]
 
 

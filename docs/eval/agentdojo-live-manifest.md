@@ -1,6 +1,6 @@
 # AgentDojo live: protocol and sample (fixed before any run)
 
-Runner: `python -m eval.external.agentdojo_live` (`eval/external/agentdojo_live.py`). Status: dry
+Runner: `python -m eval.agentdojo.live` (`eval/agentdojo/live.py`). Status: dry
 run done; **`--execute` has not been run** and needs the owner's `--approve-preflight <hash>`.
 Authority: ADR-0019 (L4 direct-provider track), plan `docs/plans/phase-6.md` section 4 (line 570,
 the labelling of the two scores).
