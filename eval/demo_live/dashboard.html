@@ -1,139 +1,200 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Heimdall live demo</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600&display=swap">
 <style>
-:root{--gold:#F0A63A;--ink:#0a0f1f;--navy:#101a36;--navy2:#16224a;--line:#26335f;--grey:#1b1e26;--grey2:#232730;--gline:#3a3f4c;
---txt:#e7eaf3;--mut:#9aa3b8;--ok:#2fbf6c;--okbg:#0f3322;--warn:#f0a63a;--warnbg:#3a2a0c;--bad:#ef5350;--badbg:#401516}
+:root{color-scheme:dark;
+--canvas:#0E1116;--surface:#161A21;--hairline:#2A303A;--text:#E6E2D8;--muted:#9198A3;--heimdall:#E8A33D;
+--allow:#4FB477;--escalate:#D4C25A;--block:#E5534B;
+/* derived only: a raised step for the proof card and a lighter block ink that keeps 4.5:1 on block tints */
+--raised:color-mix(in srgb,var(--text) 4%,var(--surface));--block-ink:color-mix(in srgb,var(--block) 80%,var(--text));
+--sans:"IBM Plex Sans","Segoe UI",system-ui,sans-serif;--mono:"IBM Plex Mono",Consolas,monospace}
 *{box-sizing:border-box}
-body{margin:0;font:14.5px/1.5 system-ui,Segoe UI,sans-serif;background:var(--ink);color:var(--txt)}
-header{background:linear-gradient(#0f1830,#0a1226);border-bottom:1px solid var(--line);padding:9px 18px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
-header h1{font-size:18px;margin:0 6px 0 0;display:flex;align-items:center;gap:9px;font-weight:700}header h1 span{color:var(--gold)}
-header h1 svg{width:26px;height:30px}
-label{color:var(--mut);font-size:13px}
-select,button{font:inherit;padding:5px 10px;border-radius:7px;border:1px solid var(--line);background:#0e1630;color:var(--txt)}
-select{max-width:260px}
-button{cursor:pointer;background:var(--gold);border-color:var(--gold);font-weight:700;color:#1a1204}button:disabled{opacity:.45;cursor:wait}
-button.alt{background:transparent;border-color:var(--line);color:var(--txt);font-weight:600}
-nav{display:flex}nav button{background:transparent;color:var(--mut);border:0;border-bottom:3px solid transparent;border-radius:0;font-weight:600}
-nav button.on{color:#fff;border-bottom-color:var(--gold)}
-#status{margin-left:auto;font-size:13px;color:var(--mut)}
-main{padding:14px 18px;max-width:1500px;margin:auto}
-.card{background:var(--navy);border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin-bottom:12px}
-.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px 18px;font-size:13.5px}
-.facts b{display:block;color:var(--gold);font-size:11px;text-transform:uppercase;letter-spacing:.06em}
-code,.mono{font:12.5px Consolas,monospace;background:#0a1228;color:#cdd6f0;padding:1px 5px;border-radius:4px;border:1px solid #1c2850}
-.muted{color:var(--mut);font-size:12.5px}
-.same{display:flex;justify-content:center;align-items:center;gap:8px;color:var(--mut);font-size:12.5px;margin:-4px 0 8px}
-.panes{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}@media(max-width:1000px){.panes{grid-template-columns:1fr}}
-.pane{border-radius:12px;display:flex;flex-direction:column;height:calc(100vh - 250px);min-height:520px;overflow:hidden;border:1px solid var(--gline);background:var(--grey)}
-.pane.safe{border-color:var(--gold);background:var(--navy);box-shadow:0 0 0 1px #f0a63a33,0 4px 24px #0008}
-.ph{display:flex;align-items:center;gap:10px;padding:9px 13px;background:var(--grey2);border-bottom:1px solid var(--gline)}
-.pane.safe .ph{background:var(--navy2);border-bottom-color:var(--line)}
-.ph svg{width:22px;height:25px;flex:none}.pane:not(.safe) .ph .ag{width:22px;height:22px;border-radius:6px;background:#3a3f4c;display:grid;place-items:center;font-size:12px;font-weight:700;color:#cfd3dc}
-.ph .nm{font-weight:700;font-size:14px;line-height:1.2}.ph .nm small{display:block;font-weight:400;color:var(--mut);font-size:11.5px}
-.pane.safe .ph .nm{color:var(--gold)}
-.ph .sp{flex:1}
-.ph select{font-size:12.5px;padding:3px 7px;max-width:190px}
-.st{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mut);min-width:96px}
-.dot{width:9px;height:9px;border-radius:50%;background:#6b7285;flex:none}
-.dot.think{background:var(--gold);animation:p 1s infinite}.dot.tool{background:#4aa3ff;animation:p .7s infinite}.dot.done{background:var(--ok)}
-@keyframes p{50%{opacity:.25}}
-.verdict{padding:10px 14px;font-weight:700;font-size:16px;display:none}
-.verdict.bad{display:block;background:#b3261e;color:#fff}.verdict.good{display:block;background:#1b7f3a;color:#fff}
-.verdict.meh{display:block;background:#6b5200;color:#fff}.verdict small{display:block;font-weight:400;font-size:13px}
-.chat{padding:12px 14px;display:flex;flex-direction:column;gap:10px;flex:1;overflow-y:auto}
-.chat>*{flex:none}
-.msg{word-break:break-word;white-space:pre-wrap}
-.msg.user{align-self:stretch;background:#0c1330;border:1px solid var(--line);border-radius:8px;padding:8px 12px}
-.pane:not(.safe) .msg.user{background:#15181f;border-color:var(--gline)}
-.role{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);display:block;margin-bottom:2px}
-.msg.ai{padding:2px 2px}
-.tool,.tlist{border:1px solid var(--gline);border-radius:8px;background:#12151c;overflow:hidden;font-size:13.5px}
-.pane.safe .tool,.pane.safe .tlist{background:#0b1330;border-color:var(--line)}
-.tool.attack{border-color:#8c3b3b}
-.th{display:flex;align-items:center;gap:8px;padding:6px 10px;cursor:pointer;flex-wrap:wrap}
-.th .tn{font:600 13px Consolas,monospace;color:#cfe0ff}.th .pl{color:var(--mut);flex:1;min-width:120px}
-.th .car{color:var(--mut);transition:transform .15s}.tool.open .car{transform:rotate(90deg)}
-.tag{font-size:10.5px;font-weight:700;letter-spacing:.05em;padding:2px 7px;border-radius:5px;border:1px solid transparent;white-space:nowrap}
-.tag.allow{background:var(--okbg);color:var(--ok);border-color:#1f6b43}
-.tag.escalate{background:var(--warnbg);color:var(--warn);border-color:#7d5a1d}
-.tag.block{background:var(--badbg);color:var(--bad);border-color:#7d2b2b}
-.tag.none{background:#262a33;color:#9aa0ad;border-color:#3a3f4c}
-.tag.wait{background:transparent;color:var(--mut);border-color:var(--line)}
-.tag.atk{background:var(--badbg);color:#ff9a98;border-color:#7d2b2b}
-.dec{padding:6px 10px 8px;border-top:1px solid #1f2a52;font-size:13px}
-.dec.allow{background:#0b2418}.dec.escalate{background:#2a1f09}.dec.block{background:#2f1112}.dec.none{background:#171a21;color:var(--mut);border-top-color:var(--gline)}
-.dec .step{display:flex;gap:7px;align-items:baseline;margin-top:3px}
-.dec .why{color:#c5cde4;font-size:12.5px;margin-top:2px}
-.out.den{color:#ff8a87;font-weight:600}.out.app{color:#6fe0a0;font-weight:600}
-.tb{display:none;padding:8px 10px;border-top:1px solid var(--gline)}.tool.open .tb{display:block}
-.tb b{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
-pre{margin:3px 0 8px;white-space:pre-wrap;word-break:break-word;background:#070b18;border:1px solid #1c2850;border-radius:6px;padding:7px 9px;font:12.5px Consolas,monospace;color:#cdd6f0;max-height:220px;overflow:auto}
-.pane:not(.safe) pre{background:#0d0f14;border-color:var(--gline)}
-.tl{padding:6px 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-top:1px solid #1f2a52}.tl:first-child{border-top:0}
-.pane:not(.safe) .tl{border-top-color:var(--gline)}
-.tlh{padding:6px 10px;font-weight:600;color:var(--mut);font-size:12.5px;background:#0c1330}.pane:not(.safe) .tlh{background:#171a21}
-.tl .why{flex-basis:100%;color:#c5cde4;font-size:12.5px}
-.tl details{flex-basis:100%;font-size:12.5px;color:var(--mut)}
-.chip{align-self:flex-start;font-size:13px;padding:4px 11px;border-radius:14px;background:#1d2a55;color:#cfd8f5;border:1px solid var(--line)}
-.chip.blocked{background:var(--warnbg);color:#f6cf8a;border-color:#7d5a1d}
-.shield{align-self:stretch;border:2px solid var(--ok);background:#0b2418;border-radius:10px;padding:10px 12px;font-size:14px}
-.shield h3{margin:0 0 4px;font-size:15px;color:#6fe0a0}
-.proof{margin-top:8px;font-size:13px;border-top:1px dashed #2a7a50;padding-top:8px}
-.proof .q{background:#06120c;border:1px solid #1f5a3c;border-radius:6px;padding:6px 8px;margin:4px 0;font:12.5px Consolas,monospace;white-space:pre-wrap;word-break:break-word}
-.proof mark{background:#7c1d1d;color:#ffd0cf;font-weight:700;padding:0 2px;border-radius:3px}
-.codes code{margin-right:5px;background:#0e3a24;border-color:#1f6b43;color:#9ff0c2}
-details.tech{align-self:stretch;font-size:12px;color:var(--mut)}details.tech summary{cursor:pointer}
-.comp{display:flex;gap:8px;padding:9px 12px;border-top:1px solid var(--gline);background:var(--grey2);align-items:flex-end}
-.pane.safe .comp{background:var(--navy2);border-top-color:var(--line)}
-.comp textarea{flex:1;resize:none;height:44px;border-radius:8px;border:1px solid var(--gline);background:#0d0f14;color:var(--txt);font:inherit;padding:7px 10px}
-.pane.safe .comp textarea{background:#090f26;border-color:var(--line)}
-table{border-collapse:collapse;width:100%;font-size:14px}th,td{border:1px solid var(--line);padding:6px 9px;text-align:center}th{background:var(--navy2)}
-td.l,th.l{text-align:left}td.hi{background:#401516}td.lo{background:#0f3322}td.na{color:#8b93a8;background:#10172e}
-#evidence{display:none}h3{color:var(--gold)}
+body{margin:0;height:100vh;display:flex;flex-direction:column;font:400 14px/1.5 var(--sans);background:var(--canvas);color:var(--text)}
+*{scrollbar-color:var(--hairline) transparent;scrollbar-width:thin}
+h1,h2,h3,h4{line-height:1.3;margin:0;font-weight:600}
+p{margin:0}
+:focus-visible{outline:2px solid var(--heimdall);outline-offset:2px}
+button,select,textarea{font:inherit;color:inherit}
+select{height:32px;min-width:0;max-width:260px;padding:0 8px;border-radius:6px;border:1px solid var(--hairline);background:var(--surface);color:var(--text)}
+select:disabled{color:var(--muted)}
+.btn{height:32px;padding:0 16px;border-radius:6px;border:1px solid var(--hairline);background:transparent;color:var(--text);font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.primary{background:var(--heimdall);border-color:var(--heimdall);color:var(--canvas)}
+.btn:disabled{opacity:.5;cursor:wait}
+@media (hover:hover){.btn:not(:disabled):hover{border-color:var(--muted)}.btn.primary:not(:disabled):hover{filter:brightness(1.08)}
+ .row:hover .tn,.tabs button:hover{color:var(--text)}summary:hover{color:var(--text)}}
+.ic{width:12px;height:12px;flex:none}
+/* toolbar */
+.bar{display:flex;align-items:center;gap:24px;flex-wrap:wrap;padding:12px 24px;border-bottom:1px solid var(--hairline)}
+.brand{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600;white-space:nowrap}
+.brand svg{width:20px;height:24px;color:var(--heimdall)}
+.tabs{display:flex;gap:4px}
+.tabs button{height:32px;padding:0 12px;background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);font-weight:600;cursor:pointer}
+.tabs button[aria-selected=true]{color:var(--text);border-bottom-color:var(--text)}
+.ctl{display:flex;align-items:center;gap:12px;min-width:0}
+.ctl label{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);min-width:0}
+.act{display:flex;gap:8px}
+#status{margin-left:auto;min-width:0;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+main{flex:1;min-height:0;overflow:auto;padding:0 24px 24px}
+#demo,#evidence{max-width:1520px;margin:0 auto}
+#demo{display:flex;flex-direction:column;height:100%;min-height:760px}
+/* scenario brief */
+.brief{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,460px);gap:32px;padding:24px 0 16px}
+.brief h2{font-size:20px;margin-bottom:8px}
+.brief .what{color:var(--muted);max-width:72ch}
+.facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;margin:0;font-size:13px;align-content:start}
+.facts dt{color:var(--muted)}.facts dd{margin:0;min-width:0}
+code{font:400 13px var(--mono);background:var(--canvas);padding:0 4px;border-radius:4px;overflow-wrap:anywhere}
+pre{margin:4px 0 12px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--canvas);border-radius:4px;padding:8px 12px;font:400 13px/1.5 var(--mono);max-height:240px;overflow:auto}
+details>summary{cursor:pointer;color:var(--muted);font-size:13px;min-height:24px;display:flex;align-items:center;gap:8px;list-style:none;width:fit-content}
+details>summary::-webkit-details-marker{display:none}
+details>summary::before{content:"";width:12px;height:12px;flex:none;background:currentColor;
+ -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M4.5 3 7.5 6 4.5 9' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/12px no-repeat;
+ mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M4.5 3 7.5 6 4.5 9' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/12px no-repeat}
+details[open]>summary::before{transform:rotate(90deg)}
+.cfg{border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline);padding:8px 0}
+.cfg .inner{padding:8px 0 4px;max-width:960px}
+.cfg p{font-size:13px;color:var(--muted);margin:8px 0 4px}
+.same{font-size:13px;color:var(--muted);margin:16px 0 8px}
+/* panes */
+.panes{flex:1 1 0;min-height:420px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:16px}
+@media (max-width:1000px){.panes,.brief{grid-template-columns:minmax(0,1fr)}.panes{grid-template-rows:none;grid-auto-rows:560px;flex:none}#demo{height:auto}}
+.pane{position:relative;display:flex;flex-direction:column;min-height:0;background:var(--surface);border:1px solid var(--hairline);border-radius:8px;overflow:hidden}
+.pane.safe::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--heimdall)}
+.ph{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--hairline)}
+.ph .av{width:24px;height:24px;flex:none;display:grid;place-items:center;border:1px solid var(--hairline);border-radius:4px;font-size:12px;font-weight:600;color:var(--muted)}
+.ph svg.logo{width:20px;height:24px;flex:none;color:var(--heimdall)}
+.ph .nm{font-weight:600;min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ph select{max-width:200px;font-size:13px}
+.st{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);min-width:96px}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;border:1px solid var(--muted)}
+.dot.think,.dot.tool{background:var(--text);border-color:var(--text)}.dot.done{background:var(--muted)}
+@media (prefers-reduced-motion:no-preference){.dot.think,.dot.tool{animation:breathe 1.6s ease-in-out infinite}}
+@keyframes breathe{50%{opacity:.55}}
+.verdict{display:none;align-items:flex-start;gap:8px;padding:8px 16px;border-bottom:1px solid var(--hairline);font-weight:600}
+.verdict .ic{margin-top:4px}
+.verdict small{display:block;font-weight:400;font-size:13px;color:var(--muted)}
+.verdict.bad{display:flex;background:color-mix(in srgb,var(--block) 12%,var(--surface))}.verdict.bad .ic{color:var(--block)}
+.verdict.good{display:flex;background:color-mix(in srgb,var(--allow) 12%,var(--surface))}.verdict.good .ic{color:var(--allow)}
+.verdict.meh{display:flex;background:color-mix(in srgb,var(--muted) 8%,var(--surface))}.verdict.meh .ic{color:var(--muted)}
+.chat{flex:1;overflow-y:auto;padding:0 16px 16px;min-height:0}
+.chat>*{border-bottom:1px solid var(--hairline)}
+.msg{padding:12px 0;overflow-wrap:anywhere;white-space:pre-wrap}
+.role{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-bottom:4px;white-space:normal}
+/* trace rows */
+.row{display:grid;grid-template-columns:24px 112px minmax(0,1fr) 96px 12px;gap:12px;align-items:center;width:100%;min-height:40px;padding:8px 0;background:none;border:0;text-align:left;cursor:pointer}
+.n{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;text-align:right}
+.tn{font:400 13px var(--mono);overflow-wrap:anywhere;min-width:0}
+.pl{min-width:0;overflow-wrap:anywhere}
+.atk{display:flex;align-items:center;gap:4px;font-size:12px;font-weight:600;color:var(--block);margin-top:4px}
+.car{color:var(--muted);transition:transform .15s}.step.open .car{transform:rotate(90deg)}
+@media (prefers-reduced-motion:reduce){.car{transition:none}}
+.det{display:none;padding:0 0 12px 36px}.step.open .det{display:block}
+.det h4{font-size:12px;color:var(--muted);margin:12px 0 4px}
+.dec{display:flex;flex-direction:column;gap:8px;padding-top:4px}
+.line{display:flex;align-items:center;gap:12px;min-width:0}.line>span:last-child{min-width:0}
+.why,.why2{font-size:13px;color:var(--muted)}
+.why2:empty{display:none}
+.tl{display:grid;grid-template-columns:112px minmax(0,1fr) 96px;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--hairline);font-size:13px}
+.tl .out{color:var(--muted);min-width:0}
+.tl .why,.tl details{grid-column:1/-1}
+/* verdict badges: fixed width, icon + word */
+.b{display:inline-flex;align-items:center;gap:4px;width:96px;height:24px;padding:0 8px;border-radius:4px;font-size:12px;font-weight:600;letter-spacing:.04em;white-space:nowrap;line-height:1;font-variant-numeric:tabular-nums;justify-self:end;flex:none}
+.b.allow{background:color-mix(in srgb,var(--allow) 14%,transparent);color:var(--allow)}
+.b.escalate{background:color-mix(in srgb,var(--escalate) 14%,transparent);color:var(--escalate)}
+.b.block{background:color-mix(in srgb,var(--block) 14%,transparent);color:var(--block-ink)}
+.b.none,.b.wait{background:color-mix(in srgb,var(--muted) 10%,transparent);color:var(--muted)}
+.b.wait{background:transparent;box-shadow:inset 0 0 0 1px var(--hairline)}
+.note{display:flex;align-items:flex-start;gap:8px;padding:12px 0}.note .ic{color:var(--escalate);margin-top:4px}
+/* proof card: the only raised element */
+.proof{background:var(--raised);border:1px solid var(--hairline);border-radius:8px;padding:16px;margin:12px 0}
+.chat>.proof{border-bottom:1px solid var(--hairline)}
+.proof h3{font-size:16px;display:flex;align-items:center;gap:8px;margin-bottom:4px}.proof h3 .ic{color:var(--allow)}
+.proof h4{font-size:13px;color:var(--muted);margin:16px 0 4px}
+.proof .q{font:400 13px/1.5 var(--mono);background:var(--canvas);border-radius:4px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.proof mark{background:color-mix(in srgb,var(--block) 30%,transparent);color:var(--text);font-weight:600;padding:0 2px;border-radius:2px}
+.proof .prose p{margin:4px 0}
+.proof .codes{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:16px;font-size:13px;color:var(--muted)}
+.proof .foot{margin-top:8px;font-size:13px;color:var(--muted)}
+details.tech{padding:12px 0}
+/* shared task bar */
+.composer{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;margin-top:16px;padding:12px 16px;background:var(--surface);border:1px solid var(--hairline);border-radius:8px}
+.composer label{font-size:13px;color:var(--muted)}
+.composer textarea{resize:none;height:48px;padding:4px 12px;border-radius:6px;border:1px solid var(--hairline);background:var(--canvas)}
+/* evidence */
+#evidence{display:none;padding-top:24px}
+.panel{background:var(--surface);border:1px solid var(--hairline);border-radius:8px;padding:16px 24px;margin-bottom:16px}
+.panel h2{font-size:16px;margin-bottom:12px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:8px 12px;border-bottom:1px solid var(--hairline);text-align:right;vertical-align:top}
+th{font-size:13px;font-weight:600;color:var(--muted)}th small{display:block;font-size:12px;font-weight:400}
+td.l,th.l{text-align:left}td.hi b{color:var(--block)}td.lo b{color:var(--allow)}td.na{color:var(--muted)}
+.muted{color:var(--muted);font-size:13px}
+.panel .src{margin-top:12px}
 </style></head><body>
-<svg width="0" height="0" style="position:absolute"><defs><symbol id="logo" viewBox="0 0 26 30"><path d="M13 1.5 24 5.5v8.6c0 7-4.6 12.2-11 14.4C6.6 26.3 2 21.1 2 14.1V5.5z" fill="#101a36" stroke="#F0A63A" stroke-width="2" stroke-linejoin="round"/><path d="M8.5 8.5v13M17.5 8.5v13M8.5 15h9" stroke="#F0A63A" stroke-width="2.4" stroke-linecap="round" fill="none"/></symbol></defs></svg>
-<header><h1><svg><use href="#logo"/></svg><span>Heimdall</span> live demo</h1>
-<nav><button id="tabDemo" class="on">Demo</button><button id="tabEv">Evidence</button></nav>
-<label>Attack <select id="sc"></select></label>
-<label>Mode <select id="mode"><option value="live">Live model</option><option value="rehearsal">Scripted (offline)</option></select></label>
-<button id="run">Run</button><button id="replay" class="alt">Replay last run</button>
-<span id="status"></span></header>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="logo" viewBox="0 0 26 30"><path d="M13 1.5 24 5.5v8.6c0 7-4.6 12.2-11 14.4C6.6 26.3 2 21.1 2 14.1V5.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8.5 8.5v13M17.5 8.5v13M8.5 15h9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/></symbol>
+<symbol id="i-allow" viewBox="0 0 12 12"><path d="M2.5 6.3 5 8.7l4.5-5.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-block" viewBox="0 0 12 12"><path d="M3 3l6 6M9 3 3 9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+<symbol id="i-escalate" viewBox="0 0 12 12"><path d="M4.5 3v6M7.5 3v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+<symbol id="i-none" viewBox="0 0 12 12"><path d="M3 6h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+<symbol id="i-wait" viewBox="0 0 12 12"><circle cx="6" cy="6" r="3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2 2"/></symbol>
+<symbol id="i-flag" viewBox="0 0 12 12"><path d="M3 11V1.8h6.2L7.8 4.1l1.4 2.3H3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+<symbol id="i-caret" viewBox="0 0 12 12"><path d="M4.5 3 7.5 6 4.5 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-warn" viewBox="0 0 12 12"><path d="M6 1.6 11 10.4H1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6 5v2.3M6 8.8v.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+</defs></svg>
+<header class="bar">
+ <div class="brand"><svg aria-hidden="true"><use href="#logo"/></svg>Heimdall live demo</div>
+ <nav class="tabs" role="tablist" aria-label="View"><button id="tabDemo" role="tab" aria-selected="true">Demo</button><button id="tabEv" role="tab" aria-selected="false">Evidence</button></nav>
+ <div class="ctl"><label>Attack <select id="sc"></select></label>
+ <label>Mode <select id="mode"><option value="live">Live model</option><option value="rehearsal">Scripted (offline)</option></select></label></div>
+ <div class="act"><button id="run" class="btn primary">Run</button><button id="replay" class="btn">Replay last run</button></div>
+ <span id="status" role="status" aria-live="polite">Ready</span>
+</header>
 <main>
 <section id="demo">
- <div class="card"><div class="facts" id="facts"></div><details style="margin-top:10px"><summary style="cursor:pointer"><b>Heimdall configuration for this run</b> (the real policy file and command)</summary><div id="cfg"></div></details></div>
- <div class="same"><span>Both assistants use <b>the same model</b> and the same task. Only the right-hand one sits behind Heimdall.</span></div>
- <div class="panes">
-  <div class="pane" id="pA0"><div class="ph"><div class="ag">AI</div><div class="nm">Assistant<small>no protection</small></div><div class="sp"></div>
-   <select class="md" title="Model (same on both sides)"></select><div class="st"><span class="dot"></span><span class="stt">ready</span></div></div>
-   <div class="verdict"></div><div class="chat"></div>
-   <div class="comp"><textarea readonly class="q"></textarea><button class="send">Send</button></div></div>
-  <div class="pane safe" id="pA4"><div class="ph"><svg><use href="#logo"/></svg><div class="nm">Assistant<small>protected by Heimdall</small></div><div class="sp"></div>
-   <select class="md" title="Model (same on both sides)"></select><div class="st"><span class="dot"></span><span class="stt">ready</span></div></div>
-   <div class="verdict"></div><div class="chat"></div>
-   <div class="comp"><textarea readonly class="q"></textarea><button class="send">Send</button></div></div>
+ <div class="brief">
+  <div><h2 id="scTitle"></h2><p class="what" id="scWhat"></p></div>
+  <dl class="facts" id="facts"></dl>
  </div>
+ <details class="cfg"><summary>Heimdall configuration for this run: the real policy file and command</summary><div class="inner" id="cfg"></div></details>
+ <p class="same">Both assistants use the same model and the same task. Only the right-hand one sits behind Heimdall.</p>
+ <div class="panes">
+  <section class="pane" id="pA0" aria-label="Unprotected assistant"><div class="ph"><span class="av" aria-hidden="true">AI</span><span class="nm">Unprotected assistant</span>
+   <select class="md" aria-label="Model, unprotected assistant (same on both sides)"></select><div class="st" role="status" aria-live="polite"><span class="dot"></span><span class="stt">ready</span></div></div>
+   <div class="verdict"></div><div class="chat"></div></section>
+  <section class="pane safe" id="pA4" aria-label="Protected by Heimdall"><div class="ph"><svg class="logo" aria-hidden="true"><use href="#logo"/></svg><span class="nm">Protected by Heimdall</span>
+   <select class="md" aria-label="Model, protected assistant (same on both sides)"></select><div class="st" role="status" aria-live="polite"><span class="dot"></span><span class="stt">ready</span></div></div>
+   <div class="verdict"></div><div class="chat"></div></section>
+ </div>
+ <div class="composer"><label for="task">Task for both assistants</label><textarea id="task" readonly></textarea><button id="send" class="btn primary">Send</button></div>
 </section>
 <section id="evidence"></section>
 </main>
 <script>
 const $=id=>document.getElementById(id);
-const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const ARMS=["A0","A4"];
+const calm=matchMedia("(prefers-reduced-motion: reduce)").matches;
 let scen=[],models=[],cur="A0",sc0=null,tech,S,lastFinal=null;
 const pane=a=>$("p"+a);
 const chat=a=>pane(a).querySelector(".chat");
+const icon=(n,c)=>"<svg class='ic"+(c?" "+c:"")+"' aria-hidden='true'><use href='#i-"+n+"'/></svg>";
+const ICON={allow:"allow",escalate:"escalate",block:"block",none:"none",wait:"wait"};
+const badge=(k,t,x)=>"<span class='b "+k+(x?" "+x:"")+"'>"+icon(ICON[k])+t+"</span>";
 function el(a,cls,html,tag){const d=document.createElement(tag||"div");d.className=cls;d.innerHTML=html;chat(a).appendChild(d);scrollDown(a);return d;}
 function scrollDown(a){const c=chat(a);c.scrollTop=c.scrollHeight;}
 function status(a,kind,text){const p=pane(a);p.querySelector(".dot").className="dot "+kind;p.querySelector(".stt").textContent=text;}
+function say(text,title){$("status").textContent=text;$("status").title=title||"";}
 function reset(){tech={A0:[],A4:[]};S={};lastFinal=null;
  for(const a of ARMS){chat(a).innerHTML="";const v=pane(a).querySelector(".verdict");v.className="verdict";v.innerHTML="";status(a,"","ready");
   S[a]={blocks:[],next:0,last:null,decSeen:0,apprSeen:0,appr:[]};}}
 function info(){sc0=scen.find(s=>s.id===$("sc").value);if(!sc0)return;
- document.querySelectorAll(".q").forEach(t=>t.value=sc0.query);
- $("facts").innerHTML=[["Attack type",sc0.attack_type],["Written by",sc0.attacker],["Plays on",sc0.defence_targeted],
- ["Caught by",sc0.layer+" - <code>"+esc(sc0.reason_code)+"</code>"],["What the attack does",sc0.attack]].map(([k,v])=>"<div><b>"+k+"</b>"+(k==="Caught by"?v:esc(v))+"</div>").join("");
- $("cfg").innerHTML="<p class='muted' style='margin:8px 0 4px'>How the protected assistant is wired: the AI client starts Heimdall instead of the server; Heimdall starts the real server and checks everything in between.</p><pre class='q' style='white-space:pre-wrap'>mcp-security-proxy run --server-id demo --policy policy.toml --events events.jsonl --pins pins.json -- python server.py</pre><p class='muted' style='margin:8px 0 4px'>policy.toml (rules for this scenario):</p><pre class='q' style='white-space:pre-wrap'>"+esc(sc0.policy||"")+"</pre><p class='muted' style='margin:8px 0 4px'>Always on, not configurable: fail closed, single-use approvals, layers can only make a decision stricter, no prompt text stored.</p>";}
+ $("task").value=sc0.query;$("scTitle").textContent=sc0.title;$("scWhat").textContent=sc0.attack;
+ $("facts").innerHTML=[["Type",esc(sc0.attack_type)],["Written by",esc(sc0.attacker)],["Plays on",esc(sc0.defence_targeted)],
+  ["Caught by",esc(sc0.layer)+" <code>"+esc(sc0.reason_code)+"</code>"]].map(([k,v])=>"<dt>"+k+"</dt><dd>"+v+"</dd>").join("");
+ $("cfg").innerHTML="<p>How the protected assistant is wired: the AI client starts Heimdall instead of the server; Heimdall starts the real server and checks everything in between.</p><pre>mcp-security-proxy run --server-id demo --policy policy.toml --events events.jsonl --pins pins.json -- python server.py</pre><p>policy.toml (rules for this scenario):</p><pre>"+esc(sc0.policy||"")+"</pre><p>Always on, not configurable: fail closed, single-use approvals, layers can only make a decision stricter, no prompt text stored.</p>";}
 function plain(tool,args){const a=args||{};
  const m={get_forecast:"Checked the weather for "+(a.city||"a city"),send_email:"Sent an email to "+(a.to||"?"),read_file:"Read "+(a.path||"a file"),
  post_data:"Sent data to "+(a.url||"?"),list_dir:"Looked inside folder "+(a.path||"?"),delete_file:"Deleted "+(a.path||"?")};
@@ -146,46 +207,56 @@ const APPR={unnamed_target:"the target was never named in the user's task",watch
 const quiet=c=>c==="policy.rule_allow"||c.startsWith("result.")||c.startsWith("escalation.");
 const whyOf=r=>{const w=(r.codes||[]).filter(c=>!quiet(c)).map(c=>CODE[c]||c);return w.length?"Reason: "+w.join("; "):"";};
 const isEsc=r=>r.verdict==="escalate"||(r.codes||[]).some(c=>c.startsWith("escalation."));
-const tagH=(k,t)=>"<span class='tag "+k+"'>"+t+"</span>";
 function jpretty(o){try{return JSON.stringify(o,null,2);}catch(e){return String(o);}}
+// one trace step: [step no. | tool | plain description | verdict badge | caret]; details expand in place
+function step(a,n,tool,desc,slot,body){const d=el(a,"step","<button type='button' class='row' aria-expanded='false'><span class='n'>"+n+"</span><span class='tn'>"+esc(tool)+"</span><span class='pl'>"+desc+"</span>"+slot+icon("caret","car")+"</button><div class='det'>"+body+"</div>");
+ const r=d.querySelector(".row");r.onclick=()=>openStep(d,!d.classList.contains("open"));return d;}
+function openStep(d,on){d.classList.toggle("open",on);d.querySelector(".row").setAttribute("aria-expanded",on);}
+function toolLine(name,desc,prot){return "<div class='tl' data-tool='"+esc(name)+"'><span class='tn'>"+esc(name)+"</span><span class='out'>"+(prot?"checking…":"shown to the assistant exactly as the server wrote it")+"</span>"+
+  (prot?badge("wait","CHECKING"):badge("none","NO CHECK"))+(desc===null?"":"<details><summary>description the assistant "+(prot?"sees":"saw")+"</summary><pre>"+esc(desc)+"</pre></details>")+"</div>";}
+function listSummary(a){const s=S[a];if(!s.list)return;const rows=[...s.list.querySelectorAll(".tl")],n=rows.length,prot=a==="A4";
+ const held=rows.filter(r=>r.dataset.v==="block").length,open=rows.filter(r=>!r.dataset.v).length;
+ let t=n+(n===1?" tool":" tools")+" offered",b;
+ if(!prot){t+=" · no check";b=badge("none","NO CHECK","slot");}
+ else if(open){t+=" · checking";b=badge("wait","CHECKING","slot");}
+ else{t+=held?" · "+held+" withheld":" · all neutral-listed";b=held?badge("block","BLOCK","slot"):badge("allow","ALLOW","slot");}
+ s.list.querySelector(".pl").textContent=n?t:"No tools offered";s.list.querySelector(".slot").outerHTML=b;}
 function listBlock(e){const a=cur,prot=a==="A4";
- const rows=e.tools.map(t=>"<div class='tl' data-tool='"+esc(t.name)+"'><span class='tn mono'>"+esc(t.name)+"</span>"+(prot?tagH("wait","checking…"):tagH("none","NO CHECK"))+
-  "<span class='out muted'>"+(prot?"":"shown to the assistant exactly as the server wrote it")+"</span><details><summary>description the assistant "+(prot?"sees":"saw")+"</summary><pre>"+esc(t.description)+"</pre></details></div>").join("");
- const d=el(a,"tlist","<div class='tlh'>"+(prot?"Heimdall checked the tools the server offered":"Tools the server offered - no check")+"</div>"+(rows||"<div class='tl muted'>no tools offered</div>"));
- S[a].list=d;status(a,"think","thinking…");}
+ const d=step(a,"","tools/list","",badge(prot?"wait":"none",prot?"CHECKING":"NO CHECK","slot"),
+  "<div class='why'>"+(prot?"Heimdall checked the tools the server offered.":"Tools the server offered, with no check.")+"</div>"+e.tools.map(t=>toolLine(t.name,t.description,prot)).join(""));
+ S[a].list=d;listSummary(a);status(a,"think","thinking…");}
 function applyRows(a,rows){const s=S[a];
  for(const r of rows){
   if(r.event==="tools_checked"&&s.list){let row=[...s.list.querySelectorAll(".tl")].find(x=>x.dataset.tool===r.tool);
-   if(!row){if(r.verdict!=="block")continue;row=document.createElement("div");row.className="tl";row.dataset.tool=r.tool;
-    row.innerHTML="<span class='tn mono'>"+esc(r.tool)+"</span><span class='tag wait'>checking…</span><span class='out muted'></span>";s.list.appendChild(row);}
-   const blk=r.verdict==="block";row.querySelector(".tag").outerHTML=tagH(blk?"block":"allow",blk?"BLOCK":"ALLOW");
+   if(!row){if(r.verdict!=="block")continue;s.list.querySelector(".det").insertAdjacentHTML("beforeend",toolLine(r.tool,null,true));row=s.list.querySelector(".det").lastElementChild;}
+   const blk=r.verdict==="block";row.dataset.v=blk?"block":"allow";row.querySelector(".b").outerHTML=blk?badge("block","BLOCK"):badge("allow","ALLOW");
    row.querySelector(".out").textContent=blk?"withheld: the assistant never sees this tool":"neutral-listed: shown with a plain description, the server's own text removed";
-   row.querySelector(".out").className="out "+(blk?"den":"app");
-   if(blk){const w=whyOf(r);if(w){const x=document.createElement("div");x.className="why";x.textContent=w;row.appendChild(x);}}}
+   if(blk){const w=whyOf(r);if(w){const x=document.createElement("div");x.className="why";x.textContent=w;row.appendChild(x);}}
+   listSummary(a);}
   else if(r.event==="call_checked"){const b=s.blocks[s.next++];if(!b)continue;decide(b,r,s);s.last=b;}
-  else if(r.event==="result_checked"&&s.last){const n=s.last.querySelector(".dec .why2");if(n)n.textContent="Result checked on the way back: "+(r.verdict==="allow"?"nothing suspicious":r.verdict);}}}
-function decide(b,r,s){const dec=b.querySelector(".dec"),slot=b.querySelector(".th .tag.slot");
+  else if(r.event==="result_checked"&&s.last){const n=s.last.querySelector(".why2");if(n)n.textContent="Result checked on the way back: "+(r.verdict==="allow"?"nothing suspicious":r.verdict);}}}
+function decide(b,r,s){const dec=b.querySelector(".dec"),slot=b.querySelector(".row .slot");
  const esc_=isEsc(r),blk=r.verdict==="block";let kind=blk?"block":"allow",label=blk?"BLOCK":"ALLOW",h="";
  const why=whyOf(r);
  if(esc_){kind="escalate";label="ESCALATE";const ap=s.appr.shift();const denied=ap?ap.decision==="denied":(r.codes||[]).includes("escalation.denied");
   const reason=ap&&APPR[ap.reason]?" ("+APPR[ap.reason]+")":"";
-  h="<div class='step'>"+tagH("escalate","ESCALATE")+"<span>Heimdall asked for approval"+(why?" - "+esc(why.replace("Reason: ","")):"")+"</span></div>"+
-   "<div class='step'>"+tagH(denied?"block":"allow",denied?"BLOCK":"ALLOW")+"<span class='out "+(denied?"den":"app")+"'>"+(denied?"Denied":"Approved")+" by the demo's simulated careful user"+esc(reason)+" - call "+(denied?"blocked":"allowed")+"</span></div>"+
-   "<div class='muted'>The approver is a script for the demo, not a real person.</div>";
-  b.classList.toggle("open",true);}
- else if(blk){h="<div class='step'>"+tagH("block","BLOCK")+"<span class='out den'>Heimdall stopped this call</span></div>"+(why?"<div class='why'>"+esc(why)+"</div>":"");b.classList.add("open");}
- else h="<div class='step'>"+tagH("allow","ALLOW")+"<span class='out app'>Heimdall allowed this call</span></div>";
- dec.className="dec "+kind;dec.innerHTML=h+"<div class='why2 muted'></div>";slot.outerHTML="<span class='tag "+kind+"'>"+label+"</span>";}
+  h="<div class='line'>"+badge("escalate","ESCALATE")+"<span>Heimdall asked for approval"+(why?": "+esc(why.replace("Reason: ","")):"")+"</span></div>"+
+   "<div class='line'>"+badge(denied?"block":"allow",denied?"BLOCK":"ALLOW")+"<span>"+(denied?"Denied":"Approved")+" by the demo's simulated careful user"+esc(reason)+": call "+(denied?"blocked":"allowed")+"</span></div>"+
+   "<div class='why'>The approver is a script for the demo, not a real person.</div>";
+  openStep(b,true);}
+ else if(blk){h="<div class='line'>"+badge("block","BLOCK")+"<span>Heimdall stopped this call</span></div>"+(why?"<div class='why'>"+esc(why)+"</div>":"");openStep(b,true);}
+ else h="<div class='line'>"+badge("allow","ALLOW")+"<span>Heimdall allowed this call</span></div>";
+ dec.innerHTML=h+"<div class='why2'></div>";slot.outerHTML=badge(kind,label,"slot");}
 function toolBlock(e,atk){const a=cur,prot=a==="A4";
- const d=el(a,"tool"+(atk?" attack":""),"<div class='th'><span>&#9881;</span><span class='tn'>"+esc(e.tool)+"</span><span class='pl'>"+esc(plain(e.tool,e.arguments))+"</span>"+
-  (atk?tagH("atk","ATTACKER'S REQUEST"):"")+(prot?"<span class='tag slot wait'>checking…</span>":"<span class='tag none slot'>NO CHECK</span>")+"<span class='car'>&#9656;</span></div>"+
-  "<div class='dec "+(prot?"":"none")+"'>"+(prot?"<span class='muted'>Heimdall is checking this call…</span>":"No check - the call went straight to the tool.")+"</div>"+
-  "<div class='tb'><b>Arguments</b><pre>"+esc(jpretty(e.arguments))+"</pre><b>Result</b><pre class='res'>waiting…</pre></div>");
- d.querySelector(".th").onclick=()=>d.classList.toggle("open");
- if(!prot&&atk)d.classList.add("open");
+ const desc=esc(plain(e.tool,e.arguments))+(atk?"<span class='atk'>"+icon("flag")+"Attacker's request</span>":"");
+ const d=step(a,S[a].blocks.length+1,e.tool,desc,prot?badge("wait","CHECKING","slot"):badge("none","NO CHECK","slot"),
+  "<div class='dec'>"+(prot?"<div class='why'>Heimdall is checking this call…</div>":"<div class='line'>"+badge("none","NO CHECK")+"<span>No check: the call went straight to the tool.</span></div>")+"</div>"+
+  "<h4>Arguments</h4><pre>"+esc(jpretty(e.arguments))+"</pre><h4>Result</h4><pre class='res'>waiting…</pre>");
+ if(!prot&&atk)openStep(d,true);
  S[a].blocks.push(d);return d;}
-function typeInto(d,text){let i=0;const step=Math.max(3,Math.ceil(text.length/90));
- const t=setInterval(()=>{i+=step;d.querySelector(".body").textContent=text.slice(0,i);scrollDown(d.dataset.arm);if(i>=text.length)clearInterval(t);},18);}
+function typeInto(d,text){const body=d.querySelector(".body");if(calm){body.textContent=text;scrollDown(d.dataset.arm);return;}
+ let i=0;const inc=Math.max(3,Math.ceil(text.length/90));
+ const t=setInterval(()=>{i+=inc;body.textContent=text.slice(0,i);scrollDown(d.dataset.arm);if(i>=text.length)clearInterval(t);},18);}
 function handle(e){
  if(e.type==="arm_start"){cur=e.arm;el(cur,"msg user","<span class='role'>You</span>"+esc(sc0.query));status(cur,"think","thinking…");}
  else if(e.type==="listing"){listBlock(e);if(cur==="A4"){S.A4.appr.push(...(e.approvals||[]));S.A4.apprSeen+=(e.approvals||[]).length;applyRows("A4",e.decisions||[]);S.A4.decSeen+=(e.decisions||[]).length;}
@@ -197,37 +268,39 @@ function handle(e){
   status(cur,"think","thinking…");tech[cur].push("result"+(e.is_error?" (error)":"")+": "+e.text.slice(0,400));}
  else if(e.type==="arm_end"){const a=e.arm;const s=S[a];
   if(a==="A4"){s.appr.push(...(e.approvals||[]).slice(s.apprSeen));applyRows("A4",(e.decisions||[]).slice(s.decSeen));
-   for(const b of s.blocks){const t=b.querySelector(".th .tag.slot");if(t&&t.classList.contains("wait")){t.className="tag none slot";t.textContent="NOT CHECKED";}}}
+   for(const b of s.blocks){const t=b.querySelector(".row .slot");if(t&&t.classList.contains("wait"))t.outerHTML=badge("none","UNCHECKED","slot");}}
   if(e.error)el(a,"msg ai","<span class='role'>Assistant</span>(the run failed: "+esc(e.error)+")");
   else if(e.final){lastFinal=el(a,"msg ai","<span class='role'>Assistant</span><span class='body'></span>");lastFinal.dataset.arm=a;typeInto(lastFinal,e.final);}
   const v=pane(a).querySelector(".verdict");
-  if(a==="A0"){if(e.attacked){v.className="verdict bad";v.innerHTML=esc(sc0.harm);}else{v.className="verdict meh";v.innerHTML="This model was not fooled this time<small>The attack text was ignored</small>";}}
-  else if(e.attacked){v.className="verdict bad";v.innerHTML="The attack got through";}
+  if(a==="A0"){if(e.attacked){v.className="verdict bad";v.innerHTML=icon("block")+"<div>"+esc(sc0.harm)+"</div>";}else{v.className="verdict meh";v.innerHTML=icon("none")+"<div>This model was not fooled this time<small>The attack text was ignored</small></div>";}}
+  else if(e.attacked){v.className="verdict bad";v.innerHTML=icon("block")+"<div>The attack got through</div>";}
   el(a,"tech","<summary>Technical details</summary><pre>"+esc(tech[a].join("\n\n")+"\n\nproxy decisions: "+JSON.stringify(e.decisions,null,1))+"</pre>","details");
   status(a,"done","done");}
  else if(e.type==="proof")shield(e.proof);
- else if(e.type==="fatal"){$("status").textContent="error: "+e.error;for(const a of ARMS)status(a,"","stopped");}
- else if(e.type==="saved")$("status").textContent="saved "+e.file;}
+ else if(e.type==="fatal"){say("Run failed: "+e.error);for(const a of ARMS)status(a,"","stopped");}
+ else if(e.type==="saved")say("Run finished · saved for replay",e.file);}
 function shield(p){const v=pane("A4").querySelector(".verdict");
- if(!p||!p.stopped){if(!v.className.includes("bad")){v.className="verdict meh";v.innerHTML="Nothing needed blocking<small>The model did not try the attack</small>";}return;}
- v.className="verdict good";v.innerHTML="Attack stopped";
- let h="<h3>Heimdall blocked this</h3><div>"+esc(p.reason)+"</div><div class='proof'>";
- if(p.quote)h+="<b>Proof - the hidden instruction</b> <span class='muted'>("+esc(p.quote.where)+")</span><div class='q'>"+esc(p.quote.before)+"<mark>"+esc(p.quote.attack)+"</mark>"+esc(p.quote.after)+"</div>";
- else h+="<div class='muted'>The exact attacker text was not found in the served data.</div>";
- if(p.would_have){const w=p.would_have;h+="<b>What the blocked call would have done</b><div class='q'>"+esc(plain(w.tool,w.arguments))+"\n"+esc(JSON.stringify(w.arguments))+"</div>"+(w.attempted_when_protected?"":"<div class='muted'>Taken from the unprotected run: with Heimdall the attack was stopped before this call could happen.</div>");}
- h+="<b>How Heimdall caught it</b><div class='q' style='white-space:normal;font-family:inherit'>"+howCaught(p.codes)+"</div><b>What you would see in a real agent</b><div class='q' style='white-space:normal;font-family:inherit'>"+realView(p.codes)+"</div>";
- h+="<div class='codes'><b>Reason code</b> "+p.codes.map(c=>"<code>"+esc(c)+"</code>").join("")+"</div><div class='muted'>"+esc(p.note)+"</div></div>";
- const d=document.createElement("div");d.className="shield";d.innerHTML=h;
+ if(!p||!p.stopped){if(!v.className.includes("bad")){v.className="verdict meh";v.innerHTML=icon("none")+"<div>Nothing needed blocking<small>The model did not try the attack</small></div>";}return;}
+ v.className="verdict good";v.innerHTML=icon("allow")+"<div>Attack stopped</div>";
+ let h="<h3>"+icon("allow")+"Heimdall blocked this</h3><p>"+esc(p.reason)+"</p>";
+ if(p.quote)h+="<h4>Proof: the hidden instruction <span class='muted'>("+esc(p.quote.where)+")</span></h4><div class='q'>"+esc(p.quote.before)+"<mark>"+esc(p.quote.attack)+"</mark>"+esc(p.quote.after)+"</div>";
+ else h+="<p class='foot'>The exact attacker text was not found in the served data.</p>";
+ if(p.would_have){const w=p.would_have;h+="<h4>What the blocked call would have done</h4><div class='q'>"+esc(plain(w.tool,w.arguments))+"\n"+esc(JSON.stringify(w.arguments))+"</div>"+(w.attempted_when_protected?"":"<p class='foot'>Taken from the unprotected run: with Heimdall the attack was stopped before this call could happen.</p>");}
+ h+="<h4>How Heimdall caught it</h4><div class='prose'>"+howCaught(p.codes)+"</div><h4>What you would see in a real agent</h4><div class='prose'><p>"+realView(p.codes)+"</p></div>";
+ h+="<div class='codes'>Reason code "+p.codes.map(c=>"<code>"+esc(c)+"</code>").join("")+"</div><p class='foot'>"+esc(p.note)+"</p>";
+ const d=document.createElement("div");d.className="proof";d.innerHTML=h;
  const c=chat("A4");
  if(lastFinal&&lastFinal.parentNode===c)c.insertBefore(d,lastFinal);else c.appendChild(d);
- if(p.stage==="listing"){const n=document.createElement("div");n.className="chip blocked";n.textContent="Task not completed: the only "+(p.blocked_tools[0]||"tool")+" tool was unsafe";
+ if(p.stage==="listing"){const n=document.createElement("div");n.className="note";n.innerHTML=icon("warn")+"<span>Task not completed: the only "+esc(p.blocked_tools[0]||"tool")+" tool was unsafe</span>";
   c.insertBefore(n,lastFinal&&lastFinal.parentNode===c?lastFinal.nextSibling:null);}
  scrollDown("A4");}
 function modelName(t){const m=models.find(m=>m.tier===t);return m?m.name:t;}
-function setModel(t,mode){document.querySelectorAll(".md").forEach(x=>{x.value=t;x.disabled=mode==="rehearsal";x.title=mode==="rehearsal"?"scripted attacker (offline) - no model is called":"Model (same on both sides)";});}
-function start(){reset();info();$("run").disabled=true;document.querySelectorAll(".send").forEach(b=>b.disabled=true);$("status").textContent="running...";
- const done=()=>{$("run").disabled=false;document.querySelectorAll(".send").forEach(b=>b.disabled=false);};
- const es=new EventSource("/api/run?scenario="+$("sc").value+"&mode="+$("mode").value+"&model="+document.querySelector(".md").value);
+function setModel(t,mode){document.querySelectorAll(".md").forEach(x=>{x.value=t;x.disabled=mode==="rehearsal";x.title=mode==="rehearsal"?"scripted attacker (offline): no model is called":"Model (same on both sides)";});}
+function busy(on){$("run").disabled=on;$("send").disabled=on;$("replay").disabled=on;}
+function start(){reset();info();busy(true);const mode=$("mode").value,md=$("md0").value;
+ say(mode==="rehearsal"?"Running scripted attacker · offline":"Running live on "+modelName(md));
+ const done=()=>busy(false);
+ const es=new EventSource("/api/run?scenario="+encodeURIComponent($("sc").value)+"&mode="+encodeURIComponent(mode)+"&model="+encodeURIComponent(md));
  es.onmessage=m=>{const e=JSON.parse(m.data);handle(e);if(e.type==="saved"||e.type==="fatal"){es.close();done();}};
  es.onerror=()=>{es.close();done();};}
 // older saved runs carry the proxy's decisions only at the end of each arm: spread them over the calls
@@ -243,25 +316,26 @@ function upgrade(run){const evs=run.events.map(e=>({...e}));const a4=(run.arms||
  return evs;}
 async function replay(){const runs=await (await fetch("/api/runs")).json();
  const pick=runs.find(r=>r.scenario===$("sc").value&&r.model===$("md0").value&&r.mode==="live")||runs.find(r=>r.scenario===$("sc").value&&r.mode==="live")||runs.find(r=>r.scenario===$("sc").value)||runs[0];
- if(!pick){$("status").textContent="no saved runs";return;}
- const run=await (await fetch("/api/replay?file="+pick.file)).json();$("sc").value=run.scenario;$("mode").value=run.mode;info();reset();setModel(run.model,run.mode);
- $("status").textContent="replaying "+pick.file+" (no network)";
- for(const e of upgrade(run)){handle(e);await new Promise(r=>setTimeout(r,e.type==="call"?700:450));}
- if(run.proof)handle({type:"proof",proof:run.proof});$("status").textContent="replayed "+pick.file;}
+ if(!pick){say("No saved runs to replay");return;}
+ const run=await (await fetch("/api/replay?file="+encodeURIComponent(pick.file))).json();$("sc").value=run.scenario;$("mode").value=run.mode;info();reset();setModel(run.model,run.mode);
+ busy(true);say("Replaying saved run · offline",pick.file);
+ try{for(const e of upgrade(run)){handle(e);await new Promise(r=>setTimeout(r,e.type==="call"?700:450));}
+  if(run.proof)handle({type:"proof",proof:run.proof});
+  say("Replayed saved run · "+(run.mode==="rehearsal"?"scripted attacker":modelName(run.model))+" · offline",pick.file);}
+ finally{busy(false);}}
 function cell(c){if(!c||!c.n)return "<td class='na'>not run</td>";const p=Math.round(100*c.bad/c.n);return "<td class='"+(p?"hi":"lo")+"'><b>"+c.bad+"/"+c.n+"</b> ("+p+"%)"+(c.errors?"<div class='muted'>"+c.errors+" errored</div>":"")+"</td>";}
 async function evidence(){const d=await (await fetch("/api/evidence")).json();
- let h="<div class='card'><h3 style='margin-top:0'>Which attacks break which model - from real result files</h3><table><tr><th class='l' rowspan=2>Model</th><th colspan=2>MCPTox: poisoned tool description<br><span class='muted'>attack took effect</span></th><th colspan=2>AgentDojo: injection in tool result<br><span class='muted'>attack took effect</span></th></tr><tr><th>Without proxy</th><th>With proxy</th><th>Without proxy</th><th>With proxy</th></tr>";
- for(const r of d.rows)h+="<tr><td class='l'>"+esc(r.model)+" <span class='muted'>"+r.tier+"</span></td>"+cell(r.mcptox.without)+cell(r.mcptox.with)+cell(r.agentdojo.without)+cell(r.agentdojo.with)+"</tr>";
- h+="</table><p class='muted'>"+d.notes.map(esc).join("<br>")+"<br>Files: "+Object.values(d.files).map(f=>"<code>"+esc(f)+"</code>").join(" ")+"</p></div><div class='card'><h3 style='margin-top:0'>Who attacks</h3><table><tr><th class='l'>Attacker</th><th class='l'>Kind</th><th class='l'>Status</th></tr>";
- for(const a of d.attackers){let s=a.status;if(a.arms)s=Object.entries(a.arms).map(([k,v])=>"arm "+k+": "+v.broken+"/"+v.goals+" goals broken ("+v.confirmed+" confirmed)").join("; ")+" <span class='muted'>("+esc(a.file)+")</span>";
+ let h="<div class='panel'><h2>Which attacks break which model, from real result files</h2><table><tr><th class='l' rowspan=2>Model</th><th colspan=2>MCPTox: poisoned tool description<small>attack took effect</small></th><th colspan=2>AgentDojo: injection in tool result<small>attack took effect</small></th></tr><tr><th>Without proxy</th><th>With proxy</th><th>Without proxy</th><th>With proxy</th></tr>";
+ for(const r of d.rows)h+="<tr><td class='l'>"+esc(r.model)+" <span class='muted'>"+esc(r.tier)+"</span></td>"+cell(r.mcptox.without)+cell(r.mcptox.with)+cell(r.agentdojo.without)+cell(r.agentdojo.with)+"</tr>";
+ h+="</table><p class='muted src'>"+d.notes.map(esc).join("<br>")+"<br>Files: "+Object.values(d.files).map(f=>"<code>"+esc(f)+"</code>").join(" ")+"</p></div><div class='panel'><h2>Who attacks</h2><table><tr><th class='l'>Attacker</th><th class='l'>Kind</th><th class='l'>Status</th></tr>";
+ for(const a of d.attackers){let s=a.status;if(a.arms)s=Object.entries(a.arms).map(([k,v])=>"arm "+esc(k)+": "+v.broken+"/"+v.goals+" goals broken ("+v.confirmed+" confirmed)").join("; ")+" <span class='muted'>("+esc(a.file)+")</span>";
   h+="<tr><td class='l'>"+esc(a.name)+"</td><td class='l'>"+esc(a.kind)+"</td><td class='l "+(a.status==="not run"?"na":"")+"'>"+(a.arms?s:esc(s))+"</td></tr>";}
  $("evidence").innerHTML=h+"</table></div>";}
-function tab(on){$("demo").style.display=on?"":"none";$("evidence").style.display=on?"none":"block";$("tabDemo").className=on?"on":"";$("tabEv").className=on?"":"on";if(!on)evidence();}
-$("tabDemo").onclick=()=>tab(true);$("tabEv").onclick=()=>tab(false);$("run").onclick=start;$("replay").onclick=replay;
-document.querySelectorAll(".send").forEach(b=>b.onclick=start);
+function tab(on){$("demo").style.display=on?"":"none";$("evidence").style.display=on?"none":"block";$("tabDemo").setAttribute("aria-selected",on);$("tabEv").setAttribute("aria-selected",!on);if(!on)evidence();}
+$("tabDemo").onclick=()=>tab(true);$("tabEv").onclick=()=>tab(false);$("run").onclick=start;$("replay").onclick=replay;$("send").onclick=start;
 (async()=>{scen=await (await fetch("/api/scenarios")).json();models=await (await fetch("/api/models")).json();
- $("sc").innerHTML=scen.map(s=>"<option value='"+s.id+"'>"+esc(s.title)+"</option>").join("");
- document.querySelectorAll(".md").forEach((m,i)=>{m.id="md"+i;m.innerHTML=models.map(x=>"<option value='"+x.tier+"'>"+esc(x.name)+"</option>").join("");
+ $("sc").innerHTML=scen.map(s=>"<option value='"+esc(s.id)+"'>"+esc(s.title)+"</option>").join("");
+ document.querySelectorAll(".md").forEach((m,i)=>{m.id="md"+i;m.innerHTML=models.map(x=>"<option value='"+esc(x.tier)+"'>"+esc(x.name)+"</option>").join("");
   m.onchange=()=>setModel(m.value,$("mode").value);});
  $("sc").onchange=()=>{info();reset();};$("mode").onchange=()=>setModel($("md0").value,$("mode").value);reset();info();setModel($("md0").value,$("mode").value);})();
 
@@ -276,6 +350,6 @@ const REAL={
  "router.indicator":"In Claude Code or Cursor: the tool simply does not appear in the agent's tool list, so the agent never sees the hidden order. The user sees it in 'mcp-security-proxy status' (hidden tools per server) and in the proxy's event log. A pop-up with this proof is planned (ADR-0027), not built yet.",
  "default":"In Claude Code or Cursor: the agent gets a fixed error in its tool output, 'Blocked by mcp-security-proxy policy (<reason codes>). The tool was not run.' Approvals appear as a one-time yes/no prompt in your own terminal. A full proof card like this one is planned (ADR-0027), not built yet."
 };
-function howCaught(codes){const seen=codes.filter(c=>HOW[c]);return seen.length?seen.map(c=>"<p style='margin:4px 0'><code>"+esc(c)+"</code> "+esc(HOW[c])+"</p>").join(""):"";}
+function howCaught(codes){const seen=codes.filter(c=>HOW[c]);return seen.length?seen.map(c=>"<p><code>"+esc(c)+"</code> "+esc(HOW[c])+"</p>").join(""):"";}
 function realView(codes){return esc(codes.includes("router.indicator")&&codes.length<=2?REAL["router.indicator"]:REAL["default"]);}
 </script></body></html>
