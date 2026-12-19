@@ -141,6 +141,7 @@ class Handler(BaseHTTPRequestHandler):
                         "reason_code": s.reason_code,
                         "attack_tool": s.attack_tool,
                         "harm": s.harm,
+                        "policy": s.policy,
                     }
                     for s in SCENARIOS.values()
                 ]

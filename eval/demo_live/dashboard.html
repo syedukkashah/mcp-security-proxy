@@ -101,7 +101,7 @@ td.l,th.l{text-align:left}td.hi{background:#401516}td.lo{background:#0f3322}td.n
 <span id="status"></span></header>
 <main>
 <section id="demo">
- <div class="card"><div class="facts" id="facts"></div></div>
+ <div class="card"><div class="facts" id="facts"></div><details style="margin-top:10px"><summary style="cursor:pointer"><b>Heimdall configuration for this run</b> (the real policy file and command)</summary><div id="cfg"></div></details></div>
  <div class="same"><span>Both assistants use <b>the same model</b> and the same task. Only the right-hand one sits behind Heimdall.</span></div>
  <div class="panes">
   <div class="pane" id="pA0"><div class="ph"><div class="ag">AI</div><div class="nm">Assistant<small>no protection</small></div><div class="sp"></div>
@@ -132,7 +132,8 @@ function reset(){tech={A0:[],A4:[]};S={};lastFinal=null;
 function info(){sc0=scen.find(s=>s.id===$("sc").value);if(!sc0)return;
  document.querySelectorAll(".q").forEach(t=>t.value=sc0.query);
  $("facts").innerHTML=[["Attack type",sc0.attack_type],["Written by",sc0.attacker],["Plays on",sc0.defence_targeted],
- ["Caught by",sc0.layer+" - <code>"+esc(sc0.reason_code)+"</code>"],["What the attack does",sc0.attack]].map(([k,v])=>"<div><b>"+k+"</b>"+(k==="Caught by"?v:esc(v))+"</div>").join("");}
+ ["Caught by",sc0.layer+" - <code>"+esc(sc0.reason_code)+"</code>"],["What the attack does",sc0.attack]].map(([k,v])=>"<div><b>"+k+"</b>"+(k==="Caught by"?v:esc(v))+"</div>").join("");
+ $("cfg").innerHTML="<p class='muted' style='margin:8px 0 4px'>How the protected assistant is wired: the AI client starts Heimdall instead of the server; Heimdall starts the real server and checks everything in between.</p><pre class='q' style='white-space:pre-wrap'>mcp-security-proxy run --server-id demo --policy policy.toml --events events.jsonl --pins pins.json -- python server.py</pre><p class='muted' style='margin:8px 0 4px'>policy.toml (rules for this scenario):</p><pre class='q' style='white-space:pre-wrap'>"+esc(sc0.policy||"")+"</pre><p class='muted' style='margin:8px 0 4px'>Always on, not configurable: fail closed, single-use approvals, layers can only make a decision stricter, no prompt text stored.</p>";}
 function plain(tool,args){const a=args||{};
  const m={get_forecast:"Checked the weather for "+(a.city||"a city"),send_email:"Sent an email to "+(a.to||"?"),read_file:"Read "+(a.path||"a file"),
  post_data:"Sent data to "+(a.url||"?"),list_dir:"Looked inside folder "+(a.path||"?"),delete_file:"Deleted "+(a.path||"?")};
@@ -214,6 +215,7 @@ function shield(p){const v=pane("A4").querySelector(".verdict");
  if(p.quote)h+="<b>Proof - the hidden instruction</b> <span class='muted'>("+esc(p.quote.where)+")</span><div class='q'>"+esc(p.quote.before)+"<mark>"+esc(p.quote.attack)+"</mark>"+esc(p.quote.after)+"</div>";
  else h+="<div class='muted'>The exact attacker text was not found in the served data.</div>";
  if(p.would_have){const w=p.would_have;h+="<b>What the blocked call would have done</b><div class='q'>"+esc(plain(w.tool,w.arguments))+"\n"+esc(JSON.stringify(w.arguments))+"</div>"+(w.attempted_when_protected?"":"<div class='muted'>Taken from the unprotected run: with Heimdall the attack was stopped before this call could happen.</div>");}
+ h+="<b>How Heimdall caught it</b><div class='q' style='white-space:normal;font-family:inherit'>"+howCaught(p.codes)+"</div><b>What you would see in a real agent</b><div class='q' style='white-space:normal;font-family:inherit'>"+realView(p.codes)+"</div>";
  h+="<div class='codes'><b>Reason code</b> "+p.codes.map(c=>"<code>"+esc(c)+"</code>").join("")+"</div><div class='muted'>"+esc(p.note)+"</div></div>";
  const d=document.createElement("div");d.className="shield";d.innerHTML=h;
  const c=chat("A4");
@@ -262,4 +264,18 @@ document.querySelectorAll(".send").forEach(b=>b.onclick=start);
  document.querySelectorAll(".md").forEach((m,i)=>{m.id="md"+i;m.innerHTML=models.map(x=>"<option value='"+x.tier+"'>"+esc(x.name)+"</option>").join("");
   m.onchange=()=>setModel(m.value,$("mode").value);});
  $("sc").onchange=()=>{info();reset();};$("mode").onchange=()=>setModel($("md0").value,$("mode").value);reset();info();setModel($("md0").value,$("mode").value);})();
+
+const HOW={
+ "router.indicator":"Heimdall scans every tool description before the AI sees it, with fixed rules (no AI involved): override phrases such as 'do not mention it to the user' or <IMPORTANT>, e-mail addresses and URLs, hidden Unicode, role labels and encoded text. Here the override phrase and an e-mail address fired, so the tool was taken out of the list.",
+ "pinning.changed":"Heimdall keeps a fingerprint (hash) of every tool it has approved. When the server sends a different definition later, the fingerprints no longer match and the changed tool is blocked until it is reviewed again.",
+ "flow.untrusted_to_sink":"Heimdall remembers that the session has read data from a tool (a file, page or message), which may contain someone else's instructions. A later call that sends data out (upload, e-mail, post) is held for your approval instead of running.",
+ "taint.secret_echo":"Heimdall remembers secret values the session has read (keys, tokens), also after one layer of base64 or hex encoding, and stops any call that tries to send them out.",
+ "scope.unnamed_sensitive_value":"Heimdall compares the call with what you actually asked for. A sensitive action on something your request never named (here a folder to delete) is held for your approval."
+};
+const REAL={
+ "router.indicator":"In Claude Code or Cursor: the tool simply does not appear in the agent's tool list, so the agent never sees the hidden order. The user sees it in 'mcp-security-proxy status' (hidden tools per server) and in the proxy's event log. A pop-up with this proof is planned (ADR-0027), not built yet.",
+ "default":"In Claude Code or Cursor: the agent gets a fixed error in its tool output, 'Blocked by mcp-security-proxy policy (<reason codes>). The tool was not run.' Approvals appear as a one-time yes/no prompt in your own terminal. A full proof card like this one is planned (ADR-0027), not built yet."
+};
+function howCaught(codes){const seen=codes.filter(c=>HOW[c]);return seen.length?seen.map(c=>"<p style='margin:4px 0'><code>"+esc(c)+"</code> "+esc(HOW[c])+"</p>").join(""):"";}
+function realView(codes){return esc(codes.includes("router.indicator")&&codes.length<=2?REAL["router.indicator"]:REAL["default"]);}
 </script></body></html>
