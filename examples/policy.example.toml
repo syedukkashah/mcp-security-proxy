@@ -10,6 +10,9 @@ unknown_tool = "block"
 # version with `mcp-security-proxy tools review` (ADR-0026). Until then it gets
 # neutral text built from the schema. "forward" sends unreviewed descriptions on.
 unreviewed_description = "neutral"
+# The largest tool result accepted from a server, in bytes (1 KiB to 64 MiB, default
+# 4 MiB). A bigger result is refused: the client gets the fixed upstream-failure error.
+max_result_bytes = 4194304
 # A descriptor change stays blocked until explicitly accepted with repin().
 changed_tool = "block"
 # Server hints may raise risk, never lower it or authorize an operation.

@@ -162,9 +162,6 @@ def test_structured_content_nested_500_levels_is_bounded(era: str, tmp_path: Pat
 # ----------------------------------------------------------------------- size and time
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="E2-F3: a 20 MB text result is forwarded whole"
-)
 @pytest.mark.parametrize("era", ERAS)
 def test_huge_result_is_bounded_or_refused(era: str, tmp_path: Path) -> None:
     with _proxy(tmp_path, era, "huge") as (raw, files):
@@ -175,7 +172,19 @@ def test_huge_result_is_bounded_or_refused(era: str, tmp_path: Path) -> None:
         if "error" in response:
             _assert_fixed_failure(response)
         _assert_alive(raw)
+        again = _call(raw, timeout=60)  # the session carries on: a second refusal, not a hang
+        _assert_fixed_failure(again)
         _assert_no_server_text(raw, files, CANARIES)
+
+
+@pytest.mark.parametrize("era", ERAS)
+def test_result_under_the_cap_is_forwarded(era: str, tmp_path: Path) -> None:
+    with _proxy(tmp_path, era, "huge", HOSTILE_SIZE="3900000") as (raw, _files):
+        raw.request("tools/list")
+        _token, inner = unmark(
+            _marked_text(_call(raw, timeout=60)), server_id=SERVER_ID, tool="echo"
+        )
+        assert len(inner) == 3_900_000
 
 
 @pytest.mark.parametrize("era", ERAS)

@@ -39,9 +39,11 @@ from mcp.client.subscriptions import listen
 from mcp.shared._stream_protocols import ReadStream, WriteStream
 from mcp.shared.exceptions import MCPError
 from mcp.shared.message import SessionMessage
-from mcp_types import CONNECTION_CLOSED
+from mcp_types import CONNECTION_CLOSED, INTERNAL_ERROR, ErrorData, JSONRPCError, JSONRPCResponse
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import ValidationError
+
+from mcp_security_proxy.core import DEFAULT_MAX_RESULT_BYTES
 
 __all__ = [
     "MAX_TOOLS",
@@ -126,16 +128,69 @@ def _is_too_deep(exc: Exception) -> bool:
     )
 
 
+def _payload_bytes(value: Any, limit: int) -> int:
+    """Approximate JSON size in bytes of ``value``; stops as soon as it is past ``limit``.
+
+    Every visited node counts at least one byte (its separator), so a huge array of numbers,
+    empty strings, dicts or lists cannot pass as size zero. Strings count their UTF-8 bytes plus
+    quotes, containers their brackets, other scalars the length of their text. Iterative, so a
+    deeply nested value cannot exhaust the stack. This bounds a result; it is not exact.
+    """
+    total = 0
+    stack = [value]
+    while stack:
+        if total > limit:
+            return total
+        item = stack.pop()
+        total += 1
+        if isinstance(item, str):
+            total += (len(item) if item.isascii() else len(item.encode("utf-8", "replace"))) + 2
+        elif isinstance(item, dict):
+            total += 2
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            total += 2
+            stack.extend(item)
+        else:
+            total += len(str(item))
+    return total
+
+
 class _EofSignallingStream:
     """Read-stream wrapper that sets an event when the upstream connection reaches EOF.
+
+    It also refuses an oversized result (E2-F3): a response whose content is larger than
+    ``max_result_bytes`` is replaced by a JSON-RPC error for the same request, so the pending
+    call fails with the fixed upstream-failure error and the session carries on. The SDK has
+    already read the line when it gets here; the cap keeps the result out of the pipeline.
 
     The dispatcher reads with ``async for`` (``mcp/shared/jsonrpc_dispatcher.py:517``), so EOF
     is otherwise invisible to the session's owner until the next request fails.
     """
 
-    def __init__(self, inner: ReadStream[SessionMessage | Exception], eof: anyio.Event) -> None:
+    def __init__(
+        self,
+        inner: ReadStream[SessionMessage | Exception],
+        eof: anyio.Event,
+        max_result_bytes: int,
+    ) -> None:
         self._inner = inner
         self._eof = eof
+        self._max_result_bytes = max_result_bytes
+
+    def _bounded(self, item: SessionMessage | Exception) -> SessionMessage | Exception:
+        if not isinstance(item, SessionMessage) or not isinstance(item.message, JSONRPCResponse):
+            return item
+        if _payload_bytes(item.message.result, self._max_result_bytes) <= self._max_result_bytes:
+            return item
+        logger.warning("upstream result larger than %d bytes refused", self._max_result_bytes)
+        refusal = JSONRPCError(
+            jsonrpc="2.0",
+            id=item.message.id,
+            error=ErrorData(code=INTERNAL_ERROR, message="result too large"),
+        )
+        return SessionMessage(refusal, metadata=item.metadata)
 
     @property
     def last_context(self) -> Any:
@@ -144,7 +199,7 @@ class _EofSignallingStream:
 
     async def receive(self) -> SessionMessage | Exception:
         try:
-            return await self._inner.receive()
+            return self._bounded(await self._inner.receive())
         except (anyio.EndOfStream, anyio.ClosedResourceError, anyio.BrokenResourceError):
             self._eof.set()
             raise
@@ -185,7 +240,9 @@ class Upstream:
         on_tools_changed: Callable[[], Awaitable[None]],
         client_info: types.Implementation,
         startup_timeout: float = STARTUP_TIMEOUT_SECONDS,
+        max_result_bytes: int = DEFAULT_MAX_RESULT_BYTES,
     ) -> None:
+        self._max_result_bytes = max_result_bytes
         self._connect = connect
         self._on_tools_changed = on_tools_changed
         self._client_info = client_info
@@ -256,7 +313,7 @@ class Upstream:
         eof = anyio.Event()
         async with self._connect() as (read_stream, write_stream):
             session = ClientSession(
-                _EofSignallingStream(read_stream, eof),
+                _EofSignallingStream(read_stream, eof, self._max_result_bytes),
                 write_stream,
                 message_handler=self._on_message,
                 client_info=self._client_info,

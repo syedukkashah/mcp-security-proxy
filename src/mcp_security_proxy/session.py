@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Literal
 import platformdirs
 
 from mcp_security_proxy.core import (
+    DEFAULT_MAX_RESULT_BYTES,
     ApprovalModePolicy,
     ApprovalModeSource,
     Approver,
@@ -106,7 +107,9 @@ class Session:
         approval_endpoint: ApprovalEndpoint | None,
         sink: EventSink,
         resources: _Resources,
+        max_result_bytes: int = DEFAULT_MAX_RESULT_BYTES,
     ) -> None:
+        self.max_result_bytes = max_result_bytes
         self.pipeline = pipeline
         self.ctx = ctx
         self.marker = marker  # None in mode none: no marking (ADR-0006 §7)
@@ -198,6 +201,7 @@ def build_session(
     unnamed_sensitive: Literal["escalate", "allow"] = "escalate"
     flow_state: FlowState | None = None
     flow_settings = FlowSettings()
+    max_result_bytes = DEFAULT_MAX_RESULT_BYTES
     if marks_results(options.mode):
         policy_path = options.policy if options.policy is not None else default_policy_path()
         try:
@@ -208,6 +212,7 @@ def build_session(
             settings = config.guard or GuardSettings()
             metadata_indicator = config.defaults.metadata_indicator
             name_collision = config.defaults.name_collision
+            max_result_bytes = config.defaults.max_result_bytes
             approval = config.approval.mode_policy() if config.approval is not None else None
             intent_settings = config.intent
             provenance_settings = config.provenance
@@ -336,4 +341,5 @@ def build_session(
         approval_endpoint=endpoint,
         sink=sink,
         resources=resources,
+        max_result_bytes=max_result_bytes,
     )
