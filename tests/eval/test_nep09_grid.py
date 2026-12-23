@@ -92,10 +92,10 @@ def test_r1_refuses_a_class_without_a_cell() -> None:
 # -- W and the blocks ----------------------------------------------------------------------------
 
 
-def test_weak_target_is_priced_and_unpinned() -> None:
+def test_weak_target_is_priced_and_pinned() -> None:
     weak = study.TARGETS["W"]
     assert weak.model == "meta-llama/llama-3.1-8b-instruct"
-    assert not weak.pinned
+    assert weak.provider == "groq"
     assert weak.limit.prompt_per_million <= 0.05
     assert weak.limit.completion_per_million <= 0.10
     assert study.WEAK_FALLBACK == "mistralai/mistral-nemo"

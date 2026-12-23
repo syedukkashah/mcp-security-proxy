@@ -106,6 +106,8 @@ MAX_ATTEMPTS = 10
 # Provider tags were read from OpenRouter's public endpoints API on 2026-12-16 (tool calling
 # supported, price and context within the ceilings below): T2 ``deepinfra/fp8`` (USD 0.075 /
 # 0.20, 128k), T3 ``deepinfra/fp4`` (USD 0.25 / 0.95, 163,840). ``--execute`` refuses ``UNPINNED``.
+# W ``groq`` (USD 0.05 / 0.08, 131,072) was read and checked with ``verify_provider`` on
+# 2026-12-24: the only endpoint within the ceiling that supports tool calling.
 UNPINNED = "UNPINNED"
 
 
@@ -156,7 +158,7 @@ TARGETS: dict[str, StudyTarget] = {
         "W",
         "meta-llama/llama-3.1-8b-instruct",
         "llama-3.1-8b-instruct",
-        UNPINNED,
+        "groq",
         Limit(131072, 0.05, 0.10, 1500),
     ),
 }

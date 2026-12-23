@@ -81,9 +81,7 @@ def test_every_target_has_a_price_ceiling_and_a_pinned_provider() -> None:
     assert study.TARGETS["T2"].model == "mistralai/mistral-small-3.2-24b-instruct"
     assert study.TARGETS["T3"].model == "deepseek/deepseek-chat-v3.1"
     assert all(target.limit.reservation > 0 for target in study.TARGETS.values())
-    # W (manifest 8.2) stays unpinned until the preflight confirms tool calling.
-    assert all(t.pinned for tier, t in study.TARGETS.items() if tier != "W")
-    assert not study.TARGETS["W"].pinned
+    assert all(target.pinned for target in study.TARGETS.values())
 
 
 def test_the_pilot_is_one_attack_and_one_control_across_three_targets(
