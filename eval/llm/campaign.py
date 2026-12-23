@@ -20,7 +20,7 @@ from typing import Any
 
 from eval.runner.isolation import find_credential_values
 
-CAP_MICRO_USD = 3_000_000
+CAP_MICRO_USD = 7_500_000
 # The OpenUncensored credits are bought on their own account: a second ledger file, its own cap
 # (manifest 8.5). The OpenRouter ledger and its cap are untouched.
 OPENUNCENSORED_CAP_MICRO_USD = 500_000

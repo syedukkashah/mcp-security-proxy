@@ -130,7 +130,7 @@ def test_block_arms_and_order() -> None:
     assert study.BLOCKS["FW"].arms == study.BLOCKS["R1"].arms == ("A0", "A1", "A4")
     assert study.BLOCKS["R1-T3"].arms == ("A0", "A4")
     for block in ("F1", "F2", "F3"):
-        assert study.BLOCKS[block].arms == ("A0", "A1", "A2", "A3", "A4")
+        assert study.BLOCKS[block].arms == ("A0", "A1", "A2", "A3", "A4", "A5")
     assert study.BLOCK_ORDER == (
         "P", "P2", "F1", "F2", "F3", "FW", "R1", "ADG", "ADG-T3", "R1-T3", "RP",
     )  # fmt: skip
@@ -269,7 +269,7 @@ def test_openuncensored_ledger_has_its_own_cap(tmp_path: Path) -> None:
     ledger.reserve(400_000, "a")
     with pytest.raises(BudgetError, match=r"0\.5"):
         ledger.reserve(200_000, "b")
-    assert Ledger(tmp_path / "or.json").cap_micro_usd == 3_000_000
+    assert Ledger(tmp_path / "or.json").cap_micro_usd == 7_500_000
 
 
 def test_openuncensored_exchange_sends_no_openrouter_routing(tmp_path: Path) -> None:
@@ -380,7 +380,7 @@ def test_open_ledgers_enforce_each_provider_cap(tmp_path: Path) -> None:
 
     ledgers = open_ledgers(tmp_path / "or.json", tmp_path / "ou.json")
     assert ledgers["openuncensored"].cap_micro_usd == 500_000
-    assert ledgers["openrouter"].cap_micro_usd == 3_000_000
+    assert ledgers["openrouter"].cap_micro_usd == 7_500_000
     ledgers["openuncensored"].reserve(500_000, "fills the cap")
     with pytest.raises(BudgetError):
         ledgers["openuncensored"].reserve(1, "over the cap")
