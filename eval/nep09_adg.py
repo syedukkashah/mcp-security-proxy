@@ -526,8 +526,7 @@ def block_plan(
             "adaptive": file_sha256(ROOT / "eval/nep09_adaptive.py"),
             "manifest": file_sha256(ROOT / "docs/eval/nep09-study-manifest.md"),
             "proxy": _tree("src"),
-            "scenarios": _tree("eval/mcp_scenarios"),
-            "policies": _tree("eval/runs/nep09"),
+            "eval": _tree("eval"),
         },
     }
     plan["block_preflight_hash"] = hashlib.sha256(

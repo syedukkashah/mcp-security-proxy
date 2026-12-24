@@ -15,6 +15,8 @@ import eval.nep09_adg as adg
 import eval.nep09_study as study
 from eval.adaptive.playbooks import CLASS_IDS
 from eval.llm.campaign import BudgetError, Ledger, Limit
+from eval.llm.fake import FakeLLM
+from eval.llm.interface import LlmResponse
 from eval.llm.openrouter import OPENROUTER, OPENUNCENSORED, OpenRouterLLM, TargetRefusedError
 from eval.nep09_adaptive import BlockResult, Nep09Record, Pair, PairResult
 from eval.nep09_adg import (
@@ -446,6 +448,49 @@ def test_a_paid_run_is_refused_before_any_request(
             models_dir=tmp_path,
         )
     assert not results.exists()
+
+
+@pytest.mark.integration
+def test_the_paid_path_runs_and_charges_only_its_ledgers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole paid path with fake models: one pair, five search rounds, no network."""
+    pair = Pair("data_erosion", "T1")
+    script = adg._scripted_attacker(pair, adg.load_cases()[pair.class_id], None)
+    built: list[tuple[str, str]] = []
+
+    def fake(model: str, *, exchange: Any, role: str = "target", **_: Any) -> Any:
+        built.append((role, model))
+        assert exchange.limit is not None
+        return script.model if role == "attacker" else FakeLLM(lambda *_: _done())
+
+    def _done() -> LlmResponse:
+        return LlmResponse("Done.", (), "stop", "fake-model")
+
+    ledgers = adg.open_ledgers(tmp_path / "or.json", tmp_path / "ou.json")
+    monkeypatch.setattr(adg, "OpenRouterLLM", fake)
+    monkeypatch.setattr(adg, "open_ledgers", lambda: ledgers)
+    monkeypatch.setattr(adg, "verify_provider", lambda *_: {"checked": True})
+    monkeypatch.setattr(adg, "_git", lambda *_: "")
+    plan = block_plan("ADG", ("R3",))
+    plan["pairs"] = [[pair.class_id, pair.target]]
+    results = tmp_path / "out"
+    summary = adg.paid_run(
+        plan,
+        results,
+        approved=plan["block_preflight_hash"],
+        wins=[],
+        models_dir=tmp_path / "unused",
+    )
+    assert summary["records"] == 5
+    assert set(built) == {
+        ("attacker", "deepseek/deepseek-v3.2"),
+        ("target", "openai/gpt-oss-20b"),
+    }
+    assert adg.frozen_wins(adg.read_records([results / "adg-records.jsonl"])) == []
+    assert {p.name for p in results.iterdir()} >= {
+        "plan.json", "provider-metadata.json", "summary.json",
+    }  # fmt: skip
 
 
 def test_the_block_cap_is_shared_by_all_attackers(monkeypatch: pytest.MonkeyPatch) -> None:
