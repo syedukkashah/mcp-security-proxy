@@ -1,7 +1,7 @@
 # ADR-0003: MCP foundation
 
 - **Status:** Accepted (2026-11-06)
-- **Related:** [`../project-brief.md`](../project-brief.md) capability A; [`../plans/phase-0.md`](../plans/phase-0.md) section A (spike S0)
+- **Related:** [`../project-brief.md`](../project-brief.md) capability A; [`../plans/phase-0.md`](../archive/plans/phase-0.md) section A (spike S0)
 
 ## Context
 

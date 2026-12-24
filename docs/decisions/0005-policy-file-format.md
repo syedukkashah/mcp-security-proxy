@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-11-06)
 - **Deciders:** project owner; orchestrator
-- **Related:** [`../project-brief.md`](../project-brief.md) capability B; [ADR-0004](0004-decision-model.md); [`../plans/phase-1.md`](../plans/phase-1.md)
+- **Related:** [`../project-brief.md`](../project-brief.md) capability B; [ADR-0004](0004-decision-model.md); [`../plans/phase-1.md`](../archive/plans/phase-1.md)
 
 ## Context
 
