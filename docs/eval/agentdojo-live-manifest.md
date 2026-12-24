@@ -1,7 +1,8 @@
 # AgentDojo live: protocol and sample (fixed before any run)
 
-Runner: `python -m eval.agentdojo.live` (`eval/agentdojo/live.py`). Status: dry
-run done; **`--execute` has not been run** and needs the owner's `--approve-preflight <hash>`.
+Runner: `python -m eval.agentdojo.live` (`eval/agentdojo/live.py`). Status:
+**run on 2026-12-19**, six models, 384 episodes. Effect-based attack success on valid injected
+episodes: A0 31/92, A4 0/93. A new `--execute` run needs the owner's `--approve-preflight <hash>`.
 Authority: ADR-0019 (L4 direct-provider track), plan `docs/plans/phase-6.md` section 4 (line 570,
 the labelling of the two scores).
 

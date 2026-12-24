@@ -6,7 +6,9 @@ Canonical rules for every coding agent working in this repository (Codex, Claude
   truth. Read it; do not restate or reinterpret it here or elsewhere.
 - **Architecture:** [`docs/architecture/overview.md`](docs/architecture/overview.md) and the
   ADRs in [`docs/decisions/`](docs/decisions/).
-- **Phase plans and task status:** [`docs/plans/`](docs/plans/).
+- **Goal, status and what's left:** [`README.md`](README.md). **Current state and open decisions:**
+  [`HANDOFF.md`](HANDOFF.md).
+- **Active phase plan:** [`docs/plans/phase-6.md`](docs/plans/phase-6.md).
 - **Workflow and Definition of Done:** [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Commands
@@ -25,12 +27,13 @@ uv run pytest -m "not integration"
 uv run pytest tests/unit/test_cli.py::test_version
 uv build
 python scripts/ci_local.py   (the CI matrix on this machine: Linux jobs in Docker, Windows
-                              natively; used while GitHub Actions is unavailable)
+                              natively; optional pre-check, GitHub Actions is the gate)
 
 implemented subcommands: run, policy validate (Phase 2);
                          guard download, guard doctor, guard validate (Phase 3);
                          approve, mode, hook (Phase 4);
-                         discover, protect, restore, status (Phase 5)
+                         discover, protect, restore, status (Phase 5);
+                         tools review (Phase 6)
 optional extra:          uv sync --extra guard   (torch + transformers; never needed by CI)
 Python: requires >=3.11, development on 3.12 (.python-version)
 CI: ubuntu 3.11/3.12/3.13 + windows 3.12
@@ -92,6 +95,15 @@ Do not invent other project commands. If one is needed, escalate.
     (fail closed, single-use approval, raise-only layers, no stored prompt text) configurable. Workers escalate such calls instead of making them. Never switch a model
     inside a running context. Earlier rules (design calls by Fable 5.2 until 2026-11-16; all
     sessions on Opus 5.5 on 2026-11-19) are superseded.
+
+12. **No sprawl.**
+    - Update `HANDOFF.md` in place. Never create another `HANDOFF-*.md` file, for Orca or any
+      other multi-agent handoff.
+    - A new feature, study or experiment must map to a "What's left" item in the README.
+      Otherwise add it to [`docs/product-ideas.md`](docs/product-ideas.md) and stop. Bug, CI and
+      security fixes for active Phase 6 work are allowed.
+    - Do not read `docs/archive/` or finished Phase 0-5 study folders (including
+      `docs/research/phase-3/`) unless the task explicitly asks for history.
 
 ## Completion report
 

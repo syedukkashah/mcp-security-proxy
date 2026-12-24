@@ -1,5 +1,9 @@
 # P3-05b bounded numerical fidelity diagnostic
 
+> **Finished Phase 3 study.** Six JSON files linked below (`sources.json`, `freeze.json`,
+> `pg2-auxiliary-clarification.json`, `pg2-literal-boundaries.json`, `driver-hashes.json`,
+> `portable-bytes.json`) are not in this repository, so those links do not open.
+
 2026-11-15; task `task_31797dfc860c`; starting evidence HEAD `deaaa90`.
 All 27 prescribed main comparisons completed with matching model-relevant
 structure and numerical differences within the budgets frozen before inference.

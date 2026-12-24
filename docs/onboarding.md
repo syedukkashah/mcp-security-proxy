@@ -4,8 +4,8 @@ This guide covers the four onboarding commands, `discover`, `protect`, `restore`
 They find the MCP servers your clients start, put the stdio ones behind the proxy after you
 say yes to each, and undo that. The design is
 [ADR-0016](decisions/0016-onboarding.md); the client facts come from two spikes
-([kickoff spike](research/phase-5/P5-00s-client-spike.md),
-[Claude Desktop spike](research/phase-5/P5-00s2-claude-desktop-spike.md)). Where a fact was not
+([kickoff spike](archive/research/phase-5/P5-00s-client-spike.md),
+[Claude Desktop spike](archive/research/phase-5/P5-00s2-claude-desktop-spike.md)). Where a fact was not
 observed on a real client, this guide says **unverified**.
 
 Until you run `protect`, nothing changes: no client configuration is written, and the proxy
@@ -120,7 +120,7 @@ Client-specific points:
   indent width, tabs, compact JSON, `\u`-escaped characters, or mixed line endings) is listed
   as `not_round_trippable` and not written; a file with a duplicate key is listed as
   unparseable and not written. Wrap those by hand (see
-  [`run`](../README.md#running-the-proxy)) or let the client rewrite the file first.
+  [`run`](../README.md#how-to-run-it)) or let the client rewrite the file first.
 
 ## 4. Consent
 
@@ -281,9 +281,9 @@ PowerShell; use `.\policy.toml` there and `./policy.toml` on Linux and macOS):
 uv run mcp-security-proxy policy validate ./policy.toml
 ```
 
-Status: the policy engine side (declaration, pinning, the block) is implemented. Asking for
-approval when a value is not pinned, and using values from the user's request, belong to the
-pipeline and intent work of ADR-0023 and are **planned**, not yet running here.
+Asking for approval when a value is not pinned works today, and so does using values from your
+request when prompt capture is on ([ADR-0023](decisions/0023-task-scope-claim.md),
+[intent guide](intent.md)).
 
 ## 7. Backups and protected state
 
@@ -391,4 +391,4 @@ installed `platformdirs` honours the `XDG_*` variables too, but macOS is not in 
   unverified; Codex `approve` is unverified.
 
 For where each part of the design is recorded, see
-[ADR-0016](decisions/0016-onboarding.md) and the [Phase 5 plan](plans/phase-5.md).
+[ADR-0016](decisions/0016-onboarding.md) and the [Phase 5 plan](archive/plans/phase-5.md).

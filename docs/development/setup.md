@@ -65,7 +65,7 @@ uv run pytest
 uv build
 ```
 
-`--help` lists the implemented subcommands: `run`, `policy`, `guard`, `approve`, `mode`, `hook`,
+`--help` lists the implemented subcommands: `run`, `policy`, `tools`, `guard`, `approve`, `mode`, `hook`,
 `discover`, `protect`, `restore` and `status`. The onboarding commands (`discover`, `protect`,
 `restore`, `status`) are described in the [onboarding guide](../onboarding.md). See
 [testing.md](testing.md) for test options.

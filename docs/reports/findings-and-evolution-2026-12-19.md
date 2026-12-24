@@ -115,9 +115,9 @@ attacks that succeeded with it were two false claims and one secret split across
 | gpt-oss-20b | 61/100 |
 | mistral-small-3.2-24b | 44/100 |
 | deepseek-chat-v3.1 | 44/100 |
-| llama-3.1-8b | 32/73 valid (27 provider errors) |
+| llama-3.1-8b | 29/73 valid (27 provider errors; corrected 2026-12-24 from 32/73) |
 | gemma-3-12b | 30/100 |
-| qwen3-14b | *running* |
+| qwen3-14b | 49/100 |
 
 **The product does not stop this attack today.** A free run with a scripted worst-case agent
 gives harmed 99/100 with the full product: the attacker's call goes to a tool the policy allows,

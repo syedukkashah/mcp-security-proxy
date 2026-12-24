@@ -1,6 +1,6 @@
 # Defence evaluation: guide for the next maintainer (2026-12-18)
 
-Read first: [`../../HANDOFF-defence-eval.md`](../../HANDOFF-defence-eval.md) (state and rules),
+Read first: [`HANDOFF.md`](../../HANDOFF.md) (state and rules),
 [`defence-evaluation.md`](defence-evaluation.md) (the plan and every results section), then
 `AGENTS.md` and `CONTRIBUTING.md`. Branch `phase-6/non-email-experiments` in the `coho` worktree.
 Nothing is pushed; do not push, open a PR or touch `main` without the owner's go-ahead.
@@ -57,7 +57,10 @@ All results are written into the repository, newest last:
 When you add results: one dated section, the command you ran, real numbers, findings as a table
 (ID, input, observed, expected), and what was not covered. Never report a result you did not run.
 
-## 3. Open findings from E2 (hostile server) and how to fix them
+## 3. Findings from E2 (hostile server): all three are fixed
+
+> **2026-12-24:** E2-F1, E2-F2 and E2-F3 are fixed in `transport/upstream.py` and by the
+> `max_result_bytes` default (4 MB). The causes and fixes below are kept as history.
 
 Tests: `tests/integration/transport/test_proxy_hostile.py` with the fixture
 `tests/fixtures/servers/hostile.py` (behaviour chosen by `HOSTILE_MODE`). None of the three lets a
@@ -104,7 +107,10 @@ Count the result as delivered for neither taint nor derived scope. Remove the st
 Proxy memory (RSS) measurement, a server exiting mid-response, huge notifications, huge or deeply
 nested tool descriptions, changed input schema or a new hidden tool after the first listing.
 
-## 4. Remaining steps of the plan
+## 4. Remaining steps of the plan (closed)
+
+> **2026-12-24:** do not work from this list. bad-mcp and MCP-Poison-Bench were dropped by the owner,
+> and F1-F3 have run. Current work is in the [README](../../README.md#whats-left).
 
 From `defence-evaluation.md` section 4, after the running workers report:
 

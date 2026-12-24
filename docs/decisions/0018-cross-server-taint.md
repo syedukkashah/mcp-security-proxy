@@ -1,6 +1,6 @@
 # ADR-0018: Cross-server taint (deferred to Phase 8+)
 
-- **Status:** Proposed (2026-11-29). Deferred, ADR only: no cross-process state or locking is
+- **Status:** Superseded by ADR-0024 (2026-12-16). Originally: Proposed (2026-11-29). Deferred, ADR only: no cross-process state or locking is
   added before the evaluation (owner, 2026-11-29). Acceptance needs the owner's sign-off when a
   Phase 8+ plan is drafted.
 - **Superseded** by [ADR-0024](0024-untrusted-flow-tracking.md) on 2026-12-16: part B by its

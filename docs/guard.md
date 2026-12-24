@@ -5,14 +5,14 @@ defense modes that use it, installing and checking a model, the `[guard]` policy
 the proxy does with a score, and the risks that remain. Design decisions are in
 [ADR-0008](decisions/0008-adaptive-router.md) (router) and
 [ADR-0009](decisions/0009-local-guard.md) (guard); the plan is
-[`plans/phase-3.md`](plans/phase-3.md).
+[`plans/phase-3.md`](archive/plans/phase-3.md).
 
 > [!WARNING]
 > **Research prototype.** The guard modes have model-free tests with fake backends and
 > `StubGuard`. **Horizon Small and Wolf Small are `validated` under v1 for the pinned Windows
 > environment; PG2 22M remains a `candidate` and guard modes refuse it** (see
-> [Supported environment](#5-supported-environment)). Phase 3 review and CI gates remain
-> pending. A small pilot made **Wolf Small the provisional default profile**; on its held-out
+> [Supported environment](#5-supported-environment)). Phase 3 is closed.
+> A small pilot made **Wolf Small the provisional default profile**; on its held-out
 > examples Wolf flagged 27 of 40 attacks and 1 of 40 benign examples
 > ([section 14](#14-pilot-results)). Thresholds and the default profile stay **provisional**
 > until Phase 6 calibration. A guard is a probabilistic classifier: it misses some attacks and
@@ -51,7 +51,7 @@ uv sync --extra guard
 On the measured Windows x86_64 machine with Python 3.12.6, the extra installed `torch 2.15.0+cpu`,
 `transformers 5.23.0`, `tokenizers 0.23.3`, `safetensors 0.8.0` and `huggingface_hub 2.4.0`, and
 grew the virtual environment from 127 MB to 791 MB, **about 660 MB**
-([P3-01 worklog](worklogs/phase-3/P3-01.md), section 2). Model files come on top (section 3).
+([P3-01 worklog](archive/worklogs/phase-3/P3-01.md), section 2). Model files come on top (section 3).
 To return to the base install, run `uv sync --locked`.
 
 ## 3. Models and licenses
@@ -305,7 +305,7 @@ waiting at once; the inference already running cannot be interrupted, finishes, 
 is discarded. Nothing is released after a timeout.
 
 The proxy cannot see the client's own timeouts. Defaults recorded in
-[S3](research/S3-client-capabilities.md) (checked 2026-11-06):
+[S3](archive/research/S3-client-capabilities.md) (checked 2026-11-06):
 
 | Client | Server startup | Tool call |
 |---|---|---|
@@ -500,7 +500,7 @@ never cleared by blocking a call.
 
 - **Effect.** Every later call whose policy verdict is `ALLOW` and whose impact is in
   `taint_impacts` (default `write`, `send` and `high_impact`) is raised to `ESCALATE`
-  (`guard.session_tainted`). With no approver until Phase 4, `ESCALATE` is `BLOCK`
+  (`guard.session_tainted`). If approval is off or unavailable, `ESCALATE` is `BLOCK`
   (`escalation.unavailable`), and the fixed blocked-call message lists those reason codes.
   `read` calls are unaffected; a policy `BLOCK` or `ESCALATE` stays as it was.
 - **Narrowing.** `taint_impacts = ["send", "high_impact"]` stops taint from blocking `write`
@@ -511,8 +511,8 @@ never cleared by blocking a call.
 - **Reset.** Clearing taint needs a **fresh agent session**: end the agent session that saw the
   flagged result and start a new one, which also starts a new proxy process. Restarting only
   the proxy is **not** a safe reset: it forgets the taint while the suspicious text may still be
-  in the agent's conversation. Phase 4 approvals are **planned**; an approval will authorize one
-  call and leave the taint active.
+  in the agent's conversation. An [approval](approval.md) authorizes one
+  call and leaves the taint active.
 
 Taint only constrains actions through this proxy. It cannot protect other MCP connections, the
 agent's own tools (shell, file edits) or the integrity of the agent's answers.
@@ -869,7 +869,7 @@ Held-out split, frozen thresholds:
   window for Horizon and Wolf; multi-window aggregation, where the profiles differ, is untested.
 - **Classifier only.** The pilot scored text against thresholds. It did not exercise the full
   proxy with a real client. A separate manual smoke run did, on 2026-11-16 (the smoke-run entry
-  of that date in the [plan's approval record](plans/phase-3.md#approval-record-and-status)),
+  of that date in the [plan's approval record](archive/plans/phase-3.md#approval-record-and-status)),
   with its limits: fixture servers only, one Claude Code session, Wolf Small on the measured
   Windows stack only, no Horizon and no real third-party server.
 - **Single short strings, not assembled descriptors.** Every pilot example is one string of at

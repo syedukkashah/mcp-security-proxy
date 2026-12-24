@@ -94,9 +94,9 @@ on pull requests:
 
 ### Running the CI matrix locally
 
-GitHub Actions cannot start jobs for this private repository at the moment (account billing;
-owner, 2026-11-30). Until it can, the same matrix runs on a developer machine with
-`scripts/ci_local.py`, and its summary is the evidence a pull request or gate needs:
+GitHub Actions is the gate for pull requests. `scripts/ci_local.py` runs the same matrix on your
+machine, as an optional check before you push. Run the full suite, integration tests included,
+before merging: skipping them hid the failures that reverted Phase 6 on 2026-12-20.
 
 ```sh
 python scripts/ci_local.py                        # every job, at HEAD
@@ -136,8 +136,8 @@ lockfile and commands are the same.
   exact-session intent linkage, digest-only storage, replay/stale denial and fail-closed
   behavior. Synthetic callbacks are not human-authentication evidence; do not count them as
   native client UI observations or second-account proof. See the
-  [P4-03 worklog](../worklogs/phase-4/P4-03.md) and
-  [P4-00s closeout](../research/phase-4/P4-00s-closeout.md).
+  [P4-03 worklog](../archive/worklogs/phase-4/P4-03.md) and
+  [P4-00s closeout](../archive/research/phase-4/P4-00s-closeout.md).
 - **Meaningful assertions.** A test must exercise real behavior and fail if that behavior breaks.
   Tests that pass without exercising anything are not accepted.
 - Tests must pass on Windows as well as Linux: use `pathlib`, avoid shell-specific commands, and

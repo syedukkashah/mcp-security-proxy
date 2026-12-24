@@ -1,5 +1,10 @@
 # Phase 6 plan: Evaluation (capability H)
 
+> **Note, 2026-12-24.** Still the approved plan. Two facts below are out of date: GitHub Actions
+> works again and is the merge gate, with `scripts/ci_local.py` optional; and Phase 6 was merged to
+> `main` in #158, then reverted in #160. What is left is in the
+> [README](../../README.md#whats-left).
+
 > **Status: approved, in progress; revision 2,** 2026-11-30 (P6-00). `APPROVED: PHASE 6.` was
 > given by the owner on 2026-11-30 (approval record at the end); ADR-0019 was accepted the same day
 > (Q17); Q21 of section 12 stays open until answered, and design calls still need the owner's sign-off (AGENTS.md
@@ -9,9 +14,9 @@
 
 Base: `1cae12e` (`main`, Phase 5 pull requests merged through #116). Sources: brief §3 C, D, E,
 H, §5, §7; roadmap Phase 6, Phase 7 and Phase 8+; [product vision](../product-vision.md);
-[product ideas](../product-ideas.md) §8; [Phase 5 plan](phase-5.md) §10; ADR-0002, -0004, -0005,
+[product ideas](../product-ideas.md) §8; [Phase 5 plan](../archive/plans/phase-5.md) §10; ADR-0002, -0004, -0005,
 -0006, -0007, -0008, -0009, -0011, -0012, -0013, -0014, -0018; [`guard.md`](../guard.md) §5, §9,
-§10, §14; [S1 AgentDojo research](../research/S1-agentdojo.md); Phase 5 worklogs P5-08a, P5-08c
+§10, §14; [S1 AgentDojo research](../archive/research/S1-agentdojo.md); Phase 5 worklogs P5-08a, P5-08c
 and G5; AgentDojo upstream (section 2, facts 17-26); the owner architecture proposal of
 2026-11-30 ("the proposal" below, cited by its section numbers), integrated here and not
 committed separately. Architecture proposal: [ADR-0019](../decisions/0019-evaluation-harness.md)
@@ -214,7 +219,7 @@ whether AgentDojo runs on Windows without changes; which client, model and route
 can be isolated with supported controls (4.4); usage per episode and quota behaviour on any
 route.
 
-**P6-00s results** ([spike note](../research/phase-6/P6-00s-spike.md), PR #120, no model call)
+**P6-00s results** ([spike note](../archive/research/phase-6/P6-00s-spike.md), PR #120, no model call)
 and the orchestrator's resulting design calls (owner sign-off with this plan):
 
 - The `eval` group locks with the runtime dependencies on 3.11, 3.12 and 3.13 (Windows) and

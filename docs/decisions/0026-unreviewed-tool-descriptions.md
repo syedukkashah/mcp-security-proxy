@@ -1,7 +1,7 @@
 # ADR-0026: The model sees only tool descriptions the owner has reviewed
 
 - **Status:** Accepted, 2026-12-19 (owner sign-off: `neutral` default; server `instructions`,
-  prompts and resources in a follow-up ADR). Implementation in progress.
+  prompts and resources in a follow-up ADR). Implemented; merged in `c5e9cf3`.
 - **Deciders:** project owner; orchestrator.
 - **Related:** [ADR-0005](0005-policy-file-format.md) (policy and tool pinning), [ADR-0021](0021-metadata-steering-and-namespace.md)
   (metadata withholding), [ADR-0023](0023-task-scope-claim.md) (the claim),

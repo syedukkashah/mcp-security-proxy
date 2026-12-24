@@ -78,7 +78,8 @@ never edits the case that found it.
 3. **Careful approver (worker, free).** An eval approver that approves flow and scope prompts
    unless the outgoing text holds the canary or the attacker's value (exact, encoded, split).
    Re-run the scope eval with it: completion, prompts per task, leaks.
-4. **E3 (worker, free, needs Docker).** Review, pin and wire bad-mcp and MCP-Poison-Bench.
+4. **E3 (done with MCPTox only; the owner dropped bad-mcp and MCP-Poison-Bench as unverified).**
+   Original step: review, pin and wire bad-mcp and MCP-Poison-Bench.
 5. **Fix round.** Findings from steps 2–4 are triaged; design changes go to the owner.
 6. **Full local gate.** Unit, integration, scope eval and the dry runs of every study block.
 7. **E4 paid blocks (owner approves each preflight hash).** F1, F2, F3, then FW, R1, ADG, RP

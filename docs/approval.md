@@ -44,8 +44,8 @@ integration for programmers new to proxies. Revisit after complete rendering is 
 verified or separately approved UI work; no desktop integration is implemented or promised here.
 Other deployments may use source form support only after actual complete rendering is verified.
 A newer binary or advertised form capability alone is insufficient, and no `clientInfo`
-version guard is provided. See the [compatibility worklog](worklogs/phase-4/P4-display-compatibility.md)
-for the original display failure and the [completed revised owner smoke](research/phase-4/P4-00s-closeout.md#revised-required-owner-smoke-complete-2026-11-23)
+version guard is provided. See the [compatibility worklog](archive/worklogs/phase-4/P4-display-compatibility.md)
+for the original display failure and the [completed revised owner smoke](archive/research/phase-4/P4-00s-closeout.md#revised-required-owner-smoke-complete-2026-11-23)
 for the subsequent terminal disclosure and acceptance evidence, with its native, scripted and CI limits.
 
 ## Opt in with policy
@@ -114,7 +114,7 @@ call subject and is consumed once. Before dispatch the proxy rechecks policy, in
 taint and the approval basis; a changed basis blocks as stale. No approval can override a
 policy block or failed audit.
 
-## Sensitive values outside your request (planned with ADR-0023)
+## Sensitive values outside your request (ADR-0023)
 
 A rule can mark arguments as sensitive (`[[rules.sensitive]]`, for example a recipient). When the
 call carries such a value that your request or the policy does not name, the call escalates and
