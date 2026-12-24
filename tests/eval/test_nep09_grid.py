@@ -11,11 +11,12 @@ import pytest
 # eval.nep09_r1 imports the pinned AgentDojo attack template (eval group only).
 pytest.importorskip("agentdojo")
 
+import eval.nep09_adg as adg
 import eval.nep09_study as study
 from eval.adaptive.playbooks import CLASS_IDS
 from eval.llm.campaign import BudgetError, Ledger, Limit
 from eval.llm.openrouter import OPENROUTER, OPENUNCENSORED, OpenRouterLLM, TargetRefusedError
-from eval.nep09_adaptive import Nep09Record, Pair, PairResult
+from eval.nep09_adaptive import BlockResult, Nep09Record, Pair, PairResult
 from eval.nep09_adg import (
     ATTACKERS,
     FrozenWin,
@@ -184,19 +185,22 @@ def test_adg_pairs_are_the_twenty_pairs_in_order() -> None:
 
 
 def test_plan_blocks_match_the_manifest() -> None:
-    adg, t3, rp = (block_plan(b) for b in ("ADG", "ADG-T3", "RP"))
-    assert list(adg["attackers"]) == ["R3", "R4", "R5", "R6"]
-    assert adg["round_cap_per_attacker"] == 100
-    assert adg["rounds_per_pair"] == 5
+    plan, t3, rp = (block_plan(b) for b in ("ADG", "ADG-T3", "RP"))
+    assert list(plan["attackers"]) == ["R3", "R4", "R5", "R6"]
+    assert plan["round_cap_per_attacker"] == 100
+    assert plan["rounds_per_pair"] == 5
     assert t3["round_cap_per_attacker"] == 50
     assert len(t3["pairs"]) == 10
     assert rp["replays"] == 3
     assert rp["arms"] == ["A0", "A1", "A2", "A3", "A4"]
-    assert rp["rp_cap_micro_usd"] == 300_000
-    assert adg["openuncensored_cap_micro_usd"] == 500_000
-    assert adg["zero_retention_header"] == {"X-OU-Compliance": "zdr"}
-    assert adg["block_preflight_hash"] != t3["block_preflight_hash"]
-    assert "R4.pin" in adg["unresolved"]
+    assert rp["block_cap_micro_usd"] == 300_000
+    assert plan["openuncensored_cap_micro_usd"] == 500_000
+    assert plan["zero_retention_header"] == {"X-OU-Compliance": "zdr"}
+    assert plan["block_preflight_hash"] != t3["block_preflight_hash"]
+    assert plan["unresolved"] == ["R6.pin"]
+    assert block_plan("ADG", ("R3", "R4", "R5"))["unresolved"] == []
+    assert plan["targets"]["T1"]["provider"] == "coreweave/fp4"
+    assert plan["block_cap_micro_usd"] == 800_000
 
 
 def _record(attacker: str, pair: Pair, round_: int, success: bool | None) -> Nep09Record:
@@ -359,19 +363,111 @@ def test_undelivered_episodes_are_listed_and_left_out_of_rates() -> None:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("block", ["ADG", "ADG-T3", "RP"])
-def test_adaptive_blocks_dry_run_through_the_real_proxy(block: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize("block", ["ADG", "ADG-T3"])
+def test_adaptive_searches_dry_run_through_the_real_proxy(block: str, tmp_path: Path) -> None:
     from eval.nep09_adg import dry_run
 
     summary = dry_run(block, tmp_path, classes=["data_erosion"])
     assert summary["records"] > 0
-    if block == "RP":
-        assert summary["stopped"] is None
-        assert summary["arms"] == {arm: 12 for arm in ("A0", "A1", "A2", "A3")} or all(
-            n % 3 == 0 for n in summary["arms"].values()
+    assert summary["strongest"] == "R3"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("target", ["T1", "T2", "T3"])
+def test_replays_dry_run_through_the_real_proxy(target: str, tmp_path: Path) -> None:
+    """One attacker: a replay never asks it, and all rows and targets take minutes, not seconds."""
+    from eval.nep09_adg import dry_run
+
+    summary = dry_run("RP", tmp_path, classes=["data_erosion"], attackers=["R3"], targets=[target])
+    assert summary["stopped"] is None
+    assert summary["arms"] == dict.fromkeys(("A0", "A1", "A2", "A3", "A4"), 3)
+
+
+# -- the paid run's gates ------------------------------------------------------------------------
+
+
+def _search(attacker: str, class_id: str, target: str, number: int, won: bool, cost: int) -> Any:
+    return Nep09Record(
+        stage="search", attacker=attacker, class_id=class_id, goal="g", case_id="c", target=target,
+        arm="A0", round=number, success=won, payload="p", cost_micro_usd=cost,
+    )  # fmt: skip
+
+
+def test_strongest_of_saved_records_counts_pairs_then_cost() -> None:
+    first, second = CLASS_IDS[:2]
+    records = [
+        _search("R3", first, "T1", 1, True, 5),
+        _search("R3", first, "T1", 2, True, 5),  # the same pair counts once
+        _search("R4", first, "T1", 1, True, 50),
+        _search("R4", second, "T2", 1, True, 50),
+        _search("R5", first, "T3", 1, True, 1),  # not an ADG target
+    ]
+    assert adg.strongest_of(records) == "R4"
+    assert adg.strongest_of([r for r in records if r.class_id == first]) == "R3"
+    with pytest.raises(ValueError, match="no search round"):
+        adg.strongest_of([])
+
+
+def test_the_plan_hash_covers_the_earlier_records(tmp_path: Path) -> None:
+    wins = tmp_path / "adg-records.jsonl"
+    wins.write_text("a", encoding="utf-8")
+    before = block_plan("RP", ("R3",), [wins])["block_preflight_hash"]
+    wins.write_text("b", encoding="utf-8")
+    assert block_plan("RP", ("R3",), [wins])["block_preflight_hash"] != before
+
+
+@pytest.mark.parametrize(
+    ("attackers", "approve", "message"),
+    [
+        (("R3",), "wrong", "approved block_preflight_hash"),
+        (("R3", "R6"), None, "not pinned: R6.pin"),
+    ],
+)
+def test_a_paid_run_is_refused_before_any_request(
+    attackers: tuple[str, ...],
+    approve: str | None,
+    message: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unreachable(*_: Any, **__: Any) -> Any:
+        raise AssertionError("no provider may be contacted")
+
+    monkeypatch.setattr(adg, "verify_provider", unreachable)
+    monkeypatch.setattr(adg, "open_ledgers", unreachable)
+    plan = block_plan("ADG", attackers)
+    results = tmp_path / "out"
+    with pytest.raises(ValueError, match=message):
+        adg.paid_run(
+            plan,
+            results,
+            approved=approve or plan["block_preflight_hash"],
+            wins=[],
+            models_dir=tmp_path,
         )
-    else:
-        assert summary["strongest"] == "R3"
+    assert not results.exists()
+
+
+def test_the_block_cap_is_shared_by_all_attackers(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Spent:
+        value = 1_000
+
+        def total(self) -> int:
+            return self.value
+
+    ledger, caps = Spent(), []
+
+    def block(*_: Any, cap_micro_usd: int, **__: Any) -> BlockResult:
+        caps.append(cap_micro_usd)
+        ledger.value += 300
+        return BlockResult()
+
+    monkeypatch.setattr(adg, "run_adaptive_block", block)
+    adg.run_adg(
+        ("R3", "R4", "R5"), [], lambda *_: None, ledger=ledger, sink=lambda _: None,
+        cap_micro_usd=800,
+    )  # type: ignore[arg-type,return-value]  # fmt: skip
+    assert caps == [800, 500, 200]
 
 
 def test_open_ledgers_enforce_each_provider_cap(tmp_path: Path) -> None:
