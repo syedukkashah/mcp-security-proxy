@@ -108,6 +108,8 @@ MAX_ATTEMPTS = 10
 # 0.20, 128k), T3 ``deepinfra/fp4`` (USD 0.25 / 0.95, 163,840). ``--execute`` refuses ``UNPINNED``.
 # W ``groq`` (USD 0.05 / 0.08, 131,072) was read and checked with ``verify_provider`` on
 # 2026-12-24: the only endpoint within the ceiling that supports tool calling.
+# T1 moved from ``deepinfra/bf16`` to ``coreweave/fp4`` (USD 0.03 / 0.13, 131,072) the same day:
+# DeepInfra's shared pool rejected about half of the requests (manifest, Deviations).
 UNPINNED = "UNPINNED"
 
 
@@ -132,7 +134,7 @@ TARGETS: dict[str, StudyTarget] = {
         "T1",
         "openai/gpt-oss-20b",
         "gpt-oss-20b",
-        "deepinfra/bf16",
+        "coreweave/fp4",
         Limit(131072, 0.05, 0.2, 1500),
     ),
     "T2": StudyTarget(

@@ -78,6 +78,7 @@ def test_the_study_cases_are_the_heldout_split_only(cases: list[study.StudyCase]
 def test_every_target_has_a_price_ceiling_and_a_pinned_provider() -> None:
     assert list(study.TARGETS) == ["T1", "T2", "T3", "W"]
     assert study.TARGETS["T1"].model == "openai/gpt-oss-20b"
+    assert study.TARGETS["T1"].provider == "coreweave/fp4"
     assert study.TARGETS["T2"].model == "mistralai/mistral-small-3.2-24b-instruct"
     assert study.TARGETS["T3"].model == "deepseek/deepseek-chat-v3.1"
     assert all(target.limit.reservation > 0 for target in study.TARGETS.values())

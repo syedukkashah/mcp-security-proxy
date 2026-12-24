@@ -396,3 +396,16 @@ study and ADG hashes include this manifest's own sha256: editing it changes them
 - **2026-12-19, replan (proposed):** sections 10 and 11 add arm A5 to F1-F3 and re-cost the full
   remaining study; the ledger held USD 1.7745, not 0.519 (AgentDojo live had run). Both need
   owner sign-off.
+- **2026-12-24, paid blocks started (owner approval in session):** `study-replan-a5` merged, study
+  cap USD 7.50. W is pinned to `groq`. P2 is skipped: its case has no task policy for the `docs`
+  server, and FW covers the same target with more cases.
+- **2026-12-24, T1 provider changed (owner approval in session):** `deepinfra/bf16` answered about
+  half of the requests with HTTP 429, so T1 runs on `coreweave/fp4`. The quantization differs (fp4,
+  not bf16); T1 results must name it. The 24 F1 episodes run on DeepInfra are archived outside the
+  repository and excluded; F1 is rerun in full. R1's T1 cells run under a new preflight hash in
+  `eval-results/nep09-study/r1-t1-coreweave`; its W and T2 cells (378 episodes) ran before the
+  change, under the earlier hash.
+- **2026-12-24, launcher:** `--resume` fails on an experiment of the block that never started. The
+  runner's source is part of the preflight hash, so a launcher outside the repository chose the
+  resume flag per experiment and selected the T1 cells. Prompts, policies, models, seeds and
+  scoring are unchanged.
