@@ -211,6 +211,25 @@ def test_the_block_hash_follows_every_preflight_digest() -> None:
     assert study.block_hash(base) != study.block_hash({"a": "1", "b": "3"})
 
 
+def test_resume_starts_an_experiment_that_never_started(
+    tmp_path: Path, cases: list[study.StudyCase], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prepared = _prepare(tmp_path, _one_attack(cases), 1)
+    seen: list[bool] = []
+
+    def run_experiment(*_args: object, resume: bool, **_kwargs: object) -> None:
+        seen.append(resume)
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(study, "run_experiment", run_experiment)
+    with pytest.raises(RuntimeError, match="stop here"):
+        _run(prepared, tmp_path, resume=True)
+    (prepared[0].folder / "manifest.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="stop here"):
+        _run(prepared, tmp_path, resume=True)
+    assert seen == [False, True]
+
+
 def test_a_dry_run_pairs_resumes_and_stops_at_the_cap(
     tmp_path: Path, cases: list[study.StudyCase]
 ) -> None:

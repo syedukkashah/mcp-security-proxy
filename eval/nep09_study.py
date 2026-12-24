@@ -900,7 +900,8 @@ def run_prepared(
                 provenance=provenance,
                 models_dir=models_dir,
                 approve_preflight=item.digest,
-                resume=resume or (item.folder / "manifest.json").exists(),
+                # The engine refuses to resume an experiment that a stopped block never started.
+                resume=resume and (item.folder / "manifest.json").exists(),
             )
             state, reason = outcome.state, outcome.reason
         episodes = item.folder / "episodes.jsonl"
