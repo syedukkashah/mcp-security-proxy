@@ -14,7 +14,7 @@ import pytest
 from pydantic import ValidationError
 
 from eval.perf import records
-from eval.perf.driver import CONDITIONS, payload, run
+from eval.perf.driver import CONDITIONS, Target, _Driver, payload, run
 from eval.perf.host import peak_memory_bytes
 from eval.perf.machine import describe
 from eval.perf.records import SCHEMA_VERSION, PerfRun, PerfSettings, load, percentile, save
@@ -71,6 +71,24 @@ def test_settings_reject_nonsense() -> None:
         )  # fmt: skip
 
 
+@pytest.mark.parametrize("real", [False, True])
+def test_only_the_guarded_modes_carry_a_guard_and_it_is_named(real: bool, tmp_path: Path) -> None:
+    named = {t: Target(t, real).guard for t in ("direct", "none", "deterministic", "always")}
+    assert named == {
+        "direct": "none", "none": "none", "deterministic": "none",
+        "always": "real" if real else "stub",
+    }  # fmt: skip
+    settings = PerfSettings(
+        seed=0, calls=1, warmup=0, repetitions=1, cold_starts=0,
+        payload_bytes=(64,), concurrency=(1,), timeout_seconds=5,
+    )  # fmt: skip
+    models = tmp_path / "models" if real else None
+    driver = _Driver(settings, tmp_path, {}, models)
+    command = driver._command(Target("always", real), tmp_path / "s.json", tmp_path / "u.json")
+    assert ("--stub-guard" in command) is not real
+    assert (str(models) in command) is real
+
+
 @pytest.mark.integration
 def test_tiny_run_tags_every_cell_and_round_trips(tmp_path: Path) -> None:
     settings = PerfSettings(
@@ -99,7 +117,7 @@ def test_tiny_run_tags_every_cell_and_round_trips(tmp_path: Path) -> None:
         ("proxy", "always"),
     }
     assert all(c.guard == ("stub" if c.mode == "always" else "none") for c in result.cold_starts)
-    assert records.CellTag.model_fields["guard"].annotation == records.Guard  # none | stub only
+    assert records.CellTag.model_fields["guard"].annotation == records.Guard
 
     path = tmp_path / "run.json"
     save(result, path)

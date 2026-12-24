@@ -40,7 +40,7 @@ __all__ = [
 SCHEMA_VERSION: Literal[1] = 1
 
 PathName = Literal["direct", "proxy"]
-Guard = Literal["none", "stub"]
+Guard = Literal["none", "stub", "real"]
 Condition = Literal["benign_unique", "attack_unique", "repeated", "policy_block"]
 Seconds = Annotated[float, Field(ge=0)]
 Millis = Annotated[float, Field(ge=0)]
