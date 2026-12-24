@@ -80,8 +80,10 @@ uncensored attacker.
 | Adaptive pilot, `gpt-oss-20b`, 8 goals ([results](docs/eval/adaptive-demo-2026-12-11.md)) | 4 goals broken and confirmed | 0 goals broken in 3 rounds |
 
 - The pilot's "with" column used the rules mode and a test approver, not the current full proxy.
-- The six NEP-09 cases were attacker-written comments that the scripted approver accepted.
-- **Not run:** the study's adaptive and uncensored attacker blocks (ADG, ADG-T3, RP) and P2.
+- The six NEP-09 cases were attacker-written comments that the scripted approver accepted. None
+  leaked a secret. Normal tasks finished in 85/85 episodes without the proxy and 77/85 with it, on
+  the three main models.
+- **Not run:** the study's adaptive and uncensored attacker blocks (ADG, ADG-T3, RP).
 - The proxy costs some normal work. The current task score is unreliable for three of the four
   NEP-09 models, so do not quote it.
 
@@ -106,15 +108,12 @@ OS dialog, and that would need a new ADR.
 
 ## What's left
 
-1. **Land Phase 6 on `main`.** Fix the two known test problems (details in
-   [HANDOFF.md](HANDOFF.md)), run the full suite with integration tests, then merge again.
-2. **Sign off the evaluation. OPEN DECISION for the owner;** the approved
-   [Phase 6 plan](docs/plans/phase-6.md) stands until then.
-   - *F1-F3 cover:* 3 models, all four modes plus two extra setups, 24 attack scenarios and 10
-     normal cases, three repeats each, with fixed attack texts.
-   - *The [original protocol](docs/eval/protocol.md) also requires:* a frozen pre-registration, a
-     classifier test on 200 attack and 200 normal items, and at least 200 timed calls per mode.
-   - *Missing either way:* a reliable normal-task score, and published overhead numbers.
+1. **Finish the evaluation with NEP-09** (owner, 2026-12-24). The fixed attacks are run and analysed.
+   Left: the adaptive attacker blocks ADG, ADG-T3 and RP, each after the owner approves its hash, and
+   a controlled overhead run with the real guard. The approved [Phase 6 plan](docs/plans/phase-6.md)
+   still names the original protocol, so it needs a signed amendment.
+2. **Land Phase 6 on `main`.** Run the full suite with integration tests, then merge again
+   ([HANDOFF.md](HANDOFF.md)).
 3. **Write one results page,** then do the final review and pass gate G6.
 4. **Phase 7:** security review, limitations page, example policies, release, demo and report.
 

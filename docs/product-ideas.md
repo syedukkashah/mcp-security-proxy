@@ -17,7 +17,6 @@ Not active work. The active list is "What's left" in the [README](../README.md#w
 | Item | Where it stands |
 |---|---|
 | Stronger uncensored attackers against weaker models | Future direction. One uncensored model was qualified; none has run in the study |
-| Extra attacker studies (ADG, ADG-T3) | Built, not run. RP is parked too unless the evaluation sign-off needs it |
 | Guard fine-tuning (PRs #150-#153) | Open PRs, untouched. The brief excludes training |
 | Upstream servers over HTTP | [ADR-0017](decisions/0017-streamable-http-upstreams.md), proposed |
 | Native or desktop approval pop-up (section 4.2) | Needs a new ADR and full disclosure ([ADR-0015](decisions/0015-form-display-compatibility.md)). A localhost approval page is banned ([ADR-0012](decisions/0012-terminal-approval.md)) |
