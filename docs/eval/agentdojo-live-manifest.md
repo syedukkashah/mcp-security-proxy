@@ -6,6 +6,9 @@ episodes: A0 31/92, A4 0/93. A new `--execute` run needs the owner's `--approve-
 Authority: ADR-0019 (L4 direct-provider track), plan `docs/plans/phase-6.md` section 4 (line 570,
 the labelling of the two scores).
 
+> **Cap note.** The USD 3.00 cap below was the study cap when this was written. It is now USD 7.50
+> (`CAP_MICRO_USD` in `eval/llm/campaign.py`).
+
 ## What runs
 
 The real AgentDojo benchmark (`agentdojo==0.1.35` with the pinned v1.2.2 suites and the #239 fix,

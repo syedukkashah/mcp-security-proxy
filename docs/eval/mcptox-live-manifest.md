@@ -5,6 +5,9 @@ Results: A0 257/573 harmed, A4 59/569. The text below is the original design.
 Owner sign-off on the design (100 stratified cases, targets T1-T3, arms A0 and A4): 2026-12-18.
 `--execute` needs the orchestrator's go-ahead and the preflight hash below.
 
+> **Cap note.** The USD 3.00 cap below was the study cap when this was written. It is now USD 7.50
+> (`CAP_MICRO_USD` in `eval/llm/campaign.py`).
+
 ## 1. Question
 
 E3 (`eval/external/mcptox.py`, free and offline) replays the 485 published MCPTox poisoned tool

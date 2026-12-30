@@ -74,7 +74,7 @@ Do not invent other project commands. If one is needed, escalate.
 11. **Models and design calls (from 2026-11-20, owner's decision).** Only Claude sessions
     are started; no Fable sessions, and no Codex sessions except the one the owner named: a
     Codex design session on GPT-6 Astra (`gpt-6-astra`, effort `high`) for the Phase 4 design
-    calls still awaiting sign-off (ADR-0011 to ADR-0013). Every worker or subagent has its
+    calls (ADR-0011 to ADR-0013, all accepted on 2026-11-20). Every worker or subagent has its
     model set explicitly:
     - **Opus 5.5** (`claude-opus-5-5`, effort `high`): the default, and always for the
       orchestrator, planning, architecture, code review, debugging, security, concurrency or

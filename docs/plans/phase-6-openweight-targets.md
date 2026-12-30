@@ -1,7 +1,8 @@
-# Phase 6 revision proposal: adaptive attacks against open-weight targets (draft, needs owner sign-off)
+# Phase 6 revision proposal: adaptive attacks against open-weight targets (superseded)
 
-Status: **proposal**, not approved. Nothing in this file runs until the owner signs it off and
-starts each run after its preflight. It extends `docs/plans/phase-6-adaptive-attacks.md`; it does
+Status: **superseded by NEP-09** ([Phase 6 plan](phase-6.md), section 13), the approved Phase 6
+evaluation. This proposal was never approved as written and nothing should be run from it. It is kept
+because the OpenRouter backend and its tests refer to it. It extended `docs/plans/phase-6-adaptive-attacks.md`; it did
 not change the arms (A0–A3), the goals (G1–G8), the fixtures, the injection slots, the
 deterministic scorer, the record format, or the attacker loop.
 

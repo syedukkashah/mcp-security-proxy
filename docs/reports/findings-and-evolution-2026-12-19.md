@@ -1,5 +1,8 @@
 # The MCP security proxy: findings and project history (as of 2026-12-19)
 
+> **Dated snapshot.** It is not updated. Statuses, caps and interim numbers below may be out of date;
+> the [README](../../README.md) has the current state.
+
 The proxy (`mcp-security-proxy`) sits between an MCP client and its MCP servers. It checks every
 tool listing, tool call and tool result against a local policy, marks untrusted content, and asks a
 human before risky calls take effect. Everything runs locally; there is no cloud inference.
