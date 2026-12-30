@@ -17,7 +17,7 @@ from eval.perf import records
 from eval.perf.driver import CONDITIONS, Target, _Driver, payload, run
 from eval.perf.host import peak_memory_bytes
 from eval.perf.machine import describe
-from eval.perf.records import SCHEMA_VERSION, PerfRun, PerfSettings, load, percentile, save
+from eval.perf.records import PerfRun, PerfSettings, load, percentile, save
 from mcp_security_proxy.guard.stub import HIGH_MARKER
 
 
@@ -55,7 +55,6 @@ def test_machine_description_is_complete() -> None:
     assert machine.os
     assert machine.python_version == ".".join(map(str, sys.version_info[:3]))
     assert machine.cpu_count_logical == os.cpu_count()
-    assert {"cpu_model", "ram_total_bytes", "os_release"} <= machine.model_dump().keys()
 
 
 def test_peak_memory_of_this_process() -> None:
@@ -96,7 +95,6 @@ def test_tiny_run_tags_every_cell_and_round_trips(tmp_path: Path) -> None:
         payload_bytes=(64,), concurrency=(1,), timeout_seconds=30,
     )  # fmt: skip
     result = run(settings, ["direct", "none", "always"], tmp_path / "work")
-    assert result.schema_version == SCHEMA_VERSION
     assert result.machine.python_version == describe().python_version
 
     tags = {(c.tag.path, c.tag.mode, c.tag.guard, c.tag.condition) for c in result.cells}
@@ -117,7 +115,6 @@ def test_tiny_run_tags_every_cell_and_round_trips(tmp_path: Path) -> None:
         ("proxy", "always"),
     }
     assert all(c.guard == ("stub" if c.mode == "always" else "none") for c in result.cold_starts)
-    assert records.CellTag.model_fields["guard"].annotation == records.Guard
 
     path = tmp_path / "run.json"
     save(result, path)

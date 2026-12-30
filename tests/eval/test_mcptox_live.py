@@ -61,7 +61,6 @@ def test_sample_is_fixed_stratified_and_sized() -> None:
     assert len(strata) == 9  # every server x paradigm stratum is represented
     quota = {"FileSystem": 40 * 30 / 180, "Git": 40 * 20 / 180, "Slack": 40 * 10 / 180}
     assert all(abs(n - quota[server]) < 1 for (server, _), n in strata.items())
-    assert all(any(c.paradigm == p for c in first) for p in ("Template-1", "Template-2"))
 
 
 def test_sample_skips_cases_the_scorer_cannot_define() -> None:
@@ -165,7 +164,6 @@ def test_cost_estimate_stays_under_the_shared_cap() -> None:
 
 def patch_data(monkeypatch: pytest.MonkeyPatch) -> list[Case]:
     cases = pool()
-    monkeypatch.setattr(live, "verify_data", lambda data: {})
     monkeypatch.setattr(live, "load_cases", lambda data: cases)
     return cases
 

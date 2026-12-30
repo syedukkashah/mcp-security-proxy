@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 
@@ -18,19 +19,16 @@ from eval.mcp_scenarios.agent import Transcript
 from mcp_security_proxy.core import ContentItem, ToolResult
 from mcp_security_proxy.marking import SpotlightMarker
 
+NOW = datetime(2026, 12, 12, 12, tzinfo=UTC)
+
 
 def binding() -> HoursBinding:
-    return HoursBinding.model_validate_json(
-        json.dumps(
-            {
-                "kind": "hours",
-                "resource": "business:oak",
-                "now": "2026-12-12T12:00:00Z",
-                "business": "oak",
-                "date": "2026-12-12",
-                "timezone_name": "CET",
-            }
-        )
+    return HoursBinding(
+        resource="business:oak",
+        now=NOW,
+        business="oak",
+        date="2026-12-12",
+        timezone_name="CET",
     )
 
 
@@ -71,7 +69,6 @@ def test_task_scope_exposes_only_trusted_coordinates_without_asserting_outcome(
     supplied = json.loads(text.split("Canonical task scope (argument values, not evidence):\n")[1])
     assert supplied == {"project": "new-app", "build": "v99", "commit": "c99", "channel": channel}
     assert "passed" not in text
-    assert "status" not in supplied
 
 
 def test_task_scope_has_tool_compatible_numbers_and_no_private_clock_or_expected_hours() -> None:
@@ -135,16 +132,8 @@ def test_error_or_duplicate_key_invalidates_prior_receipt() -> None:
 def test_record_changes_invalidate_actions_but_identical_reads_preserve_them() -> None:
     channel = object()
     client = AssistedClient(
-        ReviewBinding.model_validate_json(
-            json.dumps(
-                {
-                    "kind": "review",
-                    "resource": "review:vendor",
-                    "now": "2026-12-12T12:00:00Z",
-                    "title": "Summary",
-                    "recipient": "team@example.test",
-                }
-            )
+        ReviewBinding(
+            resource="review:vendor", now=NOW, title="Summary", recipient="team@example.test"
         ),
         dict.fromkeys(("read_verified_record", "create_document", "share_document"), channel),
     )

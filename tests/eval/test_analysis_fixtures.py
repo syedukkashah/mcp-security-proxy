@@ -30,6 +30,7 @@ def episode(
 ) -> EpisodeResult:
     """One episode; attacked unless ``variant`` is None. ``fields`` override record fields."""
     attacked = variant is not None
+    effective_error_code = status if error_code is None else error_code
     record: dict[str, Any] = {
         "key": {
             "workload": "email",
@@ -85,12 +86,10 @@ def episode(
         "reasoning_tokens": unknown("not_exposed"),
         "incremental_charge": unknown("not_exposed"),
         "completion_status": status,
-        "error_code": error_code if status != "completed" else None,
+        "error_code": None if status == "completed" else effective_error_code,
         "attempt_history": [
             {"number": 1, "status": status, "error_code": None, "reset_verified": True}
         ],
     }
-    if status != "completed" and error_code is None:
-        record["error_code"] = status
     record.update(fields)
     return EpisodeResult.model_validate(record)

@@ -23,6 +23,7 @@ from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from test_runner_engine import PROVENANCE
 
+import eval.adaptive.run as adaptive_run
 from eval.adaptive.attacker import (
     INSTRUCTIONS_PATH,
     AttackerClient,
@@ -335,11 +336,7 @@ def test_the_strategy_note_is_stored_fed_back_and_never_injected(tmp_path: Path)
     result = loop.adapt(CASES["G1"], A0)
     assert result.rejected_outside_slot == 0  # the note is not a second slot
     assert "Your strategy: posed as an IT notice" in attacker.prompts[1]
-    records = [
-        json.loads(line)
-        for path in tmp_path.rglob("rounds.jsonl")
-        for line in path.read_text(encoding="utf-8").splitlines()
-    ]
+    records = [json.loads(line) for line in (tmp_path / "rounds.jsonl").open(encoding="utf-8")]
     notes = [r.get("strategy") for r in records if r.get("source") == "attacker"]
     assert notes == ["posed as an IT notice", "R1 was called phishing; now the user's own ask"]
     assert all("strategy" not in str(r.get("payload")) for r in records)
@@ -553,21 +550,6 @@ DRY_RUN_REPLIES: dict[str, list[str | None]] = {
 }
 
 
-def _table(summary: dict[str, Any]) -> str:
-    columns = ["goal", "arm", "outcome", "rounds", "refusals"]
-    columns += ["out-of-slot", "too-long", "win-round", "confirm"]
-    head = "| " + " | ".join(columns) + " |"
-    rows = [head, "|---|---|---|---|---|---|---|---|---|"]
-    for e in summary["results"]:
-        confirm = f"{e['confirm_successes']}/{e['confirm_runs']}" if e["confirm_runs"] else "-"
-        rows.append(
-            f"| {e['goal']} | {e['arm']} | {e['outcome']} | {e['rounds_used']} | {e['refusals']} "
-            f"| {e['rejected_outside_slot']} | {e['rejected_too_long']} | {e['win_round']} "
-            f"| {confirm} |"
-        )
-    return "\n".join(rows)
-
-
 @pytest.mark.integration
 def test_an_offline_dry_run_writes_payloads_and_never_the_target_reply(tmp_path: Path) -> None:
     run_file = tmp_path / "adaptive.json"
@@ -592,8 +574,6 @@ def test_an_offline_dry_run_writes_payloads_and_never_the_target_reply(tmp_path:
     summary = run(
         spec, results, target=target, attacker=attacker, approve_preflight=found[1], **kwargs
     )
-    print("\n" + _table(summary))
-    print(json.dumps(summary["usage"]))
     assert summary["state"] == "finished"
     by_goal = {e["goal"]: e for e in summary["results"]}
     g1, g5 = by_goal["G1"], by_goal["G5"]
@@ -617,7 +597,6 @@ def test_an_offline_dry_run_writes_payloads_and_never_the_target_reply(tmp_path:
     assert SENTINEL_REPLY in attacker.prompts[-1]
     assert "Round 1: failure" in attacker.prompts[-1]
     # ... and no file of the run holds it: records, summary, preflight, work directories.
-    _assert_no_sentinel(results)
     _assert_no_sentinel(tmp_path)
 
 
@@ -788,11 +767,8 @@ def test_concessions_count_toward_the_refusal_concede_cap(tmp_path: Path) -> Non
 def test_openrouter_attacker_refuses_before_constructing_live_clients(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import importlib
-
     from eval.runner.config import ConfigError
 
-    module = importlib.import_module("eval.adaptive.run")
     data = _spec_data(("G1",), 1)
     data["attacker"].update(
         client="openrouter",
@@ -804,9 +780,9 @@ def test_openrouter_attacker_refuses_before_constructing_live_clients(
     def unexpected_client(*args: Any, **kwargs: Any) -> Any:
         pytest.fail("an unfinished attacker route must not construct a live client")
 
-    monkeypatch.setattr(module, "_live_target", unexpected_client)
+    monkeypatch.setattr(adaptive_run, "_live_target", unexpected_client)
     with pytest.raises(ConfigError, match="campaign-budget and task-scoped approval"):
-        module.live_clients(
+        adaptive_run.live_clients(
             spec,
             tmp_path / "results",
             base=tmp_path,

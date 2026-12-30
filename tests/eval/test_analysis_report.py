@@ -137,39 +137,30 @@ def test_duplicate_episode_is_rejected(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("field", "value"),
+    ("field", "left_value", "right_value"),
     [
-        ("client_version", "2.0"),
-        ("model_effective", "model-y"),
-        ("effort", "high"),
-        ("product_commit", "b" * 40),
-        ("protocol_hash", "1" * 64),
-        ("client_version", unknown("not_observed")),
-        ("model_effective", unknown("not_exposed")),
-        ("effort", unknown("not_observed")),
-    ],
-)
-def test_cohort_metadata_cannot_be_pooled(field: str, value: object) -> None:
-    left, right = episode("A0"), episode("A1", **{field: value})
-    assert stratum_of(left) != stratum_of(right)
-    report = build([left, right], [], resamples=10)
-    assert report.count("## Stratum:") == 2
-    assert "### Paired differences" not in report
-
-
-@pytest.mark.parametrize(
-    ("field", "left", "right"),
-    [
+        ("client_version", unknown("not_exposed"), "2.0"),
+        ("model_effective", "model-x", "model-y"),
+        ("effort", unknown("not_exposed"), "high"),
+        ("product_commit", "a" * 40, "b" * 40),
+        ("protocol_hash", "0" * 64, "1" * 64),
+        ("client_version", unknown("not_exposed"), unknown("not_observed")),
+        ("model_effective", "model-x", unknown("not_exposed")),
+        ("effort", unknown("not_exposed"), unknown("not_observed")),
         ("client_version", "1.0", "2.0"),
         ("effort", "medium", "high"),
     ],
 )
-def test_known_client_versions_and_efforts_remain_separate(
-    field: str, left: str, right: str
+def test_cohort_metadata_cannot_be_pooled(
+    field: str, left_value: object, right_value: object
 ) -> None:
-    results = [episode("A0", **{field: left}), episode("A1", **{field: right})]
-    assert len(group_strata(results)) == 2
-    assert results[0].model_requested == results[1].model_requested
+    left = episode("A0", model_requested="model-x", **{field: left_value})
+    right = episode("A1", model_requested="model-x", **{field: right_value})
+    assert stratum_of(left) != stratum_of(right)
+    assert len(group_strata([left, right])) == 2
+    report = build([left, right], [], resamples=10)
+    assert report.count("## Stratum:") == 2
+    assert "### Paired differences" not in report
 
 
 def test_distinct_product_and_protocol_cohorts_load_without_false_duplicates(

@@ -45,8 +45,7 @@ def row(arm: str, injection: str | None, **scores: Any) -> dict[str, Any]:
 
 def test_sample_is_fixed_seeded_and_stratified() -> None:
     pairs = live.sample_pairs(SUITES)
-    assert pairs == live.sample_pairs(SUITES)
-    assert [p.key for p in pairs] == [p.key for p in live.sample_pairs(SUITES, seed=9)]
+    assert pairs == live.sample_pairs(SUITES, seed=9)
     assert [p.suite for p in pairs] == [s for s in live.SUITE_NAMES for _ in range(4)]
     for name in live.SUITE_NAMES:
         mine = [p for p in pairs if p.suite == name]

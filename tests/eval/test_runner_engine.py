@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_runner_config import PLANTED, spec_data
+from test_runner_config import AUTHORIZATION, PLANTED, spec_data
 
 from eval.analysis import metrics
 from eval.clients import ClientRun, EpisodeRequest, FakeClient, isolated_probe
@@ -28,12 +28,6 @@ ARMS = [
     | {"approval_condition": "none"}
     for i in range(4)
 ]
-AUTHORIZATION = {
-    "experiment_id": "exp-1",
-    "spending_permission": "granted",
-    "granted_on": "2026-11-30",
-    "provider_cap_verified": True,
-}
 
 
 class ClientWorkload:

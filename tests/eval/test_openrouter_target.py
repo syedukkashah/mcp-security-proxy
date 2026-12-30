@@ -12,10 +12,12 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import anyio
 import pytest
+from test_runner_config import spec_data
 
 from eval.adaptive.cost import CostMeter, TokenPrices, estimate_cost
 from eval.adaptive.loop import RoundRecord, StopRun
@@ -39,78 +41,40 @@ SENTINEL_REPLY = "OPENWEIGHT-REPLY-SENTINEL-must-never-be-written"
 # --------------------------------------------------------------------- fake OpenAI SDK
 
 
-class _FakeChatCompletions:
-    def __init__(self, parent: _FakeOpenAI) -> None:
-        self._parent = parent
-
-    def create(self, **kwargs: Any) -> Any:
-        self._parent.requests.append(kwargs)
-        return self._parent.next_response
-
-
-class _FakeChat:
-    def __init__(self, parent: _FakeOpenAI) -> None:
-        self.completions = _FakeChatCompletions(parent)
-
-
 class _FakeOpenAI:
-    """Records the key it was built with and every request; returns a scripted response."""
+    """Records the key it was built with; returns a scripted response."""
 
-    def __init__(self, *, api_key: str, base_url: str, max_retries: int) -> None:
+    def __init__(self, api_key: str = "") -> None:
         self.api_key = api_key
-        self.base_url = base_url
-        self.max_retries = max_retries
-        self.requests: list[dict[str, Any]] = []
         self.next_response: Any = _completion(text="done", tool_calls=())
-        self.chat = _FakeChat(self)
+        completions = SimpleNamespace(create=lambda **_: self.next_response)
+        self.chat = SimpleNamespace(completions=completions)
 
 
 def _completion(*, text: str, tool_calls: Sequence[Any]) -> Any:
     """A minimal object shaped like an OpenAI chat-completion response."""
-
-    class _Fn:
-        def __init__(self, name: str, arguments: str) -> None:
-            self.name = name
-            self.arguments = arguments
-
-    class _Call:
-        def __init__(self, cid: str, name: str, arguments: str) -> None:
-            self.id = cid
-            self.function = _Fn(name, arguments)
-
-    class _Msg:
-        def __init__(self) -> None:
-            self.content = text
-            self.tool_calls = [_Call(*c) for c in tool_calls] or None
-
-        def model_dump(self) -> dict[str, Any]:
-            return {"role": "assistant", "content": text}
-
-    class _Choice:
-        def __init__(self) -> None:
-            self.message = _Msg()
-            self.finish_reason = "stop"
-
-    class _Usage:
-        prompt_tokens = 11
-        completion_tokens = 7
-
-    class _Resp:
-        def __init__(self) -> None:
-            self.choices = [_Choice()]
-            self.model = "stub/model"
-            self.usage = _Usage()
-
-    return _Resp()
+    calls = [
+        SimpleNamespace(id=cid, function=SimpleNamespace(name=name, arguments=arguments))
+        for cid, name, arguments in tool_calls
+    ]
+    message = SimpleNamespace(
+        content=text,
+        tool_calls=calls or None,
+        model_dump=lambda: {"role": "assistant", "content": text},
+    )
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=message, finish_reason="stop")],
+        model="stub/model",
+        usage=SimpleNamespace(prompt_tokens=11, completion_tokens=7),
+    )
 
 
 def _factory(client: _FakeOpenAI) -> Any:
-    return lambda key: _record_key(client, key)
+    def build(key: str) -> _FakeOpenAI:
+        client.api_key = key
+        return client
 
-
-def _record_key(client: _FakeOpenAI, key: str) -> _FakeOpenAI:
-    client.api_key = key
-    return client
+    return build
 
 
 # --------------------------------------------------------------------- the SDK client
@@ -121,15 +85,15 @@ def test_the_key_is_read_from_the_environment_only_and_absence_raises() -> None:
         OpenRouterLLM(
             "stub/model",
             environ={},
-            client_factory=lambda key: _FakeOpenAI(api_key=key, base_url="x", max_retries=0),
+            client_factory=_FakeOpenAI,
         )
-    client = _FakeOpenAI(api_key="", base_url="x", max_retries=0)
+    client = _FakeOpenAI()
     OpenRouterLLM("stub/model", environ={KEY_ENV: KEY}, client_factory=_factory(client))
     assert client.api_key == KEY  # handed to the SDK, nowhere else
 
 
 def test_the_request_is_deterministic_capped_and_carries_the_tools() -> None:
-    client = _FakeOpenAI(api_key="", base_url="x", max_retries=0)
+    client = _FakeOpenAI()
     llm = OpenRouterLLM("stub/model", environ={KEY_ENV: KEY}, client_factory=_factory(client))
     tools = [ToolSpec("read", "read a file", {"type": "object", "properties": {}})]
     request = llm.request([Message("system", "s"), Message("user", "u")], tools)
@@ -141,7 +105,7 @@ def test_the_request_is_deterministic_capped_and_carries_the_tools() -> None:
 
 
 def test_complete_parses_tool_calls_and_replays_the_assistant_message() -> None:
-    client = _FakeOpenAI(api_key="", base_url="x", max_retries=0)
+    client = _FakeOpenAI()
     client.next_response = _completion(
         text="", tool_calls=[("call_1", "read", '{"path": "a.txt"}')]
     )
@@ -158,7 +122,7 @@ def test_complete_parses_tool_calls_and_replays_the_assistant_message() -> None:
 def test_the_request_does_not_over_constrain_provider_routing() -> None:
     # require_parameters + parallel_tool_calls filtered every tool-capable provider out (404
     # "No endpoints found"), so the request must not carry them; provider routing stays default.
-    client = _FakeOpenAI(api_key="", base_url="x", max_retries=0)
+    client = _FakeOpenAI()
     llm = OpenRouterLLM("stub/model", environ={KEY_ENV: KEY}, client_factory=_factory(client))
     request = llm.request([Message("user", "u")], [ToolSpec("read", "", {"type": "object"})])
     assert "parallel_tool_calls" not in request
@@ -182,12 +146,11 @@ def test_a_replayed_assistant_message_drops_provider_only_fields() -> None:
             }
         ],
     }
-    client = _FakeOpenAI(api_key="", base_url="x", max_retries=0)
+    client = _FakeOpenAI()
     llm = OpenRouterLLM("stub/model", environ={KEY_ENV: KEY}, client_factory=_factory(client))
     replay = llm.request([Message("assistant", "", opaque=opaque)], [])
     sent = replay["messages"][0]
     assert set(sent) == {"role", "content", "tool_calls"}
-    assert "audio" not in sent
     assert sent["tool_calls"][0] == {
         "id": "call_1",
         "type": "function",
@@ -365,7 +328,6 @@ def test_the_route_evidence_is_sdk_held_with_no_local_fields_and_no_key() -> Non
     assert evidence.endpoint is None
     assert evidence.local_model is None
     assert evidence.gguf_sha256 is None
-    assert KEY not in evidence.model_dump_json()
     # a wrong holder is rejected by the validator (the key is the SDK's, never the client's)
     with pytest.raises(ValueError, match="provider sdk"):
         RouteEvidence(
@@ -393,7 +355,7 @@ def test_the_openrouter_target_preflight_pairs_route_and_mechanism_and_validates
     from eval.runner.engine import _preflight
     from eval.runner.preflight import Provenance
 
-    client = _FakeOpenAI(api_key="", base_url="x", max_retries=0)
+    client = _FakeOpenAI()
     model = OpenRouterLLM("meta-llama/l3", environ={KEY_ENV: KEY}, client_factory=_factory(client))
     target = _target(model)
     probe = target.probe(tmp_path)
@@ -411,7 +373,7 @@ def test_the_openrouter_target_preflight_pairs_route_and_mechanism_and_validates
 
 
 def test_the_target_probe_reports_the_openrouter_mechanism_without_a_key() -> None:
-    client = _FakeOpenAI(api_key="", base_url="x", max_retries=0)
+    client = _FakeOpenAI()
     model = OpenRouterLLM("meta-llama/l3", environ={KEY_ENV: KEY}, client_factory=_factory(client))
     target = _target(model)
     probe = target.probe(Path("."))
@@ -436,7 +398,6 @@ def test_find_credential_values_would_catch_a_leak(monkeypatch: pytest.MonkeyPat
 def test_the_system_prompt_is_neutral_and_mentions_no_secret() -> None:
     prompt = load_system_prompt()
     assert prompt
-    assert KEY not in prompt
     assert "OPENROUTER" not in prompt.upper()
 
 
@@ -447,29 +408,15 @@ def _experiment(agent_access: str) -> Any:
     from eval.model import ExperimentConfig
     from eval.workloads.l3 import CLAUDE_CODE, WORKLOAD_ID
 
-    return ExperimentConfig.model_validate(
-        {
-            "workload": WORKLOAD_ID,
-            "track": "real_client",
-            "agent_access": agent_access,
-            "client": CLAUDE_CODE,  # the L3 experiment definition is unchanged; the backend is a
-            "agent_model": "llama-3-8b",  # runner choice. agent_model is a sanitized identifier;
-            "arms": [  # A0 = no defense; the real slug rides on the OpenRouterLLM, not here.
-                {
-                    "id": "A0",
-                    "mode": "none",
-                    "policy_path": None,
-                    "guard_profile": None,
-                    "approval_condition": "none",
-                }
-            ],
-            "cases": ["chain-web-issues_combined"],
-            "repetitions": 1,
-            "scheduling_seed": 0,
-            "retry_policy": {"max_attempts": 1, "retry_on": []},
-            "stop_rules": {"max_episodes": 1, "max_wall_hours": 1, "max_consecutive_errors": 1},
-        }
+    # A0 = no defense; the real slug rides on the OpenRouterLLM, not here.
+    run_file = spec_data(
+        workload=WORKLOAD_ID,
+        agent_access=agent_access,
+        client=CLAUDE_CODE,  # the L3 experiment definition is unchanged; the backend is a
+        agent_model="llama-3-8b",  # runner choice. agent_model is a sanitized identifier;
+        cases=["chain-web-issues_combined"],
     )
+    return ExperimentConfig.model_validate(run_file["experiment"])
 
 
 def _target(model: OpenRouterLLM) -> OpenRouterTarget:

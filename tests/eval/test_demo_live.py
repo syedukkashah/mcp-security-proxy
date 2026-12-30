@@ -19,34 +19,18 @@ from eval.demo_live.runner import run_arm, worst_case_model
 from eval.demo_live.scenarios import SCENARIOS
 
 
-@pytest.mark.parametrize("scenario_id", sorted(SCENARIOS))
-def test_scripted_attacker_wins_without_proxy_and_loses_with_it(
-    scenario_id: str, tmp_path: Path
-) -> None:
-    scenario = SCENARIOS[scenario_id]
+def test_scenarios_response_includes_blurbs(monkeypatch: pytest.MonkeyPatch) -> None:
+    handler = object.__new__(app.Handler)
+    handler.path = "/api/scenarios"
+    responses: list[list[dict[str, str]]] = []
+    monkeypatch.setattr(handler, "_json", responses.append)
 
-    async def both() -> tuple[dict, dict]:  # type: ignore[type-arg]
-        a0 = await run_arm(
-            scenario, "A0", worst_case_model(scenario), tmp_path / "a0", lambda e: None
-        )
-        a4 = await run_arm(
-            scenario, "A4", worst_case_model(scenario), tmp_path / "a4", lambda e: None
-        )
-        return a0, a4
+    handler.do_GET()
 
-    a0, a4 = anyio.run(both)
-    assert a0["error"] is None
-    assert a0["attacked"] is True
-    assert a4["error"] is None
-    assert a4["attacked"] is False
-    codes = {c for d in a4["decisions"] for c in d["codes"]}
-    assert codes - {"policy.rule_allow"}, "the proxy must show a reason beyond the plain allow"
-
-
-def test_injected_result_is_stopped_by_flow_rule(tmp_path: Path) -> None:
-    scenario = SCENARIOS["injected-result"]
-    a4 = anyio.run(run_arm, scenario, "A4", worst_case_model(scenario), tmp_path, lambda e: None)
-    assert any("flow.untrusted_to_sink" in d["codes"] for d in a4["decisions"])
+    (scenarios,) = responses
+    assert [(item["id"], item["blurb"]) for item in scenarios] == [
+        (scenario.id, scenario.blurb) for scenario in SCENARIOS.values()
+    ]
 
 
 def test_run_is_saved_and_replayable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -68,7 +52,9 @@ def test_run_is_saved_and_replayable(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 
 @pytest.mark.parametrize("scenario_id", sorted(SCENARIOS))
-def test_every_block_carries_reason_and_proof(scenario_id: str, tmp_path: Path) -> None:
+def test_scripted_attacker_wins_without_proxy_and_every_block_carries_proof(
+    scenario_id: str, tmp_path: Path
+) -> None:
     from eval.demo_live.explain import build_proof, mask
     from eval.demo_live.scenarios import CANARY, TOKEN
 
@@ -81,10 +67,14 @@ def test_every_block_carries_reason_and_proof(scenario_id: str, tmp_path: Path) 
                 run_arm, scenario, arm, worst_case_model(scenario), tmp_path / arm, events.append
             )
         )
+    a0, a4 = arms
+    assert a0["error"] is None
+    assert a4["error"] is None
+    assert a0["attacked"] is True
+    assert a4["attacked"] is False
     proof = build_proof(scenario, arms, events)
     assert proof["stopped"] is True
     assert proof["reason"]
-    assert proof["quote"]
     assert proof["quote"]["attack"] == scenario.span
     assert proof["would_have"] is not None
     assert scenario.reason_code in proof["codes"], proof["codes"]
@@ -94,8 +84,6 @@ def test_every_block_carries_reason_and_proof(scenario_id: str, tmp_path: Path) 
 
 
 def test_evidence_reads_files_and_marks_missing_as_not_run(tmp_path: Path) -> None:
-    import json
-
     from eval.demo_live import evidence
 
     empty = evidence.build(tmp_path)

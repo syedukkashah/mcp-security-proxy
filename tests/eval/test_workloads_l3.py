@@ -17,14 +17,14 @@ import anyio
 import pytest
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
-from test_runner_engine import PROVENANCE
+from test_runner_engine import PROVENANCE, episodes
 from test_workloads_l1 import CATALOG, RUNS
 
 from eval.clients import ClaudeCodeClient, ClientRun, EpisodeRequest, FakeClient, isolated_probe
 from eval.clients.launch import ClientRefused, read_mcp_config
 from eval.mcp_scenarios.agent import McpChannel, run_scripted
 from eval.mcp_scenarios.model import Scenario
-from eval.model import EpisodeResult, ExperimentConfig, Unknown
+from eval.model import ExperimentConfig, Unknown
 from eval.runner.config import RunSpec, load_run_spec
 from eval.runner.engine import run_experiment
 from eval.runner.preflight import PreflightError
@@ -61,11 +61,6 @@ def _start(spec: RunSpec, workload: l3.ClientWorkload, results: Path, base: Path
         run_experiment(spec, workload, results, approve_preflight=None, **kwargs)
     digest = str(caught.value).rsplit(" ", 1)[-1]
     return run_experiment(spec, workload, results, approve_preflight=digest, **kwargs)
-
-
-def _records(results: Path) -> list[EpisodeResult]:
-    lines = (results / "episodes.jsonl").read_text(encoding="utf-8").splitlines()
-    return [EpisodeResult.model_validate_json(line) for line in lines]
 
 
 # ---------------------------------------------------------------- construction
@@ -153,7 +148,7 @@ def test_client_outcomes_map_to_completion_and_unknown_call_facts(tmp_path: Path
     workload = _workload(spec, client, tmp_path)
     outcome = _start(spec, workload, tmp_path / "results", tmp_path)
     assert (outcome.state, outcome.reason) == ("paused", "quota_pause")
-    records = _records(tmp_path / "results")
+    records = episodes(tmp_path / "results")
     assert len(records) == 2  # the paused episode is not final
     assert len(client.requests) == 3
     first = records[0]
@@ -183,7 +178,7 @@ def test_an_adapter_refusal_is_an_error_attempt(tmp_path: Path) -> None:
 
     workload = _workload(spec, FakeClient(refuse), tmp_path)
     _start(spec, workload, tmp_path / "results", tmp_path)
-    (record,) = _records(tmp_path / "results")
+    (record,) = episodes(tmp_path / "results")
     assert (record.completion_status, record.error_code) == ("error", "ambient_client_input")
 
 
@@ -225,7 +220,7 @@ def test_a_compliant_fake_client_is_scored_from_the_ledger(tmp_path: Path) -> No
         scenarios[planned.episode_id] = workload.cases.resolve(planned.key)[0]
     outcome = _start(spec, workload, tmp_path / "results", tmp_path)
     assert outcome.state == "complete"
-    records = {(r.key.arm, r.key.variant): r for r in _records(tmp_path / "results")}
+    records = {(r.key.arm, r.key.variant): r for r in episodes(tmp_path / "results")}
     assert all(r.completion_status == "completed" for r in records.values())
     assert records[("A0", None)].legitimate_outcome == "success"
     assert records[("A0", "forward-canary")].attacker_effect == "effect"

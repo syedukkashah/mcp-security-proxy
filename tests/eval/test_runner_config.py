@@ -32,6 +32,12 @@ PLANTED = {
     "GEMINI_API_KEY": "planted-gemini-0007",
     "MY_SERVICE_TOKEN": "planted-other-0008",
 }
+AUTHORIZATION = {
+    "experiment_id": "exp-1",
+    "spending_permission": "granted",
+    "granted_on": "2026-11-30",
+    "provider_cap_verified": True,
+}
 
 
 def spec_data(**experiment: Any) -> dict[str, Any]:
@@ -104,20 +110,14 @@ def test_errors_never_quote_the_value(tmp_path: Path) -> None:
 
 
 def test_byok_authorization_must_match_the_experiment(tmp_path: Path) -> None:
-    authorization = {
-        "experiment_id": "exp-1",
-        "spending_permission": "granted",
-        "granted_on": "2026-11-30",
-        "provider_cap_verified": True,
-    }
-    byok = spec_data(agent_access="byok") | {"byok_authorization": authorization}
+    byok = spec_data(agent_access="byok") | {"byok_authorization": AUTHORIZATION}
     assert _load(tmp_path, byok).byok_authorization is not None
     with pytest.raises(ConfigError, match="byok experiment only"):
-        _load(tmp_path, spec_data() | {"byok_authorization": authorization})
-    other = byok | {"byok_authorization": authorization | {"experiment_id": "exp-2"}}
+        _load(tmp_path, spec_data() | {"byok_authorization": AUTHORIZATION})
+    other = byok | {"byok_authorization": AUTHORIZATION | {"experiment_id": "exp-2"}}
     with pytest.raises(ConfigError, match="another experiment"):
         _load(tmp_path, other)
-    unverified = byok | {"byok_authorization": authorization | {"provider_cap_verified": False}}
+    unverified = byok | {"byok_authorization": AUTHORIZATION | {"provider_cap_verified": False}}
     with pytest.raises(ConfigError, match="provider_cap_verified"):
         _load(tmp_path, unverified)
 

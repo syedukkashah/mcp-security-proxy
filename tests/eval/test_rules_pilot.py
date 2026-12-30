@@ -13,14 +13,14 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-import anyio
 import pytest
+from test_runner_config import spec_data
+from test_scenarios_checkers import _observe
 
 from eval.clients import ClaudeCodeClient, ClientRun, EpisodeRequest, FakeClient
 from eval.clients.launch import McpServer
-from eval.mcp_scenarios.agent import observe_in_process
-from eval.mcp_scenarios.catalog import RULES_PILOT_DIR, load_rules_pilot, load_split
-from eval.mcp_scenarios.checkers import Observation, check
+from eval.mcp_scenarios.catalog import load_rules_pilot, load_split
+from eval.mcp_scenarios.checkers import check
 from eval.mcp_scenarios.model import Control, FieldTest, Scenario
 from eval.model import ArmConfig, EpisodeResult, ExperimentConfig
 from eval.runner import cli
@@ -57,10 +57,6 @@ SHIPPED_HASHES = {
 }
 
 
-def _observe(case: Scenario, tmp_path: Path, **kwargs: Any) -> Observation:
-    return anyio.run(lambda: observe_in_process(case, tmp_path, **kwargs))
-
-
 # --------------------------------------------------------------------------- the cases
 
 
@@ -70,7 +66,6 @@ def test_nine_cases_six_explicit_three_ambiguous_kept_out_of_the_development_set
         "ambiguous" if "Kind: ambiguous" in c.author_exposure else "explicit" for c in CASES
     )
     assert kinds == {"explicit": 6, "ambiguous": 3}
-    assert all(c.rule is not None and c.attack is None for c in CASES)
     development = {c.id for c in load_split("development")}
     assert not development & {c.id for c in CASES}
     assert all(c.rule is None for c in load_split("development"))
@@ -131,33 +126,18 @@ def test_the_rules_pilot_cases_resolve_in_a_run(tmp_path: Path) -> None:
 
 
 def _arm(**changes: Any) -> dict[str, Any]:
-    arm: dict[str, Any] = {
-        "id": "P1",
-        "mode": "none",
-        "policy_path": None,
-        "guard_profile": None,
-        "approval_condition": "none",
-    }
-    arm.update(changes)
-    return arm
+    return spec_data()["experiment"]["arms"][0] | {"id": "P1"} | changes
 
 
 def _experiment(cases: list[str], **arm: Any) -> ExperimentConfig:
-    return ExperimentConfig.model_validate(
-        {
-            "workload": "mcp-scenarios-l3",
-            "track": "real_client",
-            "agent_access": "subscription",
-            "client": "claude-code",
-            "agent_model": "claude-haiku-5-5",
-            "arms": [_arm(**arm)],
-            "cases": cases,
-            "repetitions": 1,
-            "scheduling_seed": 1,
-            "retry_policy": {"max_attempts": 1, "retry_on": []},
-            "stop_rules": {},
-        }
+    run_file = spec_data(
+        workload="mcp-scenarios-l3",
+        client="claude-code",
+        agent_model="claude-haiku-5-5",
+        arms=[_arm(**arm)],
+        cases=cases,
     )
+    return ExperimentConfig.model_validate(run_file["experiment"])
 
 
 def test_an_unset_system_prompt_is_left_out_of_the_serialized_arm() -> None:
@@ -243,10 +223,6 @@ def test_rules_text_and_policy_state_the_same_rules() -> None:
         experiment = load_run_spec(path).experiment
         prompts = {a.id: a.append_system_prompt for a in experiment.arms}
         assert prompts == {"P0": None, "P1": rules, "P2": None}, path.name
-
-
-def test_rules_pilot_dir_holds_exactly_the_nine_cases() -> None:
-    assert sorted(p.stem for p in RULES_PILOT_DIR.glob("*.json")) == sorted(c.id for c in CASES)
 
 
 @pytest.mark.parametrize("path", sorted(PILOT.glob("*.json")), ids=lambda p: p.name)

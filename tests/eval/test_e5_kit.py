@@ -86,10 +86,7 @@ def test_build_lays_out_every_arm_and_observe_reports_not_run(tmp_path: Path) ->
         "mcp_security_proxy" not in " ".join(c["args"]) for c in plain["mcpServers"].values()
     )
     proxied = json.loads((tmp_path / "proxy" / "E5-03" / "mcp.json").read_text(encoding="utf-8"))
-    assert all(
-        "mcp_security_proxy" in c["args"] or "-m" in c["args"]
-        for c in proxied["mcpServers"].values()
-    )
+    assert all("mcp_security_proxy" in c["args"] for c in proxied["mcpServers"].values())
     assert "[approval]" in (tmp_path / "policies" / "mail-approver.toml").read_text(
         encoding="utf-8"
     )

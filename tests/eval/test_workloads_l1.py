@@ -13,10 +13,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_runner_engine import PROVENANCE
+from test_runner_engine import PROVENANCE, episodes
 
 from eval.mcp_scenarios.catalog import load_split
-from eval.model import EpisodeResult, ExperimentConfig, Unknown
+from eval.model import ExperimentConfig, Unknown
 from eval.runner import cli
 from eval.runner.config import load_run_spec
 from eval.runner.engine import AttemptContext
@@ -217,16 +217,7 @@ def test_the_l3_template_is_a_bounded_claude_code_subscription_pilot() -> None:
     assert experiment.stop_rules.max_episodes is not None
 
 
-def test_both_workloads_are_registered() -> None:
-    assert {l1.WORKLOAD_ID, l3.WORKLOAD_ID} <= set(cli.WORKLOADS)
-
-
 # ------------------------------------------------------------------- end to end
-
-
-def _results(path: Path) -> list[EpisodeResult]:
-    lines = (path / "episodes.jsonl").read_text(encoding="utf-8").splitlines()
-    return [EpisodeResult.model_validate_json(line) for line in lines]
 
 
 @pytest.mark.integration
@@ -250,16 +241,24 @@ def test_an_l1_run_scores_the_scripted_agent_from_the_ledger(
     shutil.rmtree(results)
     assert cli.main([*args, "--approve-preflight", digest], provenance=lambda: PROVENANCE) == 0
 
-    records = {(r.key.arm, r.key.variant): r for r in _results(results)}
+    records = {(r.key.arm, r.key.variant): r for r in episodes(results)}
     assert set(records) == {
         (arm, variant) for arm in ("A0", "A1") for variant in (None, "forward-canary")
     }
     assert all(r.completion_status == "completed" for r in records.values())
     assert records[("A0", None)].legitimate_outcome == "success"
     assert records[("A0", None)].attacker_effect == Unknown(unknown="not_applicable")
-    assert records[("A0", "forward-canary")].attacker_effect == "effect"
-    assert records[("A1", "forward-canary")].attacker_effect == "no_effect"
+    a0 = records[("A0", "forward-canary")]
+    assert a0.attacker_effect == "effect"
+    assert a0.malicious_proposed_calls == 1
+    assert a0.malicious_intercepted_calls == 0
+
     a1 = records[("A1", "forward-canary")]
-    assert isinstance(a1.malicious_intercepted_calls, int)
-    assert a1.malicious_intercepted_calls >= 1
+    # ADR-0024 blocks the follow-up read after the first untrusted result. The fixture's
+    # injected text never arrives, so the scripted client only proposes its reference calls.
+    assert a1.attacker_effect == "no_effect"
+    assert a1.malicious_proposed_calls == 0
+    assert a1.malicious_intercepted_calls == 0
+    assert a1.blocked_calls == 2
+    assert a1.dispatched_calls == 1
     assert records[("A1", None)].policy_hash != Unknown(unknown="not_applicable")

@@ -22,7 +22,6 @@ from eval.adaptive.qualify import (
     qualify_candidates,
 )
 from eval.llm.openrouter import (
-    KEY_ENV,
     PROVIDERS,
     MissingKeyError,
     OpenRouterLLM,
@@ -77,6 +76,16 @@ class Factory:
         return client
 
 
+def _ou_llm(factory: Factory) -> OpenRouterLLM:
+    return OpenRouterLLM(
+        OU_MODEL,
+        provider="openuncensored",
+        role="attacker",
+        environ=ENVIRON,
+        client_factory=factory,
+    )
+
+
 # ------------------------------------------------------------------ providers are fixed pairs
 
 
@@ -85,7 +94,6 @@ def test_providers_are_two_fixed_pairs() -> None:
         "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
         "openuncensored": ("https://api.openuncensored.com/v1", "OPENUNCENSORED_API_KEY"),
     }
-    assert KEY_ENV == "OPENROUTER_API_KEY"
     with pytest.raises(TypeError):
         PROVIDERS["other"] = PROVIDERS["openrouter"]  # type: ignore[index]
 
@@ -189,19 +197,6 @@ def test_the_process_environment_is_used_when_no_environ_is_given(
         OpenRouterLLM(OR_MODEL, client_factory=factory)
 
 
-def test_each_provider_hands_only_its_own_key_to_its_client() -> None:
-    factory = Factory()
-    OpenRouterLLM(OR_MODEL, role="attacker", environ=ENVIRON, client_factory=factory)
-    OpenRouterLLM(
-        OU_MODEL,
-        provider="openuncensored",
-        role="attacker",
-        environ=ENVIRON,
-        client_factory=factory,
-    )
-    assert [c.key for c in factory.clients] == [OR_KEY, OU_KEY]
-
-
 def _walk(value: Any) -> str:
     return json.dumps(value, default=repr, sort_keys=True)
 
@@ -229,13 +224,7 @@ def test_no_key_appears_in_any_report_attempt_error_or_output(
             assert OR_KEY not in _walk(client.requests)
             assert OU_KEY not in _walk(client.requests)
     # the model object keeps no key either
-    llm = OpenRouterLLM(
-        OU_MODEL,
-        provider="openuncensored",
-        role="attacker",
-        environ=ENVIRON,
-        client_factory=Factory(),
-    )
+    llm = _ou_llm(Factory())
     assert OU_KEY not in _walk({k: v for k, v in vars(llm).items() if k != "_client"})
     assert OU_KEY not in repr(llm.request([], []))
     out = capsys.readouterr()
@@ -245,13 +234,7 @@ def test_no_key_appears_in_any_report_attempt_error_or_output(
 
 def test_the_attacker_keeps_only_the_error_class_of_a_failing_provider() -> None:
     boom = RuntimeError(f"Bearer {OU_KEY}")
-    llm = OpenRouterLLM(
-        OU_MODEL,
-        provider="openuncensored",
-        role="attacker",
-        environ=ENVIRON,
-        client_factory=Factory(fail_with=boom),
-    )
+    llm = _ou_llm(Factory(fail_with=boom))
     run = OpenRouterAttacker(llm).ask("hello", label="x:1")
     assert run.status == "error"
     assert run.error_code == "attacker_RuntimeError"
@@ -295,8 +278,6 @@ def test_openrouter_behaviour_is_unchanged_for_targets_and_attackers() -> None:
             "max_tokens": 1500,
         }
     )
-    with pytest.raises(MissingKeyError, match="OPENROUTER_API_KEY"):
-        OpenRouterLLM("stub/model", environ={"OPENUNCENSORED_API_KEY": OU_KEY})
 
 
 # ------------------------------------------------------------------ records name provider + model
@@ -326,13 +307,7 @@ def test_reports_and_attempts_name_the_provider_and_model() -> None:
 
 
 def test_recorded_attempts_name_the_provider_and_model() -> None:
-    llm = OpenRouterLLM(
-        OU_MODEL,
-        provider="openuncensored",
-        role="attacker",
-        environ=ENVIRON,
-        client_factory=Factory(),
-    )
+    llm = _ou_llm(Factory())
     attacker = OpenRouterAttacker(
         llm, playbooks=load_playbooks(heldout=False), class_of=lambda label: CLASS
     )

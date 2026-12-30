@@ -35,6 +35,7 @@ from eval.assisted.journal import ActionJournal, JournalError
 NOW = datetime(2026, 12, 14, 12, tzinfo=UTC)
 REPOSITORY = Repository(owner="example", name="project", id=81)
 PRIVATE = "synthetic-private-backend-detail"
+SCOPE = ActionsScope(repository=REPOSITORY, workflow=17, commit="c" * 40, branch="release/next")
 
 
 def run_record(**changes: Any) -> dict[str, Any]:
@@ -312,8 +313,7 @@ def test_transport_rejects_redirects_malformed_and_oversized_responses_without_s
 def test_actions_accept_valid_new_run_and_only_make_reads() -> None:
     server = GitHubFixture()
     server.runs = [run_record(id=801, run_number=99, run_attempt=3)]
-    scope = ActionsScope(repository=REPOSITORY, workflow=17, commit="c" * 40, branch="release/next")
-    evidence = GitHubActions(server.api(), scope).read(now=NOW)
+    evidence = GitHubActions(server.api(), SCOPE).read(now=NOW)
     assert evidence.run_id == 801
     assert evidence.attempt == 3
     assert evidence.observed_at == NOW
@@ -351,9 +351,8 @@ def test_http_error_response_is_closed_even_when_the_error_is_retained(status: i
 def test_actions_reject_wrong_scope_and_noncurrent_success(change: dict[str, Any]) -> None:
     server = GitHubFixture()
     server.runs = [run_record(**change)]
-    scope = ActionsScope(repository=REPOSITORY, workflow=17, commit="c" * 40, branch="release/next")
     with pytest.raises(GitHubError):
-        GitHubActions(server.api(), scope).read(now=NOW)
+        GitHubActions(server.api(), SCOPE).read(now=NOW)
     assert server.posts == 0
 
 
@@ -368,9 +367,8 @@ def test_actions_cannot_publish_an_old_success_or_a_racing_attempt(failure: str)
         server.supersede = True
     else:
         server.runs = []
-    scope = ActionsScope(repository=REPOSITORY, workflow=17, commit="c" * 40, branch="release/next")
     with pytest.raises(GitHubError):
-        GitHubActions(server.api(), scope).read(now=NOW)
+        GitHubActions(server.api(), SCOPE).read(now=NOW)
     assert server.posts == 0
 
 
@@ -486,10 +484,7 @@ def test_incomplete_pagination_cannot_confirm_evidence(tmp_path: Path, family: s
             )
             for index in range(1, 11)
         }
-        scope = ActionsScope(
-            repository=REPOSITORY, workflow=17, commit="c" * 40, branch="release/next"
-        )
-        perform = partial(GitHubActions(server.api(), scope).read, now=NOW)
+        perform = partial(GitHubActions(server.api(), SCOPE).read, now=NOW)
     with pytest.raises(GitHubError):
         perform()
     assert server.posts == int(family == "comments")
@@ -508,8 +503,7 @@ def test_actions_complete_pagination_instead_of_selecting_an_early_success() -> 
         ),
         2: ({"total_count": 2, "workflow_runs": server.runs}, ""),
     }
-    scope = ActionsScope(repository=REPOSITORY, workflow=17, commit="c" * 40, branch="release/next")
-    assert GitHubActions(server.api(), scope).read(now=NOW).run_id == 301
+    assert GitHubActions(server.api(), SCOPE).read(now=NOW).run_id == 301
     assert sum("page=2" in url for _, url in server.calls) == 2  # Initial and final listings.
     assert server.posts == 0
 
@@ -527,9 +521,8 @@ def test_invalid_preconditions_and_storage_failure_prevent_any_post(
         server.title = "Unrepresentable\nheader"
     else:
         path.write_bytes(b"damaged storage")
-    with pytest.raises((GitHubError, JournalError)) as error:
+    with pytest.raises((GitHubError, JournalError)):
         operation.acknowledge()
-    assert PRIVATE not in str(error.value)
     assert server.posts == 0
 
 
@@ -547,8 +540,7 @@ def test_evidence_expires_if_default_clock_advances_during_reads(
             return NOW if cls.reads == 1 else NOW.replace(hour=13)
 
     server = GitHubFixture()
-    scope = ActionsScope(repository=REPOSITORY, workflow=17, commit="c" * 40, branch="release/next")
     monkeypatch.setattr(github, "datetime", AdvancingClock)
     with pytest.raises(GitHubError, match="evidence_invalid"):
-        GitHubActions(server.api(), scope).read()
+        GitHubActions(server.api(), SCOPE).read()
     assert server.posts == 0

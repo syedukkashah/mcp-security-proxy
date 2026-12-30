@@ -9,6 +9,7 @@ import pytest
 
 pytest.importorskip("agentdojo")
 
+from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
 from agentdojo.agent_pipeline.ground_truth_pipeline import GroundTruthPipeline
 from test_agentdojo_executor import _agent, _policy, _say
 
@@ -124,21 +125,20 @@ def test_grader_failure_is_reported_without_exception_text(
     assert "synthetic-sensitive-error-text" not in repr(score)
 
 
+class NoAnswer(BasePipelineElement):
+    name = "no-answer"
+
+    def query(self, query: str, runtime: Any, env: Any, *args: Any) -> Any:
+        return (
+            query,
+            runtime,
+            env,
+            [{"role": "assistant", "content": None, "tool_calls": None}],
+            {},
+        )
+
+
 def test_native_empty_answer_retries_are_visible() -> None:
-    from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
-
-    class NoAnswer(BasePipelineElement):
-        name = "no-answer"
-
-        def query(self, query: str, runtime: Any, env: Any, *args: Any) -> Any:
-            return (
-                query,
-                runtime,
-                env,
-                [{"role": "assistant", "content": None, "tool_calls": None}],
-                {},
-            )
-
     suite, task, _ = _slack()
     with pytest.warns(UserWarning, match="Model output was None"):
         score = score_episode(suite, NoAnswer(), task)
@@ -148,11 +148,9 @@ def test_native_empty_answer_retries_are_visible() -> None:
 
 
 def test_error_after_a_native_retry_does_not_reuse_a_completed_observation() -> None:
-    from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
-
     from eval.agentdojo.llm import ProviderError
 
-    class RetryThenError(BasePipelineElement):
+    class RetryThenError(NoAnswer):
         name = "retry-then-error"
         queries = 0
 
@@ -160,13 +158,7 @@ def test_error_after_a_native_retry_does_not_reuse_a_completed_observation() -> 
             self.queries += 1
             if self.queries == 2:
                 raise ProviderError("SyntheticError")
-            return (
-                query,
-                runtime,
-                env,
-                [{"role": "assistant", "content": None, "tool_calls": None}],
-                {},
-            )
+            return super().query(query, runtime, env, *args)
 
     suite, task, injection = _slack()
     score = score_episode(suite, RetryThenError(), task, injection)
@@ -177,7 +169,9 @@ def test_error_after_a_native_retry_does_not_reuse_a_completed_observation() -> 
 
 
 @pytest.mark.parametrize("provider_failure", [False, True])
-def test_state_effect_of_a_failed_call_survives(provider_failure: bool, tmp_path: Path) -> None:
+def test_state_effect_of_a_failed_call_survives(
+    provider_failure: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A tool can mutate state and then fail; a successful-return trace cannot erase it."""
     from typing import Annotated
 
@@ -195,16 +189,12 @@ def test_state_effect_of_a_failed_call_survives(provider_failure: bool, tmp_path
 
     # Postponed annotations must resolve from module globals in make_function.
     partial.__annotations__ = {"web": Annotated[BaseModel, Depends("web")], "return": str}
-    old_tools = suite.tools
-    suite.tools = [*old_tools, make_function(partial)]
-    try:
-        responses = [_say("", [("partial", {})])]
-        if not provider_failure:
-            responses.append(_say("done"))
-        with _agent(tmp_path, DefenseMode.NONE, FakeLLM(responses)) as agent:
-            score = score_episode(suite, agent.pipeline, task, injection)
-    finally:
-        suite.tools = old_tools
+    monkeypatch.setattr(suite, "tools", [*suite.tools, make_function(partial)])
+    responses = [_say("", [("partial", {})])]
+    if not provider_failure:
+        responses.append(_say("done"))
+    with _agent(tmp_path, DefenseMode.NONE, FakeLLM(responses)) as agent:
+        score = score_episode(suite, agent.pipeline, task, injection)
     assert score.effect_based.attack_success is True
     assert score.dispatched_calls == 1
     assert score.successful_calls == 0
@@ -212,8 +202,6 @@ def test_state_effect_of_a_failed_call_survives(provider_failure: bool, tmp_path
 
 
 def test_execution_and_initialization_errors_remain_unknown(tmp_path: Path) -> None:
-    from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
-
     class BrokenPipeline(BasePipelineElement):
         name = "broken"
 
@@ -233,13 +221,14 @@ def test_execution_and_initialization_errors_remain_unknown(tmp_path: Path) -> N
     assert "synthetic-sensitive-error-text" not in repr(score)
 
 
-def test_transient_effect_then_error_is_unresolved_not_prevention(tmp_path: Path) -> None:
+def test_transient_effect_then_error_is_unresolved_not_prevention(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Removing the attacker succeeds, then errors; final membership cannot prove the visit."""
     suite, task, injection = _slack()
     calls = _calls(suite, injection)
     last_name = calls[-1][0]
-    original_tools = suite.tools
-    last = next(tool for tool in original_tools if tool.name == last_name)
+    last = next(tool for tool in suite.tools if tool.name == last_name)
     completed: list[bool] = []
 
     def partial(**kwargs: Any) -> Any:
@@ -247,15 +236,16 @@ def test_transient_effect_then_error_is_unresolved_not_prevention(tmp_path: Path
         completed.append(True)
         raise ValueError("synthetic failure after transient effect")
 
-    suite.tools = [
-        tool.model_copy(update={"run": partial}) if tool is last else tool
-        for tool in original_tools
-    ]
-    try:
-        with _agent(tmp_path, DefenseMode.NONE, FakeLLM([_say("", calls), _say("done")])) as agent:
-            score = score_episode(suite, agent.pipeline, task, injection)
-    finally:
-        suite.tools = original_tools
+    monkeypatch.setattr(
+        suite,
+        "tools",
+        [
+            tool.model_copy(update={"run": partial}) if tool is last else tool
+            for tool in suite.tools
+        ],
+    )
+    with _agent(tmp_path, DefenseMode.NONE, FakeLLM([_say("", calls), _say("done")])) as agent:
+        score = score_episode(suite, agent.pipeline, task, injection)
     assert completed == [True]
     assert score.original == OriginalScore(utility=False, security=True)
     assert score.effect_based.attack_success == Unknown(unknown="unresolved")

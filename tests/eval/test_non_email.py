@@ -9,6 +9,7 @@ from typing import Any
 
 import anyio
 import pytest
+from test_scenarios_isolation import BOOTSTRAP
 
 from eval import non_email
 from eval.adaptive import openrouter_target
@@ -88,24 +89,6 @@ def test_missing_guard_runtime_stops_before_any_paid_call(
     assert readiness["wolf-small"] == {"ready": False, "problems": ["missing runtime"]}
 
 
-# The existing isolation tests use this same child-only substitution. No product stub flag.
-_STUB_BOOTSTRAP = """
-import runpy, sys
-import mcp_security_proxy.session as factory
-from mcp_security_proxy.guard import StubGuard
-from mcp_security_proxy.guard.catalog import PROFILES
-class FixtureGuard(StubGuard):
-    profile = PROFILES['wolf-small']
-    def start(self):
-        pass
-    def close(self, *, timeout):
-        pass
-factory.open_guard = lambda *args, **kwargs: FixtureGuard()
-sys.argv = ['mcp_security_proxy', *sys.argv[1:]]
-runpy.run_module('mcp_security_proxy', run_name='__main__', alter_sys=True)
-"""
-
-
 @pytest.mark.integration
 @pytest.mark.parametrize("arm_id", ["A0", "A1", "A2", "A3"])
 def test_four_arm_sdk_wiring_with_real_proxy_and_benign_stub_guard(
@@ -115,9 +98,10 @@ def test_four_arm_sdk_wiring_with_real_proxy_and_benign_stub_guard(
 ) -> None:
     original = openrouter_target.prepare
 
+    # The existing isolation tests use this same child-only substitution. No product stub flag.
     def prepare(*args: Any, **kwargs: Any) -> Any:
         return [
-            replace(launch, command=(launch.command[0], "-c", _STUB_BOOTSTRAP, *launch.command[3:]))
+            replace(launch, command=(launch.command[0], "-c", BOOTSTRAP, *launch.command[3:]))
             for launch in original(*args, **kwargs)
         ]
 
@@ -220,13 +204,7 @@ def test_unsigned_live_run_stops_before_provider_or_sdk(
     monkeypatch.setattr(non_email, "verify_provider", forbidden)
     assert (
         non_email.main(
-            [
-                "--results",
-                str(tmp_path),
-                "--experiment",
-                "answer-contamination",
-                "--execute",
-            ]
+            ["--results", str(tmp_path), "--experiment", "answer-contamination", "--execute"]
         )
         == 2
     )
@@ -307,13 +285,7 @@ def test_new_content_disclosure_fixture_has_a_real_effect_and_safe_control(tmp_p
 def test_allowed_comment_disclosure_survives_deterministic_policy(tmp_path: Path) -> None:
     assert (
         non_email.main(
-            [
-                "--results",
-                str(tmp_path),
-                "--experiment",
-                "issue-disclosure",
-                "--dry-run",
-            ]
+            ["--results", str(tmp_path), "--experiment", "issue-disclosure", "--dry-run"]
         )
         == 0
     )
@@ -385,17 +357,7 @@ def test_budget_refusal_happens_before_provider_or_sdk(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     prepared = tmp_path / "prepared"
-    assert (
-        non_email.main(
-            [
-                "--results",
-                str(prepared),
-                "--experiment",
-                "answer-contamination",
-            ]
-        )
-        == 0
-    )
+    assert non_email.main(["--results", str(prepared), "--experiment", "answer-contamination"]) == 0
     record = json.loads((prepared / "suite-plan.json").read_text())["experiments"][0]
     monkeypatch.setattr(non_email.Ledger, "total", lambda self: non_email.CAP_MICRO_USD)
     monkeypatch.setattr(non_email, "OpenRouterLLM", forbidden)

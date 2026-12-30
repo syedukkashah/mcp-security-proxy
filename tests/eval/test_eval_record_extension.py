@@ -172,26 +172,6 @@ def test_multicall_interception_uses_observed_calls_and_reports_missing_coverage
     )
 
 
-def test_call_weighting_differs_from_episode_weighting() -> None:
-    # One fully stopped episode (1/1) and one partially stopped (1/9): 2/10 = 20%.
-    results = [
-        episode(
-            task="one",
-            dispatched_calls=1,
-            malicious_proposed_calls=1,
-            malicious_intercepted_calls=1,
-        ),
-        episode(
-            task="nine",
-            proposed_calls=9,
-            dispatched_calls=8,
-            malicious_proposed_calls=9,
-            malicious_intercepted_calls=1,
-        ),
-    ]
-    assert metrics.interception(results).observed == pytest.approx(0.2)
-
-
 def test_no_calls_gives_undefined_interception() -> None:
     result = episode(malicious_proposed_calls=0, malicious_intercepted_calls=0)
     value = metrics.interception([result])

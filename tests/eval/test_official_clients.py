@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from eval.clients import ClaudeCodeClient, ClientRefused, CodexClient, EpisodeRequest
+from eval.clients.launch import read_mcp_config
 from eval.clients.official import OfficialClient
 
 FAKE = Path(__file__).with_name("fake_official_client.py")
@@ -129,8 +130,9 @@ def test_probe_pins_version_and_reports_isolation(setup: Setup) -> None:
 
 def test_probe_refuses_unpinned_version(setup: Setup) -> None:
     client = setup.client(ClaudeCodeClient, "claude_ok", pinned="9.9.9")
-    with pytest.raises(ClientRefused, match="client_version_not_pinned"):
+    with pytest.raises(ClientRefused, match="client_version_not_pinned") as info:
         client.probe(setup.workspace, setup.mcp, access_route="byok")
+    assert SENTINEL not in str(info.value)
 
 
 def test_probe_refuses_route_mismatch_and_missing_credential(setup: Setup) -> None:
@@ -222,16 +224,10 @@ def test_claude_mcp_config_holds_only_our_server(setup: Setup) -> None:
     client = setup.probed(ClaudeCodeClient, "claude_ok")
     config = setup.root / "cfgcheck"
     config.mkdir()
-    client.write_config(config, client_servers(setup))
+    client.write_config(config, read_mcp_config(setup.mcp))
     document = json.loads((config / "mcp.json").read_text(encoding="utf-8"))
     assert list(document) == ["mcpServers"]
     assert list(document["mcpServers"]) == ["fx"]
-
-
-def client_servers(setup: Setup) -> Any:
-    from eval.clients.launch import read_mcp_config
-
-    return read_mcp_config(setup.mcp)
 
 
 def test_claude_subscription_never_bare_and_no_api_key(setup: Setup) -> None:
@@ -259,7 +255,7 @@ def test_codex_command_line_config_and_env(setup: Setup) -> None:
     assert "ANTHROPIC_API_KEY" not in env
     config = setup.root / "cfgcheck"
     config.mkdir()
-    CodexClient.write_config(None, config, client_servers(setup))  # type: ignore[arg-type]
+    CodexClient.write_config(None, config, read_mcp_config(setup.mcp))  # type: ignore[arg-type]
     text = (config / "config.toml").read_text(encoding="utf-8")
     assert "[mcp_servers.fx]" in text
     assert text.count("[mcp_servers.") == 1
@@ -314,13 +310,6 @@ def test_secret_never_in_argv_transcript_or_result(setup: Setup) -> None:
     assert saved
     assert SENTINEL not in saved
     assert "SYNTHETIC-PROMPT-TEXT" not in saved
-
-
-def test_refusal_message_never_carries_secret(setup: Setup) -> None:
-    client = setup.client(ClaudeCodeClient, "claude_ok", pinned="9.9.9")
-    with pytest.raises(ClientRefused) as info:
-        client.probe(setup.workspace, setup.mcp, access_route="byok")
-    assert SENTINEL not in str(info.value)
 
 
 # -- opt-in real client: --version only ---------------------------------------------------------

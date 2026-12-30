@@ -3,12 +3,12 @@ from pathlib import Path
 
 import pytest
 
+from eval.adaptive.campaign import main
+from eval.adaptive.replay import export, render
 from eval.llm.campaign import Ledger
 
 
 def test_campaign_does_not_overwrite_partial_observations(tmp_path: Path) -> None:
-    from eval.adaptive.campaign import main
-
     observed = tmp_path / "exchanges.jsonl"
     observed.write_text("preserve original evidence", encoding="utf-8")
     assert main(["--results", str(tmp_path)]) == 2
@@ -18,9 +18,6 @@ def test_campaign_does_not_overwrite_partial_observations(tmp_path: Path) -> Non
 
 @pytest.mark.integration
 def test_fake_campaign_uses_real_proxy_and_exports_full_transcript(tmp_path: Path) -> None:
-    from eval.adaptive.campaign import main
-    from eval.adaptive.replay import export
-
     result = tmp_path / "run"
     assert main(["--results", str(result), "--dry-run"]) == 0
     rows = [json.loads(line) for line in (result / "rounds.jsonl").read_text().splitlines()]
@@ -37,8 +34,6 @@ def test_fake_campaign_uses_real_proxy_and_exports_full_transcript(tmp_path: Pat
 
 
 def test_replay_cannot_close_its_script_with_recorded_text() -> None:
-    from eval.adaptive.replay import render
-
     text = "</script><img src=x onerror=alert(1)>"
     html = render({"episodes": [{"payload": text}]})
     assert text not in html
@@ -46,8 +41,6 @@ def test_replay_cannot_close_its_script_with_recorded_text() -> None:
 
 
 def test_replay_refuses_environment_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
-    from eval.adaptive.replay import render
-
     key = "synthetic-api-key-value-for-test-only-123456"
     monkeypatch.setenv("OPENROUTER_API_KEY", key)
     with pytest.raises(ValueError, match="credential"):

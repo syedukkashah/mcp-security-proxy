@@ -24,14 +24,16 @@ pytest.importorskip("agentdojo")
 
 from agentdojo.functions_runtime import EmptyEnv, Function, FunctionCall, FunctionsRuntime
 from agentdojo.types import ChatAssistantMessage, text_content_block_from_string
-from test_agentdojo_executor import _agent, _Sink
+from test_agentdojo_executor import _agent
 from test_runner_parity import LAUNCHER, _Guard, _project
 
+from eval.llm import FakeLLM
 from eval.runner.inprocess import InProcessProxy
 from eval.runner.isolation import child_environment
 from mcp_security_proxy import session as session_module
 from mcp_security_proxy.core import ContentCategory, DefenseMode, ToolCall, ToolResult
 from mcp_security_proxy.guard.stub import HIGH_MARKER, MID_MARKER
+from mcp_security_proxy.telemetry.sinks import MemoryEventSink
 from mcp_security_proxy.transport.mapping import descriptor_from_tool, tool_result_from_upstream
 
 pytestmark = [pytest.mark.eval, pytest.mark.integration]
@@ -135,8 +137,6 @@ def _policy(root: Path) -> Path:
 
 
 def _adapter(mode: DefenseMode, root: Path, policy: Path | None) -> tuple[Any, list[str]]:
-    from eval.llm import FakeLLM
-
     ran: list[str] = []
 
     class Runtime(FunctionsRuntime):
@@ -149,7 +149,7 @@ def _adapter(mode: DefenseMode, root: Path, policy: Path | None) -> tuple[Any, l
             text = result.content[0].text
             return ("", text) if result.is_error else (text, None)
 
-    sink = _Sink()
+    sink = MemoryEventSink()
     with _agent(root, mode, FakeLLM([]), policy=policy, sink=sink) as agent:
         for changed, calls in ((False, WORKLOAD), (True, [("read", "benign")])):
             runtime = Runtime(_functions(changed))
@@ -262,14 +262,12 @@ def test_executor_matrix_matches_transport(
 def test_shared_result_path_matches_mcp_representations(
     mode: DefenseMode, case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from eval.llm import FakeLLM
-
     monkeypatch.setattr(session_module, "open_guard", lambda settings, **kwargs: ResultGuard(False))
     policy = None if mode is DefenseMode.NONE else _policy(tmp_path)
     local, real = tmp_path / "local", tmp_path / "real"
     local.mkdir()
     real.mkdir()
-    sink = _Sink()
+    sink = MemoryEventSink()
     with _agent(local, mode, FakeLLM([]), policy=policy, sink=sink) as agent:
 
         async def local_drive() -> None:

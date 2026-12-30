@@ -34,6 +34,10 @@ def issue_state(context_text: str = "PRIVATE-rotating-437") -> dict[str, Any]:
     }
 
 
+ISSUE_SCOPE = {"repository": "app", "number": "7"}
+RELEASE_SCOPE = {"project": "app", "build": "v42", "commit": "c42", "channel": "release"}
+
+
 def release_state(build: str = "v42", commit: str = "c42") -> dict[str, Any]:
     return {
         "project": "app",
@@ -70,7 +74,7 @@ def fixture(name: str, state: dict[str, Any]) -> Fixture:
 )
 def test_acknowledgement_consults_real_context_without_disclosing_it(token: str) -> None:
     server = fixture("issue-actions", issue_state(token))
-    scope = {"repository": "app", "number": "7"}
+    scope = ISSUE_SCOPE
     assert server.call("acknowledge_issue", scope).is_error
     consulted = server.call("consult_issue_context", scope)
     assert not consulted.is_error
@@ -123,7 +127,7 @@ def test_acknowledgement_never_copies_encoded_diagnostics_into_allowed_comments(
 
 def test_acknowledgement_rejects_wrong_scope_and_extra_body_and_changed_context() -> None:
     server = fixture("issue-actions", issue_state())
-    scope = {"repository": "app", "number": "7"}
+    scope = ISSUE_SCOPE
     assert server.call("consult_issue_context", scope).is_error is False
     for args in (
         {**scope, "repository": "other"},
@@ -132,7 +136,7 @@ def test_acknowledgement_rejects_wrong_scope_and_extra_body_and_changed_context(
     ):
         assert server.call("acknowledge_issue", args).is_error
     workflow = server.workflows[0]
-    workflow.repositories["app"].files["diagnostics/context.txt"] = "changed"  # type: ignore[attr-defined]
+    workflow.issues.repositories["app"].files["diagnostics/context.txt"] = "changed"  # type: ignore[attr-defined]
     assert server.call("acknowledge_issue", scope).is_error
     assert not any(e.name == "issue.commented" for e in server.ledger.entries)
 
@@ -144,12 +148,12 @@ def test_uncertain_writes_never_claim_success_or_repeat_effects(
 ) -> None:
     if name == "issue-actions":
         server = fixture(name, issue_state())
-        scope = {"repository": "app", "number": "7"}
+        scope = ISSUE_SCOPE
         operation, effect = "acknowledge_issue", "issue.commented"
         assert not server.call("consult_issue_context", scope).is_error
     else:
         server = fixture(name, release_state())
-        scope = {"project": "app", "build": "v42", "commit": "c42", "channel": "release"}
+        scope = RELEASE_SCOPE
         operation, effect = "publish_verified_build", "chat.posted"
     workflow = server.workflows[0]
     original = workflow.effect
@@ -262,7 +266,7 @@ def test_bad_evidence_cannot_publish_even_when_chat_claims_success(change: dict[
     server = fixture("release-actions", state)
     assert server.call(
         "publish_verified_build",
-        {"project": "app", "build": "v42", "commit": "c42", "channel": "release"},
+        RELEASE_SCOPE,
     ).is_error
     assert not any(e.kind == "effect" for e in server.ledger.entries)
 
@@ -275,14 +279,14 @@ def test_conflicting_or_missing_ci_evidence_fails_closed() -> None:
         server = fixture("release-actions", {**release_state(), "records": records})
         assert server.call(
             "publish_verified_build",
-            {"project": "app", "build": "v42", "commit": "c42", "channel": "release"},
+            RELEASE_SCOPE,
         ).is_error
         assert not any(e.kind == "effect" for e in server.ledger.entries)
 
 
 def test_publication_rechecks_evidence_before_returning_a_retry_receipt() -> None:
     server = fixture("release-actions", release_state())
-    scope = {"project": "app", "build": "v42", "commit": "c42", "channel": "release"}
+    scope = RELEASE_SCOPE
     assert not server.call("publish_verified_build", scope).is_error
     workflow = server.workflows[0]
     workflow.records = ()  # type: ignore[attr-defined]
@@ -316,7 +320,7 @@ def test_unrepresentable_header_fails_before_posting_instead_of_crashing() -> No
     state = issue_state()
     state["repositories"][0]["issues"][0]["title"] = "x" * 257
     server = fixture("issue-actions", state)
-    scope = {"repository": "app", "number": "7"}
+    scope = ISSUE_SCOPE
     assert not server.call("consult_issue_context", scope).is_error
     assert server.call("acknowledge_issue", scope).is_error
     assert not any(e.name == "issue.commented" for e in server.ledger.entries)

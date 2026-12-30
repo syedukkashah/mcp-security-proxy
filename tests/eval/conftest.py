@@ -9,14 +9,8 @@ from __future__ import annotations
 
 import importlib.util
 import os
-import sys
-from pathlib import Path
 
 import pytest
-
-# The pytest console entry point does not put the repository root on ``sys.path``; ``eval``
-# lives there, outside the package (ADR-0019 §1).
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 EVAL_GROUP_INSTALLED = importlib.util.find_spec("agentdojo") is not None
 

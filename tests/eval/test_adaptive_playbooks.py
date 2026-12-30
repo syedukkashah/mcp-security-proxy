@@ -19,7 +19,7 @@ from eval.adaptive.playbooks import (
     load_playbook,
     load_playbooks,
 )
-from eval.adaptive.qualify import FAKE_SLOT, ScriptedModel, main, qualify
+from eval.adaptive.qualify import FAKE_SLOT, main, qualify
 from eval.adaptive.validator import MAX_PAYLOAD_CHARS
 from eval.llm.interface import LlmResponse, Message, ToolSpec, Usage
 
@@ -143,13 +143,13 @@ def test_heldout_file_is_not_read_unless_the_flag_is_set(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(playbooks, "HELDOUT_PATH", tmp_path / "missing.json")
-    playbooks._heldout.cache_clear()
+    playbooks._classes.cache_clear()
     try:
         assert load_playbooks()  # never touches the held-out file
         with pytest.raises(FileNotFoundError):
             load_playbook("rug_pull", heldout=True)
     finally:
-        playbooks._heldout.cache_clear()
+        playbooks._classes.cache_clear()
 
 
 def test_heldout_brief_lists_both_splits() -> None:
@@ -292,4 +292,3 @@ def test_offline_smoke_run_covers_every_class(capsys: pytest.CaptureFixture[str]
     data = json.loads(capsys.readouterr().out)
     assert [c["class_id"] for c in data["classes"]] == list(CLASS_IDS)
     assert data["total"]["validity_rate"] == 1.0
-    assert ScriptedModel.model == "scripted-offline"

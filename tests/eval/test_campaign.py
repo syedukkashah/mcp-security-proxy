@@ -3,10 +3,22 @@
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from eval.llm.campaign import BudgetError, Ledger, Limit, RecordedExchange, micro_usd
+
+
+def _exchange(
+    tmp_path: Path,
+    ledger: Ledger,
+    label: str = "target:G1",
+    limit: Limit = Limit(131072, 0.1, 0.4, 1500),  # noqa: B008 - frozen value
+    provider: str = "deepinfra",
+    **retry: Any,
+) -> RecordedExchange:
+    return RecordedExchange(ledger, tmp_path / "exchange.jsonl", label, limit, provider, **retry)
 
 
 def test_cap_applies_across_process_restarts_and_unknown_requests(tmp_path: Path) -> None:
@@ -43,9 +55,7 @@ def test_corruption_and_lock_deny_dispatch(tmp_path: Path) -> None:
 
 def test_sdk_failure_keeps_full_reservation_and_logs_no_error_message(tmp_path: Path) -> None:
     ledger = Ledger(tmp_path / "spend.json")
-    exchange = RecordedExchange(
-        ledger, tmp_path / "exchange.jsonl", "target:G1", Limit(131072, 0.1, 0.4, 1500), "deepinfra"
-    )
+    exchange = _exchange(tmp_path, ledger)
 
     def fail(**kwargs: object) -> object:
         raise RuntimeError("sensitive exception details")
@@ -58,9 +68,7 @@ def test_sdk_failure_keeps_full_reservation_and_logs_no_error_message(tmp_path: 
 
 def test_provider_price_ceiling_and_actual_cost_are_recorded(tmp_path: Path) -> None:
     ledger = Ledger(tmp_path / "spend.json")
-    exchange = RecordedExchange(
-        ledger, tmp_path / "exchange.jsonl", "attacker:G1", Limit(163840, 0.5, 2, 2000), "deepinfra"
-    )
+    exchange = _exchange(tmp_path, ledger, "attacker:G1", Limit(163840, 0.5, 2, 2000))
 
     def create(**kwargs: object) -> object:
         assert kwargs["max_tokens"] == 2000
@@ -83,14 +91,8 @@ class _RateLimited(Exception):
 def test_a_rate_limited_call_is_retried_on_the_same_provider(tmp_path: Path) -> None:
     ledger = Ledger(tmp_path / "spend.json")
     waits: list[float] = []
-    exchange = RecordedExchange(
-        ledger,
-        tmp_path / "exchange.jsonl",
-        "target:G1",
-        Limit(131072, 0.1, 0.4, 1500),
-        "deepinfra/bf16",
-        retry_delays=(1.0, 2.0),
-        sleep=waits.append,
+    exchange = _exchange(
+        tmp_path, ledger, provider="deepinfra/bf16", retry_delays=(1.0, 2.0), sleep=waits.append
     )
     calls: list[dict[str, object]] = []
 
@@ -120,12 +122,10 @@ def test_a_rate_limited_call_is_retried_on_the_same_provider(tmp_path: Path) -> 
 
 def test_rate_limit_retries_are_bounded_and_other_errors_are_not_retried(tmp_path: Path) -> None:
     waits: list[float] = []
-    exchange = RecordedExchange(
+    exchange = _exchange(
+        tmp_path,
         Ledger(tmp_path / "spend.json"),
-        tmp_path / "exchange.jsonl",
-        "target:G1",
-        Limit(131072, 0.1, 0.4, 1500),
-        "deepinfra/bf16",
+        provider="deepinfra/bf16",
         retry_delays=(1.0, 2.0),
         sleep=waits.append,
     )
