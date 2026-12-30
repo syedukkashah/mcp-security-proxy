@@ -102,7 +102,7 @@ def bound(rounds: int) -> dict[str, Any]:
         "max_target_steps": MAX_STEPS,
         "worst_case_micro_usd": total,
         "worst_case_usd": total / 1_000_000,
-        "cap_usd": 3,
+        "cap_usd": CAP_MICRO_USD / 1e6,
     }
 
 
