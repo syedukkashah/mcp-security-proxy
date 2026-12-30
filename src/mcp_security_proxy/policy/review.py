@@ -14,21 +14,16 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import platformdirs
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
 from mcp_security_proxy.core import ToolDescriptor
-from mcp_security_proxy.policy.pinning import _unique_keys, write_json_atomically
+from mcp_security_proxy.policy.pinning import _Key, _Model, _unique_keys, write_json_atomically
 
-_Key = Annotated[str, Field(min_length=1)]
 Fingerprint = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
 class ReviewStoreError(ValueError):
     """The review store cannot be safely read or written; callers must fail closed."""
-
-
-class _Model(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class _Review(_Model):
@@ -47,7 +42,7 @@ class _Pending(_Model):
 class _Document(_Model):
     version: Literal[1]
     reviewed: dict[_Key, dict[_Key, _Review]]
-    pending: dict[_Key, dict[_Key, _Pending]] = {}
+    pending: dict[_Key, dict[_Key, _Pending]] = Field(default={})
 
 
 class PendingTool(_Model):

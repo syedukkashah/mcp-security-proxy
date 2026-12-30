@@ -20,7 +20,7 @@ import hashlib
 from collections.abc import Collection, Sequence
 from typing import Annotated, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+from pydantic import Field, JsonValue, model_validator
 
 from mcp_security_proxy.core.models import (
     ALLOWED_CODES,
@@ -51,6 +51,7 @@ from mcp_security_proxy.core.models import (
     ToolResult,
     TrustStatus,
     Verdict,
+    _Model,
 )
 from mcp_security_proxy.core.structured import canonical_json
 
@@ -223,10 +224,6 @@ class ResultMarker(Protocol):
 
 
 # --------------------------------------------------------------------------- guard and router
-
-
-class _Model(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class GuardResult(_Model):

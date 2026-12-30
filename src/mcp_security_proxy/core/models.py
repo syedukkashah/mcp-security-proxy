@@ -478,8 +478,15 @@ class GuardThresholds(_Model):
         return self
 
 
+_EGRESS = frozenset({ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
 _DEFAULT_TAINT_IMPACTS = frozenset({ImpactClass.WRITE, ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
-_NARROWEST_TAINT_IMPACTS = frozenset({ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
+_NARROWEST_TAINT_IMPACTS = _EGRESS
+
+
+def _validate_sink_impacts(value: frozenset[ImpactClass], field: str) -> frozenset[ImpactClass]:
+    if value not in (_DEFAULT_TAINT_IMPACTS, _NARROWEST_TAINT_IMPACTS):
+        raise ValueError(f"{field} must be [write, send, high_impact] or [send, high_impact]")
+    return value
 
 
 class SourceExemption(_Model):
@@ -564,11 +571,7 @@ class GuardSettings(_Model):
     @classmethod
     def _taint_scope(cls, value: frozenset[ImpactClass]) -> frozenset[ImpactClass]:
         # Operators may narrow taint to send + high_impact, never below it.
-        if value not in (_DEFAULT_TAINT_IMPACTS, _NARROWEST_TAINT_IMPACTS):
-            raise ValueError(
-                "taint_impacts must be [write, send, high_impact] or [send, high_impact]"
-            )
-        return value
+        return _validate_sink_impacts(value, "taint_impacts")
 
 
 class ApprovalSettings(_Model):
@@ -581,7 +584,7 @@ class ApprovalSettings(_Model):
     in_chat: bool = True  # a form with a typed code, where the request declares elicitation
     terminal: bool = True  # the second-terminal ``approve`` command (ADR-0012)
     # Impacts a form may not approve; an unknown impact is always terminal-only (ADR-0011 §1).
-    terminal_only: frozenset[ImpactClass] = frozenset({ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
+    terminal_only: frozenset[ImpactClass] = _EGRESS
     oversize: Literal["terminal", "deny"] = "terminal"  # never a partial display
     timeout_s: float = Field(default=120.0, gt=0.0, le=3600.0)
     max_prompts: int = Field(default=20, ge=1, le=1000)
@@ -625,8 +628,6 @@ def _preset(*, in_chat: bool, terminal_only: frozenset[ImpactClass]) -> dict[str
         "max_prompts": 20,
     }
 
-
-_EGRESS = frozenset({ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
 
 # ADR-0011 section 1a. Unknown impact stays terminal-only in every mode (section 1).
 _MODE_PRESETS: dict[ApprovalMode, dict[str, object]] = {
@@ -733,6 +734,13 @@ _ApprovalModeAction = Literal["startup", "tighten", "relax", "expire", "request"
 _ApprovalModeResult = Literal["applied", "denied", "noop"]
 
 
+def _validate_raise_on(value: frozenset[ImpactClass]) -> frozenset[ImpactClass]:
+    # Operators may add read or write, never drop send or high_impact (ADR-0013 §5).
+    if not value.issuperset(_EGRESS):
+        raise ValueError("raise_on must include send and high_impact")
+    return value
+
+
 class IntentSettings(_Model):
     """Operator settings for intent capture: the policy file's ``[intent]`` section (ADR-0013).
 
@@ -743,15 +751,9 @@ class IntentSettings(_Model):
     ttl_s: float = Field(default=43200.0, gt=0.0, le=604800.0)
     scope: Literal["latest_prompt", "session"] = "latest_prompt"
     host_match: Literal["exact", "subdomains"] = "exact"
-    raise_on: frozenset[ImpactClass] = frozenset({ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
+    raise_on: frozenset[ImpactClass] = _EGRESS
 
-    @field_validator("raise_on")
-    @classmethod
-    def _covers_egress(cls, value: frozenset[ImpactClass]) -> frozenset[ImpactClass]:
-        # Operators may add read or write, never drop send or high_impact (ADR-0013 §5).
-        if not {ImpactClass.SEND, ImpactClass.HIGH_IMPACT} <= value:
-            raise ValueError("raise_on must include send and high_impact")
-        return value
+    _covers_egress = field_validator("raise_on")(_validate_raise_on)
 
 
 class ProvenanceState(StrEnum):
@@ -769,15 +771,10 @@ class ProvenanceExemption(_Model):
 
 class ProvenanceSettings(_Model):
     capacity: Annotated[int, Field(strict=True, ge=1, le=16384)] = 4096
-    raise_on: frozenset[ImpactClass] = frozenset({ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
+    raise_on: frozenset[ImpactClass] = _EGRESS
     exemptions: tuple[ProvenanceExemption, ...] = Field(default=(), max_length=256)
 
-    @field_validator("raise_on")
-    @classmethod
-    def _covers_egress(cls, value: frozenset[ImpactClass]) -> frozenset[ImpactClass]:
-        if not {ImpactClass.SEND, ImpactClass.HIGH_IMPACT} <= value:
-            raise ValueError("raise_on must include send and high_impact")
-        return value
+    _covers_egress = field_validator("raise_on")(_validate_raise_on)
 
 
 class ProvenanceEvidence(_Model):
@@ -809,6 +806,12 @@ class SecretEcho(_Model):
     ledger_full: bool = False
 
 
+def _require_aware_datetime(value: datetime, message: str) -> datetime:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(message)
+    return value
+
+
 class ToolInspectionRecord(_Model):
     """A completed inspection of one exact descriptor under one detector configuration.
 
@@ -828,9 +831,7 @@ class ToolInspectionRecord(_Model):
     @field_validator("recorded_at")
     @classmethod
     def _aware(cls, value: datetime) -> datetime:
-        if value.tzinfo is None or value.utcoffset() is None:
-            raise ValueError("recorded_at must be timezone-aware")
-        return value
+        return _require_aware_datetime(value, "recorded_at must be timezone-aware")
 
 
 class Reason(_Model):
@@ -865,9 +866,7 @@ class FlowSettings(_Model):
     @field_validator("flow_sinks")
     @classmethod
     def _sinks(cls, value: frozenset[ImpactClass]) -> frozenset[ImpactClass]:
-        if value not in (_DEFAULT_TAINT_IMPACTS, _NARROWEST_TAINT_IMPACTS):
-            raise ValueError("flow_sinks must be [write, send, high_impact] or [send, high_impact]")
-        return value
+        return _validate_sink_impacts(value, "flow_sinks")
 
 
 class FlowTaint(StrEnum):
@@ -993,9 +992,7 @@ class ContentDigest(_Model):
     def of_result(cls, result: ToolResult) -> ContentDigest | None:
         """Digest all text in a tool result, or ``None`` if it carries no text.
 
-        Text items are joined with a newline in their original order, so the digest identifies
-        exactly the text the agent would see. Non-text items (images, audio, links) contribute
-        nothing here; Phase 2 may extend this if their payloads need fingerprinting.
+        Items with a text value are joined with a newline in their original order.
         """
         texts = [item.text for item in result.items if item.text is not None]
         return cls.of_text("\n".join(texts)) if texts else None
@@ -1032,9 +1029,9 @@ class SecurityEvent(_Model):
 
     Versioning rule (ADR-0004 section 6): adding an optional field does not change the schema
     version. Readers must come from the same release: older code rejects newer events, because
-    unknown fields are forbidden. Identity metadata
-    (``server_id``, ``tool_name``, ``session_id``) is retained as given, so it is free text that
-    originates from the server or client; the transport must validate and bound it (Phase 2).
+    unknown fields are forbidden. Identity metadata (``server_id``, ``tool_name``,
+    ``session_id``) is retained as given. The transport must validate and bound any such metadata
+    it accepts from a server or client.
     """
 
     schema_version: Literal[1] = 1
@@ -1078,9 +1075,7 @@ class SecurityEvent(_Model):
     @field_validator("timestamp")
     @classmethod
     def _require_timezone(cls, value: datetime) -> datetime:
-        if value.tzinfo is None or value.utcoffset() is None:
-            raise ValueError("timestamp must be timezone-aware")
-        return value
+        return _require_aware_datetime(value, "timestamp must be timezone-aware")
 
     @model_validator(mode="after")
     def _approval_mode_fields(self) -> SecurityEvent:

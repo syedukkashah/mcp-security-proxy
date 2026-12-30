@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import platformdirs
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 
 from mcp_security_proxy.core import PinnedTool, ToolDescriptor, TrustStatus
 
@@ -26,6 +26,16 @@ _Key = Annotated[str, Field(min_length=1)]
 
 class PinStoreError(ValueError):
     """The pin store cannot be safely read or written; callers must fail closed."""
+
+
+def _integer_version(value: object) -> object:
+    if type(value) is not int:
+        raise ValueError("version must be an integer")
+    return value
+
+
+# ``Literal[1]`` alone also accepts ``true`` and ``1.0``.
+_VersionOne = Annotated[Literal[1], BeforeValidator(_integer_version)]
 
 
 class _Model(BaseModel):
@@ -46,15 +56,8 @@ class _Pin(_Model):
 
 
 class _Document(_Model):
-    version: Literal[1]
+    version: _VersionOne
     pins: dict[_Key, dict[_Key, _Pin]]
-
-    @field_validator("version", mode="before")
-    @classmethod
-    def _integer_version(cls, value: object) -> object:
-        if type(value) is not int:
-            raise ValueError("version must be an integer")
-        return value
 
 
 def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:

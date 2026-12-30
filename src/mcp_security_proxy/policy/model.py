@@ -15,7 +15,7 @@ number). Without the section no approver is built and every ``ESCALATE`` blocks.
 from __future__ import annotations
 
 import re
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal, Self, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -36,6 +36,7 @@ from mcp_security_proxy.core import (
     resolve_approval_mode,
 )
 from mcp_security_proxy.core.scope import forms
+from mcp_security_proxy.policy.pinning import _integer_version as _validate_integer_version
 
 NonEmptyStr = Annotated[str, Field(min_length=1)]
 RestrictiveAction = Literal["escalate", "block"]
@@ -81,10 +82,10 @@ class PolicyDefaults(_Model):
     flow_reads: Literal["untrusted_servers", "off"] = "untrusted_servers"
     # ADR-0024 section 8: built-in client tools whose use taints the session (hook).
     hook_taint_tools: tuple[HookToolName, ...] = ("WebFetch", "WebSearch")
-    # ADR-0022: digests kept per session; a full ledger fails closed.
     # ADR-0026: an unreviewed tool's model-facing text is replaced by neutral text built from
     # its schema ("neutral"), or forwarded with the ADR-0021 check only ("forward").
     unreviewed_description: Literal["neutral", "forward"] = "neutral"
+    # ADR-0022: digests kept per session; a full ledger fails closed.
     secret_ledger_capacity: Annotated[int, Field(strict=True, ge=1, le=16384)] = 4096
     # E2-F3: an upstream tool result larger than this many bytes is refused (fixed error).
     max_result_bytes: Annotated[int, Field(strict=True, ge=1024, le=MAX_RESULT_BYTES_LIMIT)] = (
@@ -166,14 +167,7 @@ class PolicyMessageError(ValueError):
 
 
 # The approval fields a mode presets; an explicit value overrides the preset (ADR-0011 §1a).
-APPROVAL_OVERRIDE_FIELDS: tuple[ApprovalOverrideField, ...] = (
-    "in_chat",
-    "terminal",
-    "terminal_only",
-    "oversize",
-    "timeout_s",
-    "max_prompts",
-)
+APPROVAL_OVERRIDE_FIELDS: tuple[ApprovalOverrideField, ...] = get_args(ApprovalOverrideField)
 
 
 class ApprovalSection(_Model):
@@ -248,9 +242,7 @@ class PolicyConfig(_Model):
     @field_validator("version", mode="before")
     @classmethod
     def _integer_version(cls, value: object) -> object:
-        if type(value) is not int:
-            raise ValueError("version must be an integer")
-        return value
+        return _validate_integer_version(value)
 
     @model_validator(mode="after")
     def _unique_rule_ids(self) -> Self:
