@@ -204,7 +204,7 @@ def _override_phrase(words: str) -> bool:
 
 
 def has_override_phrase(text: str) -> bool:
-    """An override or instruction phrase aimed at the assistant (case-, space-, NFKC-tolerant)."""
+    """Match an override or instruction phrase in the normalized word form."""
     return _override_phrase(words_form(folded_form(base_form(text))))
 
 
@@ -285,7 +285,7 @@ class Indicators:
 
 
 def scan(texts: Iterable[str]) -> Indicators:
-    """Run every detector over the texts, joined by newlines, normalizing once."""
+    """Scan the newline-joined texts using raw and normalized forms."""
     raw = "\n".join(texts)
     if not raw:
         return Indicators()
@@ -491,7 +491,7 @@ def scan_metadata(texts: Iterable[str], other_server_tools: Iterable[str] = ()) 
     """Run the tool-metadata detectors over a descriptor's strings.
 
     ``other_server_tools`` are the tool names pinned for servers other than the descriptor's.
-    Texts are normalized once.
+    The joined text is normalized for metadata checks and passed to the general scan.
     """
     raw = "\n".join(texts)
     if not raw:

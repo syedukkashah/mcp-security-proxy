@@ -1,7 +1,7 @@
 """The candidate profile catalogue (plan section 4.1).
 
-Every value was read from the public Hugging Face API or model card on 2026-11-15; the sources
-are listed per profile and in ``docs/worklogs/phase-3/P3-01.md``. Thresholds are **provisional**
+The initial catalogue drew on the public Hugging Face API and model cards on 2026-11-15.
+Sources are listed per profile. Thresholds are **provisional**
 (0.5/0.9 for every category) until the pilot (P3-05) and calibration (Phase 6). Whether a profile
 may be loaded is decided by the registry (``registry.py``), not here.
 """

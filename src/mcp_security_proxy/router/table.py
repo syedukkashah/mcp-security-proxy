@@ -4,15 +4,16 @@ First match wins:
 
 1. ``category`` is ``tool_metadata``: ``RUN_GUARD``, ``router.metadata``.
 2. A strong indicator fires: ``ESCALATE``, ``router.strong_indicator``.
-3. An indicator fires (URLs and emails only for send impacts): ``RUN_GUARD``,
+3. An indicator fires (URLs and emails only for ``send`` or ``high_impact``): ``RUN_GUARD``,
    ``router.indicator``.
 4. A remediation hijack is detected (a result that prescribes a run, install, credential
    hand-over or alternate call as a fix): ``RUN_GUARD``, ``router.remediation``.
 5. ``tool_trust`` is ``new``, ``changed`` or unknown: ``RUN_GUARD``, ``router.tool_not_pinned``.
 6. ``intent_unmentioned``: ``RUN_GUARD``, ``router.intent_unmentioned`` (ADR-0013).
-7. ``exempted`` (an operator-authorized source exemption): ``SKIP_GUARD``,
+7. ``provenance_risk``: ``RUN_GUARD``, ``router.destination_provenance``.
+8. ``exempted`` (an operator-authorized source exemption): ``SKIP_GUARD``,
    ``router.operator_exemption``.
-8. Otherwise: ``RUN_GUARD``, ``router.default``.
+9. Otherwise: ``RUN_GUARD``, ``router.default``.
 
 There is no trusted-server skip and no short-text skip. ``policy_verdict`` and
 ``intent_present`` are accepted but not used: policy runs before the router, and intent can

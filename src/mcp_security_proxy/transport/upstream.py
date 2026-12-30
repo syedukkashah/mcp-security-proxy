@@ -304,7 +304,6 @@ class Upstream:
     async def _startup_watchdog(self, scope: anyio.CancelScope) -> None:
         with anyio.move_on_after(self._startup_timeout):
             await self._settled.wait()
-            return
         if not self._settled.is_set():
             logger.warning("upstream MCP server did not start within %.0f s", self._startup_timeout)
             scope.cancel()

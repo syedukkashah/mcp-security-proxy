@@ -161,7 +161,7 @@ def require_artifacts(
     """Check every file (and the manifest); raise ``ArtifactError`` on the first problem.
 
     Production passes ``allow_unverified=False``: every file needs a registered SHA-256 match.
-    ``guard validate`` passes ``True`` so it can compute and report the missing hashes.
+    ``True`` also accepts files without one; no runtime caller passes it.
     """
     check_manifest(profile, directory)
     checks = check_files(profile, directory, hashes=hashes)

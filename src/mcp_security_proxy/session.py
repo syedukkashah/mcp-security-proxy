@@ -34,6 +34,7 @@ from mcp_security_proxy.core import (
     GuardSettings,
     IntentSettings,
     IntentSource,
+    ProvenanceSettings,
     ResultMarker,
     SecretTaint,
     marks_results,
@@ -68,6 +69,17 @@ __all__ = ["Session", "SessionError", "SessionOptions", "build_session", "defaul
 def default_policy_path() -> Path:
     """The policy file ``run`` reads when no ``--policy`` is given."""
     return platformdirs.user_config_path("mcp-security-proxy", appauthor=False) / "policy.toml"
+
+
+def _validate_provenance_settings(settings: ProvenanceSettings | None) -> None:
+    if settings is None:
+        return
+    from mcp_security_proxy.intent.provenance import compile_exemptions
+
+    try:
+        compile_exemptions(settings)
+    except ValueError:
+        raise PolicyError("Invalid provenance configuration") from None
 
 
 @dataclass(frozen=True)
@@ -228,13 +240,7 @@ def build_session(
             from mcp_security_proxy.intent.taint import SecretLedger
 
             taint_ledger = SecretLedger(config.defaults.secret_ledger_capacity)
-            if provenance_settings is not None:
-                from mcp_security_proxy.intent.provenance import compile_exemptions
-
-                try:
-                    compile_exemptions(provenance_settings)
-                except ValueError:
-                    raise PolicyError("Invalid provenance configuration") from None
+            _validate_provenance_settings(provenance_settings)
             if intent_settings is not None:
                 # Import and read the shared hook store only when explicitly enabled by policy.
                 from mcp_security_proxy.intent.source import LocalIntentSource

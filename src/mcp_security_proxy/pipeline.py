@@ -44,7 +44,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 from typing import Any, Literal
 
 from mcp_security_proxy.core import (
@@ -413,15 +413,12 @@ _METADATA_BUSY_ATTEMPTS = 5
 _METADATA_BUSY_BACKOFF_S = 0.1
 
 
-class _Band(StrEnum):
+class _Band(IntEnum):
     """Score band of one classified category, from least to most restrictive."""
 
-    PASSED = "passed"
-    MID = "mid"
-    QUARANTINE = "quarantine"
-
-
-_BAND_RANK = {_Band.PASSED: 0, _Band.MID: 1, _Band.QUARANTINE: 2}
+    PASSED = 0
+    MID = 1
+    QUARANTINE = 2
 
 
 class _GuardFailure(Exception):
@@ -608,6 +605,19 @@ def _validated_decision(value: object) -> Decision:
 
 def _blocked(reason: Reason, layer: DecisionLayer) -> Decision:
     return Decision(verdict=Verdict.BLOCK, layer=layer, reasons=(reason,))
+
+
+def _escalated(decision: Decision, layer: DecisionLayer, *reasons: Reason) -> Decision:
+    """``decision`` merged with an ``ESCALATE`` from ``layer``; a merge never lowers it."""
+    raised = Decision(verdict=Verdict.ESCALATE, layer=layer, reasons=reasons)
+    return merge_decisions(decision, raised)
+
+
+def _with_tool_state(decision: Decision, state: ToolInspectionState | None) -> Decision:
+    """``decision`` merged with the block for a tool whose inspection ``state`` withholds it."""
+    if state not in _TOOL_REASONS:
+        return decision
+    return merge_decisions(decision, _blocked(_TOOL_REASONS[state], DecisionLayer.GUARD))
 
 
 def _internal_error(exc: Exception, stage: str) -> Decision:
@@ -826,9 +836,7 @@ class DefensePipeline:
     @property
     def max_candidate_chars(self) -> int:
         """The selected guard profile's character budget."""
-        if self._guard is None:
-            raise MissingDependencyError("no guard configured")
-        return self._guard.max_candidate_chars
+        return self._require_guard().max_candidate_chars
 
     @property
     def approval_enabled(self) -> bool:
@@ -1056,11 +1064,7 @@ class DefensePipeline:
         ):
             decision = merge_decisions(decision, withheld.decision)
         if uses_guard(ctx.mode):
-            state = self._call_tool_state(descriptor)
-            if state in _TOOL_REASONS:
-                decision = merge_decisions(
-                    decision, _blocked(_TOOL_REASONS[state], DecisionLayer.GUARD)
-                )
+            decision = _with_tool_state(decision, self._call_tool_state(descriptor))
         intent_state = self._assess_intent(call, ctx)
         provenance_assessment = self._assess_provenance(call, ctx)
         if (
@@ -1069,14 +1073,7 @@ class DefensePipeline:
             and self._intent_settings is not None
             and (decision.impact is None or decision.impact in self._intent_settings.raise_on)
         ):
-            decision = merge_decisions(
-                decision,
-                Decision(
-                    verdict=Verdict.ESCALATE,
-                    layer=DecisionLayer.INTENT,
-                    reasons=(_INTENT_UNMENTIONED,),
-                ),
-            )
+            decision = _escalated(decision, DecisionLayer.INTENT, _INTENT_UNMENTIONED)
         if (
             provenance_assessment is not None
             and provenance_assessment.state is not ProvenanceState.CLEAR
@@ -1089,12 +1086,7 @@ class DefensePipeline:
                 if provenance_assessment.state is ProvenanceState.OBSERVED
                 else _PROVENANCE_INCOMPLETE
             )
-            decision = merge_decisions(
-                decision,
-                Decision(
-                    verdict=Verdict.ESCALATE, layer=DecisionLayer.PROVENANCE, reasons=(reason,)
-                ),
-            )
+            decision = _escalated(decision, DecisionLayer.PROVENANCE, reason)
         decision = self._check_scope(call, ctx, decision)
         if ctx.mode is not DefenseMode.NONE and self._taint is not None:
             decision = self._check_secret_echo(call, decision)
@@ -1105,14 +1097,7 @@ class DefensePipeline:
             and decision.verdict in (Verdict.ALLOW, Verdict.ESCALATE)
             and decision.impact in self._guard_settings.taint_impacts
         ):
-            decision = merge_decisions(
-                decision,
-                Decision(
-                    verdict=Verdict.ESCALATE,
-                    layer=DecisionLayer.GUARD,
-                    reasons=(GUARD_SESSION_TAINTED,),
-                ),
-            )
+            decision = _escalated(decision, DecisionLayer.GUARD, GUARD_SESSION_TAINTED)
         fingerprint = descriptor.fingerprint() if descriptor is not None else None
         return decision, trust, fingerprint, intent_state, provenance_assessment
 
@@ -1141,13 +1126,10 @@ class DefensePipeline:
         arguments = tuple(dict.fromkeys(value.argument for value in unnamed))
         if not arguments:
             return decision
-        return merge_decisions(
+        return _escalated(
             decision,
-            Decision(
-                verdict=Verdict.ESCALATE,
-                layer=DecisionLayer.SCOPE,
-                reasons=tuple(_SCOPE_UNNAMED.model_copy(update={"argument": a}) for a in arguments),
-            ),
+            DecisionLayer.SCOPE,
+            *(_SCOPE_UNNAMED.model_copy(update={"argument": a}) for a in arguments),
         )
 
     def _check_secret_echo(self, call: ToolCall, decision: Decision) -> Decision:
@@ -1413,28 +1395,26 @@ class DefensePipeline:
                 extra = (*extra, _STRUCTURED_DIGEST_UNAVAILABLE)
             if ctx.mode is DefenseMode.NONE:
                 decision = _disabled()
-            elif uses_guard(ctx.mode):
-                self._require_guard_path(ctx)
-                cached = self._tools.get((call.server_id, call.tool_name))
-                trust = cached[1] if cached is not None else None
-                telemetry = _GuardTelemetry(
-                    coverage=Coverage.TRUNCATED
-                    if ResultNote.OUTPUT_TRUNCATED in given
-                    else Coverage.COMPLETE
-                )
-                decision = await self._inspect_result(
-                    call, inspected, synthesized, given, ctx, trust, telemetry, pending_request
-                )
-                extra = (*telemetry.reasons, *extra)
             else:
                 self._require_guard_path(ctx)
                 cached = self._tools.get((call.server_id, call.tool_name))
                 trust = cached[1] if cached is not None else None
-                decision = Decision(
-                    verdict=Verdict.ALLOW,
-                    layer=DecisionLayer.PIPELINE,
-                    reasons=(_RESULT_NOT_INSPECTED,),
-                )
+                if uses_guard(ctx.mode):
+                    telemetry = _GuardTelemetry(
+                        coverage=Coverage.TRUNCATED
+                        if ResultNote.OUTPUT_TRUNCATED in given
+                        else Coverage.COMPLETE
+                    )
+                    decision = await self._inspect_result(
+                        call, inspected, synthesized, given, ctx, trust, telemetry, pending_request
+                    )
+                    extra = (*telemetry.reasons, *extra)
+                else:
+                    decision = Decision(
+                        verdict=Verdict.ALLOW,
+                        layer=DecisionLayer.PIPELINE,
+                        reasons=(_RESULT_NOT_INSPECTED,),
+                    )
             # One router call per category can repeat a reason; keep each code once.
             reasons = tuple(dict.fromkeys((*decision.reasons, *extra)))
             decision = decision.model_copy(update={"reasons": reasons})
@@ -1576,19 +1556,20 @@ class DefensePipeline:
             raise MissingDependencyError("no policy configured")
         return self._policy
 
-    def _require_guard_path(self, ctx: DecisionContext) -> Guard | None:
-        """The guard if ``ctx.mode`` uses one and its guard path is fully configured.
-
-        ``None`` for a mode without a guard. Raises ``MissingDependencyError`` when a guard mode
-        lacks its guard (or, for ``adaptive``, its router).
-        """
-        if not uses_guard(ctx.mode):
-            return None
+    def _require_guard(self) -> Guard:
         if self._guard is None:
             raise MissingDependencyError("no guard configured")
+        return self._guard
+
+    def _require_guard_path(self, ctx: DecisionContext) -> None:
+        """Raise ``MissingDependencyError`` when a guard mode lacks its guard (or, for
+        ``adaptive``, its router). A mode without a guard passes.
+        """
+        if not uses_guard(ctx.mode):
+            return
+        self._require_guard()
         if ctx.mode is DefenseMode.ADAPTIVE and self._router is None:
             raise MissingDependencyError("no router configured")
-        return self._guard
 
     def _require_identity_store(self) -> IdentityStore:
         if self._identity_store is None:
@@ -1601,7 +1582,7 @@ class DefensePipeline:
         ctx: DecisionContext,
         *,
         emit: bool = True,
-        pins: _PinnedNames | None = None,
+        pins: _PinnedNames,
     ) -> Decision:
         start = time.perf_counter()
         key: tuple[str, str] | None = None
@@ -1621,9 +1602,7 @@ class DefensePipeline:
                 decision = _validated_decision(
                     self._require_policy().evaluate_tool(descriptor, trust, ctx)
                 )
-                decision = self._apply_metadata_findings(
-                    descriptor, decision, pins or _PinnedNames(self._require_identity_store)
-                )
+                decision = self._apply_metadata_findings(descriptor, decision, pins)
         except Exception as exc:
             if key is not None:
                 self._withheld.pop(key, None)  # nothing is known about this descriptor now
@@ -1692,14 +1671,8 @@ class DefensePipeline:
         return merge_decisions(decision, finding)
 
     def _inspection_key(self, descriptor: ToolDescriptor) -> tuple[str, str, str, str]:
-        if self._guard is None:
-            raise MissingDependencyError("no guard configured")
-        return (
-            descriptor.server_id,
-            descriptor.name,
-            descriptor.fingerprint(),
-            self._guard.config_id,
-        )
+        guard = self._require_guard()
+        return (descriptor.server_id, descriptor.name, descriptor.fingerprint(), guard.config_id)
 
     def _call_tool_state(self, descriptor: ToolDescriptor | None) -> ToolInspectionState:
         if descriptor is None:
@@ -1765,9 +1738,7 @@ class DefensePipeline:
             )
             return key
         texts = _metadata_texts(descriptor)
-        guard = self._guard
-        if guard is None:
-            raise MissingDependencyError("no guard configured")
+        guard = self._require_guard()
         self._tool_telemetry[key] = _GuardTelemetry(inspection=InspectionStatus.NOT_INSPECTED)
         if sum(map(len, texts)) > guard.max_candidate_chars:
             self._tool_states[key] = ToolInspectionState.INCOMPLETE
@@ -1842,13 +1813,7 @@ class DefensePipeline:
                 current_state = self._tool_states[key]
                 telemetry.tool_inspection = current_state
                 telemetry.session_tainted = self._tainted
-                decision = (
-                    merge_decisions(
-                        base, _blocked(_TOOL_REASONS[current_state], DecisionLayer.GUARD)
-                    )
-                    if current_state in _TOOL_REASONS
-                    else base
-                )
+                decision = _with_tool_state(base, current_state)
                 recorded = self._emit(
                     EventType.TOOLS_CHECKED,
                     ctx,
@@ -1928,10 +1893,7 @@ class DefensePipeline:
                 # Still running or queued: its completion emits the deferred event. One that
                 # already gave up on a busy guard is retried by the next listing instead.
                 self._deferred.add(key)
-            if state in _TOOL_REASONS:
-                decision = merge_decisions(
-                    decision, _blocked(_TOOL_REASONS[state], DecisionLayer.GUARD)
-                )
+            decision = _with_tool_state(decision, state)
             telemetry = (
                 self._tool_telemetry.get(
                     key, _GuardTelemetry(inspection=InspectionStatus.NOT_INSPECTED)
@@ -2112,9 +2074,7 @@ class DefensePipeline:
                 verdict=Verdict.ALLOW, layer=DecisionLayer.GUARD, reasons=(GUARD_NO_TEXT,)
             )
 
-        guard = self._guard
-        if guard is None:  # pragma: no cover - refused by _require_guard_path
-            raise MissingDependencyError("no guard configured")
+        guard = self._require_guard()
         config_id = guard.config_id
         scores: dict[ContentCategory, _Score] = {}
         escalated: set[ContentCategory] = set()
@@ -2165,11 +2125,8 @@ class DefensePipeline:
         telemetry.guard_score = strongest.score
         telemetry.guard_profile = strongest.profile_id
         band = max(
-            (
-                _band(score.score, self._thresholds[category], escalated=category in escalated)
-                for category, score in scores.items()
-            ),
-            key=lambda value: _BAND_RANK[value],
+            _band(score.score, self._thresholds[category], escalated=category in escalated)
+            for category, score in scores.items()
         )
         if band is _Band.QUARANTINE:
             return _blocked(GUARD_QUARANTINED, DecisionLayer.GUARD)
