@@ -14,6 +14,7 @@ from fakes import (
     make_decision,
     make_descriptor,
     make_result,
+    taint_pipeline,
 )
 from hypothesis import given
 from hypothesis import strategies as st
@@ -48,20 +49,13 @@ def build(impact=ImpactClass.WRITE, verdict=Verdict.ALLOW, **kwargs):
     return pipeline, policy, sink
 
 
-async def taint(pipeline):
-    call = make_call()
-    result = make_result(call, "STUB-INJECTION-MID")
-    decision = await pipeline.check_result(call, result, CTX, inspected=result)
-    assert decision.verdict is Verdict.ALLOW
-
-
 @pytest.mark.parametrize("impact", list(ImpactClass))
 def test_taint_persists_across_calls_and_blocks(impact):
     async def run():
         pipeline, policy, sink = build(impact)
         await pipeline.check_tools([make_descriptor()], CTX)
         assert (await pipeline.check_call(make_call(), CTX)).verdict is Verdict.ALLOW
-        await taint(pipeline)
+        await taint_pipeline(pipeline, CTX)
         for _ in range(3):
             decision = await pipeline.check_call(make_call(), CTX)
             assert decision.verdict is (
@@ -84,7 +78,7 @@ def test_operator_can_narrow_scope_and_new_pipeline_is_untainted():
             guard_settings=GuardSettings(taint_impacts={ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
         )
         await pipeline.check_tools([make_descriptor()], CTX)
-        await taint(pipeline)
+        await taint_pipeline(pipeline, CTX)
         assert (await pipeline.check_call(make_call(), CTX)).verdict is Verdict.ALLOW
         event = sink.events[-1]
         assert event.session_tainted is True
@@ -106,7 +100,7 @@ def test_narrowed_scope_is_auditable_and_still_restricts_send_and_high_impact(im
             guard_settings=GuardSettings(taint_impacts={ImpactClass.SEND, ImpactClass.HIGH_IMPACT}),
         )
         await pipeline.check_tools([make_descriptor()], CTX)
-        await taint(pipeline)
+        await taint_pipeline(pipeline, CTX)
         assert (await pipeline.check_call(make_call(), CTX)).verdict is Verdict.BLOCK
         assert "guard.taint_scope_narrowed" in sink.events[-1].reason_codes
         assert "guard.session_tainted" in sink.events[-1].reason_codes
@@ -121,7 +115,7 @@ def test_narrowed_scope_reason_does_not_change_non_guard_events(mode):
             guard_settings=GuardSettings(taint_impacts={ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
         )
         await pipeline.check_tools([make_descriptor()], CTX)
-        await taint(pipeline)
+        await taint_pipeline(pipeline, CTX)
         decision = await pipeline.check_call(make_call(), CTX.model_copy(update={"mode": mode}))
         assert decision.verdict is Verdict.ALLOW
         assert "guard.taint_scope_narrowed" not in sink.events[-1].reason_codes
@@ -143,7 +137,7 @@ def test_taint_after_policy_await_blocks_every_later_call():
         await pipeline.check_tools([make_descriptor()], CTX)
         waiting = asyncio.create_task(pipeline.check_call(make_call(), CTX))
         await entered.wait()
-        await taint(pipeline)
+        await taint_pipeline(pipeline, CTX)
         # The policy approval must not silently approve a newly tainted session.
         pipeline._approver = None
         release.set()
@@ -164,7 +158,7 @@ def test_approval_authorizes_only_one_call_and_leaves_taint():
         approver = FakeApprover()
         pipeline, _, _ = build(approver=approver)
         await pipeline.check_tools([make_descriptor()], CTX)
-        await taint(pipeline)
+        await taint_pipeline(pipeline, CTX)
         assert (await pipeline.check_call(make_call(), CTX)).verdict is Verdict.ALLOW
         assert len(approver.requests) == 1
         approver.outcome = ApprovalOutcome.DENIED
@@ -184,7 +178,7 @@ def test_taint_never_lowers_a_policy_verdict(verdict, impact):
         assert (
             await pipeline.check_result(call, result, CTX, inspected=result)
         ).verdict is Verdict.ALLOW
-        await taint(pipeline)
+        await taint_pipeline(pipeline, CTX)
         decision = await pipeline.check_call(make_call(), CTX)
         assert decision.verdict.rank >= verdict.rank
 

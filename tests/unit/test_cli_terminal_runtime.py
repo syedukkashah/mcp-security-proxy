@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
+from test_cli_approval import run_approval_argv
 
 from mcp_security_proxy import cli, session
 from mcp_security_proxy.core import ToolCall, Verdict
@@ -77,24 +78,7 @@ def test_run_optional_endpoint_and_exact_terminal_retry(tmp_path, monkeypatch, a
         return 0
 
     monkeypatch.setattr(cli, "run_stdio", run)
-    assert (
-        cli.main(
-            [
-                "run",
-                "--server-id",
-                "fs",
-                "--policy",
-                str(path),
-                "--events",
-                str(tmp_path / "events.jsonl"),
-                "--pins",
-                str(tmp_path / "pins.json"),
-                "--",
-                "unused-fixture-upstream",
-            ]
-        )
-        == 0
-    )
+    assert cli.main(run_approval_argv(tmp_path, path, "unused-fixture-upstream")) == 0
     assert all(not path.exists() for path in observed)
     assert not (tmp_path / "private").exists() or enabled
 

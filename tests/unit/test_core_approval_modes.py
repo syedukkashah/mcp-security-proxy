@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import json
 from datetime import UTC, datetime
 from typing import get_args
 
 import pytest
+from fakes import _DEFAULT_CODES as _CODES
 from fakes import (
     FakeApprover,
     FakeIdentityStore,
@@ -25,7 +27,6 @@ from mcp_security_proxy.core import (
     ApprovalModeCode,
     ApprovalModePolicy,
     ApprovalModeSnapshot,
-    ApprovalModeSource,
     ApprovalModeTelemetry,
     ApprovalOutcome,
     ApprovalOverrideField,
@@ -175,6 +176,7 @@ def test_policy_rejects_an_unknown_explicit_field() -> None:
 
 @pytest.mark.parametrize("target", list(ApprovalMode))
 def test_presets_match_the_adr_table(target: ApprovalMode) -> None:
+    # Fields filled in by validation still follow the selected preset unless explicitly overridden.
     resolved = resolve_approval_mode(ApprovalModePolicy(startup=ApprovalSettings()), target)
     assert {field: getattr(resolved, field) for field in FIELDS} == PRESETS[target]
     assert resolved.mode is target
@@ -245,12 +247,6 @@ def test_explicit_terminal_only_persists_in_in_chat_mode() -> None:
     resolved = resolve_approval_mode(policy, ApprovalMode.IN_CHAT)
     assert resolved.terminal_only == EGRESS
     assert resolved.mode is ApprovalMode.IN_CHAT
-
-
-def test_an_omitted_field_follows_the_target_preset() -> None:
-    # A default filled in by validation is not an override: in-chat clears terminal_only.
-    policy = ApprovalModePolicy(startup=ApprovalSettings())
-    assert resolve_approval_mode(policy, ApprovalMode.IN_CHAT).terminal_only == frozenset()
 
 
 def test_an_invalid_alternative_is_unavailable_not_a_startup_failure() -> None:
@@ -334,26 +330,10 @@ def test_snapshot_is_immutable() -> None:
         snapshot.revision = 1  # type: ignore[misc]
 
 
-def test_a_static_source_satisfies_the_protocol() -> None:
-    class StaticSource:
-        def snapshot(self) -> ApprovalModeSnapshot:
-            return ApprovalModeSnapshot(settings=ApprovalSettings(), revision=0, custom=False)
-
-    source: ApprovalModeSource = StaticSource()
-    assert source.snapshot().revision == 0
-
-
 # --------------------------------------------------------------------------- revision binding
 
 BASIS = "b" * 64
 REF = "c" * 32
-_CODES = {
-    ApprovalOutcome.APPROVED: EscalationCode.APPROVED,
-    ApprovalOutcome.PENDING: EscalationCode.PENDING,
-    ApprovalOutcome.DENIED: EscalationCode.DENIED,
-    ApprovalOutcome.TIMEOUT: EscalationCode.TIMEOUT,
-    ApprovalOutcome.UNAVAILABLE: EscalationCode.UNAVAILABLE,
-}
 
 
 def _result(outcome: ApprovalOutcome, **fields: object) -> ApprovalResult:
@@ -532,10 +512,6 @@ def _control(**fields: object) -> SecurityEvent:
     return SecurityEvent.model_validate(values)
 
 
-def test_control_event_type_value() -> None:
-    assert EventType.APPROVAL_MODE_CONTROL.value == "approval_mode_control"
-
-
 def test_telemetry_lease_has_both_fallback_and_remaining_time() -> None:
     leased = _telemetry(2, fallback_mode=ApprovalMode.SECURE, lease_remaining_s=300)
     assert leased.fallback_mode is ApprovalMode.SECURE
@@ -691,4 +667,6 @@ def test_control_event_round_trips_through_json() -> None:
         approval_mode=_telemetry(3, fallback_mode=ApprovalMode.SECURE, lease_remaining_s=120),
         approval_mode_action="relax",
     )
-    assert SecurityEvent.model_validate_json(event.model_dump_json()) == event
+    encoded = event.model_dump_json()
+    assert json.loads(encoded)["event_type"] == "approval_mode_control"
+    assert SecurityEvent.model_validate_json(encoded) == event

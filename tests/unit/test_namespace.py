@@ -124,15 +124,12 @@ class Harness:
             inspection_store=FakeInspectionStore(),
             name_collision=name_collision,  # type: ignore[arg-type]
         )
-        if error is not None:
-            self.identity.error = None
-            self._error = error
+        self._error = error
 
     async def _run(self, *descriptors):
         server = descriptors[0].server_id
         checked = await self.pipeline.check_tools(list(descriptors), self.ctx, complete_for=server)
-        if getattr(self, "_error", None) is not None:
-            self.identity.error = self._error
+        self.identity.error = self._error  # only the namespace check reads a failing store
         return self.pipeline.check_namespace(checked, self.ctx)
 
     def run(self, *descriptors):

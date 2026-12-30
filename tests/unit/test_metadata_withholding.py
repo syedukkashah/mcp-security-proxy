@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 import pytest
 from fakes import (
     FakeIdentityStore,
+    FakeInspectionStore,
     FakePolicy,
     all_thresholds,
     make_call,
@@ -36,8 +37,6 @@ def build(*, mode=DefenseMode.ALWAYS, indicator="withhold", exemptions=(), pinne
     identity = FakeIdentityStore(status or TrustStatus.NEW, pinned=pinned)
     kwargs = {}
     if mode is not DefenseMode.NONE:
-        from fakes import FakeInspectionStore
-
         kwargs = {
             "guard": StubGuard(),
             "router": AdaptiveRouter(),

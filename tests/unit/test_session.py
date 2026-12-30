@@ -15,7 +15,6 @@ from mcp_security_proxy.guard import REGISTRY, StubGuard
 from mcp_security_proxy.marking import SpotlightMarker
 from mcp_security_proxy.pipeline import DefensePipeline
 from mcp_security_proxy.session import (
-    Session,
     SessionError,
     SessionOptions,
     build_session,
@@ -45,6 +44,12 @@ non_text = "forward"
 
 [approval]
 """
+
+
+def _write_policy(tmp_path: Path, text: str) -> Path:
+    policy = tmp_path / "policy.toml"
+    policy.write_text(text, encoding="utf-8")
+    return policy
 
 
 class _Guard(StubGuard):
@@ -111,8 +116,7 @@ def guard(monkeypatch: pytest.MonkeyPatch) -> _Guard:
 def test_run_and_the_factory_build_equal_configurations(
     mode: DefenseMode, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, guard: _Guard
 ) -> None:
-    policy = tmp_path / "policy.toml"
-    policy.write_text(POLICY, encoding="utf-8")
+    policy = _write_policy(tmp_path, POLICY)
     seen: list[dict[str, Any]] = []
 
     def fake_run_stdio(**kwargs: Any) -> int:
@@ -192,8 +196,7 @@ def test_mode_none_needs_no_policy_and_never_marks(tmp_path: Path) -> None:
 
 
 def test_overrides_reach_the_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    policy = tmp_path / "policy.toml"
-    policy.write_text(POLICY, encoding="utf-8")
+    policy = _write_policy(tmp_path, POLICY)
     opened: list[dict[str, Any]] = []
     stub = _Guard()
 
@@ -236,8 +239,7 @@ def test_overrides_reach_the_pipeline(tmp_path: Path, monkeypatch: pytest.Monkey
 
 
 def test_approval_section_wires_the_elicitation_approver(tmp_path: Path) -> None:
-    policy = tmp_path / "policy.toml"
-    policy.write_text(POLICY, encoding="utf-8")
+    policy = _write_policy(tmp_path, POLICY)
     sink = _Sink()
     built = build_session(
         SessionOptions(server_id="fs", mode=DefenseMode.DETERMINISTIC, policy=policy), sink=sink
@@ -255,15 +257,13 @@ def test_start_then_close_release_in_runs_order(
     log: list[str] = []
     stub = _Guard(log)
     monkeypatch.setattr(session, "open_guard", lambda settings: stub)
-    policy = tmp_path / "policy.toml"
-    policy.write_text(POLICY, encoding="utf-8")
+    policy = _write_policy(tmp_path, POLICY)
     built = build_session(
         SessionOptions(
             server_id="fs", mode=DefenseMode.ALWAYS, policy=policy, events=tmp_path / "e.jsonl"
         ),
         inspections=tmp_path / "i.json",
     )
-    assert isinstance(built, Session)
     assert log == []  # the factory never starts the warm-up itself
     resources: Any = built._resources
     provenance_close = resources.provenance.close
@@ -283,8 +283,7 @@ def test_a_failed_build_releases_what_it_opened(
 ) -> None:
     log: list[str] = []
     monkeypatch.setattr(session, "open_guard", lambda settings: _Guard(log))
-    policy = tmp_path / "policy.toml"
-    policy.write_text(POLICY, encoding="utf-8")
+    policy = _write_policy(tmp_path, POLICY)
 
     def broken(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("wiring failed")
@@ -348,11 +347,7 @@ def test_flow_layer_follows_the_policy_defaults(
     from mcp_security_proxy.intent.flow import LocalFlowState
 
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s-1")
-    text = POLICY.replace("[defaults]\n", "[defaults]\n" + defaults, 1)
-    if "[defaults]" not in POLICY:
-        text = POLICY + "\n[defaults]\n" + defaults
-    policy = tmp_path / "policy.toml"
-    policy.write_text(text, encoding="utf-8")
+    policy = _write_policy(tmp_path, POLICY + "\n[defaults]\n" + defaults)
     built = build_session(
         SessionOptions(server_id="fs", mode=DefenseMode.DETERMINISTIC, policy=policy),
         sink=_Sink(),

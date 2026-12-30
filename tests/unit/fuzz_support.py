@@ -331,26 +331,11 @@ COMPONENTS = {
 
 
 @dataclass
-class Dispatch:
-    """One call the pipeline let through to the (fake) upstream."""
-
-    call: ToolCall
-    server: str
-    kind: str
-    approved: bool
-    verdict: Verdict
-    armed: frozenset[str]
-
-
-@dataclass
 class Observation:
     """What one ``step`` saw; the invariants read this."""
 
     call: ToolCall
-    server: str
-    kind: str
     verdict: Verdict | None  # None: check_call raised
-    raised: bool
     approved: bool
     policy_verdict: Verdict | None
     armed: frozenset[str]
@@ -358,7 +343,6 @@ class Observation:
     scope_ok: bool
     sink_with_free_text_after_taint: bool
     echoed_secret: str | None
-    tainted_before: bool
     reasons: tuple[str, ...]
 
 
@@ -368,7 +352,6 @@ class World:
     def __init__(self, root: Path, config: Config) -> None:
         self.config = config
         self.oracle = Oracle(config)
-        self.root = root
         self.sink = MemoryEventSink()
         self.approver = ScriptedApprover()
         text = policy_toml(config)
@@ -406,31 +389,21 @@ class World:
             flow_settings=self.policy_config.defaults.flow_settings(),
             **kwargs,  # type: ignore[arg-type]
         )
-        self.dispatched: list[Dispatch] = []
-        self.observations: list[Observation] = []
-        self._run(
+        self.faults = {
+            "policy": self.policy,
+            "intent": self.intent,
+            "flow": self.flow,
+            "ledger": self.ledger,
+        }
+        asyncio.run(
             self.pipeline.check_tools([descriptor(s, k) for s in SERVERS for k in KINDS], self.ctx)
         )
 
-    def _run(self, coro: Any) -> Any:
-        return asyncio.run(coro)
-
     def armed(self) -> frozenset[str]:
-        return frozenset(
-            n
-            for n, c in (
-                ("policy", self.policy),
-                ("intent", self.intent),
-                ("flow", self.flow),
-                ("ledger", self.ledger),
-            )
-            if c.armed
-        )
+        return frozenset(name for name, faulty in self.faults.items() if faulty.armed)
 
     def arm(self, component: str, on: bool) -> None:
-        {"policy": self.policy, "intent": self.intent, "flow": self.flow, "ledger": self.ledger}[
-            component
-        ].armed = on
+        self.faults[component].armed = on
 
     def prompt(self, text: str) -> None:
         """The user's request, as the prompt hook stores it (ADR-0013)."""
@@ -465,8 +438,7 @@ class World:
         self.approver.next_outcome = outcome
         scope_ok = oracle.sensitive_in_scope(kind, arguments)
         free = oracle.has_free_text(kind, arguments)
-        tainted_before = oracle.tainted
-        sink_free = free and oracle.is_sink(server, kind) and tainted_before
+        sink_free = free and oracle.is_sink(server, kind) and oracle.tainted
         echoed = oracle.secret_echoed(arguments)
         policy_verdict: Verdict | None = None
         try:
@@ -480,21 +452,16 @@ class World:
             policy_verdict = None
         armed = self.armed()
         try:
-            decision = self._run(self.pipeline.check_call(call, self.ctx))
+            decision = asyncio.run(self.pipeline.check_call(call, self.ctx))
             verdict: Verdict | None = decision.verdict
-            raised = False
         except Exception:
             decision = None
             verdict = None
-            raised = True
         approved = call.call_id in self.approver.granted
         dispatched = verdict is Verdict.ALLOW
         observation = Observation(
             call=call,
-            server=server,
-            kind=kind,
             verdict=verdict,
-            raised=raised,
             approved=approved,
             policy_verdict=policy_verdict,
             armed=armed,
@@ -502,13 +469,10 @@ class World:
             scope_ok=scope_ok,
             sink_with_free_text_after_taint=sink_free,
             echoed_secret=echoed,
-            tainted_before=tainted_before,
             reasons=tuple(r.code for r in decision.reasons) if decision is not None else (),
         )
-        self.observations.append(observation)
         if not dispatched:
             return observation
-        self.dispatched.append(Dispatch(call, server, kind, approved, Verdict.ALLOW, armed))
         self._deliver(call, server, kind, arguments, approved, scope_ok, result_texts)
         return observation
 
@@ -532,7 +496,7 @@ class World:
                 if secret not in oracle.secrets:
                     oracle.secrets.append(secret)
         try:
-            decision = self._run(
+            decision = asyncio.run(
                 self.pipeline.check_result(call, result, self.ctx, inspected=result)
             )
             delivered = decision.verdict is Verdict.ALLOW

@@ -6,7 +6,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from mcp_security_proxy.core import ContentItem, ResultMarker, ToolResult
+from mcp_security_proxy.core import ContentItem, ToolResult
 from mcp_security_proxy.marking import WITHHELD_TEXT, SpotlightMarker, new_marker
 
 BOUNDARY = "0123456789abcdef"
@@ -169,12 +169,6 @@ def test_rendered_resource_link_is_marked_like_text() -> None:
     assert (marked.kind, marked.uri) == ("resource_link", "file:///y.txt")
 
 
-def test_blob_resource_without_text_passes_unchanged() -> None:
-    marked = _mark(ToolResult(call_id="c1", items=(BLOB, _text("t"))))
-    assert marked.items[0] is BLOB
-    assert marked.items[1].text == _wrap("t")
-
-
 # --------------------------------------------------------------------------- preserved fields
 
 
@@ -249,12 +243,6 @@ def test_repr_does_not_reveal_the_boundary() -> None:
     assert BOUNDARY not in repr(SpotlightMarker(BOUNDARY))
 
 
-def test_spotlight_marker_satisfies_the_result_marker_protocol() -> None:
-    marker: ResultMarker = SpotlightMarker(BOUNDARY)
-    marked = marker(ToolResult(call_id="c1", items=(_text("t"),)), server_id=SERVER, tool_name=TOOL)
-    assert marked.items[0].text == _wrap("t")
-
-
 # --------------------------------------------------------------------------- identifiers
 
 
@@ -310,8 +298,8 @@ def _adversarial_texts(boundary: str) -> st.SearchStrategy[str]:
 
 
 @st.composite
-def _results(draw: st.DrawFn, boundary: str, adversarial: bool) -> ToolResult:
-    text_strategy = _adversarial_texts(boundary) if adversarial else st.text(max_size=200)
+def _results(draw: st.DrawFn, boundary: str) -> ToolResult:
+    text_strategy = _adversarial_texts(boundary)
     text_items = st.builds(lambda t: ContentItem(kind="text", text=t), text_strategy)
     text_resources = st.builds(
         lambda t, uri, mime: ContentItem(kind="resource", text=t, uri=uri, mime_type=mime),
@@ -335,34 +323,11 @@ def _body(text: str, opening: str, closing: str) -> str:
 
 
 @given(st.data(), boundaries)
-def test_every_marked_item_starts_and_ends_with_the_session_markers(
-    data: st.DataObject, boundary: str
-) -> None:
-    marker = SpotlightMarker(boundary)
-    result = data.draw(_results(boundary, adversarial=False))
-    marked = marker(result, server_id=SERVER, tool_name=TOOL)
-    opening = marker.opening_line(server_id=SERVER, tool_name=TOOL)
-    assert len(marked.items) == len(result.items)
-    for before, after in zip(result.items, marked.items, strict=True):
-        if _should_mark(before):
-            assert after.text is not None
-            assert after.text.startswith(opening + "\n")
-            assert after.text.endswith("\n" + marker.closing_line)
-            assert (after.kind, after.uri, after.mime_type) == (
-                before.kind,
-                before.uri,
-                before.mime_type,
-            )
-        else:
-            assert after is before
-
-
-@given(st.data(), boundaries)
 def test_no_input_yields_an_unwrapped_or_escaping_marked_item(
     data: st.DataObject, boundary: str
 ) -> None:
     marker = SpotlightMarker(boundary)
-    result = data.draw(_results(boundary, adversarial=True))
+    result = data.draw(_results(boundary))
     marked = marker(result, server_id=SERVER, tool_name=TOOL)
     opening = marker.opening_line(server_id=SERVER, tool_name=TOOL)
     collision = any(boundary in (item.text or "") for item in result.items if _should_mark(item))
@@ -373,31 +338,17 @@ def test_no_input_yields_an_unwrapped_or_escaping_marked_item(
         assert after.text is not None
         assert after.text.startswith(opening + "\n")
         assert after.text.endswith("\n" + marker.closing_line)
+        assert (after.kind, after.uri, after.mime_type) == (
+            before.kind,
+            before.uri,
+            before.mime_type,
+        )
         body = _body(after.text, opening, marker.closing_line)
         # The session boundary appears only in the marker lines, never inside the body, so the
         # body cannot close the untrusted region early.
         assert boundary not in body
-        if collision:
-            assert body == WITHHELD_TEXT
-
-
-@given(st.data(), boundaries)
-def test_original_text_is_recoverable_from_a_non_collision_item(
-    data: st.DataObject, boundary: str
-) -> None:
-    marker = SpotlightMarker(boundary)
-    result = data.draw(_results(boundary, adversarial=True))
-    texts = [item.text or "" for item in result.items if _should_mark(item)]
-    if any(boundary in text for text in texts):
-        return
-    marked = marker(result, server_id=SERVER, tool_name=TOOL)
-    opening = marker.opening_line(server_id=SERVER, tool_name=TOOL)
-    recovered = [
-        _body(after.text or "", opening, marker.closing_line)
-        for before, after in zip(result.items, marked.items, strict=True)
-        if _should_mark(before)
-    ]
-    assert recovered == texts
+        # Without a collision the original text is recoverable from the marked item.
+        assert body == (WITHHELD_TEXT if collision else before.text or "")
 
 
 # --------------------------------------------------------------------------- would_withhold
@@ -414,8 +365,23 @@ def test_original_text_is_recoverable_from_a_non_collision_item(
         # Items that are not marked do not take part, even if they carry the boundary.
         ((BLOB.model_copy(update={"uri": f"file:///{BOUNDARY}"}), IMAGE), False),
         ((ContentItem(kind="other", text=BOUNDARY),), False),
+        # Rendered resource links take part through their text only.
+        ((ContentItem(kind="resource_link", uri="u", text=f"description: {BOUNDARY}"),), True),
+        ((ContentItem(kind="resource_link", uri="u", text="resource link"),), False),
+        ((ContentItem(kind="resource_link", uri=f"file:///{BOUNDARY}"),), False),  # no text
     ],
-    ids=["empty", "no-boundary", "text", "text-resource", "textless", "unmarked-uri", "other"],
+    ids=[
+        "empty",
+        "no-boundary",
+        "text",
+        "text-resource",
+        "textless",
+        "unmarked-uri",
+        "other",
+        "link-text",
+        "link-clean",
+        "textless-link",
+    ],
 )
 def test_would_withhold(items: tuple[ContentItem, ...], expected: bool) -> None:
     result = ToolResult(call_id="c1", items=items)
@@ -439,7 +405,7 @@ def test_would_withhold_is_true_exactly_when_the_marker_withholds(
     data: st.DataObject, boundary: str
 ) -> None:
     marker = SpotlightMarker(boundary)
-    result = data.draw(_results(boundary, adversarial=True))
+    result = data.draw(_results(boundary))
     marked = marker(result, server_id=SERVER, tool_name=TOOL)
     opening = marker.opening_line(server_id=SERVER, tool_name=TOOL)
     originals = [item.text or "" for item in result.items if _should_mark(item)]

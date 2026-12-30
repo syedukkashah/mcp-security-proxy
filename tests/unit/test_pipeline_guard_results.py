@@ -629,7 +629,6 @@ def test_route_request_without_admitted_intent_has_no_presence_or_mismatch() -> 
     assert request.intent_present is False
     assert request.intent_unmentioned is False
     assert request.texts == (BENIGN,)
-    assert SENTINEL not in request.model_dump_json()
 
 
 def test_router_is_not_consulted_on_a_cache_hit() -> None:

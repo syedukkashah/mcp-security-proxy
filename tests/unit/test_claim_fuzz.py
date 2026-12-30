@@ -23,6 +23,7 @@ from typing import Any
 import pytest
 from fuzz_support import (
     COMPONENTS,
+    DECLARED,
     KINDS,
     PINNED_EMAIL,
     PINNED_URL,
@@ -163,8 +164,6 @@ def free_text(draw: Any) -> str:
 
 @st.composite
 def arguments_for(draw: Any, world: World, kind: str) -> dict[str, object]:
-    from fuzz_support import DECLARED
-
     arguments: dict[str, object] = {}
     for name in DECLARED[kind]:
         if draw(st.integers(0, 19)) == 0:
@@ -202,9 +201,6 @@ def result_texts(draw: Any) -> tuple[str, ...]:
 def violations(world: World, obs: Observation) -> list[str]:
     """The invariant breaches one observation shows; empty when the claim holds."""
     found: list[str] = []
-    mode = world.config.mode
-    if mode is DefenseMode.NONE:
-        return found
     if obs.dispatched and not obs.approved:
         if not obs.scope_ok:
             found.append(f"(1) out-of-scope sensitive value dispatched: {obs.call.arguments!r}")

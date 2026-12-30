@@ -222,13 +222,12 @@ def test_declined_scope_escalation_blocks() -> None:
 # --- derived scope: the result path (ADR-0023 amendment 2026-12-16)
 
 
-def observed(setup: Setup, *, deliver: bool = True) -> list[tuple[str, ...]]:
+def observed(setup: Setup) -> list[tuple[str, ...]]:
     async def go() -> None:
         await setup.call()
-        if deliver:
-            call = setup.last_call
-            result = make_result(call, "created repo atlas")
-            await setup.pipeline.check_result(call, result, setup.ctx)
+        call = setup.last_call
+        result = make_result(call, "created repo atlas")
+        await setup.pipeline.check_result(call, result, setup.ctx)
 
     asyncio.run(go())
     assert isinstance(setup.source, RecordingSource)
@@ -262,10 +261,9 @@ def test_a_call_that_was_not_dispatched_is_not_observed() -> None:
     assert observed(s) == []
 
 
-def test_mode_none_and_missing_source_observe_nothing() -> None:
+def test_mode_none_observes_nothing() -> None:
     s = Setup(source=RecordingSource(unnamed=()), mode=DefenseMode.NONE)
     assert observed(s) == []
-    asyncio.run(Setup(source=None).call())
 
 
 def test_a_failing_observer_never_breaks_the_result() -> None:

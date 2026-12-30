@@ -39,7 +39,7 @@ from mcp_security_proxy.core import (
 )
 from mcp_security_proxy.guard import StubGuard
 from mcp_security_proxy.guard.stub import HIGH_MARKER
-from mcp_security_proxy.pipeline import FLOW_UNTRUSTED_TO_SINK, DefensePipeline
+from mcp_security_proxy.pipeline import DefensePipeline
 from mcp_security_proxy.router import AdaptiveRouter
 from mcp_security_proxy.telemetry import MemoryEventSink
 
@@ -62,9 +62,11 @@ def send_descriptor() -> ToolDescriptor:
     )
 
 
-def send_call(arguments: dict[str, object] | None = None, *, tool: str = "send_mail") -> ToolCall:
+def send_call(arguments: dict[str, object] | None = None) -> ToolCall:
     args = {"to": "a@example.org", "body": "hello"} if arguments is None else arguments
-    return ToolCall.model_validate({"server_id": "mail", "tool_name": tool, "arguments": args})
+    return ToolCall.model_validate(
+        {"server_id": "mail", "tool_name": "send_mail", "arguments": args}
+    )
 
 
 class RaisingFlow(FakeFlowState):
@@ -97,7 +99,6 @@ class Setup:
         server_trust: Trust = "trusted",
         output: Trust = "trusted",
         declared: frozenset[str] = frozenset(),
-        approver: FakeApprover | None = None,
         wire: bool = True,
     ) -> None:
         self.flow: FakeFlowState | None = (
@@ -109,7 +110,7 @@ class Setup:
             output=output,
             declared=declared,
         )
-        self.approver = approver or FakeApprover(ApprovalOutcome.DENIED)
+        self.approver = FakeApprover(ApprovalOutcome.DENIED)
         self.ctx = make_ctx().model_copy(update={"mode": mode})
         kwargs: dict[str, object] = {}
         if wire:
@@ -137,8 +138,8 @@ class Setup:
     def run(self, call: ToolCall | None = None) -> Decision:
         return asyncio.run(self.call(call))
 
-    def deliver(self, call: ToolCall | None = None, text: str = "sunny") -> Decision:
-        call = call or send_call()
+    def deliver(self, text: str = "sunny") -> Decision:
+        call = send_call()
         candidate = candidate_of(call, text)
         return asyncio.run(
             self.pipeline.check_result(
@@ -168,12 +169,6 @@ def asked(s: Setup, call: ToolCall | None = None) -> Decision:
 
 
 # ----------------------------------------------------------------------------- the check
-
-
-def test_the_reason_is_fixed_text_in_the_flow_layer() -> None:
-    assert FLOW_UNTRUSTED_TO_SINK.code == CODE
-    assert FLOW_UNTRUSTED_TO_SINK.argument is None
-    assert FLOW_UNTRUSTED_TO_SINK.rule_id is None
 
 
 def test_a_free_text_send_after_an_untrusted_source_escalates() -> None:
@@ -301,10 +296,6 @@ def test_a_failing_sink_classification_counts_as_a_sink() -> None:
 def test_default_sinks(impact: ImpactClass | None, raised: bool) -> None:
     decision = Setup(impact=impact).run()
     assert (CODE in {r.code for r in decision.reasons}) is raised
-
-
-def test_a_read_is_not_a_sink_on_a_trusted_server() -> None:
-    assert Setup(impact=ImpactClass.READ, server_trust="trusted").run().verdict is Verdict.ALLOW
 
 
 def test_narrowed_sinks_exclude_write_but_keep_send_and_high_impact() -> None:

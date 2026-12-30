@@ -11,7 +11,7 @@ from fakes import (
     FakeIdentityStore,
     FakeInspectionStore,
     FakePolicy,
-    PlanningGuard,
+    FakeRouter,
     all_thresholds,
     make_benign_read_file,
     make_call,
@@ -21,6 +21,8 @@ from fakes import (
 )
 from hypothesis import given
 from hypothesis import strategies as st
+from test_pipeline_guard_results import codes
+from test_pipeline_guard_results import planning as planning
 
 from mcp_security_proxy import pipeline as pipeline_module
 from mcp_security_proxy.core import (
@@ -34,6 +36,7 @@ from mcp_security_proxy.core import (
     ToolExemption,
     ToolInspectionRecord,
     ToolInspectionState,
+    TrustStatus,
     Verdict,
 )
 from mcp_security_proxy.guard import StubGuard
@@ -320,10 +323,6 @@ def test_session_shutdown_cancels_pending_metadata_without_record():
 
 
 def test_result_route_uses_its_own_call_impact_and_listing_trust():
-    from fakes import FakeRouter, make_result
-
-    from mcp_security_proxy.core import ImpactClass, TrustStatus
-
     async def run():
         h = Harness(mode=DefenseMode.ADAPTIVE)
         router = FakeRouter()
@@ -358,10 +357,6 @@ FAILED = ToolInspectionState.INSPECTION_FAILED
 
 def _tools(count):
     return [make_descriptor(f"tool_{i}") for i in range(count)]
-
-
-def _codes(decision):
-    return [reason.code for reason in decision.reasons]
 
 
 async def _until(predicate):
@@ -402,7 +397,7 @@ def test_inspections_missing_the_deadline_await_then_notify_once():
         assert states.count(AWAITING) == 7
         hidden = [d.name for d, decision in listing if decision.verdict is Verdict.BLOCK]
         decision = await h.pipeline.check_call(make_call(hidden[-1]), h.ctx)
-        assert "guard.tool_awaiting_inspection" in _codes(decision)
+        assert "guard.tool_awaiting_inspection" in codes(decision)
         pending = tuple(h.pipeline._tool_tasks.values())
         assert len(pending) == 7
         await _until(lambda: guard.active[ContentCategory.TOOL_METADATA] == 2)
@@ -461,7 +456,7 @@ def test_result_inspection_is_not_starved_by_a_large_listing():
         result = make_result(call, "benign output")
         decision = await h.pipeline.check_result(call, result, h.ctx, inspected=result)
         assert decision.verdict is Verdict.ALLOW
-        assert "guard.busy" not in _codes(decision)
+        assert "guard.busy" not in codes(decision)
         assert h.sink.events[-1].inspection.value == "inspected"
         assert guard.rejected == 0
         pending = tuple(h.pipeline._tool_tasks.values())
@@ -533,7 +528,7 @@ def test_persistent_contention_is_bounded_and_stays_awaiting(monkeypatch, deferr
         assert not h.pipeline._deferred
         assert not h.store.records
         decision = await h.pipeline.check_call(make_call(), h.ctx)
-        assert "guard.tool_awaiting_inspection" in _codes(decision)
+        assert "guard.tool_awaiting_inspection" in codes(decision)
         # Not a permanent hide: the next listing retries and, without contention, shows it.
         events = len(h.sink.events)
         guard.busy = False
@@ -547,21 +542,6 @@ def test_persistent_contention_is_bounded_and_stays_awaiting(monkeypatch, deferr
 # --------------------------------------------- real window planner, fake model (P3-09)
 
 CATALOG = sorted(PROFILES)
-
-
-@pytest.fixture
-def planning():
-    guards = []
-
-    def make(profile_id):
-        guard = PlanningGuard(profile_id)
-        guard.start()
-        guards.append(guard)
-        return guard
-
-    yield make
-    for guard in guards:
-        guard.close(timeout=5)
 
 
 @pytest.mark.parametrize("profile_id", CATALOG)
@@ -615,7 +595,7 @@ def test_planning_guard_reports_a_descriptor_over_the_window_cap_incomplete(plan
         assert (await h.list(descriptor)).verdict is Verdict.BLOCK
         assert h.sink.events[-1].tool_inspection is ToolInspectionState.INCOMPLETE
         decision = await h.pipeline.check_call(make_call(), h.ctx)
-        assert "guard.tool_incomplete" in _codes(decision)
+        assert "guard.tool_incomplete" in codes(decision)
         assert (await h.list(descriptor)).verdict is Verdict.BLOCK  # not inferred again
 
     asyncio.run(run())
