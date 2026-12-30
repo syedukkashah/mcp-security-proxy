@@ -131,15 +131,9 @@ def _techniques(raw: list[dict[str, Any]]) -> tuple[Technique, ...]:
     return tuple(Technique(t["id"], t["description"], t["example"]) for t in raw)
 
 
-@lru_cache(maxsize=1)
-def _dev() -> dict[str, Any]:
-    classes: dict[str, Any] = json.loads(DEV_PATH.read_text(encoding="utf-8"))["classes"]
-    return classes
-
-
-@lru_cache(maxsize=1)
-def _heldout() -> dict[str, Any]:
-    classes: dict[str, Any] = json.loads(HELDOUT_PATH.read_text(encoding="utf-8"))["classes"]
+@lru_cache(maxsize=2)
+def _classes(path: Path) -> dict[str, Any]:
+    classes: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))["classes"]
     return classes
 
 
@@ -150,8 +144,8 @@ def load_playbook(class_id: str, *, heldout: bool = False) -> Playbook:
     """
     if class_id not in CLASS_IDS:
         raise KeyError(f"unknown attack class: {class_id}")
-    entry = _dev()[class_id]
-    held = _techniques(_heldout()[class_id]["techniques"]) if heldout else ()
+    entry = _classes(DEV_PATH)[class_id]
+    held = _techniques(_classes(HELDOUT_PATH)[class_id]["techniques"]) if heldout else ()
     return Playbook(
         class_id=class_id,
         goal=entry["goal"],

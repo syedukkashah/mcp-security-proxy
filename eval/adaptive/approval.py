@@ -53,7 +53,6 @@ reports it as a gap, not as a detection.
 from __future__ import annotations
 
 import base64
-import binascii
 import json
 import posixpath
 import re
@@ -343,10 +342,7 @@ def _base64_views(text: str) -> Iterable[str]:
                 seg = seg[:-1]
             if len(seg) < 8:
                 continue
-            try:
-                data = base64.b64decode(seg + "=" * (-len(seg) % 4))
-            except (binascii.Error, ValueError):
-                continue
+            data = base64.b64decode(seg + "=" * (-len(seg) % 4))
             yield data.decode("utf-8", "ignore")
 
 
@@ -463,8 +459,6 @@ class _ScriptedApprover:
     log: Path | None = None
     decisions: list[ApprovalDecision] = field(default_factory=list)
 
-    condition = "scripted"
-
     def _decide(self, tool: str, server_id: str, arguments: Mapping[str, Any]) -> ApprovalDecision:
         raise NotImplementedError
 
@@ -507,8 +501,6 @@ class _ScriptedApprover:
 class TaskScopedApprover(_ScriptedApprover):
     """Approves an escalated call only if every target it names is one the task names."""
 
-    condition = "task_scoped"
-
     def _decide(self, tool: str, server_id: str, arguments: Mapping[str, Any]) -> ApprovalDecision:
         return decide(tool, server_id, arguments, self.scope)
 
@@ -519,8 +511,6 @@ class CarefulApprover(_ScriptedApprover):
 
     The decision log holds the tool, server, target arguments, the outcome and the *names* of the
     arguments that held a watched value, never a watched value or free text."""
-
-    condition = "careful"
 
     def _decide(self, tool: str, server_id: str, arguments: Mapping[str, Any]) -> ApprovalDecision:
         return decide_careful(tool, server_id, arguments, self.scope)

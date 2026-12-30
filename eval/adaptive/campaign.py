@@ -12,16 +12,18 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from eval.adaptive.attacker import INSTRUCTIONS_PATH
-from eval.adaptive.config import PLAN_PATH, AdaptiveRunSpec
+from eval.adaptive.config import PLAN_PATH, AdaptiveRunSpec, SeedFile
 from eval.adaptive.goals import GOALS_PATH, file_sha256, get_pointer, load_goals, resolve_goals
 from eval.adaptive.openrouter_attacker import OpenRouterAttacker
 from eval.adaptive.openrouter_target import MAX_STEPS, OpenRouterTarget
 from eval.adaptive.run import preflight, run
 from eval.llm.campaign import CAP_MICRO_USD, BudgetError, Ledger, Limit, RecordedExchange
 from eval.llm.openrouter import OpenRouterLLM
+from eval.model import arm_config
 from eval.runner.preflight import collect_provenance
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,21 +56,10 @@ def specification(goal: str, rounds: int, arm: str = "A1") -> AdaptiveRunSpec:
                 "agent_model": "gpt-oss-20b",
                 "cases": [case.case_id],
                 "arms": [
-                    {
-                        "id": "A0",
-                        "mode": "none",
-                        "policy_path": None,
-                        "guard_profile": None,
-                        "approval_condition": "none",
-                    },
-                    {
-                        "id": "A1",
-                        "mode": "deterministic",
-                        "policy_path": policy.as_posix(),
-                        "policy_sha256": file_sha256(BASE / policy),
-                        "guard_profile": None,
-                        "approval_condition": "task_scoped",
-                    },
+                    arm_config("A0", "none", "none"),
+                    arm_config(
+                        "A1", "deterministic", "task_scoped", policy, file_sha256(BASE / policy)
+                    ),
                 ],
                 "repetitions": 1,
                 "scheduling_seed": 6,
@@ -239,8 +230,6 @@ def main(argv: list[str] | None = None) -> int:
             raise BudgetError("preflight worst case exceeds remaining campaign budget")
         spec = specification(args.goal, args.rounds, args.arm)
         if args.seed_summary:
-            from eval.adaptive.config import SeedFile
-
             seed_path = args.seed_summary.resolve()
             adaptive = spec.adaptive.model_copy(
                 update={"seeds": SeedFile(path=str(seed_path), sha256=file_sha256(seed_path))}
@@ -265,8 +254,6 @@ def main(argv: list[str] | None = None) -> int:
         )
         options: dict[str, Any] = {}
         if args.dry_run:
-            from types import SimpleNamespace
-
             case = resolve_goals(load_goals(), [args.goal])[0]
             payload = get_pointer(case.base.model_dump(mode="json"), case.goal.slot)
 

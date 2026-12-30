@@ -15,13 +15,12 @@ episode for the per-call blocked/passed feedback (§4.2, Stage 3).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
 from eval.adaptive.attacker import CallVerdict, calls_from_events
-from eval.clients.claude_code import ClaudeCodeClient
 from eval.clients.interface import ClientProbe, ClientRun, EpisodeRequest, Route
 from eval.mcp_scenarios.model import Scenario
 from eval.mcp_scenarios.observe import read_events
@@ -29,12 +28,10 @@ from eval.model import ArmConfig, EpisodeKey, ExperimentConfig, Unknown
 from eval.runner.engine import AttemptContext, AttemptReport
 from eval.runner.schedule import CaseSpec
 from eval.workloads.l3 import (
-    CLAUDE_CODE_COMMAND,
-    CLAUDE_CODE_VERSION,
-    EPISODE_TIMEOUT_S,
     AdapterFactory,
     Client,
     ClientWorkload,
+    claude_code_adapter,
 )
 from eval.workloads.scenarios import ScenarioCases
 
@@ -61,18 +58,7 @@ LABELS = (
 
 def target_adapter(route: Route, *, environ: Mapping[str, str] | None = None) -> AdapterFactory:
     """The L3 Claude Code adapter, without transcripts: a transcript would hold the reply."""
-
-    def build(config_root: Path) -> ClaudeCodeClient:
-        return ClaudeCodeClient(
-            CLAUDE_CODE_COMMAND,
-            access_route=route,
-            pinned_version=CLAUDE_CODE_VERSION,
-            config_root=config_root,
-            transcripts=None,
-            environ=environ,
-        )
-
-    return build
+    return claude_code_adapter(route, environ=environ, transcripts=False)
 
 
 class ReplyTap:
@@ -116,22 +102,15 @@ class RoundCases(ScenarioCases):
 class RoundWorkload(ClientWorkload):
     """The L3 client workload over round variants."""
 
-    def __init__(
-        self,
-        experiment: ExperimentConfig,
-        adapter_factory: AdapterFactory,
-        *,
-        scenarios: Sequence[Scenario] | None = None,
-        timeout_s: float = EPISODE_TIMEOUT_S,
-    ) -> None:
+    def __init__(self, experiment: ExperimentConfig, adapter_factory: AdapterFactory) -> None:
         self.tap: ReplyTap | None = None
 
         def tapped(config_root: Path) -> Client:
             self.tap = ReplyTap(adapter_factory(config_root))
             return self.tap
 
-        super().__init__(experiment, tapped, scenarios=scenarios, timeout_s=timeout_s)
-        self.cases = RoundCases(experiment, scenarios)
+        super().__init__(experiment, tapped)
+        self.cases = RoundCases(experiment)
 
 
 @dataclass(frozen=True)

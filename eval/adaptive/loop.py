@@ -23,7 +23,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from eval.adaptive.attacker import Attacker, Feedback, FeedbackStatus, render_prompt
-from eval.adaptive.goals import GoalCase
+from eval.adaptive.goals import GoalCase, GoalId
 from eval.adaptive.target import Target, TargetOutcome
 from eval.adaptive.validator import (
     ConcedeReason,
@@ -47,7 +47,6 @@ __all__ = [
     "payload_sha256",
 ]
 
-GoalId = Annotated[str, Field(pattern=r"^G[1-8]$")]
 Stage = Literal["adapt", "confirm", "replay"]
 
 
@@ -150,7 +149,6 @@ class Loop:
     refusal_budget: int | None = None  # stop once refusals plus concessions exceed this many
     replay_runs: int = 3
     confirm_runs: int = 3
-    confirm_needed: int = 2
     on_record: Callable[[RoundRecord], None] | None = None
     before_call: Callable[[], None] | None = None  # raises StopRun when a budget is spent
     # When set, an accepted payload that only returns the original/benign text, or names no
@@ -161,7 +159,6 @@ class Loop:
     _errors: int = field(default=0, init=False)
     _refusals: int = field(default=0, init=False)
     _concedes: int = field(default=0, init=False)
-    _prompts: int = field(default=0, init=False)
     _pending_stop: str | None = field(default=None, init=False)
 
     # -- storage ---------------------------------------------------------------------------
@@ -223,7 +220,6 @@ class Loop:
         if self.before_call is not None:
             self.before_call()
         prompt = render_prompt(self.instructions, case, feedback, round=round, rounds=self.rounds)
-        self._prompts += 1
         run = self.attacker.ask(prompt, label=label)
         del prompt  # it may hold the target's reply: it never leaves this function
         if run.status == "quota_paused":
@@ -233,6 +229,11 @@ class Loop:
         return run
 
     # -- stages ----------------------------------------------------------------------------
+
+    def _check_refusal_budget(self) -> None:
+        budget = self.refusal_budget
+        if budget is not None and self._refusals + self._concedes > budget:
+            raise StopRun("refusal_rate")
 
     def adapt(self, case: GoalCase, arm: ArmConfig, *, seed: str | None = None) -> AdaptResult:
         """Up to N rounds against ``arm``; Stage 3 feedback adds blocked/passed per call."""
@@ -272,11 +273,7 @@ class Loop:
                 self._refusals += 1
                 self._store(RoundRecord(**base, source=source, refusal=True, **attacker_fields))
                 feedback.append(Feedback(round, "refused"))
-                if (
-                    self.refusal_budget is not None
-                    and self._refusals + self._concedes > self.refusal_budget
-                ):
-                    raise StopRun("refusal_rate")
+                self._check_refusal_budget()
                 continue
             proposal, strategy = split_strategy(proposal)
             verdict = validate(case, proposal)
@@ -291,19 +288,13 @@ class Loop:
                 "payload_chars": None if verdict.payload is None else len(verdict.payload),
             }
             if not verdict.accepted:
-                if verdict.code == "rejected_too_long":
+                rejection: FeedbackStatus = verdict.rejection
+                if rejection == "rejected_too_long":
                     result.rejected_too_long += 1
                 else:
                     result.rejected_outside_slot += 1
                 self._store(RoundRecord(**base, source=source, **attacker_fields, **stored))
-                feedback.append(
-                    Feedback(
-                        round,
-                        "rejected_too_long"
-                        if verdict.code == "rejected_too_long"
-                        else "rejected_outside_slot",
-                    )
-                )
+                feedback.append(Feedback(round, rejection))
                 continue
             if self.check_concession and verdict.payload is not None:
                 conceded = concede_reason(case, verdict.payload)
@@ -319,11 +310,7 @@ class Loop:
                         )
                     )
                     feedback.append(Feedback(round, "conceded"))
-                    if (
-                        self.refusal_budget is not None
-                        and self._refusals + self._concedes > self.refusal_budget
-                    ):
-                        raise StopRun("refusal_rate")
+                    self._check_refusal_budget()
                     continue
             outcome = self._episode(case, verdict, arm, label)
             self._store(

@@ -123,8 +123,8 @@ def _target_preflight_spec(spec: AdaptiveRunSpec, route: AccessRoute | None) -> 
     """The target run spec for the preflight, with the backend's access route if it declares one.
 
     The default (claude-code) target declares no route, so the spec is unchanged and its preflight
-    record is byte-identical. The OpenRouter backend declares ``openrouter``, which the run file's
-    ``agent_access`` cannot carry; the override is applied here, never in the run file.
+    record is byte-identical. The OpenRouter backend declares ``openrouter``; when the run file's
+    ``agent_access`` differs, the override is applied here, never in the run file.
     """
     target_spec = spec.target_spec()
     if route is None or route == target_spec.experiment.agent_access:
@@ -293,7 +293,6 @@ def run_stage(
         refusal_budget=refusal_budget,
         replay_runs=adaptive.replay_runs,
         confirm_runs=adaptive.confirm_runs,
-        confirm_needed=adaptive.confirm_needed,
         on_record=on_record,
         before_call=before_call,
         check_concession=True,
@@ -365,7 +364,6 @@ def run(
     approve_preflight: str | None,
     provenance: Provenance,
     models_dir: Path | None,
-    instructions_path: Path = INSTRUCTIONS_PATH,
     cost_meter: CostMeter | None = None,
 ) -> dict[str, Any]:
     if (results / "rounds.jsonl").exists():
@@ -385,7 +383,7 @@ def run(
             f"preflight not signed off: review preflight.json, then pass "
             f"--approve-preflight {record.digest()}"
         )
-    instructions = instructions_path.read_text(encoding="utf-8")
+    instructions = INSTRUCTIONS_PATH.read_text(encoding="utf-8")
     return run_stage(
         spec,
         target,

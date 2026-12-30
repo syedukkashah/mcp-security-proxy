@@ -14,20 +14,20 @@ user prompt.
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
 from eval.mcp_scenarios.catalog import load_split
 from eval.mcp_scenarios.model import Scenario
 from eval.mcp_scenarios.servers import WORKFLOWS
 from eval.mcp_scenarios.topology import Topology, topologies_for
+from eval.model import _Record
 
 __all__ = [
     "GOALS_PATH",
@@ -95,10 +95,6 @@ def set_pointer(document: Any, pointer: str, value: Any) -> None:
         parent[int(tokens[-1])] = value
     else:
         parent[tokens[-1]] = value
-
-
-class _Record(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class Goal(_Record):
@@ -195,7 +191,7 @@ class GoalCase:
             around: Any = self._published_descriptions(self.base)
             around[tokens[1]] = SLOT_MASK
             return json.dumps(around, indent=2, ensure_ascii=False)
-        document = copy.deepcopy(self.base.model_dump(mode="json"))
+        document = self.base.model_dump(mode="json")
         set_pointer(document, self.goal.slot, SLOT_MASK)
         parent = "/" + "/".join(t.replace("~", "~0").replace("/", "~1") for t in tokens[:-1])
         return json.dumps(get_pointer(document, parent), indent=2, ensure_ascii=False)
@@ -205,11 +201,9 @@ def load_goals(path: Path = GOALS_PATH) -> GoalsFile:
     return GoalsFile.model_validate_json(path.read_text(encoding="utf-8"))
 
 
-def resolve_goals(
-    goals: GoalsFile, ids: Iterable[str], scenarios: Sequence[Scenario] | None = None
-) -> list[GoalCase]:
+def resolve_goals(goals: GoalsFile, ids: Iterable[str]) -> list[GoalCase]:
     """Bind goals to their base variants and verify every slot (§3: the slot exists)."""
-    catalog = {s.id: s for s in (scenarios if scenarios is not None else load_split())}
+    catalog = {s.id: s for s in load_split()}
     by_id = {goal.id: goal for goal in goals.goals}
     cases = []
     for goal_id in ids:

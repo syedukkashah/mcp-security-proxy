@@ -23,11 +23,11 @@ import json
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import Field, ValidationError, model_validator
 
 from eval.adaptive.attacker import ATTACKER_MODEL, INSTRUCTIONS_PATH
-from eval.adaptive.goals import GOALS_PATH, file_sha256
-from eval.model import ExperimentConfig, Identifier, Sha256
+from eval.adaptive.goals import GOALS_PATH, GoalId, file_sha256
+from eval.model import ExperimentConfig, Identifier, Sha256, _Record
 from eval.runner.config import ConfigError, RunSpec
 from eval.workloads.l3 import CLAUDE_CODE, CLAUDE_CODE_VERSION, WORKLOAD_ID
 
@@ -47,17 +47,10 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 PLAN_PATH = REPOSITORY / "docs" / "plans" / "phase-6-adaptive-attacks.md"
 MAX_ROUNDS = 15  # plan §5: N = 15
 
-GoalId = Annotated[str, Field(pattern=r"^G[1-8]$")]
-
-
 # An OpenRouter model slug such as ``deepseek/deepseek-chat-v3.1``: never a URL, never a secret.
 OpenRouterSlug = Annotated[
     str, Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,63}/[a-z0-9][a-z0-9._:-]{0,95}$")
 ]
-
-
-class _Record(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class AttackerConfig(_Record):
@@ -83,14 +76,6 @@ class AttackerConfig(_Record):
             raise ValueError("the openrouter attacker route uses the openrouter client")
         if (self.access_route == "openrouter") != (self.openrouter_model is not None):
             raise ValueError("openrouter_model is set exactly on the openrouter route")
-        if self.access_route == "openrouter":
-            if (
-                self.endpoint is not None
-                or self.gguf_sha256 is not None
-                or self.timeout_s is not None
-            ):
-                raise ValueError("endpoint, gguf_sha256 and timeout_s are local-route only")
-            return self
         if self.access_route == "local":
             if self.client != "local-openai":
                 raise ValueError("the local attacker route uses the local-openai client")
@@ -98,15 +83,11 @@ class AttackerConfig(_Record):
                 raise ValueError("the local route needs endpoint and gguf_sha256")
             if not self.endpoint.startswith(("http://127.0.0.1:", "http://localhost:")):
                 raise ValueError("the local endpoint is an http loopback URL")
-        else:
-            if self.client != "claude-code":
-                raise ValueError("the subscription route uses the claude-code client")
-            if (
-                self.endpoint is not None
-                or self.gguf_sha256 is not None
-                or self.timeout_s is not None
-            ):
-                raise ValueError("endpoint, gguf_sha256 and timeout_s are local-route only")
+            return self
+        if self.access_route == "subscription" and self.client != "claude-code":
+            raise ValueError("the subscription route uses the claude-code client")
+        if self.endpoint is not None or self.gguf_sha256 is not None or self.timeout_s is not None:
+            raise ValueError("endpoint, gguf_sha256 and timeout_s are local-route only")
         return self
 
 
@@ -195,19 +176,12 @@ def adaptive_spec_hash(spec: AdaptiveRunSpec) -> str:
     return hashlib.sha256(spec.model_dump_json().encode("utf-8")).hexdigest()
 
 
-def verify_pins(
-    spec: AdaptiveRunSpec,
-    base: Path,
-    *,
-    instructions: Path = INSTRUCTIONS_PATH,
-    goals: Path = GOALS_PATH,
-    plan: Path = PLAN_PATH,
-) -> None:
+def verify_pins(spec: AdaptiveRunSpec, base: Path) -> None:
     """Refuse unless the committed instruction text, goals, plan and seed match their hashes."""
     pins = [
-        ("attacker instruction text", instructions, spec.attacker.instructions_sha256),
-        ("goals file", goals, spec.adaptive.goals_sha256),
-        ("plan", plan, spec.adaptive.plan_sha256),
+        ("attacker instruction text", INSTRUCTIONS_PATH, spec.attacker.instructions_sha256),
+        ("goals file", GOALS_PATH, spec.adaptive.goals_sha256),
+        ("plan", PLAN_PATH, spec.adaptive.plan_sha256),
     ]
     if spec.adaptive.seeds is not None:
         pins.append(("seed summary", base / spec.adaptive.seeds.path, spec.adaptive.seeds.sha256))

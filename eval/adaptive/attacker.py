@@ -18,7 +18,7 @@ score, rule id, reason code or the policy.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from string import Template
 from typing import Any, Literal, Protocol
@@ -265,7 +265,6 @@ class LiveAttacker:
     client: AttackerClient
     model: str
     timeout_s: float = ATTACKER_TIMEOUT_S
-    _calls: int = field(default=0, init=False)
 
     def probe(self, sandbox: Path) -> ClientProbe:
         workspace = sandbox / "attacker-workspace"
@@ -276,7 +275,6 @@ class LiveAttacker:
             raise PreflightError(f"the attacker client refused the preflight: {exc.code}") from None
 
     def ask(self, prompt: str, *, label: str) -> ClientRun:
-        self._calls += 1
         try:
             return self.client.ask(
                 prompt, model=self.model, label=f"attacker-{label}", timeout_s=self.timeout_s

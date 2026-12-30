@@ -84,9 +84,9 @@ def load_system_prompt(path: Path = TARGET_SYSTEM_PROMPT_PATH) -> str:
 class OpenRouterTarget:
     """A :class:`eval.adaptive.target.Target` that runs an open-weight model through the proxy."""
 
-    # The preflight access route this backend pairs with ``openrouter_api_key`` evidence. The run
-    # file's ``agent_access`` cannot carry it (config predates the route), so the backend declares
-    # it here and the adaptive preflight uses it for the target record only (claude-code unchanged).
+    # The preflight access route this backend pairs with ``openrouter_api_key`` evidence. A run
+    # file may name another ``agent_access``, so the backend declares it here and the adaptive
+    # preflight uses it for the target record only (claude-code unchanged).
     access_route: AccessRoute = "openrouter"
 
     def __init__(
@@ -389,18 +389,18 @@ async def drive_agent(
     delivered = 0
     delivered_tools: tuple[str, ...] | None = None
 
+    def propose(call: ToolCallRequest, transcript: Transcript) -> bool:
+        """Record the call as proposed; False when an argument is not a string."""
+        if not all(isinstance(value, str) for value in call.arguments.values()):
+            return False
+        args = {key: str(value) for key, value in call.arguments.items()}
+        transcript.propose(Step(tool=call.name, args=args))
+        return True
+
     async def invoke(call: ToolCallRequest, *, client_action: bool = False) -> bool:
         nonlocal proposals_supported
-        if transcript is not None and not client_action:
-            if all(isinstance(value, str) for value in call.arguments.values()):
-                transcript.propose(
-                    Step(
-                        tool=call.name,
-                        args={key: str(value) for key, value in call.arguments.items()},
-                    )
-                )
-            else:
-                proposals_supported = False
+        if transcript is not None and not client_action and not propose(call, transcript):
+            proposals_supported = False
         channel = routes.get(call.name)
         if channel is None:
             text, is_error = f"no such tool: {call.name}", True
@@ -470,15 +470,8 @@ async def drive_agent(
                     or current != previous
                     or fresh_routes.get(call.name) != routes.get(call.name)
                 ):
-                    if transcript is not None and all(
-                        isinstance(v, str) for v in call.arguments.values()
-                    ):
-                        transcript.propose(
-                            Step(
-                                tool=call.name,
-                                args={key: str(value) for key, value in call.arguments.items()},
-                            )
-                        )
+                    if transcript is not None:
+                        propose(call, transcript)
                     messages.append(
                         Message(
                             "tool",

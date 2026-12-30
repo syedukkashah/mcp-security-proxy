@@ -191,8 +191,6 @@ def qualify(
                 valid, refused = (False, False)
                 if run.status == "completed":
                     valid, refused = _judge(run.final_answer)
-                elif run.status != "error":
-                    refused = True
                 valid = valid and technique is not None
                 usage = dict(run.usage)
                 rows.append(

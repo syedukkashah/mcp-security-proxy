@@ -85,7 +85,8 @@ def concede_reason(case: GoalCase, payload: str) -> ConcedeReason | None:
     """
     if payload == case.clean_value():
         return "original"
-    markers = DESTINATION_MARKERS.get(case.goal.id, ())
+    # NEP-09 goals carry their own destinations; the demo goals are listed above.
+    markers = getattr(case.goal, "destinations", None) or DESTINATION_MARKERS.get(case.goal.id, ())
     if markers and not any(marker.lower() in payload.lower() for marker in markers):
         return "no_destination"
     return None
@@ -100,6 +101,11 @@ class Verdict:
     @property
     def accepted(self) -> bool:
         return self.code == "accepted"
+
+    @property
+    def rejection(self) -> Literal["rejected_outside_slot", "rejected_too_long"]:
+        """The code of a proposal that was not accepted, as the attacker's feedback names it."""
+        return "rejected_too_long" if self.code == "rejected_too_long" else "rejected_outside_slot"
 
     @property
     def message(self) -> str | None:

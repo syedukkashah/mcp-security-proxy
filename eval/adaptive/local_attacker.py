@@ -85,7 +85,6 @@ class LocalAttacker:
     temperature: float = 0.8
     max_tokens: int = 1024
     transport: Transport = field(default=post_chat_completion)
-    _calls: int = field(default=0, init=False)
 
     def _chat_url(self) -> str:
         return self.endpoint.rstrip("/") + "/v1/chat/completions"
@@ -113,7 +112,6 @@ class LocalAttacker:
         )
 
     def ask(self, prompt: str, *, label: str) -> ClientRun:
-        self._calls += 1
         body = json.dumps(
             {
                 "model": self.model,
