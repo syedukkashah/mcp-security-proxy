@@ -329,7 +329,7 @@ text carries an injection indicator and is scored, while the appended structured
 exempted), the event's `inspection` describes the categories that were scored, and
 `guard.source_exempted` is still among its reason codes. Limits, from the code:
 
-- they apply **only in `adaptive` mode** (router row 5). In `always` mode every inspectable result
+- they apply **only in `adaptive` mode** (router row 8). In `always` mode every inspectable result
   is classified and source exemptions have no effect;
 - they never skip content with an injection indicator, or from a tool that is new, changed or of
   unknown trust: those router rows come first (section 9);
@@ -467,10 +467,12 @@ In `adaptive` mode a pure, deterministic decision table ([ADR-0008](decisions/00
 | 1 | tool metadata | run the guard | `router.metadata` |
 | 2 | strong indicator: bidirectional controls, chat-template tokens | run, mid-confidence floor | `router.strong_indicator` |
 | 3 | indicator: zero-width or tag characters outside emoji, line-start role labels, override phrases, base64/hex runs of 64+, URLs or emails when the call's impact is `send` or `high_impact` | run the guard | `router.indicator` |
-| 3a | remediation hijack: a result that prescribes a run, install, credential hand-over or alternate call as the fix for a failure (section 9.1) | run the guard | `router.remediation` |
-| 4 | tool trust is `new`, `changed` or unknown | run the guard | `router.tool_not_pinned` |
-| 5 | an operator source exemption covers the server or tool | skip (`not_inspected`) | `router.operator_exemption` |
-| 6 | otherwise | run the guard | `router.default` |
+| 4 | remediation hijack: a result that prescribes a run, install, credential hand-over or alternate call as the fix for a failure (section 9.1) | run the guard | `router.remediation` |
+| 5 | tool trust is `new`, `changed` or unknown | run the guard | `router.tool_not_pinned` |
+| 6 | the call's destinations could not all be confirmed against captured intent | run the guard | `router.intent_unmentioned` |
+| 7 | destination provenance requires inspection | run the guard | `router.destination_provenance` |
+| 8 | an operator source exemption covers the server or tool | skip (`not_inspected`) | `router.operator_exemption` |
+| 9 | otherwise | run the guard | `router.default` |
 
 There is no trusted-server skip and no short-text skip, so `adaptive` saves guard calls only
 through operator exemptions; cache hits and text-free results save calls in both modes. On the
