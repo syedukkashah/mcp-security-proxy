@@ -36,7 +36,6 @@ from mcp_security_proxy.core import (
     ToolCall,
 )
 from mcp_security_proxy.intent.destinations import (
-    MAX_TEXT_CHARS,
     Found,
     _strings,
     from_arguments,
@@ -56,8 +55,6 @@ def _argument_digests(call: ToolCall) -> frozenset[str] | None:
         return None
     digests: set[str] = set()
     for text in strings:
-        if len(text) > MAX_TEXT_CHARS:
-            return None
         found = scope_digests(text)
         if len(found) > MAX_DIGESTS:  # scope_digests stopped early
             return None

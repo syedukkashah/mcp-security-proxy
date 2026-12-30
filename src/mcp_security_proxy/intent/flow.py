@@ -38,7 +38,7 @@ from mcp_security_proxy.core import (
     FlowSource,
     FlowTaint,
 )
-from mcp_security_proxy.intent.hook import CLAUDE_CODE, MAX_SESSION_ID_CHARS
+from mcp_security_proxy.intent.hook import CLAUDE_CODE, _valid_session
 from mcp_security_proxy.intent.store import (
     MAX_TTL_S,
     IntentStore,
@@ -65,15 +65,6 @@ _PURGE_SCAN_LIMIT = 1024
 def marker_name(client: str, session_id: str) -> str:
     """The marker's file name: the intent record's digest with ``.taint``; never raw IDs."""
     return record_name(client, session_id).removesuffix(".json") + MARKER_SUFFIX
-
-
-def _valid_session_id(session_id: str | None) -> bool:
-    return (
-        isinstance(session_id, str)
-        and bool(session_id)
-        and len(session_id) <= MAX_SESSION_ID_CHARS
-        and session_id.isprintable()
-    )
 
 
 def _expired(st: os.stat_result, now: float) -> bool:
@@ -162,7 +153,7 @@ class LocalFlowState:
         directory: Path | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
-        self._session_id = session_id if _valid_session_id(session_id) else None
+        self._session_id = session_id if _valid_session(session_id) else None
         self._client = client
         self._directory = default_intent_dir() if directory is None else directory
         self._clock = clock

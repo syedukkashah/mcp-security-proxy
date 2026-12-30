@@ -194,10 +194,6 @@ class ModeOutcome:
     prepared: PreparedModeChange | None = None
 
 
-def _pure_preset(target: ApprovalMode) -> ApprovalSettings:
-    return resolve_approval_mode(ApprovalModePolicy(startup=ApprovalSettings()), target)
-
-
 class ApprovalModeController:
     """The running proxy's approval mode; implements ``core.ApprovalModeSource``."""
 
@@ -380,7 +376,8 @@ class ApprovalModeController:
 
     def _custom(self, settings: ApprovalSettings) -> bool:
         """Whether explicit fields changed the preset, so its name alone would mislead."""
-        preset = _pure_preset(settings.mode)
+        target = settings.mode
+        preset = resolve_approval_mode(ApprovalModePolicy(startup=ApprovalSettings()), target)
         fields = (*_CHANNEL_FIELDS, "timeout_s", "max_prompts")
         return any(getattr(settings, field) != getattr(preset, field) for field in fields)
 

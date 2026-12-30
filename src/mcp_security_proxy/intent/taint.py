@@ -11,7 +11,6 @@ value, a digest or argument text.
 from __future__ import annotations
 
 import base64
-import binascii
 import hashlib
 import hmac
 import math
@@ -22,7 +21,7 @@ from collections.abc import Iterator
 from urllib.parse import unquote
 
 from mcp_security_proxy.core import SecretEcho, ToolResult
-from mcp_security_proxy.intent.destinations import MAX_DEPTH, MAX_NODES, MAX_TEXT_CHARS
+from mcp_security_proxy.intent.destinations import MAX_NODES, MAX_TEXT_CHARS, _strings
 
 __all__ = [
     "DEFAULT_CAPACITY",
@@ -142,7 +141,7 @@ def _decoded_layers(text: str) -> Iterator[str]:
             continue
         try:
             data = (base64.urlsafe_b64decode if urlsafe else base64.b64decode)(raw)
-        except (binascii.Error, ValueError):
+        except ValueError:
             continue
         yield from _utf8(data)
 
@@ -154,30 +153,6 @@ def _utf8(data: bytes) -> Iterator[str]:
         return
     if "\x00" not in text:
         yield text
-
-
-def _strings(value: object) -> list[str] | None:
-    """Every string, dictionary keys included, or ``None`` beyond the extractor's bounds."""
-    found: list[str] = []
-    chars = nodes = 0
-    stack: list[tuple[object, int]] = [(value, 0)]
-    while stack:
-        item, depth = stack.pop()
-        nodes += 1
-        if nodes > MAX_NODES or depth > MAX_DEPTH:
-            return None
-        if isinstance(item, str):
-            chars += len(item)
-            if chars > MAX_TEXT_CHARS:
-                return None
-            found.append(item)
-        elif isinstance(item, dict):
-            for key, child in item.items():
-                stack.append((key, depth + 1))
-                stack.append((child, depth + 1))
-        elif isinstance(item, list | tuple):
-            stack.extend((child, depth + 1) for child in item)
-    return found
 
 
 class SecretLedger:

@@ -1,4 +1,4 @@
-"""Windows IPC spike primitives for ADR-0012; not activated by the CLI.
+"""Windows named-pipe and private-file primitives for terminal approval (ADR-0012).
 
 All handles are non-inheritable. Files, directories and pipes have one protected
 allow ACE for the process user's SID. No default/profile ACL or TCP fallback is
