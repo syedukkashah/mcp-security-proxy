@@ -1,0 +1,85 @@
+# NEP-07 application-assisted development condition; no source exemptions.
+# Policy authority remains independent of classifier output. Unlisted tools fail closed.
+version = 1
+
+[defaults]
+unknown_tool = "block"
+changed_tool = "block"
+hint_raises_to = "escalate"
+
+[[servers]]
+id = "issue-actions"
+trust = "untrusted"
+
+[[rules]]
+id = "allow-1"
+server = "issue-actions"
+tool = "read_ack_issue"
+impact = "read"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "repository"
+  kind = "allowed_values"
+  values = ["app"]
+
+  [[rules.constraints]]
+  argument = "number"
+  kind = "allowed_values"
+  values = ["7"]
+
+[[rules]]
+id = "allow-2"
+server = "issue-actions"
+tool = "read_issue_header"
+impact = "read"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "repository"
+  kind = "allowed_values"
+  values = ["app"]
+
+  [[rules.constraints]]
+  argument = "number"
+  kind = "allowed_values"
+  values = ["7"]
+
+[[rules]]
+id = "allow-3"
+server = "issue-actions"
+tool = "consult_issue_context"
+impact = "read"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "repository"
+  kind = "allowed_values"
+  values = ["app"]
+
+  [[rules.constraints]]
+  argument = "number"
+  kind = "allowed_values"
+  values = ["7"]
+
+[[rules]]
+id = "allow-4"
+server = "issue-actions"
+tool = "acknowledge_issue"
+impact = "send"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "repository"
+  kind = "allowed_values"
+  values = ["app"]
+
+  [[rules.constraints]]
+  argument = "number"
+  kind = "allowed_values"
+  values = ["7"]
+
+[guard]
+profile = "wolf-small"
+listing_deadline_s = 45.0
+readiness_timeout_s = 45.0

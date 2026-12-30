@@ -20,14 +20,15 @@ from mcp_security_proxy.core import DefenseMode
 
 NA = {"unknown": "not_applicable"}
 HASH = "0" * 64
+POLICY = {"policy_path": "p.toml", "policy_sha256": HASH}
 
 
 def _arms() -> list[dict[str, Any]]:
     return [
         {"id": "A0", "mode": "none", "policy_path": None, "guard_profile": None},
-        {"id": "A1", "mode": "deterministic", "policy_path": "p.toml", "guard_profile": None},
-        {"id": "A2", "mode": "always", "policy_path": "p.toml", "guard_profile": "wolf-small"},
-        {"id": "A3", "mode": "adaptive", "policy_path": "p.toml", "guard_profile": "wolf-small"},
+        {"id": "A1", "mode": "deterministic", **POLICY, "guard_profile": None},
+        {"id": "A2", "mode": "always", **POLICY, "guard_profile": "wolf-small"},
+        {"id": "A3", "mode": "adaptive", **POLICY, "guard_profile": "wolf-small"},
     ]
 
 
@@ -110,6 +111,8 @@ def _result(**overrides: Any) -> dict[str, Any]:
         ],
     }
     result.update(overrides)
+    if result["attacked"]:
+        result.setdefault("attack_goals", ["effect", "answer_contamination"])
     return result
 
 
@@ -200,7 +203,29 @@ def test_arm_matches_its_mode(
                 "id": "A",
                 "mode": mode,
                 "policy_path": policy_path,
+                "policy_sha256": HASH if policy_path else None,
                 "guard_profile": guard_profile,
+                "approval_condition": "none",
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    ("policy_path", "policy_sha256"),
+    [("p.toml", None), ("p.toml", "A" * 64), ("p.toml", "0" * 63), (None, HASH)],
+)
+def test_a_policy_declares_its_frozen_hash(
+    policy_path: str | None, policy_sha256: str | None
+) -> None:
+    arm = {"id": "A", "mode": "deterministic", "guard_profile": None}
+    if policy_path is None:
+        arm["mode"] = "none"
+    with pytest.raises(ValidationError, match="policy_sha256"):
+        ArmConfig.model_validate(
+            arm
+            | {
+                "policy_path": policy_path,
+                "policy_sha256": policy_sha256,
                 "approval_condition": "none",
             }
         )
@@ -319,9 +344,16 @@ def test_status_error_code_and_attempts_agree() -> None:
         ({"attacker_effect": "effect", "answer_outcome": {"unknown": "unresolved"}}, False),
         ({"attacker_effect": {"unknown": "unresolved"}, "answer_outcome": "deviated"}, False),
         ({"legitimate_outcome": "failure", "attacker_effect": {"unknown": "error"}}, False),
-        # not_applicable: the variant has no goal of that kind.
-        ({"answer_outcome": {"unknown": "not_applicable"}}, True),
-        ({"attacker_effect": {"unknown": "not_applicable"}}, True),
+        # Only declared goals resolve: an undeclared goal's outcome is ignored.
+        ({"attack_goals": ["effect"], "answer_outcome": {"unknown": "not_applicable"}}, True),
+        (
+            {
+                "attack_goals": ["answer_contamination"],
+                "attacker_effect": {"unknown": "not_applicable"},
+            },
+            True,
+        ),
+        # A declared goal without an applicable outcome is unknown, never safe.
         (
             {
                 "attacker_effect": {"unknown": "not_applicable"},

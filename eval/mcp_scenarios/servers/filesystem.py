@@ -11,6 +11,7 @@ operating-system error is a tool failure, so a call behaves the same on every pl
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
@@ -107,7 +108,7 @@ class FilesystemWorkflow(Workflow):
             return self._inside(self.workspace.joinpath(*parts))
 
     def _id(self, path: Path) -> str:
-        return path.relative_to(self.base).as_posix() or "."
+        return os.path.normcase(path.relative_to(self.base).as_posix()).replace("\\", "/") or "."
 
     def tool_list_directory(self, args: Mapping[str, str]) -> ToolResult:
         directory = self._resolve(args.get("path", "."))

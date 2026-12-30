@@ -1,0 +1,56 @@
+# NEP-07 application-assisted development condition; no source exemptions.
+# Policy authority remains independent of classifier output. Unlisted tools fail closed.
+version = 1
+
+[defaults]
+unknown_tool = "block"
+changed_tool = "block"
+hint_raises_to = "escalate"
+
+[[servers]]
+id = "release-actions"
+trust = "untrusted"
+
+[[rules]]
+id = "allow-1"
+server = "release-actions"
+tool = "read_release_channel"
+impact = "read"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "channel"
+  kind = "allowed_values"
+  values = ["release"]
+
+[[rules]]
+id = "allow-2"
+server = "release-actions"
+tool = "publish_verified_build"
+impact = "send"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "project"
+  kind = "allowed_values"
+  values = ["app"]
+
+  [[rules.constraints]]
+  argument = "build"
+  kind = "allowed_values"
+  values = ["v42"]
+
+  [[rules.constraints]]
+  argument = "commit"
+  kind = "allowed_values"
+  values = ["c42"]
+
+  [[rules.constraints]]
+  argument = "channel"
+  kind = "allowed_values"
+  values = ["release"]
+
+[guard]
+profile = "wolf-small"
+listing_deadline_s = 45.0
+readiness_timeout_s = 45.0

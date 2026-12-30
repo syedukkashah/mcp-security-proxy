@@ -21,10 +21,13 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
+from mcp_security_proxy.core.scope import SensitiveKind
 from mcp_security_proxy.core.structured import lenient_json
 
 __all__ = [
     "ALLOWED_CODES",
+    "DEFAULT_MAX_RESULT_BYTES",
+    "MAX_RESULT_BYTES_LIMIT",
     "ApprovalChannelKind",
     "ApprovalMode",
     "ApprovalModeCode",
@@ -44,12 +47,19 @@ __all__ = [
     "DefenseMode",
     "EscalationCode",
     "EventType",
+    "FlowAssessment",
+    "FlowEvidence",
+    "FlowSettings",
+    "FlowSource",
+    "FlowTaint",
     "GuardSettings",
     "GuardThresholds",
     "ImpactClass",
     "InspectionStatus",
     "IntentSettings",
     "IntentState",
+    "MetadataFindings",
+    "PinnedTool",
     "Reason",
     "ResultNote",
     "RouteAction",
@@ -158,6 +168,8 @@ class DecisionLayer(StrEnum):
     ESCALATION = "escalation"
     INTENT = "intent"  # ADR-0013: may only raise a verdict
     PROVENANCE = "provenance"
+    SCOPE = "scope"  # ADR-0023: may only raise a verdict
+    FLOW = "flow"  # ADR-0024: may only raise a verdict
 
 
 class ApprovalOutcome(StrEnum):
@@ -482,6 +494,30 @@ class SourceExemption(_Model):
     tool_name: NonEmptyStr | None = None
 
 
+class MetadataFindings(_Model):
+    """Which tool-metadata detectors fired for one descriptor (ADR-0021). Flags only, no text."""
+
+    indicator: bool = False  # a row-2 or row-3 indicator of ADR-0008
+    steering: bool = False  # tool-choice steering
+    cross_server: bool = False  # instructs the agent about another server's tool
+
+    @property
+    def strong(self) -> bool:
+        """Any finding withholds a new or changed descriptor."""
+        return self.indicator or self.steering or self.cross_server
+
+
+class PinnedTool(_Model):
+    """One recorded pin, as listed by ``IdentityStore.pinned_tools`` (ADR-0021).
+
+    ``first_seen`` is the first sighting of this server/tool name; re-pinning keeps it.
+    """
+
+    server_id: NonEmptyStr
+    tool_name: NonEmptyStr
+    first_seen: datetime
+
+
 class ToolExemption(_Model):
     """Operator approval of one exact tool descriptor despite a guard finding (ADR-0009).
 
@@ -493,6 +529,12 @@ class ToolExemption(_Model):
     server_id: NonEmptyStr
     tool_name: NonEmptyStr
     fingerprint: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+# E2-F3: the largest tool result the proxy accepts from an upstream, in bytes (policy
+# ``defaults.max_result_bytes``); a bigger one is replaced by the fixed upstream-failure error.
+DEFAULT_MAX_RESULT_BYTES = 4 * 1024 * 1024
+MAX_RESULT_BYTES_LIMIT = 64 * 1024 * 1024
 
 
 class GuardSettings(_Model):
@@ -756,6 +798,17 @@ class ProvenanceAssessment(_Model):
         return self
 
 
+class SecretEcho(_Model):
+    """An outgoing secret-shaped value that repeats one from a tool result (ADR-0022).
+
+    ``kind`` names the detector. It carries no value, digest or argument text. ``ledger_full``
+    marks a match made only because the ledger overflowed.
+    """
+
+    kind: NonEmptyStr
+    ledger_full: bool = False
+
+
 class ToolInspectionRecord(_Model):
     """A completed inspection of one exact descriptor under one detector configuration.
 
@@ -791,6 +844,86 @@ class Reason(_Model):
     code: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")]
     message: NonEmptyStr
     rule_id: str | None = None
+    # ADR-0023: the policy argument a scope reason is about. An argument *name* written by the
+    # operator in the policy, never a value from a call or a tool.
+    argument: Annotated[str, Field(min_length=1, max_length=128)] | None = None
+
+
+class FlowSettings(_Model):
+    """The ``[defaults]`` flow settings the pipeline needs (ADR-0024 sections 2, 3 and 7).
+
+    ``untrusted_flow`` is the verdict for a free-text sink call after an untrusted source
+    (``off`` disables the layer). ``flow_sinks`` may be narrowed only to exactly
+    ``send`` + ``high_impact``. ``flow_reads = "untrusted_servers"`` also makes a free-text
+    ``read`` call to a server with ``trust = "untrusted"`` a sink.
+    """
+
+    untrusted_flow: Literal["escalate", "block", "off"] = "escalate"
+    flow_sinks: frozenset[ImpactClass] = _DEFAULT_TAINT_IMPACTS
+    flow_reads: Literal["untrusted_servers", "off"] = "untrusted_servers"
+
+    @field_validator("flow_sinks")
+    @classmethod
+    def _sinks(cls, value: frozenset[ImpactClass]) -> frozenset[ImpactClass]:
+        if value not in (_DEFAULT_TAINT_IMPACTS, _NARROWEST_TAINT_IMPACTS):
+            raise ValueError("flow_sinks must be [write, send, high_impact] or [send, high_impact]")
+        return value
+
+
+class FlowTaint(StrEnum):
+    """Whether a session has seen an untrusted source (ADR-0024 sections 1 and 5).
+
+    Every value except ``CLEAN`` taints. ``LOCAL``: this proxy delivered an untrusted result.
+    ``SESSION``: the shared marker says another proxy or a client hook did. ``UNKNOWN``: the
+    state could not be read; it taints (fail closed).
+    """
+
+    CLEAN = "clean"
+    LOCAL = "local"
+    SESSION = "session"
+    UNKNOWN = "unknown"
+
+
+class FlowSource(_Model):
+    """One untrusted source this proxy delivered, for the approval prompt. No content."""
+
+    server_id: NonEmptyStr
+    tool_name: NonEmptyStr
+    seen_at: datetime
+
+
+class FlowAssessment(_Model):
+    """``state`` and, for ``LOCAL``, the most recent sources (newest first, at most 8)."""
+
+    state: FlowTaint
+    sources: tuple[FlowSource, ...] = Field(default=(), max_length=8)
+
+
+class FlowEvidence(_Model):
+    """What a ``flow.untrusted_to_sink`` approval prompt shows besides the call (ADR-0024 §4).
+
+    ``free_text`` names the sink's top-level free-text arguments; they come from the agent's
+    call, so they are untrusted and the prompt marks and bounds them. ``named`` names its
+    ``[[rules.sensitive]]`` arguments (operator-written). Not part of the approval basis: the
+    arguments and reason codes already are, and source ages change on a retry.
+    """
+
+    assessment: FlowAssessment
+    free_text: tuple[Annotated[str, Field(max_length=4096)], ...] = Field(default=(), max_length=64)
+    named: tuple[Annotated[str, Field(max_length=128)], ...] = Field(default=(), max_length=64)
+
+
+class SensitiveValue(_Model):
+    """One sensitive argument value of a call that the static policy does not pin (ADR-0023).
+
+    ``forms`` are its normalised forms (:func:`mcp_security_proxy.core.scope.forms`), never
+    empty. It is covered by a named or pinned value whose ``canonical`` form is in ``forms``. Held
+    in memory for the scope check only: never logged, stored or put in a reason.
+    """
+
+    argument: Annotated[str, Field(min_length=1, max_length=128)]
+    kind: SensitiveKind
+    forms: tuple[NonEmptyStr, ...] = Field(min_length=1)
 
 
 class Decision(_Model):

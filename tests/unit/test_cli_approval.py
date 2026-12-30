@@ -17,6 +17,9 @@ from mcp_security_proxy.escalation import ApprovalModeController, ElicitationApp
 POLICY = """
 version = 1
 
+[defaults]
+unknown_tool = "escalate"
+
 [[rules]]
 id = "ask"
 server = "fs"

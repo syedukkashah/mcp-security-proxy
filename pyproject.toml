@@ -52,6 +52,10 @@ dev = [
 eval = [
     "agentdojo==0.1.35",
     "matplotlib>=3.9",
+    # Phase-6 open-weight target backend (plan phase-6-openweight-targets): the OpenAI SDK drives
+    # an OpenRouter model in process. Imported lazily by eval/llm/openrouter.py; never in CI or
+    # the base install (mcp is already a core dependency).
+    "openai>=1.40,<2",
 ]
 
 [tool.uv]

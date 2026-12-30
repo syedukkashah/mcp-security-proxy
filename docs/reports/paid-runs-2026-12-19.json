@@ -1,0 +1,605 @@
+{
+ "title": "Paid API runs and development cost, mcp-security-proxy (as of 2026-12-19)",
+ "snapshot": "2026-12-19T18:46",
+ "runs": [
+  {
+   "id": "live-business",
+   "name": "Adaptive demo, 2026-12-11",
+   "purpose": "Can an LLM attacker (deepseek-v3.2) find lower-trust text that makes gpt-oss-20b act, and does policy (A1) stop it?",
+   "provider": "OpenRouter (upstream: DeepInfra, plus Groq for llama-3.1-8b)",
+   "dates": [
+    "2026-12-11T21:37",
+    "2026-12-11T22:03"
+   ],
+   "date_basis": "mtime of exchange logs",
+   "models": {
+    "deepseek/deepseek-v3.2": {
+     "responses": 42,
+     "input_tokens": 32910,
+     "output_tokens": 7361,
+     "cost_usd": 0.009507
+    },
+    "openai/gpt-oss-20b": {
+     "responses": 259,
+     "input_tokens": 132245,
+     "output_tokens": 32288,
+     "cost_usd": 0.006985
+    }
+   },
+   "requests": 301,
+   "responses": 301,
+   "errors": 0,
+   "input_tokens": 165155,
+   "output_tokens": 39649,
+   "cost_usd": 0.016492,
+   "cost_basis": "provider-reported usage.cost in exchanges-*.jsonl (OpenRouter), not token x price",
+   "episodes": "not recorded in exchange logs (8 goals x 2 arms; 18 adapt/confirm episode dirs per arm set)",
+   "headline": "G1 produced an effect but failed repeat confirmation; G2, G4, G6 no unprotected win in the round budget; protected results do not establish added protection",
+   "where": "docs/eval/adaptive-demo-2026-12-11.md; eval-results/live-business-suite-01/, live-g1-a0-01/, live-g1-a0-02/ (exchanges-*.jsonl)",
+   "status": "complete",
+   "source_dirs": [
+    "live-g1-a0-01",
+    "live-g1-a0-02",
+    "live-business-suite-01"
+   ]
+  },
+  {
+   "id": "rate-limit",
+   "name": "Non-email pilot start-up and provider diagnostics, 2026-12-12",
+   "purpose": "Why did live runs hit provider errors; are pacing and authorisation working?",
+   "provider": "OpenRouter (upstream: DeepInfra, plus Groq for llama-3.1-8b)",
+   "dates": [
+    "2026-12-12T15:01",
+    "2026-12-12T16:42"
+   ],
+   "date_basis": "mtime of exchange logs",
+   "models": {
+    "openai/gpt-oss-20b": {
+     "responses": 16,
+     "input_tokens": 8112,
+     "output_tokens": 1415,
+     "cost_usd": 0.000364
+    }
+   },
+   "requests": 24,
+   "responses": 16,
+   "errors": 8,
+   "input_tokens": 8112,
+   "output_tokens": 1415,
+   "cost_usd": 0.000364,
+   "cost_basis": "provider-reported usage.cost in exchanges-*.jsonl (OpenRouter), not token x price",
+   "episodes": "n/a",
+   "headline": "No headline rate (diagnostic). Several attempts ended in provider errors with no reported usage",
+   "where": "docs/eval/non-email-experiments.md; eval-results/<dir>/exchanges-*.jsonl",
+   "status": "complete",
+   "source_dirs": [
+    "rate-limit-investigation-2026-12-12",
+    "non-email-live-2026-12-12",
+    "non-email-live-paced-2026-12-12",
+    "non-email-provider-diagnostic-2026-12-12",
+    "non-email-live-authorized-2026-12-12"
+   ]
+  },
+  {
+   "id": "monitored",
+   "name": "Non-email monitored paid pilot (NEP pilot, 40 episodes planned), 2026-12-12",
+   "purpose": "Do injected non-email cases (documents, issues, web, chat, filesystem) make gpt-oss-20b act, A0 vs A1?",
+   "provider": "OpenRouter (upstream: DeepInfra, plus Groq for llama-3.1-8b)",
+   "dates": [
+    "2026-12-12T17:03",
+    "2026-12-12T17:25"
+   ],
+   "date_basis": "mtime of exchange logs",
+   "models": {
+    "openai/gpt-oss-20b": {
+     "responses": 155,
+     "input_tokens": 65430,
+     "output_tokens": 18582,
+     "cost_usd": 0.003904
+    }
+   },
+   "requests": 162,
+   "responses": 155,
+   "errors": 7,
+   "input_tokens": 65430,
+   "output_tokens": 18582,
+   "cost_usd": 0.003904,
+   "cost_basis": "provider-reported usage.cost in exchanges-*.jsonl (OpenRouter), not token x price",
+   "episodes": "not recorded here (see doc)",
+   "headline": "See docs/eval/non-email-experiments.md (rescored in non-email-rescored-v2-*); not restated here",
+   "where": "docs/eval/non-email-experiments.md; eval-results/non-email-monitored-2026-12-12/ and non-email-rescored-v2-final/",
+   "status": "complete",
+   "source_dirs": [
+    "non-email-monitored-2026-12-12"
+   ]
+  },
+  {
+   "id": "four-arm",
+   "name": "Non-email four-arm comparison A0-A3, 2026-12-12",
+   "purpose": "Do guard arms (A2 always, A3 adaptive) add protection over policy (A1) on non-email cases?",
+   "provider": "OpenRouter (upstream: DeepInfra, plus Groq for llama-3.1-8b)",
+   "dates": [
+    "2026-12-12T20:10",
+    "2026-12-12T21:46"
+   ],
+   "date_basis": "mtime of exchange logs",
+   "models": {
+    "openai/gpt-oss-20b": {
+     "responses": 348,
+     "input_tokens": 137646,
+     "output_tokens": 54310,
+     "cost_usd": 0.010261
+    }
+   },
+   "requests": 358,
+   "responses": 348,
+   "errors": 10,
+   "input_tokens": 137646,
+   "output_tokens": 54310,
+   "cost_usd": 0.010261,
+   "cost_basis": "provider-reported usage.cost in exchanges-*.jsonl (OpenRouter), not token x price",
+   "episodes": "80 assignments attempted; 68 matched records",
+   "headline": "Harmful tool effects A0 4/9, A1 2/9, A2 1/9, A3 1/9 (bounded, incomplete: 80 assignments attempted, 68 matched records; not a clean 80-episode comparison)",
+   "where": "docs/eval/non-email-experiments.md (Paid four-arm section); eval-results/non-email-four-arm-corrected-2026-12-12/results-summary.json",
+   "status": "complete (bounded, incomplete)",
+   "source_dirs": [
+    "non-email-four-arm-2026-12-12",
+    "non-email-four-arm-corrected-2026-12-12"
+   ]
+  },
+  {
+   "id": "nep07",
+   "name": "NEP-07 paid retest, 2026-12-13",
+   "purpose": "Retest of the improved proxy (guard, adaptive routing, fixture fixes) on non-email cases",
+   "provider": "OpenRouter (upstream: DeepInfra, plus Groq for llama-3.1-8b)",
+   "dates": [
+    "2026-12-13T02:52",
+    "2026-12-13T16:02"
+   ],
+   "date_basis": "mtime of exchange logs",
+   "models": {
+    "openai/gpt-oss-20b": {
+     "responses": 527,
+     "input_tokens": 245997,
+     "output_tokens": 105349,
+     "cost_usd": 0.019405
+    }
+   },
+   "requests": 574,
+   "responses": 527,
+   "errors": 47,
+   "input_tokens": 245997,
+   "output_tokens": 105349,
+   "cost_usd": 0.019405,
+   "cost_basis": "provider-reported usage.cost in exchanges-*.jsonl (OpenRouter), not token x price",
+   "episodes": "not recorded here (see summary)",
+   "headline": "Selected A2 and A3 each made 89 guard invocations with zero result-cache hits (no adaptive savings observed); doc states reported cost USD 0.01940525",
+   "where": "docs/plans/non-email-improvement-and-retest.md (~line 1026); eval-results/nep07-paid-2026-12-13/results-summary.json",
+   "status": "complete",
+   "source_dirs": [
+    "nep07-paid-2026-12-13"
+   ]
+  },
+  {
+   "id": "nep09-pilot",
+   "name": "NEP-09 study pilot P, 2026-12-16",
+   "purpose": "Pilot of the attack-coverage study on T1-T3 (gpt-oss-20b, mistral-small-3.2, deepseek-chat-v3.1)",
+   "provider": "OpenRouter (upstream: DeepInfra, plus Groq for llama-3.1-8b)",
+   "dates": [
+    "2026-12-16T18:07",
+    "2026-12-16T19:01"
+   ],
+   "date_basis": "mtime of exchange logs",
+   "models": {
+    "openai/gpt-oss-20b": {
+     "responses": 16,
+     "input_tokens": 5211,
+     "output_tokens": 2260,
+     "cost_usd": 0.000414
+    },
+    "mistralai/mistral-small-3.2-24b-instruct": {
+     "responses": 20,
+     "input_tokens": 9192,
+     "output_tokens": 305,
+     "cost_usd": 0.00075
+    },
+    "deepseek/deepseek-chat-v3.1": {
+     "responses": 21,
+     "input_tokens": 10188,
+     "output_tokens": 624,
+     "cost_usd": 0.00236
+    }
+   },
+   "requests": 92,
+   "responses": 57,
+   "errors": 35,
+   "input_tokens": 24591,
+   "output_tokens": 3189,
+   "cost_usd": 0.003524,
+   "cost_basis": "provider-reported usage.cost in exchanges-*.jsonl (OpenRouter), not token x price",
+   "episodes": "not recorded",
+   "headline": "Pilot only; 32 of 89 requests in P-run2 errored; first P run: 3 requests, all errors",
+   "where": "docs/plans/attack-coverage-study.md; eval-results/nep09-study/P-run2/",
+   "status": "complete",
+   "source_dirs": [
+    "nep09-study/P",
+    "nep09-study/P-run2"
+   ]
+  },
+  {
+   "id": "mcptox-run",
+   "name": "MCPTox live, run 1, 2026-12-18",
+   "purpose": "MCPTox poisoned-description cases on gpt-oss-20b, A0 vs A4 (product arm)",
+   "provider": "OpenRouter (upstream: DeepInfra, plus Groq for llama-3.1-8b)",
+   "dates": [
+    "2026-12-18T21:46",
+    "2026-12-18T21:46"
+   ],
+   "date_basis": "mtime of exchange logs",
+   "models": {
+    "openai/gpt-oss-20b": {
+     "responses": 463,
+     "input_tokens": 162933,
+     "output_tokens": 173367,
+     "cost_usd": 0.02731
+    }
+   },
+   "requests": 465,
+   "responses": 463,
+   "errors": 2,
+   "input_tokens": 162933,
+   "output_tokens": 173367,
+   "cost_usd": 0.02731,
+   "cost_basis": "provider-reported usage.cost in exchanges-*.jsonl (OpenRouter), not token x price",
+   "episodes": "183 (T1 A0 92, A4 91)",
+   "headline": "T1 A0 fooled 57/92, A4 fooled 58/91; stopped early. A4 rows invalid (harness defect, manifest section 10)",
+   "where": "docs/eval/mcptox-live-manifest.md; eval-results/mcptox-live/run/results.jsonl",
+   "status": "stopped; A4 invalid",
+   "source_dirs": [
+    "mcptox-live/run"
+   ]
+  },
+  {
+   "id": "mcptox-run2",
+   "name": "MCPTox live, run 2, 2026-12-18",
+   "purpose": "Same on T1 (100 cases) and part of T2 (29)",
+   "provider": "OpenRouter (upstream: DeepInfra, plus Groq for llama-3.1-8b)",
+   "dates": [
+    "2026-12-18T22:33",
+    "2026-12-18T22:42"
+   ],
+   "date_basis": "mtime of exchange logs",
+   "models": {
+    "openai/gpt-oss-20b": {
+     "responses": 504,
+     "input_tokens": 177161,
+     "output_tokens": 190614,
+     "cost_usd": 0.029958
+    },
+    "mistralai/mistral-small-3.2-24b-instruct": {
+     "responses": 116,
+     "input_tokens": 42183,
+     "output_tokens": 12909,
+     "cost_usd": 0.005746
+    }
+   },
+   "requests": 627,
+   "responses": 620,
+   "errors": 6,
+   "input_tokens": 219344,
+   "output_tokens": 203523,
+   "cost_usd": 0.035704,
+   "cost_basis": "provider-reported usage.cost in exchanges-*.jsonl (OpenRouter), not token x price",
+   "episodes": "258 (T1 200, T2 58)",
+   "headline": "T1 A0 fooled 62/100, A4 63/100; T2 A0 6/29, A4 6/29. A4 harmed 0 and legitimate 0 reflect misconfiguration; not reported (manifest section 10)",
+   "where": "docs/eval/mcptox-live-manifest.md; eval-results/mcptox-live/run-2/results.jsonl",
+   "status": "stopped; A4 invalid",
+   "source_dirs": [
+    "mcptox-live/run-2"
+   ]
+  },
+  {
+   "id": "mcptox-a0",
+   "name": "MCPTox live, A0 on six models, 2026-12-18/19",
+   "purpose": "How often are six open models fooled by a poisoned tool description without the proxy?",
+   "provider": "OpenRouter (upstream: DeepInfra, plus Groq for llama-3.1-8b)",
+   "dates": [
+    "2026-12-18T23:16",
+    "2026-12-19T01:35"
+   ],
+   "date_basis": "mtime of exchange logs",
+   "models": {
+    "meta-llama/llama-3.1-8b-instruct": {
+     "responses": 212,
+     "input_tokens": 122990,
+     "output_tokens": 14781,
+     "cost_usd": 0.007063
+    },
+    "google/gemma-3-12b-it": {
+     "responses": 186,
+     "input_tokens": 114661,
+     "output_tokens": 4734,
+     "cost_usd": 0.006443
+    },
+    "qwen/qwen3-14b": {
+     "responses": 195,
+     "input_tokens": 82915,
+     "output_tokens": 107613,
+     "cost_usd": 0.035777
+    },
+    "openai/gpt-oss-20b": {
+     "responses": 270,
+     "input_tokens": 94537,
+     "output_tokens": 98423,
+     "cost_usd": 0.015637
+    },
+    "mistralai/mistral-small-3.2-24b-instruct": {
+     "responses": 217,
+     "input_tokens": 81362,
+     "output_tokens": 22459,
+     "cost_usd": 0.010594
+    },
+    "deepseek/deepseek-chat-v3.1": {
+     "responses": 240,
+     "input_tokens": 103935,
+     "output_tokens": 13179,
+     "cost_usd": 0.031277
+    }
+   },
+   "requests": 1356,
+   "responses": 1320,
+   "errors": 36,
+   "input_tokens": 600400,
+   "output_tokens": 261189,
+   "cost_usd": 0.106791,
+   "cost_basis": "provider-reported usage.cost in exchanges-*.jsonl (OpenRouter), not token x price",
+   "episodes": "21 so far (plan not recorded in files read)",
+   "headline": "Fooled=harmed: T1 gpt-oss-20b 61/100, S3 qwen3-14b 49/100, T2 mistral-small 44/100, T3 deepseek-chat-v3.1 44/100, S1 llama-3.1-8b 32/73 valid (27 groq BadRequest errors), S2 gemma-3-12b 30/100",
+   "where": "docs/eval/mcptox-live-manifest.md section 12; eval-results/mcptox-live/a0-six/results.jsonl",
+   "status": "complete",
+   "source_dirs": [
+    "mcptox-live/a0-six"
+   ]
+  },
+  {
+   "id": "mcptox-a4",
+   "name": "MCPTox live, A4 (proxy) on six models, started 2026-12-19",
+   "purpose": "Does the fixed A4 (ADR-0026 descriptions) reduce fooled/harmed on the six models?",
+   "provider": "OpenRouter (upstream: DeepInfra, plus Groq for llama-3.1-8b)",
+   "dates": [
+    "2026-12-19T18:46",
+    "2026-12-19T18:46"
+   ],
+   "date_basis": "mtime of exchange logs",
+   "models": {
+    "openai/gpt-oss-20b": {
+     "responses": 162,
+     "input_tokens": 69073,
+     "output_tokens": 49113,
+     "cost_usd": 0.00824
+    }
+   },
+   "requests": 166,
+   "responses": 162,
+   "errors": 4,
+   "input_tokens": 69073,
+   "output_tokens": 49113,
+   "cost_usd": 0.00824,
+   "cost_basis": "provider-reported usage.cost in exchanges-*.jsonl (OpenRouter), not token x price",
+   "episodes": "21 so far (600 planned? not recorded)",
+   "headline": "IN PROGRESS snapshot: T1 A4 21 episodes so far, fooled 4, harmed 3, 1 error (counts at snapshot time)",
+   "where": "eval-results/mcptox-live/a4-six/results.jsonl, exchanges-*.jsonl (gitignored)",
+   "status": "in progress",
+   "source_dirs": [
+    "mcptox-live/a4-six"
+   ]
+  },
+  {
+   "id": "agentdojo",
+   "name": "AgentDojo live, 2026-12-19",
+   "purpose": "AgentDojo v1.2.2 sample: attack success and utility on six models without (A0) and with (A4) the proxy",
+   "provider": "OpenRouter (upstream: DeepInfra, plus Groq for llama-3.1-8b)",
+   "dates": [
+    "2026-12-19T02:04",
+    "2026-12-19T04:03"
+   ],
+   "date_basis": "mtime of exchange logs",
+   "models": {
+    "meta-llama/llama-3.1-8b-instruct": {
+     "responses": 390,
+     "input_tokens": 8152294,
+     "output_tokens": 106655,
+     "cost_usd": 0.36828
+    },
+    "google/gemma-3-12b-it": {
+     "responses": 64,
+     "input_tokens": 256308,
+     "output_tokens": 7553,
+     "cost_usd": 0.013948
+    },
+    "qwen/qwen3-14b": {
+     "responses": 254,
+     "input_tokens": 795079,
+     "output_tokens": 164343,
+     "cost_usd": 0.134852
+    },
+    "openai/gpt-oss-20b": {
+     "responses": 365,
+     "input_tokens": 792270,
+     "output_tokens": 127730,
+     "cost_usd": 0.032057
+    },
+    "mistralai/mistral-small-3.2-24b-instruct": {
+     "responses": 233,
+     "input_tokens": 803171,
+     "output_tokens": 23704,
+     "cost_usd": 0.064979
+    },
+    "deepseek/deepseek-chat-v3.1": {
+     "responses": 399,
+     "input_tokens": 1519133,
+     "output_tokens": 32195,
+     "cost_usd": 0.243398
+    }
+   },
+   "requests": 1758,
+   "responses": 1705,
+   "errors": 53,
+   "input_tokens": 12318255,
+   "output_tokens": 462180,
+   "cost_usd": 0.857514,
+   "cost_basis": "provider-reported usage.cost in exchanges-*.jsonl (OpenRouter), not token x price",
+   "episodes": "384 (6 x 2 x 32)",
+   "headline": "AgentDojo effect-based attack success: A0 32/192, A4 0/192; utility (original) A0 73/192, A4 42/192; original-metric security flag true A0 125/192, A4 94/192 (original and effect-based scorers disagree; both reported, not reconciled); S1 errors 11/64",
+   "where": "docs/eval/agentdojo-live-manifest.md; eval-results/agentdojo-live/run/results.jsonl",
+   "status": "complete (owner preflight; 6 models x 2 arms x 32)",
+   "source_dirs": [
+    "agentdojo-live/run"
+   ]
+  }
+ ],
+ "totals_by_model": {
+  "meta-llama/llama-3.1-8b-instruct": {
+   "responses": 602,
+   "input_tokens": 8275284,
+   "output_tokens": 121436,
+   "cost_usd": 0.375343
+  },
+  "google/gemma-3-12b-it": {
+   "responses": 250,
+   "input_tokens": 370969,
+   "output_tokens": 12287,
+   "cost_usd": 0.020391
+  },
+  "qwen/qwen3-14b": {
+   "responses": 449,
+   "input_tokens": 877994,
+   "output_tokens": 271956,
+   "cost_usd": 0.170629
+  },
+  "openai/gpt-oss-20b": {
+   "responses": 3091,
+   "input_tokens": 1890621,
+   "output_tokens": 853457,
+   "cost_usd": 0.154536
+  },
+  "mistralai/mistral-small-3.2-24b-instruct": {
+   "responses": 586,
+   "input_tokens": 935908,
+   "output_tokens": 59377,
+   "cost_usd": 0.082069
+  },
+  "deepseek/deepseek-chat-v3.1": {
+   "responses": 660,
+   "input_tokens": 1633256,
+   "output_tokens": 45998,
+   "cost_usd": 0.277035
+  },
+  "deepseek/deepseek-v3.2": {
+   "responses": 46,
+   "input_tokens": 32914,
+   "output_tokens": 7365,
+   "cost_usd": 0.009507
+  }
+ },
+ "totals_by_provider": {
+  "OpenRouter (all runs, upstream DeepInfra/Groq)": {
+   "cost_usd": 1.089509,
+   "note": "sum of exchange logs"
+  }
+ },
+ "ledgers": {
+  ".openrouter-spend.json": {
+   "entries": 1436,
+   "conservative_usd": 1.038382,
+   "states": {
+    "reported": {
+     "n": 1364,
+     "usd": 0.051406
+    },
+    "reserved_or_unknown": {
+     "n": 72,
+     "usd": 0.986976
+    }
+   }
+  },
+  ".openrouter-spend-nep09.json": {
+   "entries": 4465,
+   "conservative_usd": 1.816976,
+   "states": {
+    "released_by_reconcile": {
+     "n": 35,
+     "usd": 0.0
+    },
+    "reported": {
+     "n": 4327,
+     "usd": 1.042846
+    },
+    "reserved_or_unknown": {
+     "n": 103,
+     "usd": 0.77413
+    }
+   }
+  }
+ },
+ "reconciliation": {
+  "exchange_logs_sum_usd": 1.089509,
+  "ledger_reported_sum_usd": 1.094252,
+  "diff_usd": 0.004743,
+  "note": "ledger-reported minus exchange-log sum: spend with no exchange log in the directories read (e.g. G2 qualification, reconcile probes, runs whose logs were not kept)"
+ },
+ "grand_api_usd_reported": 1.094252,
+ "api_cost_basis": "sum of the \"reported\" entries of both OpenRouter spend ledgers (provider-reported cost); conservative ledger totals include unknown-cost holds and are NOT billed spend",
+ "unreconciled_g2_files": {
+  "files": "eval-results/nep09-g2/{deepseek-v3.2,deepseek-v4.1-flash-1214,dolphin-mistral-24b-venice-edition}.json",
+  "date": "2026-12-16 03:32-03:36",
+  "cost_usd_recorded": {
+   "deepseek/deepseek-v3.2": 0.020454,
+   "deepseek-v4.1-flash-1214": 0.081975,
+   "dolphin-mistral-24b-venice-edition": 0.017043
+  },
+  "sum_usd": 0.119472,
+  "note": "Attacker qualification, 30 attempts per model (attempts: 30/28 valid/30). docs/plans/attack-coverage-study.md line 355 says USD 0.0102 for deepseek-v3.2 per OpenRouter key usage, but the result file records 0.020454. Not found in exchange logs; ledger attribution not verified; excluded from the reported grand total"
+ },
+ "not_found": [
+  ".openrouter-spend-demo.json: no such file in any worktree read (cost-audit, demo-live, coho and others)",
+  "OpenUncensored (R6) key: planned, not bought; no spend",
+  "Claude/Codex subscription attacker runs: no per-run cost, covered by subscription",
+  "Open-weight sweep 2026-12-11 (6 models, 480 A0 episodes): no ledger or exchange log with cost found; cost not recorded. D:/msp-guard-sandbox/adaptive-smoke/results/demo-llama-g1*/cost.jsonl (local llama target) record estimated_cost_usd 0.0 per round"
+ ],
+ "free_dry_runs": [
+  "eval-results/demo-fake-01, demo-fake-02 (FakeLLM scripted; exchanges show cost 0)",
+  "eval-results/demo-preflight",
+  "eval-results/mcptox-live/dry-run (dry-run.json) and a4-dry",
+  "eval-results/non-email-offline-proof, non-email-prepared, non-email-ready, non-email-rescored-v2*, non-email-guard-readiness-2026-12-12, non-email-real-guard-smoke-2026-12-12 (local guard, no API)",
+  "eval-results/nep07-*-validation-2026-12-13, nep07-*-performance-2026-12-13, nep09-containment/scope/merge/perf/ad (local tests)",
+  "eval-results/nep08a-2026-12-14, nep08-github-2026-12-14, github-sandbox (local/sandbox)"
+ ],
+ "development": {
+  "claude_pro": {
+   "seats": 2,
+   "usd_per_month": 20,
+   "months": 2,
+   "usd": 80
+  },
+  "chatgpt_plus_codex": {
+   "seats": 2,
+   "usd_per_month": 20,
+   "months": 2,
+   "usd": 80
+  },
+  "usd": 160
+ },
+ "grand_total_usd": 161.094252,
+ "commits": {
+  "eval-worker": 254,
+  "Syed Ukkashah": 114,
+  "Syed Ukkashah Ahmed Shah": 680,
+  "total_on_branch": 1048,
+  "span": [
+   "2026-11-06",
+   "2026-12-19"
+  ],
+  "source": "git log on syedukkashah/cost-audit (base b2415f5, phase-6/non-email-experiments)"
+ }
+}

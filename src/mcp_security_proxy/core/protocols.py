@@ -17,7 +17,7 @@ therefore ``async`` as well.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
@@ -31,14 +31,20 @@ from mcp_security_proxy.core.models import (
     Decision,
     DecisionContext,
     EscalationCode,
+    FlowAssessment,
+    FlowEvidence,
     ImpactClass,
     IntentState,
+    MetadataFindings,
     NonEmptyStr,
+    PinnedTool,
     ProvenanceAssessment,
     ProvenanceEvidence,
     Reason,
     RouteAction,
+    SecretEcho,
     SecurityEvent,
+    SensitiveValue,
     ToolCall,
     ToolDescriptor,
     ToolInspectionRecord,
@@ -59,6 +65,7 @@ __all__ = [
     "Approver",
     "CarriedAnswer",
     "EventSink",
+    "FlowState",
     "Guard",
     "GuardBusyError",
     "GuardError",
@@ -67,6 +74,7 @@ __all__ = [
     "IdentityStore",
     "InspectionStore",
     "IntentSource",
+    "MetadataScanner",
     "Policy",
     "ResultMarker",
     "RouteAction",
@@ -99,6 +107,64 @@ class Policy(Protocol):
         """
         ...
 
+    def sensitive_values(self, call: ToolCall) -> tuple[SensitiveValue, ...]:
+        """Sensitive argument values of ``call`` that no matching rule pins (ADR-0023 §3).
+
+        One entry per string value of a ``[[rules.sensitive]]`` argument of every rule that
+        matches ``call``, unless the ``canonical`` form of one of that declaration's static
+        ``values`` is among its forms. A missing, non-string or unjudgeable value is not returned:
+        ``evaluate_call``
+        blocks it (``policy.sensitive_unjudgeable``). Empty for a policy without declarations.
+        """
+        ...
+
+    def sensitive_arguments(self, call: ToolCall) -> frozenset[str]:
+        """Argument names declared in ``[[rules.sensitive]]`` of every rule matching ``call``.
+
+        ADR-0024 section 2: these arguments are judged by the scope layer, so they are not free
+        text for the flow layer. Empty for a policy without declarations.
+        """
+        ...
+
+    def server_trust(self, server_id: str) -> Literal["trusted", "untrusted"]:
+        """The server's ``trust`` (ADR-0005); ``untrusted`` for a server the policy omits."""
+        ...
+
+    def result_trust(self, call: ToolCall) -> Literal["trusted", "untrusted"]:
+        """Whether ``call``'s result is an untrusted source (ADR-0024 section 1).
+
+        ``untrusted`` when the server is untrusted, when any matching rule sets
+        ``output = "untrusted"``, or when a matching rule leaves ``output`` unset (or none
+        matches) and ``defaults.unmarked_output = "untrusted"``. ``trusted`` only when every
+        matching rule sets ``output = "trusted"`` (or leaves it unset under
+        ``unmarked_output = "trusted"``) and the server is trusted.
+        """
+        ...
+
+    def descriptions(self, server_id: str) -> Literal["server", "schema"]:
+        """How the server's tool descriptions reach the agent (ADR-0024 section 9).
+
+        The server's ``descriptions`` setting, or by default ``schema`` for an untrusted server
+        and ``server`` for a trusted one.
+        """
+        ...
+
+    def unreviewed_description(self) -> Literal["neutral", "forward"]:
+        """``defaults.unreviewed_description`` (ADR-0026): how unreviewed tools are listed."""
+        ...
+
+
+class ReviewStatus(Protocol):
+    """Owner-reviewed tool descriptions (ADR-0026)."""
+
+    def is_reviewed(self, descriptor: ToolDescriptor) -> bool:
+        """True only if the owner released this exact fingerprint; raises if unreadable."""
+        ...
+
+    def note_pending(self, descriptor: ToolDescriptor) -> None:
+        """Record an unreviewed descriptor so the owner can review it later."""
+        ...
+
 
 class IdentityStore(Protocol):
     """Tool-identity pinning (trust on first use)."""
@@ -113,7 +179,17 @@ class IdentityStore(Protocol):
         ...
 
     def repin(self, descriptor: ToolDescriptor) -> None:
-        """Explicitly accept a descriptor's current fingerprint as its new pin."""
+        """Explicitly accept a descriptor's current fingerprint as its new pin.
+
+        An existing pin keeps its ``first_seen`` time (ADR-0021).
+        """
+        ...
+
+    def pinned_tools(self) -> tuple[PinnedTool, ...]:
+        """Every recorded pin, for cross-server name checks (ADR-0021).
+
+        Reads a fresh snapshot. Implementations raise on an unreadable or corrupt store.
+        """
         ...
 
 
@@ -308,6 +384,8 @@ class ApprovalSubject(_Model):
     decision: Decision
     descriptor_fingerprint: Annotated[str, Field(pattern=_SHA256_HEX)] | None
     provenance_evidence: tuple[ProvenanceEvidence, ...] = ()
+    # ADR-0024 section 4: set only for a flow escalation; excluded from ``basis``.
+    flow: FlowEvidence | None = None
 
     @model_validator(mode="after")
     def _escalated(self) -> ApprovalSubject:
@@ -342,6 +420,27 @@ class DestinationProvenance(Protocol):
     def observe_result(self, call: ToolCall, result: ToolResult, ctx: DecisionContext) -> None: ...
     def assess(self, call: ToolCall, ctx: DecisionContext) -> ProvenanceAssessment: ...
     def close(self) -> None: ...
+
+
+class FlowState(Protocol):
+    """Per-session untrusted-flow state (ADR-0024 sections 1, 3 and 5). Never raises.
+
+    ``mark`` records that this proxy delivered an untrusted source: in memory, and in the shared
+    session marker when the session is linked (ADR-0013 section 4). ``assess`` reports the
+    state before a sink call. Only ``CLEAN`` means untainted; an unreadable shared marker is
+    ``UNKNOWN`` unless this proxy is itself tainted. A missing marker is not an error. No
+    content, argument or result text is held or written.
+    """
+
+    def mark(self, server_id: str, tool_name: str, ctx: DecisionContext) -> None: ...
+    def assess(self, ctx: DecisionContext) -> FlowAssessment: ...
+
+
+class SecretTaint(Protocol):
+    """Per-session ledger of secret-shaped values seen in tool results (ADR-0022)."""
+
+    def record(self, result: ToolResult) -> bool: ...
+    def echo(self, arguments: object) -> SecretEcho | None: ...
 
 
 class ApprovalForm(_Model):
@@ -478,4 +577,36 @@ class IntentSource(Protocol):
 
     def assess(self, call: ToolCall, ctx: DecisionContext) -> IntentState:
         """Whether ``call`` names a destination the user's recorded prompts did not."""
+        ...
+
+    def unnamed(
+        self, values: Sequence[SensitiveValue], ctx: DecisionContext
+    ) -> tuple[SensitiveValue, ...] | None:
+        """The ``values`` the user's recorded request did not name (ADR-0023 section 2).
+
+        ``None`` when there is no usable record (the same cases as ``ABSENT``). A value is named
+        when one of its forms equals the ``canonical`` form of a value recorded from the request
+        (record only canonical forms, never suffixes). Never raises.
+        """
+        ...
+
+    def observe_result(self, call: ToolCall, texts: Sequence[str], ctx: DecisionContext) -> None:
+        """Add the values named in a settled non-read call's result to the session scope.
+
+        ADR-0023 amendment 2026-12-16: the pipeline calls this only for a call whose impact is
+        not ``read``, that was dispatched with its scope settled (named, pinned or approved),
+        and whose result was not quarantined or withheld. A value that ``call``'s own arguments
+        also name is not added: a result echoing its arguments (a posted comment body) would
+        otherwise turn the agent's possibly injected free text into scope. If the arguments
+        cannot be read whole, nothing is added. Kept in memory only, bounded, and consulted by
+        :meth:`unnamed`. Never raises.
+        """
+        ...
+
+
+class MetadataScanner(Protocol):
+    """Deterministic scan of a tool descriptor's metadata strings (ADR-0021 section 1)."""
+
+    def scan(self, texts: Sequence[str], other_server_tools: Collection[str]) -> MetadataFindings:
+        """Report which detectors fired; ``other_server_tools`` are other servers' pinned names."""
         ...

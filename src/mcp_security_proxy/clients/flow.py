@@ -45,6 +45,7 @@ from mcp_security_proxy.clients.diff import masked_diff
 from mcp_security_proxy.clients.display import (
     escape,
     escape_line,
+    lookalike_lines,
     masked_view,
     render_discover,
     render_entry,
@@ -328,11 +329,18 @@ def _load_state(ctx: FlowContext, out: Prompter) -> ProtectedState | None:
 # --- discover --------------------------------------------------------------------------------
 
 
+def _report_lookalikes(out: Prompter, scan: _Scan) -> None:
+    lines = lookalike_lines(entry.name for doc in scan.documents for entry in doc.entries)
+    if lines:
+        out.write("\n".join(lines) + "\n")
+
+
 def discover(ctx: FlowContext, out: Prompter) -> int:
     """List every configuration file and server entry, masked and escaped. Writes nothing."""
     state = _load_state(ctx, out)
     scan = _scan(ctx, state if state is not None else ProtectedState())
     out.write(render_discover(scan.documents))
+    _report_lookalikes(out, scan)
     _report_project_options(out, scan)
     _report_unreadable(out, scan)
     return EXIT_OK

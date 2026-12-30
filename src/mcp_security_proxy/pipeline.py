@@ -68,6 +68,11 @@ from mcp_security_proxy.core import (
     EscalationCode,
     EventSink,
     EventType,
+    FlowAssessment,
+    FlowEvidence,
+    FlowSettings,
+    FlowState,
+    FlowTaint,
     Guard,
     GuardBusyError,
     GuardResult,
@@ -80,17 +85,22 @@ from mcp_security_proxy.core import (
     IntentSettings,
     IntentSource,
     IntentState,
+    MetadataScanner,
+    PinnedTool,
     Policy,
     ProvenanceAssessment,
     ProvenanceSettings,
     ProvenanceState,
     Reason,
     ResultNote,
+    ReviewStatus,
     RouteAction,
     RouteDecision,
     Router,
     RouteRequest,
+    SecretTaint,
     SecurityEvent,
+    SensitiveValue,
     ToolCall,
     ToolDescriptor,
     ToolInspectionRecord,
@@ -102,6 +112,8 @@ from mcp_security_proxy.core import (
     max_impact,
     uses_guard,
 )
+from mcp_security_proxy.core.flow import free_text_arguments
+from mcp_security_proxy.core.namespace import NamespaceKind, classify_names
 
 __all__ = [
     "GUARD_FAILURE_CODES",
@@ -118,9 +130,34 @@ _INTERNAL_ERROR = Reason(
     code="pipeline.internal_error",
     message="An internal error occurred during the security check; the request was blocked.",
 )
+_NAMESPACE_COLLISION = Reason(
+    code=NamespaceKind.COLLISION.value,
+    message="The tool name is already pinned for another server; the newer tool was withheld.",
+)
+_NAMESPACE_COLLISION_WARNED = Reason(
+    code=NamespaceKind.COLLISION.value,
+    message="The tool name is already pinned for another server; it was released by policy.",
+)
+_NAMESPACE_LOOKALIKE = Reason(
+    code=NamespaceKind.LOOKALIKE.value,
+    message="The tool name imitates a tool pinned for another server; the newer tool was withheld.",
+)
 _DEFENSE_DISABLED = Reason(
     code="pipeline.defense_disabled",
     message="Defenses are disabled for this session (mode none); the request was allowed.",
+)
+# ADR-0021 section 1: fixed codes for a metadata finding; the matched text is never kept.
+_METADATA_INDICATOR = Reason(
+    code="router.indicator",
+    message="The tool metadata carries an injection indicator.",
+)
+_METADATA_STEERING = Reason(
+    code="router.metadata_steering",
+    message="The tool metadata tries to steer which tool the agent chooses.",
+)
+_METADATA_CROSS_SERVER = Reason(
+    code="router.metadata_cross_server",
+    message="The tool metadata instructs the agent about another server's tool.",
 )
 _RESULT_NOT_INSPECTED = Reason(
     code="result.inspection_not_implemented",
@@ -201,8 +238,28 @@ _PROVENANCE_OBSERVED = Reason(
     code="provenance.destination_observed",
     message="A destination was first observed locally in tool content.",
 )
+_SECRET_ECHO = Reason(
+    code="taint.secret_echo",
+    message="A secret-shaped value from an earlier tool result appears in the call arguments.",
+)
+_SECRET_ECHO_INCOMPLETE = Reason(
+    code="taint.ledger_incomplete",
+    message="The secret ledger is incomplete, so the call arguments could not be cleared.",
+)
 _PROVENANCE_INCOMPLETE = Reason(
     code="provenance.coverage_incomplete", message="Destination provenance coverage is incomplete."
+)
+# ADR-0023 section 3: one reason per out-of-scope argument; the message is fixed text and the
+# argument is the operator's policy name, never a value from the call.
+_SCOPE_UNNAMED = Reason(
+    code="scope.unnamed_sensitive_value",
+    message="A sensitive argument value is not named in your request or the policy.",
+)
+# ADR-0024 section 3: the reason is fixed text; sources and argument names go to the prompt
+# through ``FlowEvidence``, never into the reason.
+FLOW_UNTRUSTED_TO_SINK = Reason(
+    code="flow.untrusted_to_sink",
+    message="This call sends free text after the session read untrusted content.",
 )
 # ADR-0011 section 1d: a control-audit failure latches defended tool dispatch closed.
 _DISPATCH_BLOCKED = Reason(
@@ -392,6 +449,8 @@ class _PendingCall:
     started: float  # receive-time time.monotonic(), before upstream readiness
     intent_state: IntentState | None
     provenance_state: ProvenanceState | None = None
+    # ADR-0023 amendment 2026-12-16: every sensitive value named or pinned, or the call approved.
+    scope_settled: bool = False
 
 
 @dataclass
@@ -626,6 +685,31 @@ def _disabled() -> Decision:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _Withheld:
+    """A descriptor withheld for a metadata finding (ADR-0021); calls to it stay blocked."""
+
+    fingerprint: str
+    decision: Decision
+    base_blocked: bool  # policy or pinning had already blocked it
+
+
+class _PinnedNames:
+    """One listing's lazy read of the pin store, so the store is read at most once per listing."""
+
+    def __init__(self, load: Callable[[], IdentityStore]) -> None:
+        self._load = load
+        self._pins: tuple[PinnedTool, ...] | None = None
+
+    def other_than(self, server_id: str) -> frozenset[str]:
+        if self._pins is None:
+            pins = self._load().pinned_tools()
+            if not isinstance(pins, tuple) or not all(isinstance(p, PinnedTool) for p in pins):
+                raise InvalidDependencyResultError("expected pinned tools")
+            self._pins = pins
+        return frozenset(pin.tool_name for pin in self._pins if pin.server_id != server_id)
+
+
 class DefensePipeline:
     """Compose policy, identity pinning, escalation and telemetry for one proxy session."""
 
@@ -647,8 +731,21 @@ class DefensePipeline:
         intent_settings: IntentSettings | None = None,
         provenance: DestinationProvenance | None = None,
         provenance_settings: ProvenanceSettings | None = None,
+        metadata_scanner: MetadataScanner | None = None,
+        metadata_indicator: Literal["withhold", "warn"] = "withhold",
+        name_collision: Literal["withhold", "warn"] = "withhold",
+        review_store: ReviewStatus | None = None,
+        taint: SecretTaint | None = None,
+        secret_echo: Literal["escalate", "block"] = "escalate",  # noqa: S107 - an action
+        unnamed_sensitive: Literal["escalate", "allow"] = "escalate",
+        flow: FlowState | None = None,
+        flow_settings: FlowSettings = FlowSettings(),  # noqa: B008 - immutable model
     ) -> None:
         """Wire one session's layers.
+
+        ``metadata_scanner`` scans each listed descriptor's metadata; without one no scan runs.
+        ``metadata_indicator`` is ``defaults.metadata_indicator`` (ADR-0021): ``withhold`` hides a
+        descriptor with a strong metadata finding; ``warn`` releases it and records the finding.
 
         ``guard``, ``router``, ``thresholds`` (the guard profile's provisional defaults) and
         ``guard_settings`` serve the guard modes (ADR-0008, ADR-0009); thresholds given in
@@ -663,6 +760,10 @@ class DefensePipeline:
         ``intent_settings`` enables synchronous, local ``intent_source`` assessment
         (ADR-0013). Without settings the source is never consulted. A configured but
         missing source fails closed when checking a defended call.
+
+        ``flow`` and ``flow_settings`` serve the untrusted-flow layer (ADR-0024). Without a
+        ``flow`` state the layer is not wired and never acts; with one, ``flow_settings`` decides
+        the verdict (``off`` disables the layer); mode ``none`` never uses it.
         """
         if guard is not None:
             given = thresholds if thresholds is not None else {}
@@ -689,7 +790,9 @@ class DefensePipeline:
         self._metadata_slots = asyncio.Semaphore(max(1, self._guard_settings.max_pending // 2))
         self._inspection_changed = asyncio.Event()
         self._policy = policy
+        self._name_collision = name_collision
         self._identity_store = identity_store
+        self._review_store = review_store
         self._sink = sink
         self._approver = approver
         self._mode_source = mode_source
@@ -700,9 +803,18 @@ class DefensePipeline:
         self._provenance = provenance
         self._provenance_settings = provenance_settings
         self._provenance_failed = False
+        self._taint = taint
+        self._secret_echo = Verdict(secret_echo)
+        self._unnamed_sensitive = unnamed_sensitive
+        self._flow = flow
+        self._flow_settings = flow_settings
         self._clock = clock if clock is not None else _utc_now
         # (server_id, tool_name) -> descriptor and trust from the latest successful listing.
         self._tools: dict[tuple[str, str], tuple[ToolDescriptor, TrustStatus]] = {}
+        self._metadata_scanner = metadata_scanner
+        self._metadata_indicator = metadata_indicator
+        # (server_id, tool_name) -> the descriptor currently withheld for a metadata finding.
+        self._withheld: dict[tuple[str, str], _Withheld] = {}
 
     # ----------------------------------------------------------------------- public checks
 
@@ -781,17 +893,20 @@ class DefensePipeline:
                         None,
                     )
                 return [(descriptor, decision) for descriptor in descriptors]
+        pins = _PinnedNames(self._require_identity_store)
         if uses_guard(ctx.mode):
-            decisions = await self._check_guard_tools(descriptors, ctx)
+            decisions = await self._check_guard_tools(descriptors, ctx, pins)
         else:
             decisions = [
-                (descriptor, self._check_tool(descriptor, ctx)) for descriptor in descriptors
+                (descriptor, self._check_tool(descriptor, ctx, pins=pins))
+                for descriptor in descriptors
             ]
         if complete_for is not None:
             listed = {d.name for d in descriptors if d.server_id == complete_for}
             stale = [key for key in self._tools if key[0] == complete_for and key[1] not in listed]
             for key in stale:
                 del self._tools[key]
+                self._withheld.pop(key, None)
         return decisions
 
     async def check_call(
@@ -832,6 +947,7 @@ class DefensePipeline:
         result: ApprovalResult | None = None
         intent_state: IntentState | None = None
         provenance_assessment: ProvenanceAssessment | None = None
+        scope_settled = False
         try:
             if ctx.mode is DefenseMode.NONE:
                 decision = _disabled()
@@ -839,6 +955,7 @@ class DefensePipeline:
                 decision, trust, fingerprint, intent_state, provenance_assessment = (
                     self._authorize_call(call, ctx)
                 )
+                scope_settled = not any(r.code == _SCOPE_UNNAMED.code for r in decision.reasons)
                 if decision.verdict is Verdict.ESCALATE:
                     (
                         decision,
@@ -855,6 +972,9 @@ class DefensePipeline:
                         channel,
                         intent_state,
                         provenance_assessment,
+                    )
+                    scope_settled = scope_settled or (
+                        result is not None and result.outcome is ApprovalOutcome.APPROVED
                     )
         except Exception as exc:
             decision = _internal_error(exc, "check_call")
@@ -895,6 +1015,7 @@ class DefensePipeline:
             and (
                 uses_guard(ctx.mode)
                 or self._intent_settings is not None
+                or self._intent_source is not None
                 or self._provenance_settings is not None
             )
             and decision.verdict is Verdict.ALLOW
@@ -905,6 +1026,7 @@ class DefensePipeline:
                 started=started,
                 intent_state=intent_state,
                 provenance_state=provenance_assessment.state if provenance_assessment else None,
+                scope_settled=scope_settled,
             )
             while len(self._pending_calls) > _MAX_PENDING_CALLS:
                 self._pending_calls.popitem(last=False)
@@ -926,6 +1048,13 @@ class DefensePipeline:
         decision = _validated_decision(
             self._require_policy().evaluate_call(call, descriptor, trust, ctx)
         )
+        withheld = self._withheld.get((call.server_id, call.tool_name))
+        if (
+            withheld is not None
+            and descriptor is not None
+            and withheld.fingerprint == descriptor.fingerprint()
+        ):
+            decision = merge_decisions(decision, withheld.decision)
         if uses_guard(ctx.mode):
             state = self._call_tool_state(descriptor)
             if state in _TOOL_REASONS:
@@ -966,6 +1095,10 @@ class DefensePipeline:
                     verdict=Verdict.ESCALATE, layer=DecisionLayer.PROVENANCE, reasons=(reason,)
                 ),
             )
+        decision = self._check_scope(call, ctx, decision)
+        if ctx.mode is not DefenseMode.NONE and self._taint is not None:
+            decision = self._check_secret_echo(call, decision)
+        decision = self._check_flow(call, ctx, decision, descriptor)
         if (
             uses_guard(ctx.mode)
             and self._tainted
@@ -982,6 +1115,161 @@ class DefensePipeline:
             )
         fingerprint = descriptor.fingerprint() if descriptor is not None else None
         return decision, trust, fingerprint, intent_state, provenance_assessment
+
+    def _check_scope(self, call: ToolCall, ctx: DecisionContext, decision: Decision) -> Decision:
+        """Raise ``decision`` to ``ESCALATE`` for sensitive values the user did not name.
+
+        ADR-0023 section 2: without a usable request record (no source, or ``None``) every value
+        is out of scope under ``defaults.unnamed_sensitive = "escalate"`` and none under
+        ``"allow"``. Never lowers a verdict and never blocks: the call asks. A source that
+        returns anything but a subset of the values it was given raises, which blocks the call.
+        """
+        if ctx.mode is DefenseMode.NONE or decision.verdict is Verdict.BLOCK:
+            return decision
+        values = self._require_policy().sensitive_values(call)
+        if not isinstance(values, tuple) or not all(isinstance(v, SensitiveValue) for v in values):
+            raise InvalidDependencyResultError("expected a tuple of SensitiveValue")
+        if not values:
+            return decision
+        unnamed = (
+            self._intent_source.unnamed(values, ctx) if self._intent_source is not None else None
+        )
+        if unnamed is None:
+            unnamed = values if self._unnamed_sensitive == "escalate" else ()
+        elif not isinstance(unnamed, tuple) or not all(v in values for v in unnamed):
+            raise InvalidDependencyResultError("expected a subset of the sensitive values")
+        arguments = tuple(dict.fromkeys(value.argument for value in unnamed))
+        if not arguments:
+            return decision
+        return merge_decisions(
+            decision,
+            Decision(
+                verdict=Verdict.ESCALATE,
+                layer=DecisionLayer.SCOPE,
+                reasons=tuple(_SCOPE_UNNAMED.model_copy(update={"argument": a}) for a in arguments),
+            ),
+        )
+
+    def _check_secret_echo(self, call: ToolCall, decision: Decision) -> Decision:
+        """Raise ``decision`` to ``defaults.secret_echo`` when the arguments repeat a result secret.
+
+        Every impact class is checked: a read can leak through a query string. Reasons carry the
+        detector kind only, never the value, its digest or argument text (ADR-0022).
+        """
+        if decision.verdict is Verdict.BLOCK or self._taint is None:
+            return decision
+        echo = self._taint.echo(call.arguments)
+        if echo is None:
+            return decision
+        reasons: tuple[Reason, ...] = (_SECRET_ECHO.model_copy(update={"rule_id": echo.kind}),)
+        if echo.ledger_full:
+            reasons += (_SECRET_ECHO_INCOMPLETE,)
+        return merge_decisions(
+            decision,
+            Decision(verdict=self._secret_echo, layer=DecisionLayer.PIPELINE, reasons=reasons),
+        )
+
+    def _check_flow(
+        self,
+        call: ToolCall,
+        ctx: DecisionContext,
+        decision: Decision,
+        descriptor: ToolDescriptor | None,
+    ) -> Decision:
+        """Raise ``decision`` for a free-text sink call after an untrusted source (ADR-0024 §3).
+
+        A sink is a call whose impact is unknown or in ``flow_sinks``, or, with
+        ``flow_reads = "untrusted_servers"``, a read to an untrusted server. The call is raised
+        when the session is not ``CLEAN`` and it carries free text (``core.flow``). Never lowers
+        a verdict. Any exception in the check counts as tainted and as carrying free text.
+        """
+        settings = self._flow_settings
+        if (
+            self._flow is None
+            or settings.untrusted_flow == "off"
+            or ctx.mode is DefenseMode.NONE
+            or decision.verdict is Verdict.BLOCK
+        ):
+            return decision
+        try:
+            if not self._is_flow_sink(call, decision.impact):
+                return decision
+            if self._flow.assess(ctx).state is FlowTaint.CLEAN:
+                return decision
+            if not self._flow_free_text(call, descriptor):
+                return decision
+        except Exception:
+            logger.warning("flow check failed: %s", call.tool_name)
+        return merge_decisions(
+            decision,
+            Decision(
+                verdict=Verdict(settings.untrusted_flow),
+                layer=DecisionLayer.FLOW,
+                reasons=(FLOW_UNTRUSTED_TO_SINK,),
+            ),
+        )
+
+    def _is_flow_sink(self, call: ToolCall, impact: ImpactClass | None) -> bool:
+        if impact is None or impact in self._flow_settings.flow_sinks:
+            return True
+        return (
+            impact is ImpactClass.READ
+            and self._flow_settings.flow_reads == "untrusted_servers"
+            and self._require_policy().server_trust(call.server_id) == "untrusted"
+        )
+
+    def _flow_free_text(self, call: ToolCall, descriptor: ToolDescriptor | None) -> tuple[str, ...]:
+        return free_text_arguments(
+            call.arguments,
+            descriptor.input_schema if descriptor is not None else None,
+            self._require_policy().sensitive_arguments(call),
+        )
+
+    def _flow_evidence(self, call: ToolCall, ctx: DecisionContext) -> FlowEvidence:
+        """What the approval prompt shows for ``flow.untrusted_to_sink``; best effort, bounded.
+
+        A state that cannot be read shows as ``UNKNOWN``; arguments that cannot be classified
+        are all shown as free text.
+        """
+        try:
+            assessment = self._require_flow().assess(ctx)
+        except Exception:
+            assessment = FlowAssessment(state=FlowTaint.UNKNOWN)
+        cached = self._tools.get((call.server_id, call.tool_name))
+        try:
+            free_text = self._flow_free_text(call, cached[0] if cached is not None else None)
+            named = sorted(self._require_policy().sensitive_arguments(call))
+        except Exception:
+            free_text, named = tuple(call.arguments), []
+        return FlowEvidence(
+            assessment=assessment,
+            free_text=tuple(name[:4096] for name in free_text[:64]),
+            named=tuple(name for name in named if len(name) <= 128)[:64],
+        )
+
+    def _require_flow(self) -> FlowState:
+        if self._flow is None:
+            raise MissingDependencyError("flow state unavailable")
+        return self._flow
+
+    def _mark_flow(self, call: ToolCall, decision: Decision, ctx: DecisionContext) -> None:
+        """Record a delivered untrusted result as a flow source (ADR-0024 §1). Never raises.
+
+        Only a result that reached the agent counts: a quarantined or fully withheld one (a
+        ``BLOCK``) never did.
+        """
+        if (
+            self._flow is None
+            or self._flow_settings.untrusted_flow == "off"
+            or ctx.mode is DefenseMode.NONE
+            or decision.verdict is not Verdict.ALLOW
+        ):
+            return
+        try:
+            if self._require_policy().result_trust(call) == "untrusted":
+                self._flow.mark(call.server_id, call.tool_name, ctx)
+        except Exception:
+            logger.warning("flow mark failed: %s", call.tool_name)
 
     def _require_provenance(self) -> DestinationProvenance:
         if self._provenance_failed or self._provenance is None:
@@ -1097,6 +1385,13 @@ class DefensePipeline:
                 except Exception:
                     self._provenance_failed = True
                     raise
+            if (
+                ctx.mode is not DefenseMode.NONE
+                and self._taint is not None
+                and self._taint.record(result)
+            ):
+                # Value-free: only the latch is reported (ADR-0022).
+                logger.warning("secret ledger became incomplete; echo checks now fail closed")
             given = tuple(notes)
             if not all(isinstance(note, ResultNote) for note in given):
                 raise InvalidDependencyResultError("expected ResultNote members")
@@ -1172,6 +1467,8 @@ class DefensePipeline:
                 except Exception as blocked_exc:
                     logger.warning("blocked delivery digest failed: %s", type(blocked_exc).__name__)
         decision = decision.model_copy(update={"latency_ms": _elapsed_ms(start)})
+        self._observe_scope(call, result, decision, pending_request, ctx)
+        self._mark_flow(call, decision, ctx)
         if not self._emit(
             EventType.RESULT_CHECKED,
             ctx,
@@ -1189,6 +1486,32 @@ class DefensePipeline:
         ):
             return _unrecorded(decision)
         return decision
+
+    def _observe_scope(
+        self,
+        call: ToolCall,
+        result: ToolResult,
+        decision: Decision,
+        pending: _PendingCall | None,
+        ctx: DecisionContext,
+    ) -> None:
+        """Feed a delivered non-read result to the intent source (ADR-0023 amendment 2026-12-16).
+
+        Only a call dispatched with its scope settled counts, and never a read, a quarantined
+        or a withheld result. Never raises: a failure here only keeps scope narrower.
+        """
+        if (
+            self._intent_source is None
+            or pending is None
+            or not pending.scope_settled
+            or pending.impact in (None, ImpactClass.READ)
+            or decision.verdict is not Verdict.ALLOW
+        ):
+            return
+        try:
+            self._intent_source.observe_result(call, _texts(result.items), ctx)
+        except Exception:
+            logger.warning("scope observation failed: %s", call.tool_name)
 
     async def record_transport_block(
         self,
@@ -1273,7 +1596,12 @@ class DefensePipeline:
         return self._identity_store
 
     def _check_tool(
-        self, descriptor: ToolDescriptor, ctx: DecisionContext, *, emit: bool = True
+        self,
+        descriptor: ToolDescriptor,
+        ctx: DecisionContext,
+        *,
+        emit: bool = True,
+        pins: _PinnedNames | None = None,
     ) -> Decision:
         start = time.perf_counter()
         key: tuple[str, str] | None = None
@@ -1293,7 +1621,12 @@ class DefensePipeline:
                 decision = _validated_decision(
                     self._require_policy().evaluate_tool(descriptor, trust, ctx)
                 )
+                decision = self._apply_metadata_findings(
+                    descriptor, decision, pins or _PinnedNames(self._require_identity_store)
+                )
         except Exception as exc:
+            if key is not None:
+                self._withheld.pop(key, None)  # nothing is known about this descriptor now
             if key is not None and trust is None:
                 # The identity check failed, so an older cached pin no longer describes this
                 # tool. Forget it: a later call is then evaluated as an unknown tool.
@@ -1306,6 +1639,57 @@ class DefensePipeline:
         ):
             return _unrecorded(decision)
         return decision
+
+    def _tool_exempted(self, descriptor: ToolDescriptor) -> bool:
+        """An operator exemption names this exact descriptor (server, tool and fingerprint)."""
+        key = (descriptor.server_id, descriptor.name, descriptor.fingerprint())
+        return any(
+            (e.server_id, e.tool_name, e.fingerprint) == key
+            for e in self._guard_settings.tool_exemptions
+        )
+
+    def _apply_metadata_findings(
+        self, descriptor: ToolDescriptor, decision: Decision, pins: _PinnedNames
+    ) -> Decision:
+        """Raise ``decision`` for a strong metadata finding (ADR-0021 sections 1 and 2).
+
+        Every listing is scanned, not only a new or changed descriptor: a withheld descriptor
+        keeps its pin, so a later listing reports it as ``PINNED`` and must not release it.
+        Raise-only: nothing here lowers ``decision``, and a guard verdict is merged after it.
+        An exact exemption or ``metadata_indicator = "warn"`` releases the tool and keeps the
+        reason codes on the recorded decision.
+        """
+        key = (descriptor.server_id, descriptor.name)
+        self._withheld.pop(key, None)
+        if self._metadata_scanner is None:
+            return decision
+        found = self._metadata_scanner.scan(
+            _metadata_texts(descriptor), pins.other_than(descriptor.server_id)
+        )
+        if not found.strong:
+            return decision
+        reasons = tuple(
+            reason
+            for fired, reason in (
+                (found.indicator, _METADATA_INDICATOR),
+                (found.steering, _METADATA_STEERING),
+                (found.cross_server, _METADATA_CROSS_SERVER),
+            )
+            if fired
+        )
+        release = self._metadata_indicator == "warn" or self._tool_exempted(descriptor)
+        finding = Decision(
+            verdict=Verdict.ALLOW if release else Verdict.BLOCK,
+            layer=DecisionLayer.ROUTER,
+            reasons=reasons,
+        )
+        if not release:
+            self._withheld[key] = _Withheld(
+                descriptor.fingerprint(),
+                finding,
+                base_blocked=decision.verdict is Verdict.BLOCK,
+            )
+        return merge_decisions(decision, finding)
 
     def _inspection_key(self, descriptor: ToolDescriptor) -> tuple[str, str, str, str]:
         if self._guard is None:
@@ -1508,14 +1892,22 @@ class DefensePipeline:
         return None
 
     async def _check_guard_tools(
-        self, descriptors: Sequence[ToolDescriptor], ctx: DecisionContext
+        self,
+        descriptors: Sequence[ToolDescriptor],
+        ctx: DecisionContext,
+        pins: _PinnedNames,
     ) -> list[tuple[ToolDescriptor, Decision]]:
         start = time.perf_counter()
         checked: list[tuple[ToolDescriptor, Decision, tuple[str, str, str, str] | None]] = []
         for descriptor in descriptors:
-            decision = self._check_tool(descriptor, ctx, emit=False)
+            decision = self._check_tool(descriptor, ctx, emit=False, pins=pins)
             key = None
-            if decision.verdict is not Verdict.BLOCK:
+            withheld = self._withheld.get((descriptor.server_id, descriptor.name))
+            # A descriptor withheld only for a metadata finding is still inspected (ADR-0021
+            # section 2); the guard can add to the block but never lift it.
+            if decision.verdict is not Verdict.BLOCK or (
+                withheld is not None and not withheld.base_blocked
+            ):
                 try:
                     key = self._begin_tool_inspection(descriptor, ctx, decision)
                 except Exception as exc:
@@ -1619,6 +2011,9 @@ class DefensePipeline:
             decision=decision,
             descriptor_fingerprint=fingerprint,
             provenance_evidence=provenance_assessment.evidence if provenance_assessment else (),
+            flow=self._flow_evidence(call, ctx)
+            if any(r.code == FLOW_UNTRUSTED_TO_SINK.code for r in decision.reasons)
+            else None,
         )
         result = await self._approver.request(subject, ctx, channel)
         if not isinstance(result, ApprovalResult):
@@ -1962,3 +2357,104 @@ class DefensePipeline:
             )
             return False
         return True
+
+    def description_released(self, descriptor: ToolDescriptor, ctx: DecisionContext) -> bool:
+        """Whether the upstream's own text for ``descriptor`` may reach the model (ADR-0026).
+
+        Raise-only: ``False`` when the server's ``descriptions`` is ``schema`` (ADR-0024
+        section 9), or when ``unreviewed_description`` is ``neutral`` and the exact fingerprint
+        is not reviewed. A missing policy, a missing or unreadable review store all count as
+        not reviewed. Mode ``none`` forwards everything, like its other layers.
+        """
+        if ctx.mode is DefenseMode.NONE:
+            return True
+        if self._policy is None:
+            return False
+        try:
+            if self._policy.descriptions(descriptor.server_id) == "schema":
+                return False
+            if self._policy.unreviewed_description() == "forward":
+                return True
+            if self._review_store is None:
+                return False
+            if self._review_store.is_reviewed(descriptor):
+                return True
+        except Exception:
+            logger.warning("Review status unavailable; listing neutral text (ADR-0026)")
+            return False
+        try:
+            self._review_store.note_pending(descriptor)
+        except Exception:
+            logger.warning("Cannot record a tool waiting for review (ADR-0026)")
+        return False
+
+    def check_namespace(
+        self,
+        checked: Sequence[tuple[ToolDescriptor, Decision]],
+        ctx: DecisionContext,
+    ) -> list[tuple[ToolDescriptor, Decision]]:
+        """Withhold tools whose names collide with or imitate older pins of other servers.
+
+        Runs after ``check_tools`` so every listed tool is already pinned (ADR-0021 section 3).
+        Only the newer side is affected, and decisions are only raised. A reviewed tool is
+        released by a ``tool_exemptions`` entry with its exact fingerprint. An unreadable pin
+        store blocks every tool. Mode ``none`` is untouched.
+        """
+        if ctx.mode is DefenseMode.NONE or not checked:
+            return list(checked)
+        start = time.perf_counter()
+        try:
+            pins = self._require_identity_store().pinned_tools()
+            if not isinstance(pins, tuple) or not all(isinstance(pin, PinnedTool) for pin in pins):
+                raise InvalidDependencyResultError("expected a tuple of PinnedTool")
+        except Exception as exc:
+            failure = _internal_error(exc, "namespace")
+            return [
+                self._namespace_result(descriptor, decision, failure, ctx, start)
+                for descriptor, decision in checked
+            ]
+        exempted = {
+            (e.server_id, e.tool_name, e.fingerprint) for e in self._guard_settings.tool_exemptions
+        }
+        names: dict[str, list[str]] = {}
+        for descriptor, _ in checked:
+            names.setdefault(descriptor.server_id, []).append(descriptor.name)
+        findings = {
+            server_id: classify_names(server_id, server_names, pins)
+            for server_id, server_names in names.items()
+        }
+        results: list[tuple[ToolDescriptor, Decision]] = []
+        for descriptor, decision in checked:
+            kind = findings[descriptor.server_id].get(descriptor.name)
+            key = (descriptor.server_id, descriptor.name, descriptor.fingerprint())
+            if kind is None or key in exempted:
+                results.append((descriptor, decision))
+                continue
+            if kind is NamespaceKind.LOOKALIKE:
+                verdict, reason = Verdict.BLOCK, _NAMESPACE_LOOKALIKE
+            elif self._name_collision == "warn":
+                verdict, reason = Verdict.ALLOW, _NAMESPACE_COLLISION_WARNED
+            else:
+                verdict, reason = Verdict.BLOCK, _NAMESPACE_COLLISION
+            finding = Decision(verdict=verdict, layer=DecisionLayer.PIPELINE, reasons=(reason,))
+            results.append(self._namespace_result(descriptor, decision, finding, ctx, start))
+        return results
+
+    def _namespace_result(
+        self,
+        descriptor: ToolDescriptor,
+        base: Decision,
+        finding: Decision,
+        ctx: DecisionContext,
+        start: float,
+    ) -> tuple[ToolDescriptor, Decision]:
+        finding = finding.model_copy(update={"latency_ms": _elapsed_ms(start)})
+        merged = merge_decisions(base, finding)
+        if finding.verdict is Verdict.BLOCK:
+            # A withheld tool is not callable: a later call evaluates it as an unknown tool.
+            self._tools.pop((descriptor.server_id, descriptor.name), None)
+        if not self._emit(
+            EventType.TOOLS_CHECKED, ctx, descriptor.server_id, descriptor.name, finding, None
+        ):
+            return descriptor, _unrecorded(merged)
+        return descriptor, merged

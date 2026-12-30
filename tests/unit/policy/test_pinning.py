@@ -65,6 +65,39 @@ def test_repin_can_accept_first_sighting(tmp_path: Path) -> None:
     assert JsonPinStore(path).check(TOOL) == TrustStatus.PINNED
 
 
+def test_repin_keeps_first_seen_of_an_existing_pin(tmp_path: Path) -> None:
+    path = tmp_path / "pins.json"
+    store = JsonPinStore(path)
+    store.check(TOOL)
+    before = json.loads(path.read_text(encoding="utf-8"))["pins"]["fs"][TOOL.name]
+    store.repin(CHANGED)
+    after = json.loads(path.read_text(encoding="utf-8"))["pins"]["fs"][TOOL.name]
+    assert after["first_seen"] == before["first_seen"]
+    assert after["fingerprint"] != before["fingerprint"]
+
+
+def test_pinned_tools_lists_every_pin_with_first_seen(tmp_path: Path) -> None:
+    path = tmp_path / "pins.json"
+    store = JsonPinStore(path)
+    assert store.pinned_tools() == ()
+    other_server = TOOL.model_copy(update={"server_id": "mail"})
+    for descriptor in (other_server, TOOL):
+        store.check(descriptor)
+    listed = JsonPinStore(path).pinned_tools()
+    assert [(pin.server_id, pin.tool_name) for pin in listed] == [
+        ("fs", TOOL.name),
+        ("mail", TOOL.name),
+    ]
+    assert all(pin.first_seen.utcoffset() == timedelta(0) for pin in listed)
+
+
+def test_pinned_tools_refuses_a_corrupt_store(tmp_path: Path) -> None:
+    path = tmp_path / "pins.json"
+    path.write_text("{not json", encoding="utf-8")
+    with pytest.raises(PinStoreError):
+        JsonPinStore(path).pinned_tools()
+
+
 def test_each_check_and_repin_rereads_other_instance_updates(tmp_path: Path) -> None:
     path = tmp_path / "pins.json"
     first = JsonPinStore(path)

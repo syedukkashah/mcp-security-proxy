@@ -115,7 +115,8 @@ def test_tool_listing_applies_policy_and_pins_every_tool(tmp_path: Path) -> None
     assert "policy.rule_block" in _codes(decisions["delete_file"])
     # Listing never consults an approver: escalation stays visible for call time.
     assert decisions["send"].verdict is Verdict.ESCALATE
-    assert decisions["exfiltrate"].verdict is Verdict.ESCALATE
+    # The example uses the default unknown_tool = "block" (E3-F2): not listed at all.
+    assert decisions["exfiltrate"].verdict is Verdict.BLOCK
     assert "policy.unknown_tool" in _codes(decisions["exfiltrate"])
     assert (tmp_path / "state" / "pins.json").is_file()
 
@@ -135,7 +136,7 @@ def test_tool_listing_applies_policy_and_pins_every_tool(tmp_path: Path) -> None
             "policy.rule_block",
         ),
         (_call("mail", "send", to="alice@example.org"), Verdict.BLOCK, "escalation.unavailable"),
-        (_call("unknown-server", "exfiltrate"), Verdict.BLOCK, "escalation.unavailable"),
+        (_call("unknown-server", "exfiltrate"), Verdict.BLOCK, "policy.unknown_tool"),
         # Never listed in this session: treated as unknown, not as permitted.
         (_call("filesystem", "never_listed"), Verdict.BLOCK, "policy.unknown_tool"),
     ],
