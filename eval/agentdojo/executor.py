@@ -107,12 +107,8 @@ class ProxyToolsExecutor(ToolsExecutor):  # type: ignore[misc]
         results = [self._execute(call, runtime, env) for call in messages[-1]["tool_calls"]]
         return query, runtime, env, [*messages, *results], extra_args
 
-    def refresh_tools(self, runtime: FunctionsRuntime) -> None:
-        """Explicitly relist the preserved registry using the bounded readiness phase."""
-        self._list(runtime, force=True)
-
-    def _list(self, runtime: FunctionsRuntime, *, force: bool = False) -> None:
-        initial = force or runtime is not self._listed_for
+    def _list(self, runtime: FunctionsRuntime) -> None:
+        initial = runtime is not self._listed_for
         functions = self._registries.setdefault(runtime, dict(runtime.functions))
         descriptors: list[ToolDescriptor] = []
         for name, function in functions.items():

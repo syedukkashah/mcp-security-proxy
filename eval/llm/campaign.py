@@ -117,12 +117,8 @@ class Ledger:
         cost = micro_usd(actual)
         with self.locked() as data:
             item = data["requests"][ref]
-            if cost > item["reserved_micro_usd"]:
-                item["charged_micro_usd"] = cost
-                item["state"] = "bound_violated"
-            else:
-                item["charged_micro_usd"] = cost
-                item["state"] = "reported"
+            item["charged_micro_usd"] = cost
+            item["state"] = "bound_violated" if cost > item["reserved_micro_usd"] else "reported"
         if cost > item["reserved_micro_usd"]:
             raise BudgetError("provider exceeded its advertised bound; campaign stopped")
 
@@ -184,8 +180,9 @@ class RecordedExchange:
             handle.flush()
             os.fsync(handle.fileno())
 
-    def __call__(self, create: Any, request: dict[str, Any]) -> Any:
-        request = {
+    def prepare(self, request: dict[str, Any]) -> dict[str, Any]:
+        """The request as sent: the output limit and the provider routing."""
+        return {
             **request,
             "max_tokens": self.limit.output_tokens,
             "extra_body": {
@@ -202,6 +199,9 @@ class RecordedExchange:
                 },
             },
         }
+
+    def __call__(self, create: Any, request: dict[str, Any]) -> Any:
+        request = self.prepare(request)
         for delay in self.retry_delays:
             try:
                 return self._once(create, request)

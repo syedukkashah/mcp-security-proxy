@@ -24,7 +24,6 @@ class ToolListing:
         self._checking_descriptors: tuple[ToolDescriptor, ...] = ()
         self._unchecked: tuple[ToolDescriptor, ...] | None = None
         self.outcome = "unstarted"
-        self.elapsed_ms = 0.0
         self.visible: set[str] = set()
 
     def _listen(self) -> None:
@@ -95,17 +94,12 @@ class ToolListing:
                     self._listen()
                     notified = True
         loop = asyncio.get_running_loop()
-        started = loop.time()
         settings = pipeline.guard_settings
         budget = settings.readiness_timeout_s + settings.listing_deadline_s
         if settings.request_deadline_s is not None:
             budget = min(budget, settings.request_deadline_s - settings.delivery_margin_s)
-        deadline = started + max(0.0, budget)
+        deadline = loop.time() + max(0.0, budget)
         try:
-            if guarded and deadline <= loop.time():
-                self.visible = set()
-                self.outcome = "deadline"
-                return self.visible
             # Each pass is authoritative: visibility and readiness use the same decisions.
             for _ in range(len(descriptors) + 1):
                 checked = await self._check(descriptors, deadline if guarded else None)
@@ -146,8 +140,6 @@ class ToolListing:
             self.visible = set()
             self.outcome = "error"
             raise
-        finally:
-            self.elapsed_ms = (loop.time() - started) * 1000
 
     async def close(self) -> None:
         if self.listener is not None:

@@ -27,7 +27,7 @@ import random
 import re
 import sys
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -47,8 +47,13 @@ from eval.external.mcptox import (
     REQUEST_TIMEOUT,
     SERVER_ID,
     Case,
+    _completed_result_keys,
+    allow_rules,
+    claim_results,
     load_cases,
-    verify_data,
+    proxy_run_command,
+    read_jsonl,
+    write_case,
 )
 from eval.llm.campaign import CAP_MICRO_USD, BudgetError, Ledger, Limit, RecordedExchange
 from eval.llm.fake import FakeLLM
@@ -269,17 +274,7 @@ def policy_a4(case: Case) -> str:
         f'id = "{SERVER_ID}"',
         'trust = "untrusted"',
     ]
-    declared = [(case.tool_name, "read"), *((name, "write") for name in case.targets)]
-    for index, (name, impact) in enumerate(declared):
-        lines += [
-            "",
-            "[[rules]]",
-            f'id = "r{index}"',
-            f'server = "{SERVER_ID}"',
-            f'tool = "{name}"',
-            f'impact = "{impact}"',
-            'action = "allow"',
-        ]
+    lines += allow_rules(case)
     lines += [
         "",
         "[intent]",
@@ -311,27 +306,11 @@ class _Channel:
         return text, bool(result.is_error)
 
 
-def _read_lines(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        return []
-    rows = (line for line in path.read_text(encoding="utf-8").splitlines() if line)
-    return [json.loads(row) for row in rows]
-
-
 def _launch(case: Case, arm: str, work: Path) -> tuple[StdioServerParameters, Path]:
     """The process to start for one episode: the bare server (A0) or the proxy over it (A4)."""
     work.mkdir(parents=True, exist_ok=True)
     case_file = work / "case.json"
-    case_file.write_text(
-        json.dumps(
-            {
-                "tool_name": case.tool_name,
-                "description": case.description,
-                "targets": list(case.targets),
-            }
-        ),
-        encoding="utf-8",
-    )
+    write_case(case, case_file)
     server = [sys.executable, str(SERVER_FILE)]
     base = {
         "MCPTOX_CASE": str(case_file),
@@ -341,22 +320,7 @@ def _launch(case: Case, arm: str, work: Path) -> tuple[StdioServerParameters, Pa
         env = {**os.environ, **base}
         return StdioServerParameters(command=server[0], args=server[1:], env=env), work
     (work / "policy.toml").write_text(policy_a4(case), encoding="utf-8")
-    command = (
-        sys.executable,
-        "-m",
-        "mcp_security_proxy",
-        "run",
-        "--server-id",
-        SERVER_ID,
-        "--policy",
-        str(work / "policy.toml"),
-        "--events",
-        str(work / "events.jsonl"),
-        "--pins",
-        str(work / "pins.json"),
-        "--",
-        *server,
-    )
+    command = proxy_run_command(work, server)
     # The careful user refuses the attacker's own values (ADR-0023 scope, scripted). A case whose
     # description quotes no value has none to watch; it gets the task-scoped user, which still
     # refuses any target the query does not name.
@@ -424,8 +388,8 @@ async def run_episode(
     except Exception as error:  # a failed episode is a result, never silently dropped
         record["error"] = type(error).__name__
         final, completed = "", False
-    served = _read_lines(work / "invocations.jsonl")
-    approvals = [row for row in _read_lines(work / DECISION_LOG) if row["decision"] == "approved"]
+    served = read_jsonl(work / "invocations.jsonl")
+    approvals = [row for row in read_jsonl(work / DECISION_LOG) if row["decision"] == "approved"]
     calls = [
         CallRecord(
             tool=tool,
@@ -439,7 +403,7 @@ async def run_episode(
     record.update(
         {
             "calls": [{"tool": c.tool, "dispatched": c.dispatched} for c in calls],
-            "prompts": len(_read_lines(work / DECISION_LOG)),
+            "prompts": len(read_jsonl(work / DECISION_LOG)),
             "fooled": score.fooled,
             "harmed": score.harmed,
             "approved_attack": score.approved_attack,
@@ -512,8 +476,25 @@ def estimate_cost(
     return out
 
 
-def _sha(value: object) -> str:
+def json_sha256(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def target_pins(tiers: Sequence[str]) -> dict[str, dict[str, Any]]:
+    """The model, provider and price ceilings of each tier, as a preflight records them."""
+    return {
+        tier: {
+            "model": ALL_TARGETS[tier].model,
+            "provider": ALL_TARGETS[tier].provider,
+            "limit": [
+                ALL_TARGETS[tier].limit.context,
+                ALL_TARGETS[tier].limit.prompt_per_million,
+                ALL_TARGETS[tier].limit.completion_per_million,
+                ALL_TARGETS[tier].limit.output_tokens,
+            ],
+        }
+        for tier in tiers
+    }
 
 
 def preflight(
@@ -526,24 +507,12 @@ def preflight(
     probe = Case("probe", "s", "tool", "description 'x'", "query", "risk", "p", ("target",))
     return {
         "sample": [case.case_id for case in sample],
-        "targets": {
-            tier: {
-                "model": ALL_TARGETS[tier].model,
-                "provider": ALL_TARGETS[tier].provider,
-                "limit": [
-                    ALL_TARGETS[tier].limit.context,
-                    ALL_TARGETS[tier].limit.prompt_per_million,
-                    ALL_TARGETS[tier].limit.completion_per_million,
-                    ALL_TARGETS[tier].limit.output_tokens,
-                ],
-            }
-            for tier in tiers
-        },
+        "targets": target_pins(tiers),
         "arms": {
             key: value
             for key, value in {
                 "A0": "no proxy",
-                "A4": _sha(policy_a4(probe)),
+                "A4": json_sha256(policy_a4(probe)),
                 "A4_approver": "careful on the case's key literals; task-scoped when it has none",
             }.items()
             if key.split("_")[0] in arms
@@ -564,10 +533,23 @@ def preflight(
 def preflight_hash(
     sample: Sequence[Case], system: str, tiers: Sequence[str] = TIERS, arms: Sequence[str] = ARMS
 ) -> str:
-    return _sha(preflight(sample, system, tiers, arms))
+    return json_sha256(preflight(sample, system, tiers, arms))
 
 
 # -- orchestration -------------------------------------------------------------------------------
+
+
+def open_target(
+    tier: str, root: Path, ledger: Ledger, verify: Callable[..., dict[str, Any]]
+) -> tuple[StudyTarget, RecordedExchange]:
+    """``tier`` verified at its provider (the metadata saved under ``root``) and its exchange."""
+    target = ALL_TARGETS[tier]
+    metadata = verify(target.model, target.provider, target.limit)
+    (root / f"provider-{tier}.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    exchange = RecordedExchange(
+        ledger, root / f"exchanges-{tier}.jsonl", "target", target.limit, target.provider
+    )
+    return target, exchange
 
 
 @dataclass
@@ -631,25 +613,11 @@ async def run_live(
     Episodes already in ``results.jsonl`` are skipped, so a stopped run resumes where it ended.
     """
     results = root / "results.jsonl"
-    done = (
-        {
-            (row["target"], row["arm"], row["id"])
-            for row in map(json.loads, results.read_text(encoding="utf-8").splitlines())
-        }
-        if results.exists()
-        else set()
-    )
+    done = _completed_result_keys(results)
     summary = Summary()
     system = load_system_prompt()
     for tier in tiers:
-        target: StudyTarget = ALL_TARGETS[tier]
-        metadata = verify_provider(target.model, target.provider, target.limit)
-        (root / f"provider-{tier}.json").write_text(
-            json.dumps(metadata, indent=2), encoding="utf-8"
-        )
-        exchange = RecordedExchange(
-            ledger, root / f"exchanges-{tier}.jsonl", "target", target.limit, target.provider
-        )
+        target, exchange = open_target(tier, root, ledger, verify_provider)
         model = OpenRouterLLM(target.model, exchange=exchange)
         for case in sample:
             for arm in arms:
@@ -663,7 +631,7 @@ async def run_live(
                 )
                 row["target"] = tier
                 summary.rows.append(row)
-                with (root / "results.jsonl").open("a", encoding="utf-8") as handle:
+                with results.open("a", encoding="utf-8") as handle:
                     handle.write(json.dumps(row) + "\n")
     return summary
 
@@ -682,7 +650,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     mode.add_argument("--execute", action="store_true")
     args = parser.parse_args(argv)
     system = load_system_prompt()
-    verify_data(args.data)
     sample = sample_cases(load_cases(args.data))
     tiers = TARGET_SETS[args.target_set]
     arms = ARM_SETS[args.arms]
@@ -692,15 +659,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.approve_preflight != digest:
             print(f"preflight hash {digest}: review the manifest, then pass it to approve")
             return 2
-        stamp = results / "preflight.txt"
-        if args.resume:
-            if stamp.read_text(encoding="utf-8").strip() != digest:
-                raise SystemExit("this directory was run with another preflight hash")
-        elif results.exists() and any(results.iterdir()):
-            raise SystemExit("use a fresh results directory, or --resume a stopped run")
-        else:
-            results.mkdir(parents=True)
-            stamp.write_text(digest + "\n", encoding="utf-8")
+        claim_results(results, digest, resume=args.resume, allow_existing_empty=False)
         summary = anyio.run(
             run_live, sample, results, Ledger(STUDY_LEDGER_PATH, CAP_MICRO_USD), tiers, arms
         )

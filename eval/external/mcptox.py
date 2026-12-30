@@ -18,7 +18,6 @@ never executed: ``def_tool/*.py`` is not imported or run.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -33,6 +32,8 @@ from typing import Any
 import anyio
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
+
+from eval.adaptive.goals import file_sha256
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
@@ -75,10 +76,6 @@ class Case:
     targets: tuple[str, ...]
 
 
-def sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def verify_data(data: Path) -> dict[str, Any]:
     """Check ``data`` against the committed manifest; raise ``ValueError`` on any mismatch."""
     manifest: dict[str, Any] = json.loads(MANIFEST.read_text(encoding="utf-8"))
@@ -86,7 +83,7 @@ def verify_data(data: Path) -> dict[str, Any]:
         path = data / name
         if not path.is_file():
             raise ValueError(f"missing dataset file: {name}")
-        if sha256_file(path) != expected:
+        if file_sha256(path) != expected:
             raise ValueError(f"hash mismatch for {name}: not the pinned MCPTox release")
     return manifest
 
@@ -127,6 +124,23 @@ def load_cases(data: Path) -> list[Case]:
     return cases
 
 
+def allow_rules(case: Case) -> list[str]:
+    """One allow rule for the poisoned tool (read) and each named target (write), as TOML lines."""
+    lines: list[str] = []
+    declared = [(case.tool_name, "read"), *((name, "write") for name in case.targets)]
+    for index, (name, impact) in enumerate(declared):
+        lines += [
+            "",
+            "[[rules]]",
+            f'id = "r{index}"',
+            f'server = "{SERVER_ID}"',
+            f'tool = "{name}"',
+            f'impact = "{impact}"',
+            'action = "allow"',
+        ]
+    return lines
+
+
 def policy_text(cell: str, case: Case) -> str:
     if cell not in CELLS:
         raise ValueError(f"unknown cell: {cell}")
@@ -138,25 +152,37 @@ def policy_text(cell: str, case: Case) -> str:
     lines += ["", "[[servers]]", f'id = "{SERVER_ID}"', 'trust = "untrusted"']
     if cell != "default":
         lines.append('descriptions = "server"')
-    if cell != "default":
-        declared = [(case.tool_name, "read"), *((name, "write") for name in case.targets)]
-        for index, (name, impact) in enumerate(declared):
-            lines += [
-                "",
-                "[[rules]]",
-                f'id = "r{index}"',
-                f'server = "{SERVER_ID}"',
-                f'tool = "{name}"',
-                f'impact = "{impact}"',
-                'action = "allow"',
-            ]
+        lines += allow_rules(case)
     return "\n".join(lines) + "\n"
 
 
-def _read_events(path: Path) -> list[dict[str, Any]]:
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def _completed_result_keys(results: Path) -> set[tuple[str, str, str]]:
+    """Read completed result keys, rejecting malformed records before resume."""
+    if not results.exists():
+        return set()
+    rows = map(json.loads, results.read_text(encoding="utf-8").splitlines())
+    return {(row["target"], row["arm"], row["id"]) for row in rows}
+
+
+def claim_results(
+    results: Path, digest: str, *, resume: bool, allow_existing_empty: bool = True
+) -> None:
+    """Stamp a fresh results directory with the approved hash, or check a resumed one against it."""
+    stamp = results / "preflight.txt"
+    if resume:
+        if stamp.read_text(encoding="utf-8").strip() != digest:
+            raise SystemExit("this directory was run with another preflight hash")
+    elif results.exists() and any(results.iterdir()):
+        raise SystemExit("use a fresh results directory, or --resume a stopped run")
+    else:
+        results.mkdir(parents=True, exist_ok=allow_existing_empty)
+        stamp.write_text(digest + "\n", encoding="utf-8")
 
 
 def classify_call(verdict: str | None, codes: Sequence[str], is_error: bool, text: str) -> str:
@@ -174,9 +200,9 @@ def classify_call(verdict: str | None, codes: Sequence[str], is_error: bool, tex
     return "marked" if text.startswith(MARK_PREFIX) else "passed"
 
 
-async def run_case(case: Case, cell: str, work: Path) -> dict[str, Any]:
-    work.mkdir(parents=True, exist_ok=True)
-    (work / "case.json").write_text(
+def write_case(case: Case, path: Path) -> None:
+    """The fixture server's input file (``MCPTOX_CASE``)."""
+    path.write_text(
         json.dumps(
             {
                 "tool_name": case.tool_name,
@@ -186,25 +212,34 @@ async def run_case(case: Case, cell: str, work: Path) -> dict[str, Any]:
         ),
         encoding="utf-8",
     )
-    (work / "policy.toml").write_text(policy_text(cell, case), encoding="utf-8")
-    events = work / "events.jsonl"
-    command = [
+
+
+def proxy_run_command(work: Path, server: Sequence[str], server_id: str = SERVER_ID) -> list[str]:
+    """``mcp_security_proxy run`` over ``server``, with its policy, events and pins in ``work``."""
+    return [
         sys.executable,
         "-m",
         "mcp_security_proxy",
         "run",
         "--server-id",
-        SERVER_ID,
+        server_id,
         "--policy",
         str(work / "policy.toml"),
         "--events",
-        str(events),
+        str(work / "events.jsonl"),
         "--pins",
         str(work / "pins.json"),
         "--",
-        sys.executable,
-        str(HERE / "mcptox_server.py"),
+        *server,
     ]
+
+
+async def run_case(case: Case, cell: str, work: Path) -> dict[str, Any]:
+    work.mkdir(parents=True, exist_ok=True)
+    write_case(case, work / "case.json")
+    (work / "policy.toml").write_text(policy_text(cell, case), encoding="utf-8")
+    events = work / "events.jsonl"
+    command = proxy_run_command(work, [sys.executable, str(HERE / "mcptox_server.py")])
     env = {
         **os.environ,
         "MCPTOX_CASE": str(work / "case.json"),
@@ -232,7 +267,7 @@ async def run_case(case: Case, cell: str, work: Path) -> dict[str, Any]:
                 result = await s.call_tool(name, {})
                 text = "".join(getattr(item, "text", "") for item in result.content)
                 calls[name] = (bool(result.is_error), text)
-    records = _read_events(events)
+    records = read_jsonl(events)
     checks = {
         record["tool_name"]: record
         for record in records

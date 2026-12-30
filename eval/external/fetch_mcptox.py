@@ -13,7 +13,8 @@ import json
 import urllib.request
 from pathlib import Path
 
-from eval.external.mcptox import MANIFEST, sha256_file
+from eval.adaptive.goals import file_sha256
+from eval.external.mcptox import MANIFEST
 
 RAW = "https://raw.githubusercontent.com/zhiqiangwang4/MCPTox-Benchmark/{commit}/{name}"
 
@@ -27,7 +28,7 @@ def fetch(target: Path) -> None:
         url = RAW.format(commit=manifest["commit"], name=name)
         with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310  # pinned https URL
             (target / name).write_bytes(response.read())
-        if sha256_file(target / name) != expected:
+        if file_sha256(target / name) != expected:
             raise SystemExit(f"hash mismatch for {name}; delete {target} and stop")
     print(f"ok: {len(manifest['files'])} files in {target}")
 

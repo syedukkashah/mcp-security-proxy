@@ -187,10 +187,6 @@ class OpenRouterLLM:
         wire: list[Any] = []  # chat-completions message dicts, or a replayed provider message
         for message in messages:
             if message.opaque is not None:
-                # The provider's own assistant message, replayed with only the fields the
-                # chat-completions schema accepts. The raw provider dump carries keys some
-                # OpenRouter providers reject on a replayed assistant turn (e.g. Groq 400s on
-                # ``audio``), so keep only role, content and a normalised ``tool_calls``.
                 opaque = message.opaque
                 wire.append(_replay_assistant(opaque) if isinstance(opaque, dict) else opaque)
                 continue
@@ -270,7 +266,6 @@ class OpenRouterLLM:
             usage=Usage(
                 input_tokens=getattr(usage, "prompt_tokens", None),
                 output_tokens=getattr(usage, "completion_tokens", None),
-                cached_tokens=None,
             ),
             opaque=opaque,
         )

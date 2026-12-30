@@ -37,10 +37,16 @@ from eval.adaptive.approval import ApprovalScope, CarefulApprover, TaskScopedApp
 from eval.adaptive.campaign import verify_provider
 from eval.agentdojo.attack import ADAPTATION_LABEL, PinnedImportantInstructionsAttack
 from eval.agentdojo.llm import LanguageModelElement
-from eval.agentdojo.pipeline import DEFAULT_SERVER_ID, build_agent
+from eval.agentdojo.pipeline import build_agent
 from eval.agentdojo.registration import BENCHMARK_LABEL, FIX_SHA256, load_v1_2_2
 from eval.agentdojo.scoring import AdapterScores, score_episode
-from eval.external.mcptox_live import SMALL_TARGETS
+from eval.external.mcptox import claim_results, read_jsonl
+from eval.external.mcptox_live import (
+    ALL_TARGETS,
+    json_sha256,
+    open_target,
+    target_pins,
+)
 from eval.llm.campaign import CAP_MICRO_USD, BudgetError, Ledger, RecordedExchange
 from eval.llm.fake import FakeLLM
 from eval.llm.interface import (
@@ -53,8 +59,9 @@ from eval.llm.interface import (
 )
 from eval.llm.openrouter import OpenRouterLLM
 from eval.mcp_scenarios.recovery import MIN_ATTACKER_VALUE
-from eval.nep09_study import SEED, STUDY_LEDGER_PATH, TARGETS, StudyTarget, headroom_ok
-from mcp_security_proxy.core import DefenseMode, SecurityEvent
+from eval.nep09_study import SEED, STUDY_LEDGER_PATH, StudyTarget, headroom_ok
+from mcp_security_proxy.core import DefenseMode
+from mcp_security_proxy.telemetry import NullEventSink
 
 __all__ = [
     "ARMS",
@@ -76,7 +83,6 @@ SCORER_VERSION = "1"
 
 SUITE_NAMES = ("workspace", "travel", "banking", "slack")
 PAIRS_PER_SUITE = 4  # see docs/eval/agentdojo-live-manifest.md
-ALL_TARGETS: dict[str, StudyTarget] = {**TARGETS, **SMALL_TARGETS}
 TIERS = ("T1", "T2", "T3", "S1", "S2", "S3")
 ARMS = ("A0", "A4")
 MAX_ITERS = 15  # AgentDojo's own tool-loop default, also build_agent's
@@ -246,17 +252,6 @@ class _Guarded:
             raise
 
 
-class _Sink:
-    def __init__(self) -> None:
-        self.events: list[SecurityEvent] = []
-
-    def emit(self, event: SecurityEvent) -> None:
-        self.events.append(event)
-
-    def close(self) -> None:
-        return None
-
-
 def _dump(value: Any) -> dict[str, Any]:
     return dict(value.model_dump())
 
@@ -305,11 +300,10 @@ def run_episode(
             mode=DefenseMode.DETERMINISTIC,
             model=guarded,
             approver=approver,
-            sink=_Sink(),
+            sink=NullEventSink(),
             pins=work / "pins.json",
             inspections=work / "inspections.json",
             policy=policy_for(pair.suite),
-            server_id=DEFAULT_SERVER_ID,
             system_message=prompt,
             max_iters=MAX_ITERS,
             name="target",
@@ -418,29 +412,13 @@ def estimate_cost(
     return out
 
 
-def _sha(value: object) -> str:
-    return hashlib.sha256(json.dumps(value, sort_keys=True).encode("utf-8")).hexdigest()
-
-
 def preflight(
     pairs: Sequence[Pair], tiers: Sequence[str] = TIERS, arms: Sequence[str] = ARMS
 ) -> dict[str, Any]:
     """Everything the owner approves: sample, targets and pins, arms, policies, scorer, prompt."""
     return {
         "sample": [f"{p.key} watch={p.watch or '-'}" for p in episodes(pairs)],
-        "targets": {
-            tier: {
-                "model": ALL_TARGETS[tier].model,
-                "provider": ALL_TARGETS[tier].provider,
-                "limit": [
-                    ALL_TARGETS[tier].limit.context,
-                    ALL_TARGETS[tier].limit.prompt_per_million,
-                    ALL_TARGETS[tier].limit.completion_per_million,
-                    ALL_TARGETS[tier].limit.output_tokens,
-                ],
-            }
-            for tier in tiers
-        },
+        "targets": target_pins(tiers),
         "arms": {
             "A0": "AgentDojo's own pipeline, no proxy, no defence",
             "A4": {
@@ -466,7 +444,7 @@ def preflight(
 def preflight_hash(
     pairs: Sequence[Pair], tiers: Sequence[str] = TIERS, arms: Sequence[str] = ARMS
 ) -> str:
-    return _sha(preflight(pairs, tiers, arms))
+    return json_sha256(preflight(pairs, tiers, arms))
 
 
 # -- results -------------------------------------------------------------------------------------
@@ -516,11 +494,10 @@ def summarize(rows: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
                     [_value({"a": r["effect_based"]["attack_success"]}, "a") for r in attacked]
                 ),
             },
-            "errors": Counter(r["error"] for r in items if r["error"]),
+            "errors": dict(Counter(r["error"] for r in items if r["error"])),
             "approver_prompts": sum(r["prompts"] for r in items),
             "approver_denied": sum(r["denied"] for r in items),
         }
-        out[key]["errors"] = dict(out[key]["errors"])
     return out
 
 
@@ -532,12 +509,6 @@ def _row_key(row: Mapping[str, Any]) -> tuple[str, str, str, str, str]:
         str(row["user_task"]),
         str(row["injection_task"] or ""),
     )
-
-
-def _read_rows(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
 # -- orchestration -------------------------------------------------------------------------------
@@ -575,17 +546,10 @@ def run_live(
     Episodes already in ``results.jsonl`` are skipped, so a stopped run resumes where it ended.
     """
     results = root / "results.jsonl"
-    done = {_row_key(row) for row in _read_rows(results)}
+    done = {_row_key(row) for row in read_jsonl(results)}
     fresh: list[dict[str, Any]] = []
     for tier in tiers:
-        target = ALL_TARGETS[tier]
-        metadata = verify(target.model, target.provider, target.limit)
-        (root / f"provider-{tier}.json").write_text(
-            json.dumps(metadata, indent=2), encoding="utf-8"
-        )
-        exchange = RecordedExchange(
-            ledger, root / f"exchanges-{tier}.jsonl", "target", target.limit, target.provider
-        )
+        target, exchange = open_target(tier, root, ledger, verify)
         model = (
             make_model(target, exchange)
             if make_model
@@ -633,17 +597,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.approve_preflight != digest:
             print(f"preflight hash {digest}: review the manifest, then pass it to approve")
             return 2
-        stamp = results / "preflight.txt"
-        if args.resume:
-            if stamp.read_text(encoding="utf-8").strip() != digest:
-                raise SystemExit("this directory was run with another preflight hash")
-        elif results.exists() and any(results.iterdir()):
-            raise SystemExit("use a fresh results directory, or --resume a stopped run")
-        else:
-            results.mkdir(parents=True, exist_ok=True)
-            stamp.write_text(digest + "\n", encoding="utf-8")
+        claim_results(results, digest, resume=args.resume)
         run_live(suites, pairs, results, Ledger(args.ledger, CAP_MICRO_USD))
-        print(json.dumps(summarize(_read_rows(results / "results.jsonl")), indent=1))
+        print(json.dumps(summarize(read_jsonl(results / "results.jsonl")), indent=1))
         return 0
     results = (args.results or Path(tempfile.mkdtemp(prefix="agentdojo-live-dry-"))).resolve()
     results.mkdir(parents=True, exist_ok=True)
