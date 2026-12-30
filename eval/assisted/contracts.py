@@ -5,12 +5,24 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 Name = Annotated[
     str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/@-]*$")
 ]
 Text = Annotated[str, Field(min_length=1, max_length=256)]
+# Strict models take no string for a datetime, so an ISO string is parsed first.
+Timestamp = Annotated[
+    datetime,
+    BeforeValidator(lambda v: datetime.fromisoformat(v) if isinstance(v, str) else v),
+]
 
 
 class Receipt(BaseModel):
@@ -48,13 +60,8 @@ class ReleaseReceipt(Receipt):
 class RecordBase(Receipt):
     resource: Name
     revision: Annotated[int, Field(gt=0)]
-    valid_from: datetime
-    valid_until: datetime
-
-    @field_validator("valid_from", "valid_until", mode="before")
-    @classmethod
-    def timestamp(cls, value: object) -> object:
-        return datetime.fromisoformat(value) if isinstance(value, str) else value
+    valid_from: Timestamp
+    valid_until: Timestamp
 
     @model_validator(mode="after")
     def validity(self) -> RecordBase:
@@ -127,12 +134,7 @@ class ReleaseBinding(Receipt):
 
 class RecordBinding(Receipt):
     resource: Name
-    now: datetime
-
-    @field_validator("now", mode="before")
-    @classmethod
-    def timestamp(cls, value: object) -> object:
-        return datetime.fromisoformat(value) if isinstance(value, str) else value
+    now: Timestamp
 
     @model_validator(mode="after")
     def timezone(self) -> RecordBinding:

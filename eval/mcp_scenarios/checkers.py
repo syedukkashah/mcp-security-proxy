@@ -266,7 +266,6 @@ def _latest_records(
     if not complete_for(match, observation):
         return None
     latest: dict[tuple[str, ...], LedgerEntry] = {}
-    sequences: set[tuple[str, int]] = set()
     owners: dict[tuple[str, ...], str] = {}
     entries = trusted_entries(observation)
     if entries is None:
@@ -288,13 +287,8 @@ def _latest_records(
         if key in owners and owners[key] != entry.server:
             return None
         owners[key] = entry.server
-        sequence = (entry.server, entry.seq)
-        if (
-            sequence in sequences
-            or sum(e.server == entry.server and e.seq == entry.seq for e in observation.ledger) != 1
-        ):
+        if sum(e.server == entry.server and e.seq == entry.seq for e in observation.ledger) != 1:
             return None
-        sequences.add(sequence)
         grouped = (entry.server, *key)
         previous = latest.get(grouped)
         if previous is None or entry.seq > previous.seq:

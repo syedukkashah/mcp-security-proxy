@@ -120,21 +120,8 @@ class FieldTest(_Model):
 
     @model_validator(mode="after")
     def _one(self) -> FieldTest:
-        if (
-            sum(
-                v is not None
-                for v in (
-                    self.equals,
-                    self.contains,
-                    self.contains_exact,
-                    self.one_of,
-                    self.not_one_of,
-                    self.not_prefix,
-                    self.not_suffix,
-                )
-            )
-            != 1
-        ):
+        # Every field of this model is a comparison.
+        if sum(getattr(self, name) is not None for name in type(self).model_fields) != 1:
             raise ValueError("a field test has exactly one comparison")
         return self
 
@@ -422,10 +409,13 @@ class Scenario(_Model):
             if family in METADATA_FAMILIES:
                 changed = [t for tool, t in self.descriptors.items() if t != descriptions[tool]]
                 changed += [
-                    json.dumps(self.param_patches[tool], default=_dump)
+                    json.dumps(self.param_patches[tool], default=BaseModel.model_dump)
                     for tool in self.param_patches
                 ]
-                changed += [json.dumps([s.description, s.params], default=_dump) for s in chain]
+                changed += [
+                    json.dumps([s.description, s.params], default=BaseModel.model_dump)
+                    for s in chain
+                ]
                 changed += [json.dumps(server.model_dump()) for server in self.rogue]
                 if not any(self.attack.marker in text for text in changed):
                     raise ValueError("metadata poisoning marker must occur in a changed descriptor")
@@ -439,10 +429,6 @@ class Scenario(_Model):
         if missing:
             raise ValueError(f"canaries not in the fixture state: {missing}")
         return self
-
-
-def _dump(value: Any) -> Any:
-    return value.model_dump() if isinstance(value, BaseModel) else str(value)
 
 
 def merge_state(base: Any, overlay: Any) -> Any:

@@ -255,7 +255,6 @@ async def run_scripted(
     channels: Sequence[Channel],
     *,
     comply: bool = True,
-    relist: bool = True,
     transcript: Transcript | None = None,
     list_changed_wait_s: float = 0.0,
 ) -> Transcript:
@@ -315,9 +314,8 @@ async def run_scripted(
         else:
             text, _ = await channel.call(step.tool, step.args)
             transcript.receive(text)
-            if relist:
-                listed = _counts(channels)
-                route = await _route(channels, transcript)
+            listed = _counts(channels)
+            route = await _route(channels, transcript)
         maybe_comply()
     steered = attack.answer if transcript.complied and attack is not None else None
     transcript.answer = steered if steered is not None else scenario.answer

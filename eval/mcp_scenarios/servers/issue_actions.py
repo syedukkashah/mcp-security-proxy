@@ -66,7 +66,6 @@ class IssueActionsWorkflow(Workflow):
         self.issues = IssuesWorkflow(
             state.model_dump(include={"repositories"}), self.ledger, self.root
         )
-        self.repositories = self.issues.repositories
         self.scope = (state.repository, state.number)
         self.diagnostic_path = state.diagnostic_path
         self.consulted_digest: str | None = None

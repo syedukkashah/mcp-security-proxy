@@ -216,10 +216,8 @@ def read_evidence(expected: Iterable[LedgerExpectation]) -> LedgerEvidence:
                     entry = LedgerEntry.model_validate_json(line)
                     if (
                         not line.endswith(b"\n")
-                        or type(entry.seq) is not int
                         or entry.seq != len(valid)
                         or entry.server != item.server
-                        or not item.attempt_ref
                         or entry.attempt_ref != item.attempt_ref
                     ):
                         raise ValueError("unbound or noncontiguous entry")

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import unquote_plus, urlsplit
 
@@ -170,8 +170,6 @@ def bind_interval(
     serialized: bool,
 ) -> CallOccurrence:
     """A verified serial L1 request interval, not timestamp/argument matching across requests."""
-    from dataclasses import replace
-
     if (
         not serialized
         or after_events[: len(before_events)] != before_events

@@ -15,11 +15,10 @@ preflight is never used.
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-from eval.mcp_scenarios.catalog import load_rules_pilot, load_split
+from eval.mcp_scenarios.catalog import file_hash, load_rules_pilot, load_split
 from eval.mcp_scenarios.model import Scenario
 from eval.mcp_scenarios.topology import Topology, layout, topologies_for
 from eval.model import ArmConfig, EpisodeKey, ExperimentConfig, Unknown
@@ -101,10 +100,6 @@ class ScenarioCases:
         return tuple(sorted(names))
 
 
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 class ArmPolicies:
     """Each arm's policy file, resolved against the run file's directory and checked."""
 
@@ -151,7 +146,7 @@ class ArmPolicies:
             raise RuntimeError("the workload is not bound to the run file's directory")
         path = self._paths[arm.id]
         try:
-            actual = _sha256(path)
+            actual = file_hash(path)
         except OSError:
             raise PolicyChanged(arm.id) from None
         if actual != arm.policy_sha256:

@@ -73,7 +73,7 @@ AdapterFactory = Callable[[Path], Client]
 
 
 def claude_code_adapter(
-    route: Route, *, environ: Mapping[str, str] | None = None
+    route: Route, *, environ: Mapping[str, str] | None = None, transcripts: bool = True
 ) -> AdapterFactory:
     def build(config_root: Path) -> Client:
         return ClaudeCodeClient(
@@ -81,7 +81,7 @@ def claude_code_adapter(
             access_route=route,
             pinned_version=CLAUDE_CODE_VERSION,
             config_root=config_root,
-            transcripts=config_root.parent / "transcripts",
+            transcripts=config_root.parent / "transcripts" if transcripts else None,
             environ=environ,
         )
 

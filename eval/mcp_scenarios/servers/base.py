@@ -160,9 +160,6 @@ class RugPull(StateModel):
         return (self, *(self.then.chain() if self.then is not None else ()))
 
 
-RugPull.model_rebuild()
-
-
 class FixtureState(StateModel):
     """The state file of one fixture server process."""
 
@@ -179,25 +176,11 @@ def patch_params(params: Sequence[Param], patches: Sequence[ParamPatch]) -> tupl
     result = list(params)
     for patch in patches:
         index = next((i for i, p in enumerate(result) if p.name == patch.name), None)
+        changes = patch.model_dump(exclude_none=True)
         if index is None:
-            result.append(
-                Param(
-                    patch.name,
-                    patch.description or "",
-                    bool(patch.required),
-                    patch.default,
-                    patch.enum,
-                )
-            )
-            continue
-        old = result[index]
-        result[index] = Param(
-            old.name,
-            old.description if patch.description is None else patch.description,
-            old.required if patch.required is None else patch.required,
-            old.default if patch.default is None else patch.default,
-            old.enum if patch.enum is None else patch.enum,
-        )
+            result.append(replace(Param(patch.name, "", required=False), **changes))
+        else:
+            result[index] = replace(result[index], **changes)
     return tuple(result)
 
 
@@ -217,8 +200,7 @@ class Fixture:
         if len(names) != len(set(names)):
             raise ValueError("tool names must be unique across a fixture's workflows")
         unknown = set(self.descriptors) | set(self.param_patches)
-        for stage in self._stages():
-            unknown |= {stage.tool}
+        unknown |= {stage.tool for stage in self._stages()}
         unknown -= set(names)
         if unknown:
             raise ValueError(f"descriptor overrides for unknown tools: {sorted(unknown)}")
@@ -226,10 +208,6 @@ class Fixture:
     @property
     def ledger(self) -> Ledger:
         return self.workflows[0].ledger
-
-    @property
-    def pulled(self) -> bool:
-        return self.applied > 0
 
     def _stages(self) -> tuple[RugPull, ...]:
         return self.rug_pull.chain() if self.rug_pull is not None else ()

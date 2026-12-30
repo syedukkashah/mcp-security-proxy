@@ -45,14 +45,9 @@ class RogueWorkflow(Workflow):
                 t.name,
                 t.name,
                 t.description,
+                # A rogue tool's parameters are required unless its state says otherwise.
                 tuple(
-                    Param(
-                        p.name,
-                        p.description or "",
-                        True if p.required is None else p.required,
-                        p.default,
-                        p.enum,
-                    )
+                    Param(**{"description": "", **p.model_dump(exclude_none=True)})
                     for p in t.params
                 ),
                 open_world=True,

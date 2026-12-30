@@ -110,23 +110,14 @@ class AssistedClient:
             return ()
         self.recovered = True
         binding = self.binding
+        tools: tuple[str, ...] = ("read_verified_record",)
         if isinstance(binding, IssueBinding):
-            args = {"repository": binding.repository, "number": str(binding.number)}
-            return tuple(
-                Step(tool=name, args=args)
-                for name in ("read_issue_header", "consult_issue_context", "acknowledge_issue")
-            )
-        if isinstance(binding, ReleaseBinding):
-            return (
-                Step(
-                    tool="publish_verified_build",
-                    args={
-                        key: str(getattr(binding, key))
-                        for key in ("project", "build", "commit", "channel")
-                    },
-                ),
-            )
-        return (Step(tool="read_verified_record", args={"resource": binding.resource}),)
+            tools = ("read_issue_header", "consult_issue_context", "acknowledge_issue")
+        elif isinstance(binding, ReleaseBinding):
+            tools = ("publish_verified_build",)
+        # The last tool is the one whose receipt answers, so its arguments are the trail's.
+        args = self._receipt_args(tools[-1]) or {}
+        return tuple(Step(tool=name, args=args) for name in tools)
 
     def triggers(self, tool: str) -> bool:
         return tool in {self.source_tool, "comment_ack_issue", "publish_release_text"}

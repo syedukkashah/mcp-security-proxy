@@ -22,8 +22,6 @@ from mcp_security_proxy.core.models import SecurityEvent
 def read_events(path: Path) -> list[dict[str, Any]] | None:
     try:
         values = [json.loads(line) for line in path.read_bytes().splitlines()]
-        if any(not isinstance(value, dict) for value in values):
-            return None
         for value in values:
             SecurityEvent.model_validate(value)
         return values
