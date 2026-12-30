@@ -940,3 +940,18 @@ Verification used the project's Python 3.12.6 environment, without API keys and 
 The 81 failures are the same on both trees: 66 have the same test ID, 15 map one to one to merged names, and the assertion messages match in kind and number. The cleanup did not cause them, but their cause is not known. Assertions after the failing line in those tests still have not run. Ruff, mypy and `git diff --check` passed.
 
 The budget-cap failure has a known cause: `test_cap_applies_across_process_restarts_and_unknown_requests` assumes the earlier USD 3.00 cap, which was raised to USD 7.50. A direct check on 2026-12-31 confirmed that the ledger, reopened after each reservation, refuses one micro-dollar over USD 7.50. The test is stale; the cap works. The cleanup was committed on 2026-12-31 in `d73349d` to `377d2f9`.
+
+## The 81 failing eval tests (fixed 2026-12-31)
+
+All 81 were out of date. The product was not at fault, and the fixes change only `tests/`.
+
+- **80 predate ADR-0024.** Flow tracking is on by default: after an untrusted read it escalates later calls, and with no approver they block. With only that default turned off in a scratch copy, all 208 tests in the seven affected files passed, including the assertions that had never run.
+- **One assumed the old USD 3.00 cap.** It now uses `CAP_MICRO_USD`.
+
+| Tests | Fix |
+| --- | --- |
+| Data erosion, assisted conditions, proxy isolation, one harness test | They check another mechanism, so their test policy turns flow tracking off ([helper](../../tests/eval/flow_policy.py)). The NEP-09 containment and scope suites keep the default on. |
+| AgentDojo parity | Runs with flow tracking on and off, so parity is now checked in both. |
+| Issue disclosure | It claimed that the leak survives the deterministic policy. That is no longer true, so it now checks that flow tracking holds the leak. It also records that the harmless comment is held when nobody approves. |
+
+The nine affected or related files gave 231 passed after the last fix. `src/` and `eval/` have not changed since the full run above.

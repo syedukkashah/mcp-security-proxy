@@ -110,8 +110,8 @@ OS dialog, and that would need a new ADR.
 
 1. **Finish the evaluation with NEP-09** (owner, 2026-12-24). The fixed attacks are run and analysed.
    Left: the adaptive attacker blocks ADG, ADG-T3 and RP, each after the owner approves its hash, and
-   a controlled overhead run with the real guard. The approved [Phase 6 plan](docs/plans/phase-6.md)
-   still names the original protocol, so it needs a signed amendment.
+   a controlled overhead run with the real guard. The [Phase 6 plan](docs/plans/phase-6.md)
+   names NEP-09 as the evaluation since 2026-12-31 (section 13).
 2. **Land Phase 6 on `main`.** Run the full suite with integration tests, then merge again
    ([HANDOFF.md](HANDOFF.md)).
 3. **Write one results page,** then do the final review and pass gate G6.

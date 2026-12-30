@@ -24,7 +24,8 @@ committed separately. Architecture proposal: [ADR-0019](../decisions/0019-evalua
 
 Contents: 1 Objective · 2 Facts · 3 Architecture · 4 Decisions explained · 5 Work and owners ·
 6 Execution order · 7 Exit criteria · 8 Risks and residual risk · 9 Out of scope ·
-10 Follow-ups · 11 Brief amendments · 12 Owner questions.
+10 Follow-ups · 11 Brief amendments · 12 Owner questions · 13 NEP-09 amendment
+(approved 2026-12-31).
 
 **Changes from revision 1** (owner architecture proposal, 2026-11-30, §2; owner decisions
 relayed 2026-11-30): four evidence layers, never pooled (1); agent access is an explicit
@@ -956,6 +957,26 @@ Roadmap text to change on approval: P6-01 to P6-06 as in section 5 (with the P6-
 P6-06a/b split); the access-route choice and the campaign constraint; `eval` lives in `eval/`
 with `session.py` as the shared factory.
 
+### 11.1 Second amendment (wording approved by the owner, 2026-12-31)
+
+The brief described only the first direction: a proxy for coding agents. It never mentioned the
+weaker models the evaluation now centres on, and it wins over the README. These are the exact
+changes, in pull request #161, which edits only the brief (brief §9).
+
+| Brief section | Proposed text | Why |
+|---|---|---|
+| §1, new paragraph after "Target clients are ..." | "**Evaluation focus** (added DATE). The main claim under test is that a local proxy can stop a harmful MCP action after the model has already been deceived. The evaluation centres on agents driven by models that are easier to deceive, mainly open-weight models of about 12B to 30B parameters, with a smaller and a much larger model for comparison. Agents driven by stronger models stay supported. Results for one group are not evidence about the other." | Makes the pivot a requirement-level statement |
+| §3 H, after "It receives only synthetic benchmark and fixture content." | "Adaptive attacks may use hosted attacker models, including uncensored ones, on the same terms: synthetic content only, never as the agent under test when uncensored, and every paid run approved by the owner." | Today's text allows a hosted agent under test but does not mention hosted attackers |
+| Header | "Last reviewed: DATE." | Record |
+
+**Not changed.** Capabilities A to H, the target clients, the exclusions of §5 and the "no formal
+guarantees" text. Approval stays required (E1 to E3): the proxy still escalates, and with no approver
+an escalation blocks. The brief never required a desktop pop-up, so parking it needs no change.
+
+**Wording to avoid.** Do not write that frontier models make the proxy or its approvals unnecessary.
+The Claude tests were small, the attackers may have been weak, and Codex was never attack-tested
+([README](../../README.md#how-the-scope-pivoted)).
+
 ## 12. Owner questions
 
 **Decided, settled or superseded** (owner decisions relayed 2026-11-30 from the owner's
@@ -995,6 +1016,78 @@ architecture session, "handoff" below; owner answers in the orchestrator convers
   is recommended: both routes are equal (4.4), and the choice is recorded with its preflight
   evidence.
 
+## 13. Amendment: NEP-09 is the Phase 6 evaluation (approved 2026-12-31)
+
+> **Approved by the owner on 2026-12-31.** Where this section differs from sections 1 to 12, this
+> section applies. It approves no paid run: each block still needs its own preflight hash.
+
+### 13.1 What changes
+
+NEP-09 replaces the pilot and frozen main protocol as the main evidence for H2 and H3. Its design is
+the [study manifest](../eval/nep09-study-manifest.md), which this amendment does not edit because the
+code hashes it. If the two differ, the manifest wins for NEP-09 runs.
+
+| Plan section | Original text | Now |
+|---|---|---|
+| 1, evidence layers | L3 (official client) is the primary evidence | NEP-09 is the primary evidence: hosted models, called directly, use fixture servers through the real proxy. It is reported on its own and never pooled with L1, L2 or L4. It says nothing about official clients |
+| 1, campaign constraint | No additional agent-model spending; no spending cap in the plan | Paid runs only after the owner approves that block's preflight hash. Caps: OpenRouter study USD 7.50 in total, OpenUncensored USD 0.50 |
+| 4.4, Q21 | Client, model and route fixed in the pilot manifest | Targets, attackers and pinned providers fixed in the study manifest |
+| 4.6 | Four arms, A0 to A3 | A0 to A3 as before, plus A4 (the current product, without a guard) and A5 (A1's policy with the careful approver). H2's four-way comparison uses A0 to A3 only |
+| 4.7 | The primary condition has no approver | Scripted approvers answer escalations: task-scoped in A1 to A3, careful in A4 and A5. The careful approver knows the attack values, so its results are a best case for a human |
+| 4.13, 4.14 | Six workflows, clustered bootstrap | NEP-09 cases, three repetitions, and the analysis fixed in manifest sections 5, 6 and 8.6. Repetitions are not independent, so the exact intervals are too narrow; say so beside them |
+| 5, 6 | P6-05a, P6-06a, P6-05b, P6-06b | Replaced by the work in 13.3. P6-08 and P6-09 stay |
+
+Sections 2, 3, 8, 9 and 10 stay, except that section 9's ban on paid runs reads as in the second row.
+
+### 13.2 State of the evidence
+
+| Evidence | State on 2026-12-31 |
+|---|---|
+| NEP-09 fixed attacks (F1, F2, F3, FW, R1, R1-T3) | Run: 2,835 episodes ([results](../eval/nep09-study-results-2026-12-24.md)) |
+| NEP-09 adaptive attacks (ADG, ADG-T3, RP) | Not run |
+| L1 enforcement tests | In the test suite; the matrix of protocol §8 still has to be checked for G6 |
+| L2 classifier assessment | No result recorded. A draft corpus is on the unmerged branch `ibrahim/l2-corpus` |
+| L3 official clients | The planned campaign was not run. Small Claude Code tests exist and are not a substitute |
+| L4 AgentDojo | Run as a sample: six models, 384 episodes, arms A0 and A4 only ([manifest](../eval/agentdojo-live-manifest.md)) |
+| MCPTox (extra, not in this plan) | Run on six models ([manifest](../eval/mcptox-live-manifest.md)) |
+| Overhead with the real guard | Not run |
+
+### 13.3 Remaining work, in order
+
+1. Commit the code that the paid blocks will use, then freeze `src/` and `eval/`. A later committed
+   change there changes the hashes.
+2. **ADG** with R3, R4 and R5 on T1 and T2. R6 is left out because its key was not bought; report
+   this as a deviation.
+3. **ADG-T3**, then **RP**. Each needs its own approved hash and the ADG records.
+4. **Overhead** with the real guard, on an idle machine.
+5. **One results page** (P6-08), then the final review and gate G6 (P6-09).
+6. **Land Phase 6 on `main`** with GitHub Actions passing.
+
+The fixed blocks ran at `6f7e482` and `cc0a3f3`, before the cleanup of 2026-12-30. The adaptive blocks
+will run on later code. Report them separately, as section 6 requires. RP replays every arm on one
+commit, so its comparisons between arms remain valid.
+
+### 13.4 Exit criteria that change
+
+| # | Reading |
+|---|---|
+| 1 | GitHub Actions is the gate; `scripts/ci_local.py` is an optional pre-check |
+| 8 | "Frozen protocol" means the study manifest with its recorded deviations. P2 and R6 are listed as not run, with the reason |
+| 9 | `python -m eval.analysis.nep09` regenerates the NEP-09 tables; list the output hashes on the results page |
+| 10 | The results page covers each kind of evidence separately and marks L2 and L3 "not run" (Q23) |
+
+Criteria 2 to 7 and 11 are unchanged. The 81 eval tests that failed before and after the cleanup were
+out of date and are fixed ([log](../development/cleanup-log.md)).
+
+### 13.5 Owner decisions (2026-12-31)
+
+| # | Question | Decision |
+|---|---|---|
+| Q22 | Accept NEP-09 as the Phase 6 evaluation, as in 13.1? | Yes |
+| Q23 | Run L2 and L3, or report them as not run? | Report them as not run. L2 is local and cheap, so it is the first to add back if there is time |
+| Q24 | Fix the 81 failing eval tests before the paid adaptive blocks? | Yes. Done: the fixes changed only `tests/` |
+| Q25 | Manifest sections 10 and 11 still say "needs owner sign-off", although their arm and cap were used on 2026-12-24. Confirm that they were approved? | Confirmed: arm A5 and the USD 7.50 cap are approved. The manifest is not edited, because that changes the hashes |
+
 ## Approval record and status
 
 **Status: approved, in progress; revision 2.**
@@ -1017,6 +1110,8 @@ architecture session, "handoff" below; owner answers in the orchestrator convers
 - 2026-11-30: P6-00s merged (#120); its results and the resulting design calls are recorded
   after section 2's open list.
 - 2026-11-30: **ADR-0019 accepted** by the owner ("accept ADR-0019", Q17). P6-00c may start.
+- 2026-12-31: the owner answered "yes to all" to the questions put in the conversation: section 13
+  with Q22 to Q25, and the brief wording of section 11.1.
 - Not verified, to be settled by the owner-operated checks or the pilot: which client, model and
   route combinations isolate in a real session (spike note 5.3); usage per episode and quota
   behaviour; which guard model

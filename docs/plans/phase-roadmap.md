@@ -20,8 +20,7 @@ and overhead.
 
 - Approved plan: [phase-6.md](phase-6.md). Worker contract: [phases/phase-6.md](../phases/phase-6.md).
 - Still open: landing on `main`, the evaluation sign-off, one results page, final review, gate G6.
-- The owner chose to complete NEP-09 (2026-12-24). The approved plan still names the original pilot
-  and frozen protocol, so it needs a signed amendment.
+- NEP-09 is the evaluation: the owner approved the plan amendment on 2026-12-31 (section 13).
 
 ## Phase 7: hardening and course deliverables
 
