@@ -22,6 +22,7 @@ from eval.runner.config import ConfigError, RunSpec, load_run_spec
 from eval.runner.engine import RunError, Workload, run_experiment
 from eval.runner.isolation import CredentialLeakError
 from eval.runner.preflight import PreflightError, Provenance, collect_provenance
+from eval.workloads import l1, l3
 
 __all__ = ["WORKLOADS", "RunBound", "main"]
 
@@ -35,13 +36,10 @@ class RunBound(Protocol):
     def bind_run(self, *, base: Path, models_dir: Path | None) -> None: ...
 
 
-def _registered() -> dict[str, WorkloadFactory]:
-    from eval.workloads import l1, l3
-
-    return {l1.WORKLOAD_ID: l1.from_spec, l3.WORKLOAD_ID: l3.from_spec}
-
-
-WORKLOADS: dict[str, WorkloadFactory] = _registered()
+WORKLOADS: dict[str, WorkloadFactory] = {
+    l1.WORKLOAD_ID: l1.from_spec,
+    l3.WORKLOAD_ID: l3.from_spec,
+}
 
 DEFAULT_RESULTS = Path(__file__).resolve().parents[1] / "results"  # git-ignored
 _EXIT = {"complete": 0, "paused": 3, "stopped": 4}

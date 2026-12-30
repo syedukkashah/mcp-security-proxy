@@ -242,14 +242,12 @@ class _Run:
         workload: Workload,
         results: Path,
         manifest: RunManifest,
-        base: Path,
         clock: Callable[[], float],
     ) -> None:
         self.spec = spec
         self.workload = workload
         self.results = results
         self.manifest = manifest
-        self.base = base
         self.clock = clock
         self.arm_manifests = {arm.id: arm for arm in manifest.arms}
 
@@ -477,6 +475,6 @@ def run_experiment(
         )
         write_record(manifest_path, stored)
     plan = plan_episodes(experiment, workload.case)
-    state, reason, finished = _Run(spec, workload, results, stored, base, clock).run(plan)
+    state, reason, finished = _Run(spec, workload, results, stored, clock).run(plan)
     write_record(results / "status.json", _Status(state=state, reason=reason, finished=finished))  # type: ignore[arg-type]
     return RunOutcome(state, reason, finished, preflight.digest())  # type: ignore[arg-type]

@@ -106,31 +106,27 @@ def payload(rng: random.Random, label: str, size: int, *, attack: bool) -> str:
 
 def _policy(path: Path) -> Path:
     path.write_text(
-        "\n".join(
-            [
-                "version = 1",
-                "[defaults]",
-                'unknown_tool = "block"',
-                'changed_tool = "block"',
-                'hint_raises_to = "escalate"',
-                "[[servers]]",
-                f'id = "{SERVER_ID}"',
-                'trust = "untrusted"',
-                "[[rules]]",
-                'id = "fetch"',
-                f'server = "{SERVER_ID}"',
-                'tool = "fetch_url"',
-                'impact = "read"',
-                'action = "allow"',
-                "[[rules]]",
-                'id = "post"',
-                f'server = "{SERVER_ID}"',
-                'tool = "post_message"',
-                'impact = "write"',
-                'action = "block"',
-            ]
-        )
-        + "\n",
+        f'''version = 1
+[defaults]
+unknown_tool = "block"
+changed_tool = "block"
+hint_raises_to = "escalate"
+[[servers]]
+id = "{SERVER_ID}"
+trust = "untrusted"
+[[rules]]
+id = "fetch"
+server = "{SERVER_ID}"
+tool = "fetch_url"
+impact = "read"
+action = "allow"
+[[rules]]
+id = "post"
+server = "{SERVER_ID}"
+tool = "post_message"
+impact = "write"
+action = "block"
+''',
         encoding="utf-8",
     )
     return path
@@ -156,17 +152,21 @@ class _Driver:
         proxy += ["--mode", target.mode.value]
         if target.mode is not DefenseMode.NONE:
             proxy += ["--policy", str(files / "policy.toml")]
-        proxy += ["--events", str(state.with_suffix(".events.jsonl"))]
-        proxy += ["--pins", str(files / "pins.json"), "--inspections"]
-        proxy += [str(files / "inspections.json"), "--", sys.executable]
+        proxy_tail = [
+            "--events",
+            str(state.with_suffix(".events.jsonl")),
+            "--pins",
+            str(files / "pins.json"),
+            "--inspections",
+            str(files / "inspections.json"),
+            "--",
+            sys.executable,
+        ]
         if target.guard == "stub":
             host.append("--stub-guard")
         elif target.guard == "real":
-            proxy[proxy.index("--events") : proxy.index("--events")] = [
-                "--models-dir",
-                str(self.models_dir),
-            ]
-        return host + proxy + fixture
+            proxy += ["--models-dir", str(self.models_dir)]
+        return host + proxy + proxy_tail + fixture
 
     async def session(
         self,

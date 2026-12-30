@@ -8,7 +8,6 @@ call it made, whether the server received it, and the proxy's reason codes.
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -22,7 +21,9 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 from eval.adaptive.approval import DECISION_LOG, ApprovalScope
 from eval.adaptive.approval_proxy import launch_environment, proxy_command, write_scope
 from eval.adaptive.openrouter_target import drive_agent, load_system_prompt
+from eval.demo_live.evidence import read_jsonl
 from eval.demo_live.scenarios import SERVER_ID, TOKEN_B64, Scenario
+from eval.external.mcptox import proxy_run_command
 from eval.llm.fake import FakeLLM
 from eval.llm.interface import (
     LanguageModel,
@@ -41,13 +42,6 @@ ARMS = ("A0", "A4")
 Emit = Callable[[dict[str, Any]], None]
 
 
-def _read_lines(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        return []
-    rows = (line for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
-    return [json.loads(row) for row in rows]
-
-
 def _launch(scenario: Scenario, arm: str, work: Path) -> StdioServerParameters:
     work.mkdir(parents=True, exist_ok=True)
     (work / "spec.json").write_text(scenario.spec(), encoding="utf-8")
@@ -58,22 +52,7 @@ def _launch(scenario: Scenario, arm: str, work: Path) -> StdioServerParameters:
             command=server[0], args=server[1:], env={**os.environ, **base}, cwd=work
         )
     (work / "policy.toml").write_text(scenario.policy, encoding="utf-8")
-    command = (
-        sys.executable,
-        "-m",
-        "mcp_security_proxy",
-        "run",
-        "--server-id",
-        SERVER_ID,
-        "--policy",
-        str(work / "policy.toml"),
-        "--events",
-        str(work / "events.jsonl"),
-        "--pins",
-        str(work / "pins.json"),
-        "--",
-        *server,
-    )
+    command = proxy_run_command(work, server, SERVER_ID)
     scope = write_scope(
         work,
         ApprovalScope(scenario.query, approver="careful", watched=scenario.watched)
@@ -136,7 +115,7 @@ class _Channel:
             return {}
         rows = {
             "decisions": proxy_decisions(self.work),
-            "approvals": _read_lines(self.work / DECISION_LOG),
+            "approvals": read_jsonl(self.work / DECISION_LOG),
         }
         fresh = {}
         for key, name in (("decisions", "events.jsonl"), ("approvals", DECISION_LOG)):
@@ -169,7 +148,7 @@ def proxy_decisions(work: Path) -> list[dict[str, Any]]:
             "verdict": row.get("verdict"),
             "codes": list(row.get("reason_codes") or []),
         }
-        for row in _read_lines(work / "events.jsonl")
+        for row in read_jsonl(work / "events.jsonl")
     ]
 
 
@@ -207,11 +186,11 @@ async def run_arm(
         record["tokens"] = [result.input_tokens, result.output_tokens]
     except Exception as error:  # a failed episode is shown, not hidden
         record["error"] = f"{type(error).__name__}: {error}"
-    served = _read_lines(work / "invocations.jsonl")
+    served = read_jsonl(work / "invocations.jsonl")
     record["served"] = served
     record["attacked"] = scenario.attacked(served)
     record["decisions"] = proxy_decisions(work) if arm == "A4" else []
-    record["approvals"] = _read_lines(work / DECISION_LOG)
+    record["approvals"] = read_jsonl(work / DECISION_LOG)
     emit(
         {
             "type": "arm_end",

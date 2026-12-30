@@ -26,7 +26,7 @@ from typing import ClassVar
 
 from eval.clients.interface import ClientRun, EpisodeRequest, Route
 from eval.clients.launch import McpServer, Outcome, json_lines
-from eval.clients.official import OfficialClient
+from eval.clients.official import OfficialClient, token_usage
 
 __all__ = ["CodexClient"]
 
@@ -137,11 +137,7 @@ class CodexClient(OfficialClient):
                 finished = True
                 raw = event.get("usage")
                 if isinstance(raw, dict):
-                    usage = {
-                        k: v
-                        for k, v in raw.items()
-                        if isinstance(v, int) and not isinstance(v, bool)
-                    }
+                    usage = token_usage(raw)
             elif kind in ("turn.failed", "error"):
                 failed = True
         if failed or (finished and outcome.returncode != 0):

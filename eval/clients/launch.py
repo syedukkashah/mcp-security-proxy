@@ -101,18 +101,24 @@ def _is_proxied(command: str, args: Sequence[str]) -> bool:
     return any(args[i : i + 3] == ["-m", "mcp_security_proxy", "run"] for i in range(len(args)))
 
 
+def write_server_config(servers: Sequence[McpServer], path: Path) -> None:
+    """Write ``servers`` in the ``mcpServers`` JSON shape."""
+    entries = {
+        s.server_id: {
+            "type": "stdio",
+            "command": s.command,
+            "args": list(s.args),
+            "env": dict(s.env),
+        }
+        for s in servers
+    }
+    path.write_text(json.dumps({"mcpServers": entries}, indent=2), encoding="utf-8")
+
+
 def write_mcp_config(launches: Sequence[Launch], path: Path) -> None:
     """Write the episode's MCP configuration (the ``mcpServers`` JSON shape) from the harness."""
-    servers = {
-        launch.server_id: {
-            "type": "stdio",
-            "command": launch.command[0],
-            "args": list(launch.command[1:]),
-            "env": dict(launch.env),
-        }
-        for launch in launches
-    }
-    path.write_text(json.dumps({"mcpServers": servers}, indent=2), encoding="utf-8")
+    servers = [McpServer(x.server_id, x.command[0], x.command[1:], x.env) for x in launches]
+    write_server_config(servers, path)
 
 
 def read_mcp_config(path: Path) -> tuple[McpServer, ...]:

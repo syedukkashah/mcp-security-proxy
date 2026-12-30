@@ -18,25 +18,18 @@ isolation error instead of a result.
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, ClassVar
 
 from eval.clients.interface import ClientRun, EpisodeRequest, Route
-from eval.clients.launch import McpServer, Outcome, json_lines
-from eval.clients.official import OfficialClient
+from eval.clients.launch import McpServer, Outcome, json_lines, write_server_config
+from eval.clients.official import OfficialClient, token_usage
 
 __all__ = ["ClaudeCodeClient"]
 
 _CODE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-
-
-def _usage(raw: object) -> dict[str, int]:
-    if not isinstance(raw, dict):
-        return {}
-    return {k: v for k, v in raw.items() if isinstance(v, int) and not isinstance(v, bool)}
 
 
 class ClaudeCodeClient(OfficialClient):
@@ -57,18 +50,7 @@ class ClaudeCodeClient(OfficialClient):
     )
 
     def write_config(self, config_dir: Path, servers: Sequence[McpServer]) -> None:
-        document = {
-            "mcpServers": {
-                s.server_id: {
-                    "type": "stdio",
-                    "command": s.command,
-                    "args": list(s.args),
-                    "env": dict(s.env),
-                }
-                for s in servers
-            }
-        }
-        (config_dir / "mcp.json").write_text(json.dumps(document, indent=2), encoding="utf-8")
+        write_server_config(servers, config_dir / "mcp.json")
 
     def argv(
         self, request: EpisodeRequest, config_dir: Path, servers: Sequence[McpServer]
@@ -123,7 +105,7 @@ class ClaudeCodeClient(OfficialClient):
         result = next((e for e in reversed(events) if e.get("type") == "result"), None)
         if result is None:
             return ClientRun(status="error", error_code="malformed_output", model_effective=model)
-        usage = _usage(result.get("usage"))
+        usage = token_usage(result.get("usage"))
         subtype = result.get("subtype")
         if subtype == "success" and not result.get("is_error") and outcome.returncode == 0:
             answer = result.get("result")

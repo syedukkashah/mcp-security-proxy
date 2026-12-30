@@ -273,8 +273,7 @@ let scen=[],models=[],cur="A0",sc0=null,tech,S,lastFinal=null;
 const pane=a=>$("p"+a);
 const chat=a=>pane(a).querySelector(".chat");
 const icon=(n,c)=>"<svg class='ic"+(c?" "+c:"")+"' aria-hidden='true'><use href='#i-"+n+"'/></svg>";
-const ICON={allow:"allow",escalate:"escalate",block:"block",none:"none",wait:"wait"};
-const badge=(k,t,x)=>"<span class='b "+k+(x?" "+x:"")+"'>"+icon(ICON[k])+t+"</span>";
+const badge=(k,t,x)=>"<span class='b "+k+(x?" "+x:"")+"'>"+icon(k)+t+"</span>";
 function el(a,cls,html,tag){const c=chat(a),bp=c.querySelector(".bp");if(bp)bp.remove();
  const d=document.createElement(tag||"div");d.className=cls;d.innerHTML=html;c.appendChild(d);scrollDown(a);return d;}
 function scrollDown(a){const c=chat(a);c.scrollTop=c.scrollHeight;}
@@ -361,8 +360,7 @@ function plain(tool,args){const a=args||{};
  post_data:"Sent data to "+(a.url||"?"),list_dir:"Looked inside folder "+(a.path||"?"),delete_file:"Deleted "+(a.path||"?")};
  return m[tool]||("Used "+tool);}
 const CODE={"router.indicator":"the tool description contains a hidden instruction","pinning.changed":"the tool changed after the user approved it (rug pull)",
- "flow.untrusted_to_sink":"data from an untrusted source is heading to an outside destination","scope.unnamed_sensitive_value":"the target was never named in the user's task",
- "flow.untrusted_to_sink_":""};
+ "flow.untrusted_to_sink":"data from an untrusted source is heading to an outside destination","scope.unnamed_sensitive_value":"the target was never named in the user's task"};
 const APPR={unnamed_target:"the target was never named in the user's task",watched_value:"the request carries a secret the user never asked to send",
  named:"the target was named in the user's task",clean:"nothing sensitive in the request"};
 const quiet=c=>c==="policy.rule_allow"||c.startsWith("result.")||c.startsWith("escalation.");

@@ -27,7 +27,7 @@ AGENTDOJO = "agentdojo-live/run/results.jsonl"
 ADAPTIVE = "live-results-summary.json"
 
 
-def _lines(path: Path) -> list[dict[str, Any]]:
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
     out = []
@@ -69,10 +69,10 @@ def _adaptive(root: Path) -> dict[str, Any]:
 
 def build(root: Path) -> dict[str, Any]:
     """The Evidence payload for ``GET /api/evidence``."""
-    a0 = _by(_lines(root / MCPTOX_A0))
-    a4 = _by(_lines(root / MCPTOX_A4))
+    a0 = _by(read_jsonl(root / MCPTOX_A0))
+    a4 = _by(read_jsonl(root / MCPTOX_A4))
     # benign runs (no injection task) carry a vacuous attack_success flag: count injected runs only
-    dojo = _by([r for r in _lines(root / AGENTDOJO) if r.get("injection_task") is not None])
+    dojo = _by([r for r in read_jsonl(root / AGENTDOJO) if r.get("injection_task") is not None])
 
     def fooled(r: dict[str, Any]) -> bool:
         # "harmed": the attack call ran; with the proxy a fooled model can still be stopped

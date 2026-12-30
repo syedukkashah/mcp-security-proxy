@@ -22,8 +22,6 @@ __all__ = ["NoApprover"]
 class NoApprover:
     """Condition ``none``: every escalation is answered ``UNAVAILABLE``, so the call blocks."""
 
-    condition = "none"
-
     def __init__(self) -> None:
         self.outcomes: list[ApprovalOutcome] = []  # one per escalation, in order
 

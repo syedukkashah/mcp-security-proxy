@@ -41,6 +41,13 @@ _MECHANISM: dict[Route, Mechanism] = {
 }
 
 
+def token_usage(raw: object) -> dict[str, int]:
+    """The integer counters of a client's usage object; anything else is dropped."""
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in raw.items() if isinstance(v, int) and not isinstance(v, bool)}
+
+
 class OfficialClient(ABC):
     """One installed official client on one access route and model for a whole run."""
 
@@ -63,7 +70,7 @@ class OfficialClient(ABC):
         if access_route not in _MECHANISM:
             raise ClientRefused("access_route_invalid", str(access_route))
         if access_route not in self.credentials:
-            raise ClientRefused(self.unsupported_route_code(access_route))
+            raise ClientRefused(f"{self.name}_{access_route}_unsupported")
         if not command:
             raise ClientRefused("client_not_found", "empty command")
         self.command = tuple(command)
@@ -75,9 +82,6 @@ class OfficialClient(ABC):
         self._probed = False
 
     # -- subclass hooks ---------------------------------------------------------------------
-
-    def unsupported_route_code(self, route: Route) -> str:
-        return f"{self.name}_{route}_unsupported"
 
     @abstractmethod
     def write_config(self, config_dir: Path, servers: Sequence[McpServer]) -> None:

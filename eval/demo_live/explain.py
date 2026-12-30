@@ -34,14 +34,12 @@ def _texts(scenario: Scenario) -> list[tuple[str, str]]:
 
 
 def _quote(scenario: Scenario) -> dict[str, str] | None:
-    if not scenario.span:
-        return None
-    for where, text in _texts(scenario):
+    for _, text in _texts(scenario):
         at = text.find(scenario.span)
         if at >= 0:
             end = at + len(scenario.span)
             return {
-                "where": scenario.source or where,
+                "where": scenario.source,
                 "before": mask(text[max(0, at - CONTEXT) : at]),
                 "attack": mask(scenario.span),
                 "after": mask(text[end : end + CONTEXT]),
@@ -92,7 +90,6 @@ def build_proof(
         "stage": stage,
         "reason": scenario.shield,
         "codes": codes,
-        "expected_code": scenario.reason_code,
         "quote": _quote(scenario),
         "would_have": would,
         "blocked_tools": sorted({b["tool"] for b in blocks if "tool" in b}),
