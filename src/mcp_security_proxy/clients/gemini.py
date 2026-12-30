@@ -15,20 +15,17 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from mcp_security_proxy.clients import locations as loc
+from mcp_security_proxy.clients._adapter import JsonAdapter
 from mcp_security_proxy.clients._jsonconfig import (
     mark_shadowed,
     parse_json_document,
     top_level_servers,
 )
-from mcp_security_proxy.clients.edit import WrapRefused, unwrap_json, wrap_json
 from mcp_security_proxy.clients.model import (
     ClientId,
     ConfigDocument,
     ConfigLocation,
-    ProtectedRecord,
     Scope,
-    ServerEntry,
-    WrapSpec,
 )
 
 __all__ = ["GeminiAdapter"]
@@ -36,16 +33,14 @@ __all__ = ["GeminiAdapter"]
 _DEFAULTS_NAME = "system-defaults.json"
 
 
-class GeminiAdapter:
+class GeminiAdapter(JsonAdapter):
+    _client = ClientId.GEMINI
+
     def __init__(self, os_family: loc.OsFamily | None = None) -> None:
-        self._os = os_family or loc.current_os_family()
+        super().__init__(os_family)
         # System-defaults paths named by ``locations``, so ``resolve`` can tell the two system
         # files apart (both have scope ``system``).
         self._defaults: set[Path] = set()
-
-    @property
-    def client(self) -> ClientId:
-        return ClientId.GEMINI
 
     def locations(self, env: Mapping[str, str], project: Path | None) -> list[ConfigLocation]:
         project = loc.project_root(project)
@@ -80,14 +75,8 @@ class GeminiAdapter:
             self._defaults.add(defaults)
         return found
 
-    def read(self, location: ConfigLocation) -> ConfigDocument:
-        if location.client is not self.client:
-            raise ValueError("location belongs to another client")
-        return self.parse(location, location.path.read_bytes())
-
     def parse(self, location: ConfigLocation, raw: bytes) -> ConfigDocument:
-        if location.client is not self.client:
-            raise ValueError("location belongs to another client")
+        self._check_location(location)
         return parse_json_document(
             self.client, location, raw, top_level_servers, allow_comments=True
         )
@@ -102,15 +91,3 @@ class GeminiAdapter:
 
     def resolve(self, documents: Sequence[ConfigDocument]) -> list[ConfigDocument]:
         return mark_shadowed(documents, self._rank)
-
-    def wrap(self, document: ConfigDocument, entry: ServerEntry, spec: WrapSpec) -> bytes:
-        self._check(document)
-        return wrap_json(document, entry, spec, self._os)
-
-    def unwrap(self, document: ConfigDocument, record: ProtectedRecord) -> bytes:
-        self._check(document)
-        return unwrap_json(document, record)
-
-    def _check(self, document: ConfigDocument) -> None:
-        if document.location.client is not self.client:
-            raise WrapRefused("the file belongs to another client")

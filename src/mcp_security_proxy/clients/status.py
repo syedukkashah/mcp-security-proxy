@@ -40,6 +40,8 @@ from mcp_security_proxy.clients.flow import (
     EXIT_OK,
     PROJECT_OPTIONS_LABEL,
     FlowContext,
+    _path,
+    _say,
     locate_record,
     read_client,
 )
@@ -151,14 +153,6 @@ class _File:
     document: ConfigDocument | None = None
     problem: str | None = None
     records: list[ProtectedRecord] = field(default_factory=list)
-
-
-def _say(out: Prompter, text: str = "") -> None:
-    out.write(text + "\n")
-
-
-def _path(path: Path) -> str:
-    return escape(str(path))
 
 
 # --- reading ---------------------------------------------------------------------------------

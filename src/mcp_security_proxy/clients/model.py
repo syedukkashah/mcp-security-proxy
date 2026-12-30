@@ -186,6 +186,12 @@ def entry_digest(entry: Mapping[str, JsonValue]) -> str:
     return hashlib.sha256(_canonical(dict(entry))).hexdigest()
 
 
+def _backup_id(value: str) -> str:
+    if BACKUP_ID_PATTERN.fullmatch(value) is None:
+        raise ValueError("invalid backup ID")
+    return value
+
+
 class ConfigLocation(_Model):
     """One configuration file a client reads. ``writable`` is false for read-only scopes."""
 
@@ -359,12 +365,7 @@ class ProtectedRecord(_Model):
     _check_path = field_validator("path")(_absolute)
     _check_digest = field_validator("wrapped_digest")(_sha256)
 
-    @field_validator("backup_id")
-    @classmethod
-    def _check_backup_id(cls, value: str) -> str:
-        if BACKUP_ID_PATTERN.fullmatch(value) is None:
-            raise ValueError("invalid backup ID")
-        return value
+    _check_backup_id = field_validator("backup_id")(_backup_id)
 
 
 class ProtectedState(_Model):
@@ -416,12 +417,7 @@ class BackupManifest(_Model):
     tool_version: str = Field(min_length=1)
     files: tuple[BackupFile, ...] = Field(min_length=1)
 
-    @field_validator("backup_id")
-    @classmethod
-    def _check_backup_id(cls, value: str) -> str:
-        if BACKUP_ID_PATTERN.fullmatch(value) is None:
-            raise ValueError("invalid backup ID")
-        return value
+    _check_backup_id = field_validator("backup_id")(_backup_id)
 
     @model_validator(mode="after")
     def _check_unique(self) -> BackupManifest:

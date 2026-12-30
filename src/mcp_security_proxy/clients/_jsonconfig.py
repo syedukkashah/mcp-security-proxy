@@ -88,7 +88,7 @@ class JsonStyle:
 
 
 def json_style(raw: bytes) -> JsonStyle:
-    body = raw[len(BOM) :] if raw.startswith(BOM) else raw
+    body = raw.removeprefix(BOM)
     return JsonStyle(
         bom=raw.startswith(BOM), crlf=b"\r\n" in body, trailing_newline=body.endswith(b"\n")
     )
@@ -170,7 +170,7 @@ def parse_json(raw: bytes, *, allow_comments: bool = False) -> ParsedJson:
     With ``allow_comments`` a file with comments is parsed without them and is
     ``NOT_ROUND_TRIPPABLE``: writing it would drop the comments.
     """
-    body = raw[len(BOM) :] if raw.startswith(BOM) else raw
+    body = raw.removeprefix(BOM)
     try:
         text = body.decode("utf-8")
     except UnicodeDecodeError:

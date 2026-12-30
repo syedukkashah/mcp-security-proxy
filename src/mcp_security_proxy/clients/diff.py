@@ -18,8 +18,6 @@ def _lines(data: bytes) -> list[str]:
     # Split on LF only and drop a CR before it: other separators (lone CR, U+2028) stay inside
     # the line so the mask sees, and escapes, them. Undecodable bytes become U+FFFD.
     text = data.decode("utf-8", errors="replace")
-    if not text:
-        return []
     lines = text.split("\n")
     if lines[-1] == "":
         lines.pop()

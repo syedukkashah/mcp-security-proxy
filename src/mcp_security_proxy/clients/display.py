@@ -457,7 +457,7 @@ def masked_view(raw: bytes, *, toml: bool) -> bytes | None:
     never written, so it is never diffed.
     """
     if toml:
-        body = raw[len(BOM) :] if raw.startswith(BOM) else raw
+        body = raw.removeprefix(BOM)
         try:
             tree = tomlkit.parse(body.decode("utf-8"))
         except (UnicodeDecodeError, ValueError, TOMLKitError, RecursionError):

@@ -30,6 +30,8 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
+from mcp_security_proxy.clients.privatefs import _fsync_directory
+
 __all__ = [
     "LOCK_NAME",
     "MAX_ATTEMPTS",
@@ -127,18 +129,6 @@ def read_config(path: Path) -> tuple[bytes, str]:
     """The bytes of ``path`` (following symbolic links) and their SHA-256."""
     raw = _target(path).read_bytes()
     return raw, hashlib.sha256(raw).hexdigest()
-
-
-def _fsync_directory(path: Path) -> None:
-    """Persist a rename on POSIX. Windows cannot open a directory for fsync."""
-    if sys.platform == "win32":
-        return
-    with contextlib.suppress(OSError):
-        fd = os.open(path, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
 
 
 def write_config(path: Path, expected_sha256: str, new_bytes: bytes) -> None:
