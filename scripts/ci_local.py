@@ -46,6 +46,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 _SETUP = (
     "set -eu; export UV_CACHE_DIR=/tmp/uv-cache UV_PYTHON_INSTALL_DIR=/tmp/py; "
     "mkdir -p /tmp/src; tar -x -C /tmp/src; cd /tmp/src; "
+    # Some eval tests record the commit of the checkout, which the export does not carry.
+    "git init -q; git add -A; "
+    "git -c user.name=ci -c user.email=ci@localhost commit -q -m export; "
 )
 LINUX_JOBS: dict[str, str] = {
     "lint": _SETUP + "uv sync --locked --python 3.12; uv run ruff format --check .; "
