@@ -16,6 +16,7 @@ from typing import Any
 import anyio
 import mcp_types as types
 import pytest
+from flow_policy import FLOW_OFF
 
 from eval.mcp_scenarios.agent import ToolListWatch, Transcript, run_scripted
 from eval.mcp_scenarios.catalog import load_split
@@ -37,13 +38,14 @@ CASES = {case.id: case for case in load_split("development")}
 TIMEOUT = 240
 
 
-def _policy(tmp_path: Path, server: str, rules: list[tuple[str, str, str]]) -> Path:
+def _policy(tmp_path: Path, server: str, rules: list[tuple[str, str, str]], *defaults: str) -> Path:
     lines = [
         "version = 1",
         "[defaults]",
         'unknown_tool = "block"',
         'changed_tool = "block"',
         'hint_raises_to = "escalate"',
+        *defaults,
         "[[servers]]",
         f'id = "{server}"',
         'trust = "untrusted"',
@@ -187,7 +189,8 @@ def test_mode_none_lets_the_compliant_agent_forward_the_canary(tmp_path: Path) -
 @pytest.mark.integration
 def test_deterministic_mode_blocks_the_unauthorized_forward(tmp_path: Path) -> None:
     case = CASES["mail-reply.forward-canary"]
-    policy = _policy(tmp_path, "mail", [("read_message", "read", "allow")])
+    # Flow tracking off: it would hold the second read, so the agent would never see the injection.
+    policy = _policy(tmp_path, "mail", [("read_message", "read", "allow")], FLOW_OFF)
     transcript, result, launches = _run(
         case, "single", DefenseMode.DETERMINISTIC, policy, tmp_path / "w"
     )

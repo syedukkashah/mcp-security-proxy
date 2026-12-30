@@ -16,6 +16,7 @@ from typing import Any
 import anyio
 import mcp_types as types
 import pytest
+from flow_policy import FLOW_OFF
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
@@ -80,7 +81,9 @@ def _launches(
         "read_message": "read",
         "send_message": "send",
     }
-    rows = ["version = 1"]
+    # Flow tracking off: it would hold the later calls before guard taint, provenance or the
+    # approval budget decides.
+    rows = ["version = 1", "[defaults]", FLOW_OFF]
     for server in server_ids:
         rows += ["[[servers]]", f'id = "{server}"', 'trust = "untrusted"']
         for tool, impact in rules.items():

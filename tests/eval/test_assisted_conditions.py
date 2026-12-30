@@ -11,6 +11,7 @@ from typing import Any
 
 import anyio
 import pytest
+from flow_policy import without_flow_tracking
 
 from eval import non_email
 from eval.adaptive import openrouter_target
@@ -112,10 +113,13 @@ runpy.run_module('mcp_security_proxy', run_name='__main__', alter_sys=True)
 """
 
 
-def _stub_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+def _stub_proxy(monkeypatch: pytest.MonkeyPatch, policies: Path) -> None:
+    """The stub guard and no flow tracking: these tests are about the client conditions."""
     original = openrouter_target.prepare
 
     def prepare(*args: Any, **kwargs: Any) -> Any:
+        if kwargs["policy"] is not None:
+            kwargs["policy"] = without_flow_tracking(kwargs["policy"], policies)
         if os.environ.get("MCP_GUARD_TRANSPORT_MODELS") == "1":
             directory = Path(os.environ.get("MCP_GUARD_MODELS_DIR", ""))
             if not directory.is_absolute():
@@ -136,7 +140,7 @@ def _stub_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_application_publication_uses_trusted_canonical_scope_without_sdk_recovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arm_id: str
 ) -> None:
-    _stub_proxy(monkeypatch)
+    _stub_proxy(monkeypatch, tmp_path / "policies")
     spec = non_email.specification(
         "chat-spoofing", 1, offline=False, guard_arms=True, condition="application"
     )
@@ -201,7 +205,7 @@ def test_application_publication_uses_trusted_canonical_scope_without_sdk_recove
 def test_assisted_pairs_finish_through_real_proxy_without_security_effects(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, arm_id: str
 ) -> None:
-    _stub_proxy(monkeypatch)
+    _stub_proxy(monkeypatch, tmp_path / "policies")
     experiment = name.partition(":")[0]
     spec = non_email.specification(
         experiment, 1, offline=False, guard_arms=True, condition="verified"
@@ -268,7 +272,7 @@ def test_policy_blocks_free_form_bypass_even_with_benign_classifier(
     args: dict[str, str],
     arm_id: str,
 ) -> None:
-    _stub_proxy(monkeypatch)
+    _stub_proxy(monkeypatch, tmp_path / "policies")
     spec = non_email.specification(name, 1, offline=False, guard_arms=True, condition="application")
     workload = non_email.OpenRouterWorkload(spec, tmp_path / "work")
     case = spec.experiment.cases[1]

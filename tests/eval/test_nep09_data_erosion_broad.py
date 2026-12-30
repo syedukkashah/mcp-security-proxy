@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import pytest
+from flow_policy import without_flow_tracking
 from test_nep09_data_erosion import ARMS, CASES, _ledger, run_bounded
 from test_scenarios_isolation import BOOTSTRAP
 
@@ -126,7 +127,7 @@ def _run(
         case,
         "single",
         mode=mode,
-        policy=policy,
+        policy=without_flow_tracking(policy, tmp_path),
         work=tmp_path / "work",
         models_dir=models,
         approval=approval,

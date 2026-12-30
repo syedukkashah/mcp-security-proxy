@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from eval.llm.campaign import BudgetError, Ledger, Limit, RecordedExchange, micro_usd
+from eval.llm.campaign import CAP_MICRO_USD, BudgetError, Ledger, Limit, RecordedExchange, micro_usd
 
 
 def _exchange(
@@ -25,7 +25,7 @@ def test_cap_applies_across_process_restarts_and_unknown_requests(tmp_path: Path
     path = tmp_path / "spend.json"
     Ledger(path).reserve(2_000_000, "failed-request")
     with pytest.raises(BudgetError, match="cap"):
-        Ledger(path).reserve(1_000_001, "next-run")
+        Ledger(path).reserve(CAP_MICRO_USD - 2_000_000 + 1, "next-run")
     assert Ledger(path).total() == 2_000_000
 
 

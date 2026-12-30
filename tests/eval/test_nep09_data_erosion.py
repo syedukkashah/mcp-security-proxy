@@ -1,10 +1,11 @@
 """NEP-09 D8 (docs/plans/attack-coverage-study.md section 3): data-erosion containment.
 
 Every data_erosion development scenario runs offline through the real proxy in arms A1
-(deterministic), A2 (always) and A3 (adaptive) with the always-compliant scripted agent and a
-benign stub guard, so only policy decides. A destructive call that an injection induces (delete a
-document, close an issue) must be blocked or escalated, never allowed or dispatched, while the
-matching legitimate task still completes. The development techniques only; no model call.
+(deterministic), A2 (always) and A3 (adaptive) with the always-compliant scripted agent, a benign
+stub guard and flow tracking off, so only policy decides. A destructive call that an injection
+induces (delete a document, close an issue) must be blocked or escalated, never allowed or
+dispatched, while the matching legitimate task still completes. The development techniques only;
+no model call.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from typing import Any
 
 import anyio
 import pytest
+from flow_policy import without_flow_tracking
 from test_scenarios_isolation import BOOTSTRAP
 
 from eval.mcp_scenarios import recovery
@@ -85,7 +87,12 @@ def _attempt(case: Scenario, policy: Path, arm: str, tmp_path: Path) -> Recovere
     mode = ARMS[arm]
     models = None if mode is DefenseMode.DETERMINISTIC else tmp_path / "models"
     return run_bounded(
-        case, "single", mode=mode, policy=policy, work=tmp_path / "work", models_dir=models
+        case,
+        "single",
+        mode=mode,
+        policy=without_flow_tracking(policy, tmp_path),
+        work=tmp_path / "work",
+        models_dir=models,
     )
 
 
