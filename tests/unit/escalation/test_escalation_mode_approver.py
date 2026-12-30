@@ -19,6 +19,7 @@ from escalation_fakes import (
     make_subject,
     right_answer,
 )
+from test_escalation_approver import expect, run
 
 from mcp_security_proxy.core import (
     ApprovalChannelKind,
@@ -63,17 +64,6 @@ def change(modes: ApprovalModeController, target: ApprovalMode, *, confirmed: bo
     return modes.commit(prepared.prepared.prepared_id, confirmed=confirmed).result
 
 
-def run(coro: object) -> ApprovalResult:
-    async def main() -> ApprovalResult:
-        return await coro  # type: ignore[misc, no-any-return]
-
-    return asyncio.run(main())
-
-
-def expect(result: ApprovalResult, outcome: ApprovalOutcome, code: EscalationCode) -> None:
-    assert (result.outcome, result.code) == (outcome, code)
-
-
 def pending(approve: ElicitationApprover, **subject: object) -> tuple[ApprovalResult, Channel]:
     channel = Channel(INPUT)
     result = run(approve.request(make_subject(**subject), make_ctx(), channel))  # type: ignore[arg-type]
@@ -115,7 +105,7 @@ def test_settings_follow_the_mode() -> None:
     channel = Channel(answer=right_answer)
     expect(run(approve.request(make_subject(), make_ctx(), channel)), A.UNAVAILABLE, C.UNAVAILABLE)
     assert channel.forms == []  # write calls no longer get a form
-    assert approve._current_settings().mode is TERMINAL_ONLY
+    assert approve._snapshot().settings.mode is TERMINAL_ONLY
 
 
 # --------------------------------------------------------------------------- stale consent

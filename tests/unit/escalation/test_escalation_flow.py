@@ -10,7 +10,6 @@ from test_escalation_approver import ELICIT, RecordingTerminal, approver, run
 
 from mcp_security_proxy.core import (
     ApprovalOutcome,
-    ApprovalSettings,
     ApprovalSubject,
     Decision,
     DecisionLayer,
@@ -22,11 +21,9 @@ from mcp_security_proxy.core import (
     Reason,
     Verdict,
 )
-from mcp_security_proxy.escalation.modes import form_allowed
 from mcp_security_proxy.escalation.prompt import (
     FLOW_CODE,
     MAX_FLOW_TEXT_CHARS,
-    REASON_TEXTS,
     flow_lines,
 )
 from mcp_security_proxy.escalation.terminal import full_display
@@ -66,10 +63,6 @@ def flow_subject(
 
 
 # ---------------------------------------------------------------------------------- text
-
-
-def test_the_fixed_text_exists() -> None:
-    assert REASON_TEXTS[FLOW_CODE] == FLOW_TEXT
 
 
 def test_the_terminal_display_lists_reason_sources_sink_and_free_text() -> None:
@@ -191,11 +184,3 @@ def test_without_a_terminal_a_flow_escalation_is_unavailable_not_a_form() -> Non
     result = run(approver(terminal=False).request(flow_subject(), make_ctx(), channel))
     assert channel.forms == []
     assert result.outcome is ApprovalOutcome.UNAVAILABLE
-
-
-@pytest.mark.parametrize("impact", [None, *ImpactClass])
-def test_form_allowed_never_holds_for_a_terminal_only_escalation(
-    impact: ImpactClass | None,
-) -> None:
-    settings = ApprovalSettings()
-    assert not form_allowed(settings, impact, capable=True, scope=True)

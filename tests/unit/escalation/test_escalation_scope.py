@@ -130,12 +130,7 @@ def test_scope_routing_is_a_subset_of_the_acceptance_paths(terminal: bool) -> No
     paths = acceptance_paths(settings)
     for impact in (None, *ImpactClass):
         for capable in (True, False):
-            routed = (
-                "form"
-                if form_allowed(settings, impact, capable=capable, scope=True)
-                else "terminal"
-            )
-            assert routed == "terminal"
+            assert not form_allowed(settings, impact, capable=capable, scope=True)
             if terminal:
                 assert (impact, True, capable, "terminal") in paths
             else:

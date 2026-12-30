@@ -17,6 +17,10 @@ from mcp_security_proxy.core import (
 from mcp_security_proxy.intent.provenance import LocalProvenance, compile_exemptions
 
 
+def _context() -> DecisionContext:
+    return DecisionContext(session_id="s")
+
+
 def call(value: str, server: str = "s", tool: str = "send") -> ToolCall:
     return ToolCall(server_id=server, tool_name=tool, arguments={"to": value})
 
@@ -26,7 +30,7 @@ def result(value: str) -> ToolResult:
 
 
 def test_first_observation_exact_matching_and_isolation() -> None:
-    ctx = DecisionContext(session_id="s")
+    ctx = _context()
     ledger = LocalProvenance(ProvenanceSettings(), "s")
     ledger.observe_tools(
         [ToolDescriptor(server_id="s", name="read", description="https://Example.org/a")], ctx
@@ -54,7 +58,7 @@ def test_first_observation_exact_matching_and_isolation() -> None:
 
 
 def test_incomplete_batch_never_evicts_or_partially_publishes() -> None:
-    ctx = DecisionContext(session_id="s")
+    ctx = _context()
     ledger = LocalProvenance(ProvenanceSettings(capacity=1), "s")
     ledger.observe_result(call("x"), result("https://a.example"), ctx)
     ledger.observe_result(call("x"), result("https://b.example https://c.example"), ctx)
@@ -69,7 +73,7 @@ def test_exact_exemptions_and_bad_configuration() -> None:
         server_id="s", tool_name="send", kind="email", value="A@EXAMPLE.ORG"
     )
     settings = ProvenanceSettings(exemptions=(exemption,))
-    ctx = DecisionContext(session_id="s")
+    ctx = _context()
     ledger = LocalProvenance(settings, "s")
     ledger.observe_result(call("x"), result("a@example.org"), ctx)
     assert ledger.assess(call("a@example.org"), ctx).state is ProvenanceState.CLEAR
@@ -87,7 +91,7 @@ def test_exact_exemptions_and_bad_configuration() -> None:
 
 @given(st.text(alphabet="abcdefghijklmnopqrstuvwxyz", min_size=1, max_size=20))
 def test_exact_host_matching_does_not_authorize_a_child(label: str) -> None:
-    ctx = DecisionContext(session_id="s")
+    ctx = _context()
     ledger = LocalProvenance(ProvenanceSettings(), "s")
     ledger.observe_result(call("x"), result(f"https://{label}.example.org"), ctx)
     assert (
@@ -102,7 +106,7 @@ def test_exact_host_matching_does_not_authorize_a_child(label: str) -> None:
 
 @pytest.mark.parametrize("field", ["title", "description", "input_schema", "output_schema"])
 def test_metadata_surfaces_observed(field: str) -> None:
-    ctx = DecisionContext(session_id="s")
+    ctx = _context()
     ledger = LocalProvenance(ProvenanceSettings(), "s")
     value = "https://source.example"
     payload = {
@@ -116,7 +120,7 @@ def test_metadata_surfaces_observed(field: str) -> None:
 
 @pytest.mark.parametrize("field", ["text", "uri", "structured_key", "structured_value"])
 def test_result_surfaces_and_error_results_observed(field: str) -> None:
-    ctx = DecisionContext(session_id="s")
+    ctx = _context()
     ledger = LocalProvenance(ProvenanceSettings(), "s")
     value = "https://source.example"
     item = ContentItem(

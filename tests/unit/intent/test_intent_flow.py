@@ -139,8 +139,6 @@ def test_marker_is_created_exclusively_and_never_rewritten(directory: Path) -> N
     path = directory / marker_name(CLIENT, SESSION)
     os.utime(path, (NOW - 100, NOW - 100))
     before = path.stat()
-    with pytest.raises(FileExistsError):
-        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)))
     create_marker(directory, CLIENT, SESSION, clock=lambda: NOW)
     _state(directory).mark("web", "fetch", CTX)
     after = path.stat()

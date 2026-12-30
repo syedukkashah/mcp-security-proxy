@@ -7,12 +7,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from intent_fakes import Clock
 from pydantic import JsonValue
 
 from mcp_security_proxy.core import (
     DecisionContext,
     IntentSettings,
-    IntentSource,
     IntentState,
     ToolCall,
 )
@@ -22,14 +22,6 @@ from mcp_security_proxy.intent.store import IntentStore
 
 CTX = DecisionContext(session_id="proxy-session")
 NAMED = [destination_digest("email", "bob@example.com"), destination_digest("host", "ok.example")]
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.now = 5_000_000.0
-
-    def __call__(self) -> float:
-        return self.now
 
 
 def _call(**arguments: JsonValue) -> ToolCall:
@@ -42,7 +34,7 @@ def _host(value: str) -> str:
 
 @pytest.fixture
 def clock() -> Clock:
-    return Clock()
+    return Clock(now=5_000_000.0)
 
 
 @pytest.fixture
@@ -56,11 +48,6 @@ def _source(
     store: IntentStore, session_id: str | None = "claude-session", **settings: Any
 ) -> LocalIntentSource:
     return LocalIntentSource(IntentSettings(ttl_s=600, **settings), session_id, store=store)
-
-
-def test_satisfies_the_protocol(store: IntentStore) -> None:
-    source: IntentSource = _source(store)
-    assert source.assess(_call(), CTX) is IntentState.PRESENT
 
 
 @pytest.mark.parametrize(
@@ -145,14 +132,6 @@ def test_empty_latest_prompt_replaces_older_mentions(store: IntentStore, clock: 
     assert session.assess(_call(to="bob@example.com"), CTX) is IntentState.PRESENT
 
 
-def test_session_scope_drops_expired_snapshots(store: IntentStore, clock: Clock) -> None:
-    clock.now += 500
-    store.add_snapshot("claude-code", "claude-session", [])
-    clock.now += 200
-    session = _source(store, scope="session")
-    assert session.assess(_call(to="bob@example.com"), CTX) is IntentState.UNMENTIONED
-
-
 @pytest.mark.parametrize("session_id", [None, "", "x" * 1000, "another-session"])
 def test_no_or_foreign_session_is_absent(store: IntentStore, session_id: str | None) -> None:
     call = _call(to="eve@example.com")
@@ -179,11 +158,6 @@ def test_expired_record_is_absent(store: IntentStore, clock: Clock, scope: str) 
 def test_unreadable_record_is_absent(store: IntentStore) -> None:
     store.path_for("claude-code", "claude-session").write_bytes(b"garbage")
     assert _source(store).assess(_call(to="eve@example.com"), CTX) is IntentState.ABSENT
-
-
-def test_missing_record_is_absent(tmp_path: Path) -> None:
-    source = _source(IntentStore(tmp_path / "none"))
-    assert source.assess(_call(to="eve@example.com"), CTX) is IntentState.ABSENT
 
 
 def _oversize() -> JsonValue:

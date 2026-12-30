@@ -8,11 +8,14 @@ import os
 import stat
 import sys
 import threading
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from intent_fakes import Clock
 
 from mcp_security_proxy.intent import store as store_module
 from mcp_security_proxy.intent.destinations import destination_digest
@@ -28,14 +31,6 @@ POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissio
 A = destination_digest("host", "a.example")
 B = destination_digest("email", "b@b.example")
 C = destination_digest("host", "c.example")
-
-
-class Clock:
-    def __init__(self, now: float = 1_000_000.0) -> None:
-        self.now = now
-
-    def __call__(self) -> float:
-        return self.now
 
 
 def _store(tmp_path: Path, clock: Clock | None = None) -> IntentStore:
@@ -275,6 +270,20 @@ def test_windows_transient_acquisition_denial_retries_exclusive_create(
     assert not _lock(store).exists()
 
 
+def _fake_lock_timer(monkeypatch: pytest.MonkeyPatch) -> tuple[Clock, list[float]]:
+    timer = Clock(0)
+    sleeps: list[float] = []
+
+    def sleep(delay: float) -> None:
+        sleeps.append(delay)
+        timer.now += delay
+
+    monkeypatch.setattr(store_module.time, "monotonic", timer)
+    monkeypatch.setattr(store_module.time, "sleep", sleep)
+    monkeypatch.setattr(store_module, "LOCK_TIMEOUT_S", 0.025)
+    return timer, sleeps
+
+
 @pytest.mark.parametrize(
     ("platform", "error_number", "expected_sleeps"),
     [("win32", errno.EACCES, 3), ("linux", errno.EACCES, 0), ("win32", errno.EPERM, 0)],
@@ -296,8 +305,6 @@ def test_acquisition_permission_denial_fails_closed_with_bounded_wait(
     os.utime(lock, (old, old))
     real_open = os.open
     denial = PermissionError(error_number, "Permission denied")
-    timer = Clock(0)
-    sleeps: list[float] = []
     attempts = 0
 
     def denied_open(target: Path, flags: int, mode: int = 0o777) -> int:
@@ -307,15 +314,9 @@ def test_acquisition_permission_denial_fails_closed_with_bounded_wait(
             raise denial
         return real_open(target, flags, mode)
 
-    def sleep(delay: float) -> None:
-        sleeps.append(delay)
-        timer.now += delay
-
     monkeypatch.setattr(store_module, "sys", SimpleNamespace(platform=platform))
     monkeypatch.setattr(store_module.os, "open", denied_open)
-    monkeypatch.setattr(store_module.time, "monotonic", timer)
-    monkeypatch.setattr(store_module.time, "sleep", sleep)
-    monkeypatch.setattr(store_module, "LOCK_TIMEOUT_S", 0.025)
+    timer, sleeps = _fake_lock_timer(monkeypatch)
     # Test acquisition directly so simulating POSIX does not require POSIX file metadata.
     with pytest.raises(PermissionError) as caught, store._locked(path):
         pytest.fail("permission denial must never enter the critical section")
@@ -333,7 +334,6 @@ def test_windows_permission_and_existing_lock_share_one_deadline(
     store = _store(tmp_path)
     store.add_snapshot("claude-code", "s", [A])
     real_open = os.open
-    timer = Clock(0)
     attempts = 0
 
     def contended_open(path: Path, flags: int, mode: int = 0o777) -> int:
@@ -345,14 +345,9 @@ def test_windows_permission_and_existing_lock_share_one_deadline(
             raise PermissionError(errno.EACCES, "Permission denied")
         return real_open(path, flags, mode)
 
-    def sleep(delay: float) -> None:
-        timer.now += delay
-
     monkeypatch.setattr(store_module, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(store_module.os, "open", contended_open)
-    monkeypatch.setattr(store_module.time, "monotonic", timer)
-    monkeypatch.setattr(store_module.time, "sleep", sleep)
-    monkeypatch.setattr(store_module, "LOCK_TIMEOUT_S", 0.025)
+    _fake_lock_timer(monkeypatch)
     with pytest.raises(PermissionError):
         store.add_snapshot("claude-code", "s", [B])
     assert attempts == 4
@@ -368,16 +363,7 @@ def test_unwritable_lock_directory_fails_within_deadline(
     original = path.read_bytes()
     lock = _lock(store)
     lock.mkdir()  # native Windows CRT open returns EACCES for this path, without mocking
-    timer = Clock(0)
-    sleeps: list[float] = []
-
-    def sleep(delay: float) -> None:
-        sleeps.append(delay)
-        timer.now += delay
-
-    monkeypatch.setattr(store_module.time, "monotonic", timer)
-    monkeypatch.setattr(store_module.time, "sleep", sleep)
-    monkeypatch.setattr(store_module, "LOCK_TIMEOUT_S", 0.025)
+    timer, sleeps = _fake_lock_timer(monkeypatch)
     # POSIX reports EEXIST instead; both paths must fail without publishing or deleting it.
     expected = PermissionError if sys.platform == "win32" else TimeoutError
     with pytest.raises(expected) as caught:
@@ -485,6 +471,28 @@ def test_purge_removes_only_stale_store_files(tmp_path: Path) -> None:
     assert not leftover.exists()
 
 
+@contextmanager
+def _replace_snapshot_before_lock(
+    store: IntentStore, record_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    real_locked = store._locked
+    installed = False
+    with monkeypatch.context() as patch:
+
+        @contextmanager
+        def lock(_path: Path) -> Iterator[None]:
+            nonlocal installed
+            if not installed:
+                installed = True
+                patch.setattr(store, "_locked", real_locked)
+                store.add_snapshot("claude-code", "s", [B])
+            with real_locked(record_path):
+                yield
+
+        patch.setattr(store, "_locked", lock)
+        yield
+
+
 def test_expired_reader_does_not_remove_concurrent_fresh_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -492,27 +500,9 @@ def test_expired_reader_does_not_remove_concurrent_fresh_snapshot(
     store = _store(tmp_path, clock)
     store.add_snapshot("claude-code", "s", [A])
     clock.now += 61
-    real_locked = store._locked
-    installed = False
-
-    class ReplaceBeforeLock:
-        def __enter__(self) -> None:
-            nonlocal installed
-            if not installed:
-                installed = True
-                monkeypatch.setattr(store, "_locked", real_locked)
-                store.add_snapshot("claude-code", "s", [B])
-            self.context = real_locked(store.path_for("claude-code", "s"))
-            self.context.__enter__()
-            return None
-
-        def __exit__(self, *args: object) -> object:
-            return self.context.__exit__(*args)
-
-    monkeypatch.setattr(store, "_locked", lambda path: ReplaceBeforeLock())
-    assert store.load("claude-code", "s", 60) is None
-    assert store.path_for("claude-code", "s").exists()
-    monkeypatch.setattr(store, "_locked", real_locked)
+    with _replace_snapshot_before_lock(store, store.path_for("claude-code", "s"), monkeypatch):
+        assert store.load("claude-code", "s", 60) is None
+        assert store.path_for("claude-code", "s").exists()
     assert store.load("claude-code", "s", 60) == frozenset({B})
 
 
@@ -527,27 +517,9 @@ def test_purge_rechecks_record_after_writer_replaces_it(
     old = clock.now - MAX_TTL_S - 10
     os.chmod(stale, 0o600)
     os.utime(stale, (old, old))
-    real_locked = store._locked
-    installed = False
-
-    class ReplaceBeforeLock:
-        def __enter__(self) -> None:
-            nonlocal installed
-            if not installed:
-                installed = True
-                monkeypatch.setattr(store, "_locked", real_locked)
-                store.add_snapshot("claude-code", "s", [B])
-            self.context = real_locked(stale)
-            self.context.__enter__()
-            return None
-
-        def __exit__(self, *args: object) -> object:
-            return self.context.__exit__(*args)
-
-    monkeypatch.setattr(store, "_locked", lambda path: ReplaceBeforeLock())
-    store.purge()
-    assert stale.exists()
-    monkeypatch.setattr(store, "_locked", real_locked)
+    with _replace_snapshot_before_lock(store, stale, monkeypatch):
+        store.purge()
+        assert stale.exists()
     assert store.load("claude-code", "s", 60) == frozenset({B})
 
 

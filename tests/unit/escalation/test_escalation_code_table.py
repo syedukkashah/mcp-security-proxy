@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 
 import pytest
+from escalation_fakes import Clock
 
 from mcp_security_proxy.core import ApprovalChannelKind
 from mcp_security_proxy.escalation.code import ALPHABET, CODE_LENGTH, code_matches, new_code
@@ -24,19 +25,6 @@ TERMINAL = ApprovalChannelKind.TERMINAL
 BASIS = "a" * 64
 OTHER_BASIS = "b" * 64
 S1, S2 = "session-1", "session-2"
-
-
-class Clock:
-    """A monotonic clock that moves only when told to."""
-
-    def __init__(self) -> None:
-        self.now = 1000.0
-
-    def __call__(self) -> float:
-        return self.now
-
-    def advance(self, seconds: float) -> None:
-        self.now += seconds
 
 
 # --------------------------------------------------------------------------- code
@@ -101,12 +89,11 @@ def _table(clock: Clock | None = None, **kwargs: int) -> ApprovalTable:
 def _create(
     table: ApprovalTable,
     *,
-    session: str = S1,
     channel: ApprovalChannelKind = INPUT,
     ttl: float = 60.0,
 ) -> str:
     entry = table.create(
-        session_id=session,
+        session_id=S1,
         revision=0,
         basis=BASIS,
         code="ACE347",

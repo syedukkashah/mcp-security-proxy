@@ -1,7 +1,8 @@
 from pathlib import Path
+from typing import Literal
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from mcp_security_proxy.policy.loader import PolicyError, load_policy, parse_policy
 from mcp_security_proxy.policy.model import (
@@ -37,6 +38,17 @@ def test_example_loads() -> None:
     config = load_policy(path)
     assert len(config.rules) == 3
     assert {rule.action for rule in config.rules} == {"allow", "escalate", "block"}
+
+
+@pytest.mark.parametrize("value", [True, 1.0])
+def test_policy_version_check_is_inherited_when_redeclared(value: object) -> None:
+    class ExtendedPolicy(PolicyConfig):
+        version: Literal[1]
+
+    assert ExtendedPolicy.model_validate({"version": 1}).version == 1
+    with pytest.raises(ValidationError, match="version must be an integer") as caught:
+        ExtendedPolicy.model_validate({"version": value})
+    assert caught.value.errors()[0]["loc"] == ("version",)
 
 
 @pytest.mark.parametrize(
@@ -147,8 +159,7 @@ def test_load_errors_do_not_echo_values() -> None:
         Constraint(argument="x", kind="max_length", limit=1),
     ],
 )
-def test_models_are_frozen_and_forbid_extra(model: object) -> None:
-    assert isinstance(model, (PolicyConfig, PolicyDefaults, ServerConfig, Rule, Constraint))
+def test_models_are_frozen_and_forbid_extra(model: BaseModel) -> None:
     with pytest.raises(ValidationError):
         model.model_validate({**model.model_dump(), "unknown": True})
     key = next(iter(type(model).model_fields))

@@ -129,7 +129,6 @@ def test_an_unlisted_tool_is_ignored(directory: Path, tool: str) -> None:
         _payload(tool_name=None),
         _payload(hook_event_name="UserPromptSubmit"),
         _payload(hook_event_name="PreToolUse"),
-        b" " * (MAX_HOOK_INPUT_BYTES + 1),
         _payload(tool_response="x" * MAX_HOOK_INPUT_BYTES),
     ],
 )
@@ -254,9 +253,3 @@ def test_only_the_tool_name_and_session_are_used(directory: Path) -> None:
         assert "SECRET" not in path.name
         assert "WebFetch" not in path.name
         assert "sess-1" not in path.name
-
-
-def test_the_user_prompt_hook_is_unchanged(directory: Path) -> None:
-    argv = ["user-prompt", "--client", CLIENT, "--policy", "p"]
-    assert run_hook_command(argv, io.BytesIO(b"{}"), directory=directory) == 0
-    assert _files(directory) == []

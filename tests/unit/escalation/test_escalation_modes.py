@@ -11,7 +11,6 @@ from mcp_security_proxy.core import (
     ApprovalMode,
     ApprovalModeCode,
     ApprovalModePolicy,
-    ApprovalModeSource,
     ApprovalSettings,
     EventType,
     ImpactClass,
@@ -172,8 +171,6 @@ def test_classification_is_consistent_and_antisymmetric(
 
 def test_startup_snapshot_and_event() -> None:
     modes, _, recorder = controller()
-    source: ApprovalModeSource = modes  # implements the core observation protocol
-    assert source.snapshot() == modes.snapshot()
     snap = modes.snapshot()
     assert snap.revision == 0
     assert snap.settings == make_policy().startup

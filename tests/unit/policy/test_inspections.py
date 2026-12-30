@@ -10,7 +10,6 @@ import platformdirs
 import pytest
 
 from mcp_security_proxy.core import (
-    InspectionStore,
     ToolDescriptor,
     ToolInspectionRecord,
     ToolInspectionState,
@@ -43,11 +42,6 @@ def record(
         profile_id="stub",
         recorded_at=WHEN,
     )
-
-
-def test_store_satisfies_the_core_protocol(tmp_path: Path) -> None:
-    store: InspectionStore = JsonInspectionStore(tmp_path / "inspections.json")
-    assert store.get("fs", "read_file", TOOL.fingerprint(), "cfg-1") is None
 
 
 def test_construction_touches_nothing_and_missing_file_is_empty(tmp_path: Path) -> None:

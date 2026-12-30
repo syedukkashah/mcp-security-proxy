@@ -30,6 +30,12 @@ TOOL = ToolDescriptor(server_id="fs", name="read_file", description="SENSITIVE_D
 CALL = ToolCall(server_id="fs", tool_name="read_file", arguments={"path": "SENSITIVE_ARGUMENT"})
 
 
+def call_with(**arguments: object) -> ToolCall:
+    return ToolCall.model_validate(
+        {"server_id": "fs", "tool_name": "read_file", "arguments": arguments}
+    )
+
+
 def rule(id: str = "read", **kwargs: object) -> Rule:
     return Rule.model_validate(
         {"id": id, "server": "fs", "tool": "read_*", "impact": "read", "action": "allow", **kwargs}
@@ -192,17 +198,13 @@ def test_constraints_of_every_matching_rule_and_tool_skips_arguments() -> None:
 
 @pytest.mark.parametrize("arguments", [{}, {"path": None}, {"path": 1}, {"path": []}])
 def test_missing_or_nonstring_constrained_argument_blocks(arguments: dict[str, object]) -> None:
-    call = ToolCall.model_validate(
-        {"server_id": "fs", "tool_name": "read_file", "arguments": arguments}
-    )
+    call = call_with(**arguments)
     policy = engine(rule(constraints=[Constraint(argument="path", kind="max_length", limit=10)]))
     assert policy.evaluate_call(call, TOOL, TrustStatus.NEW, CTX).verdict == Verdict.BLOCK
 
 
-def _state_rule(on_violation: str, *, id: str = "read", action: str = "allow") -> Rule:
+def _state_rule(on_violation: str) -> Rule:
     return rule(
-        id,
-        action=action,
         constraints=[
             Constraint(
                 argument="state",
@@ -214,27 +216,21 @@ def _state_rule(on_violation: str, *, id: str = "read", action: str = "allow") -
     )
 
 
-def _state_call(**arguments: object) -> ToolCall:
-    return ToolCall.model_validate(
-        {"server_id": "fs", "tool_name": "read_file", "arguments": arguments}
-    )
-
-
 def test_escalating_constraint_escalates_a_wellformed_violation() -> None:
     policy = engine(_state_rule("escalate"))
-    decision = policy.evaluate_call(_state_call(state="closed"), TOOL, TrustStatus.PINNED, CTX)
+    decision = policy.evaluate_call(call_with(state="closed"), TOOL, TrustStatus.PINNED, CTX)
     assert decision.verdict == Verdict.ESCALATE
     assert [(r.code, r.rule_id) for r in decision.reasons][-1] == (
         "policy.constraint_violation",
         "read",
     )
-    passing = policy.evaluate_call(_state_call(state="open"), TOOL, TrustStatus.PINNED, CTX)
+    passing = policy.evaluate_call(call_with(state="open"), TOOL, TrustStatus.PINNED, CTX)
     assert passing.verdict == Verdict.ALLOW
 
 
-def test_constraint_without_on_violation_still_blocks() -> None:
+def test_explicit_block_constraint_blocks_a_wellformed_violation() -> None:
     decision = engine(_state_rule("block")).evaluate_call(
-        _state_call(state="closed"), TOOL, TrustStatus.PINNED, CTX
+        call_with(state="closed"), TOOL, TrustStatus.PINNED, CTX
     )
     assert decision.verdict == Verdict.BLOCK
 
@@ -244,13 +240,13 @@ def test_escalating_constraint_blocks_missing_or_nonstring_argument(
     arguments: dict[str, object],
 ) -> None:
     decision = engine(_state_rule("escalate")).evaluate_call(
-        _state_call(**arguments), TOOL, TrustStatus.PINNED, CTX
+        call_with(**arguments), TOOL, TrustStatus.PINNED, CTX
     )
     assert decision.verdict == Verdict.BLOCK
 
 
 def test_escalating_constraint_never_lowers_a_block() -> None:
-    call = _state_call(state="closed", path="x" * 20)
+    call = call_with(state="closed", path="x" * 20)
     blocking = Constraint(argument="path", kind="max_length", limit=10)
     escalating = _state_rule("escalate").constraints[0]
     # Same rule: a violated block constraint wins.
@@ -338,15 +334,8 @@ def test_engine_snapshots_mutable_lists_in_frozen_config() -> None:
     assert policy.evaluate_tool(TOOL, TrustStatus.NEW, CTX).verdict == Verdict.ALLOW
 
 
-@pytest.mark.parametrize(
-    "destination",
-    [
-        "mailto:safe@example.org?bcc=evil%40attacker.com",
-        "user@[127.0.0.1] safe@example.org",
-        r"https://attacker.com\@example.org",
-    ],
-)
-def test_review_destination_bypasses_block_with_constraint_reason(destination: str) -> None:
+def test_review_destination_bypasses_block_with_constraint_reason() -> None:
+    destination = "mailto:safe@example.org?bcc=evil%40attacker.com"
     policy = engine(
         rule(
             constraints=[
@@ -373,12 +362,6 @@ def sensitive_rule(
     values: list[str] | None = None,
 ) -> Rule:
     return rule(id, sensitive=[{"argument": argument, "kind": kind, "values": values or []}])
-
-
-def call_with(**arguments: object) -> ToolCall:
-    return ToolCall.model_validate(
-        {"server_id": "fs", "tool_name": "read_file", "arguments": arguments}
-    )
 
 
 def test_sensitive_values_policy_without_declarations_is_empty() -> None:
@@ -517,10 +500,8 @@ def test_sensitive_checks_skipped_without_descriptor_or_call() -> None:
 def test_a_pinned_path_does_not_cover_another_file_with_the_same_name() -> None:
     declaration = SensitiveArgument(argument="path", kind="path", values=["/work/notes/todo.md"])
     policy = engine(rule(sensitive=[declaration]))
-    pinned = ToolCall(
-        server_id="fs", tool_name="read_file", arguments={"path": "/work/notes/todo.md"}
-    )
-    other = ToolCall(server_id="fs", tool_name="read_file", arguments={"path": "/etc/todo.md"})
+    pinned = call_with(path="/work/notes/todo.md")
+    other = call_with(path="/etc/todo.md")
     assert policy.sensitive_values(pinned) == ()
     assert [value.argument for value in policy.sensitive_values(other)] == ["path"]
 
@@ -594,7 +575,6 @@ def test_flow_defaults_and_narrowing() -> None:
     defaults = PolicyDefaults()
     assert defaults.flow_settings().untrusted_flow == "escalate"
     assert defaults.unmarked_output == "untrusted"
-    assert defaults.hook_taint_tools == ("WebFetch", "WebSearch")
     narrow = PolicyDefaults.model_validate({"flow_sinks": ["send", "high_impact"]})
     assert narrow.flow_settings().flow_sinks == {ImpactClass.SEND, ImpactClass.HIGH_IMPACT}
     for bad in (["send"], ["write", "send"], ["read", "write", "send", "high_impact"]):

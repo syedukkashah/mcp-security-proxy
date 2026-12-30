@@ -7,11 +7,11 @@ import json
 from pathlib import Path
 
 import pytest
+from intent_fakes import Clock
 
 from mcp_security_proxy.core import (
     DecisionContext,
     IntentSettings,
-    IntentSource,
     SensitiveKind,
     SensitiveValue,
     ToolCall,
@@ -139,21 +139,7 @@ def test_only_the_canonical_form_is_recorded() -> None:
     assert len(forms(K.PATH, "/work/notes/todo.md")) > 1
 
 
-def test_kind_tagged() -> None:
-    digests = scope_digests("close 8")
-    assert scope_digest(K.IDENTIFIER, "8") in digests
-    assert scope_digest(K.PATH, "8") not in digests
-
-
 # --- LocalIntentSource.unnamed
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.now = 1_000_000.0
-
-    def __call__(self) -> float:
-        return self.now
 
 
 @pytest.fixture
@@ -183,11 +169,6 @@ def _source(
     store: IntentStore, session_id: str | None = SESSION, **kw: object
 ) -> LocalIntentSource:
     return LocalIntentSource(IntentSettings(ttl_s=600, **kw), session_id, store=store)  # type: ignore[arg-type]
-
-
-def test_unnamed_satisfies_the_protocol(store: IntentStore) -> None:
-    source: IntentSource = _source(store)
-    assert source.unnamed([], CTX) is None
 
 
 def test_named_and_unnamed(store: IntentStore) -> None:

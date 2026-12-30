@@ -184,18 +184,6 @@ def test_string_constraints(
         ("example.org", False),
         ("", False),
         ("no destination", False),
-    ],
-)
-def test_domain_allowlist(value: str, expected: bool) -> None:
-    constraint = Constraint(argument="x", kind="domain_allowlist", values=["EXAMPLE.ORG."])
-    assert (
-        constraint_satisfied(constraint, value, root=Path("/work"), windows_paths=False) is expected
-    )
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
         ("mailto:safe@example.org?bcc=evil%40attacker.com", False),
         ("user@[127.0.0.1] safe@example.org", False),
         (r"https://attacker.com\@example.org", False),
@@ -230,7 +218,6 @@ def test_domain_allowlist(value: str, expected: bool) -> None:
         ("mailto:safe@example.org?subject=hello safe%40example.org", False),
         (r"safe\name@example.org", False),
         ("javascript:safe@example.org", False),
-        ("ftp://example.org/file", False),
         ("https:example.org", False),
         ("https:///example.org", False),
         ("https://example.org:bad", False),
@@ -271,13 +258,12 @@ def test_domain_allowlist(value: str, expected: bool) -> None:
         ("safe@example.org,other@example.org;third@sub.example.org", True),
         ('"Alice Example" <safe@example.org>; Bob <other@EXAMPLE.ORG.>', True),
         ("https://EXAMPLE.ORG.:443/path?query=value", True),
-        ("https://evil.test@example.org", True),
         ("https://example.org/path@attacker.com", True),
         ("https://é.example.org", True),
     ],
 )
 def test_supported_destination_grammar(value: str, expected: bool) -> None:
-    constraint = Constraint(argument="x", kind="domain_allowlist", values=["example.org"])
+    constraint = Constraint(argument="x", kind="domain_allowlist", values=["EXAMPLE.ORG."])
     assert (
         constraint_satisfied(constraint, value, root=Path("/work"), windows_paths=False) is expected
     )

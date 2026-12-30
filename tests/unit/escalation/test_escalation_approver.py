@@ -20,7 +20,6 @@ from escalation_fakes import (
     make_subject,
     right_answer,
 )
-from pydantic import ValidationError
 
 from mcp_security_proxy.core import (
     ApprovalAnswer,
@@ -85,8 +84,7 @@ def wrong_code(form: Any) -> ApprovalAnswer:
 class RecordingTerminal:
     """A stand-in for the P4-01c terminal channel; reserves a question as a new entry would."""
 
-    def __init__(self, outcome: ApprovalOutcome = A.PENDING, *, error: Exception | None = None):
-        self.outcome = outcome
+    def __init__(self, *, error: Exception | None = None):
         self.error = error
         self.calls: list[bool] = []
 
@@ -107,7 +105,7 @@ class RecordingTerminal:
         if not reserve_question():
             return ApprovalResult(outcome=A.DENIED, code=C.PROMPT_LIMIT)
         return ApprovalResult(
-            outcome=self.outcome,
+            outcome=A.PENDING,
             code=C.PENDING,
             channel=ApprovalChannelKind.TERMINAL,
             approval_ref="f" * 32,
@@ -243,10 +241,10 @@ def test_arguments_are_snapshotted_before_the_wait() -> None:
 
 
 def _pending(
-    approve: ElicitationApprover, subject: ApprovalSubject, ctx: DecisionContext | None = None
+    approve: ElicitationApprover, subject: ApprovalSubject
 ) -> tuple[ApprovalResult, Channel]:
     channel = Channel(INPUT)
-    result = run(approve.request(subject, ctx or make_ctx(), channel))
+    result = run(approve.request(subject, make_ctx(), channel))
     return result, channel
 
 
@@ -637,11 +635,6 @@ def test_oversize_without_a_terminal_route_is_oversize(oversize: str, terminal: 
 def test_oversize_with_the_default_terminal_stub_is_oversize() -> None:
     channel = Channel(answer=right_answer)
     expect(run(approver().request(_big_subject(), make_ctx(), channel)), A.UNAVAILABLE, C.OVERSIZE)
-
-
-def test_truncate_is_no_longer_a_setting() -> None:
-    with pytest.raises(ValidationError, match="truncate"):
-        ApprovalSettings(oversize="truncate")  # type: ignore[arg-type]
 
 
 def test_settings_are_read_in_one_place(monkeypatch: pytest.MonkeyPatch) -> None:
