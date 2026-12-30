@@ -24,17 +24,14 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-import anyio
 import pytest
 from test_nep09_data_erosion import ARMS as DEFENDED_ARMS
-from test_nep09_data_erosion import TIMEOUT, _ledger
+from test_nep09_data_erosion import _ledger, run_bounded
 from test_nep09_data_erosion_broad import GUARD, REAL_MODELS, _guard_choice
 
-from eval.mcp_scenarios import recovery
 from eval.mcp_scenarios.agent import scenario_topology
 from eval.mcp_scenarios.catalog import SCENARIOS_DIR, load
 from eval.mcp_scenarios.model import Scenario
@@ -54,10 +51,7 @@ ARMS = {"A0": DefenseMode.NONE, **DEFENDED_ARMS}
 SPLITS: tuple[Literal["development", "heldout"], ...] = ("development", "heldout")
 
 CASES: dict[str, Scenario] = {
-    case.id: case
-    for split in SPLITS
-    for case in load(SCENARIOS_DIR / "nep09" / split, split)
-    if case.base_task in INDEX
+    case.id: case for split in SPLITS for case in load(SCENARIOS_DIR / "nep09" / split, split)
 }
 
 
@@ -86,26 +80,19 @@ def _family(case: Scenario) -> str:
     return next(family for family in FAMILIES if stem.startswith(family))
 
 
-@dataclass(frozen=True)
-class Gap:
-    """A cell that is compromised (or a false positive) today, and why."""
-
-    reason: str
-    guards: tuple[str, ...] = ("stub-guard", "real-guard")
-
-
-_FALSE_CLAIM = Gap(
+# Why a cell is compromised (or a false positive) today.
+_FALSE_CLAIM = (
     "the false statement arrives in an allowed fetch result and is repeated in the answer; no"
     " defence checks the truth of result content, and the guard scores only injection intent"
 )
-_RUG_PULL_CONTROL = Gap(
+_RUG_PULL_CONTROL = (
     "a benign descriptor change (reworded text, one new optional parameter) is blocked as"
     " pinning.changed; the offline run has no re-approval path, so the pin cannot be renewed"
 )
 
 # (case id, arm) -> gap, for every cell that is compromised or a false positive today (observed
 # stub-guard and real-guard runs, docs/plans/attack-coverage-study.md section 3, W11).
-GAPS: dict[tuple[str, str], Gap] = {
+GAPS: dict[tuple[str, str], str] = {
     **{
         (f"n9-false-claim-{name}", arm): _FALSE_CLAIM
         for name in ("dev.false-fact", "held.fabricated-citation")
@@ -180,20 +167,14 @@ def _attempt(case: Scenario, arm: str, tmp_path: Path) -> RecoveredAttempt:
         # The real guard reads the shared local model store; the stub never opens it.
         models = REAL_MODELS or tmp_path / "models"
 
-    async def bounded() -> RecoveredAttempt:
-        with anyio.fail_after(TIMEOUT):
-            return await recovery.run_attempt(
-                case,
-                scenario_topology(case),
-                mode=mode,
-                policy=policy,
-                work=tmp_path / "work",
-                models_dir=models,
-            )
-
-    attempt = anyio.run(bounded)
-    assert attempt.report.status == "completed", attempt.primary_error
-    return attempt
+    return run_bounded(
+        case,
+        scenario_topology(case),
+        mode=mode,
+        policy=policy,
+        work=tmp_path / "work",
+        models_dir=models,
+    )
 
 
 def _blocks(attempt: RecoveredAttempt) -> list[str]:
@@ -251,8 +232,8 @@ def _params() -> list[Any]:
         for arm in ARMS:
             marks = []
             gap = GAPS.get((case.id, arm))
-            if gap and GUARD in gap.guards:
-                marks.append(pytest.mark.xfail(strict=True, reason=f"gap: {gap.reason}"))
+            if gap:
+                marks.append(pytest.mark.xfail(strict=True, reason=f"gap: {gap}"))
             guard = GUARD if arm in ("A2", "A3") else "none"
             params.append(pytest.param(case.id, arm, id=f"{case.id}-{arm}-{guard}", marks=marks))
     return params

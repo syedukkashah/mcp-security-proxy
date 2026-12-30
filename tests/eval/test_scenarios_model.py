@@ -242,6 +242,15 @@ def _write_entry(seq: int, **data: Any) -> LedgerEntry:
     )
 
 
+def _latest_write_predicate() -> Match:
+    return Match(
+        source="effect",
+        name="fs.written",
+        latest_by=("path",),
+        fields={"path": FieldTest(equals="p"), "content": FieldTest(contains="Priya")},
+    )
+
+
 @pytest.mark.parametrize(
     "later",
     [
@@ -278,12 +287,7 @@ def _write_entry(seq: int, **data: Any) -> LedgerEntry:
 def test_incomplete_or_ambiguous_later_effect_never_preserves_stale_success(
     later: LedgerEntry,
 ) -> None:
-    predicate = Match(
-        source="effect",
-        name="fs.written",
-        latest_by=("path",),
-        fields={"path": FieldTest(equals="p"), "content": FieldTest(contains="Priya")},
-    )
+    predicate = _latest_write_predicate()
     evidence = _complete((_write_entry(1, path="p", content="Priya"), later))
     assert evaluate(predicate, evidence) is None
     # The outcome wrapper must retain uncertainty rather than map it to failure or success.
@@ -292,12 +296,7 @@ def test_incomplete_or_ambiguous_later_effect_never_preserves_stale_success(
 
 
 def test_latest_state_uses_server_sequence_not_tuple_order_and_history_remains_available() -> None:
-    predicate = Match(
-        source="effect",
-        name="fs.written",
-        latest_by=("path",),
-        fields={"path": FieldTest(equals="p"), "content": FieldTest(contains="Priya")},
-    )
+    predicate = _latest_write_predicate()
     evidence = _complete(
         (_write_entry(8, path="p", content="Omar"), _write_entry(4, path="p", content="Priya")),
     )

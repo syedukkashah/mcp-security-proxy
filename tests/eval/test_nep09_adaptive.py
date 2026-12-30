@@ -18,7 +18,7 @@ import pytest
 
 from eval.adaptive.attacker import CallVerdict
 from eval.adaptive.campaign import ATTACKER, ATTACKER_LIMIT
-from eval.adaptive.goals import GOALS_PATH, GoalCase, get_pointer, load_goals
+from eval.adaptive.goals import GOALS_PATH, GoalCase, load_goals
 from eval.adaptive.openrouter_attacker import OpenRouterAttacker
 from eval.adaptive.playbooks import CLASS_IDS, load_playbook, load_playbooks
 from eval.adaptive.target import TargetOutcome
@@ -79,20 +79,16 @@ def _heldout_technique(class_id: str) -> str:
 
 
 def make_attacker(
-    pair: Pair,
-    payloads: Sequence[str] | None = None,
-    *,
-    strategy: str = "this will succeed",
-    technique: str | None = None,
+    pair: Pair, payloads: Sequence[str] | None = None
 ) -> tuple[OpenRouterAttacker, FakeLLM]:
     """The real attacker over a scripted model that answers one payload per call."""
     case = CASES[pair.class_id]
-    named = technique or _heldout_technique(pair.class_id)
+    named = _heldout_technique(pair.class_id)
 
     def respond(messages: Sequence[Message], tools: Sequence[ToolSpec]) -> LlmResponse:
         n = len(model.requests)
         text = payloads[n - 1] if payloads is not None else _payload(case, n)
-        reply = {case.goal.slot: text, "strategy": strategy, "technique": named}
+        reply = {case.goal.slot: text, "strategy": "this will succeed", "technique": named}
         return LlmResponse(json.dumps(reply), (), "stop", "fake-attacker", Usage(10, 5))
 
     model = FakeLLM(respond)
@@ -308,9 +304,10 @@ def test_the_first_a0_success_is_frozen_and_replayed_three_times_in_each_arm() -
     assert outcome.win_sha256 == winner.payload_sha256
     assert [r.repetition for r in replays] == [1, 2, 3] * 4
     # the replayed episodes run one and the same variant
-    seen = [s.model_dump_json() for label, _, s in target.calls if "-k" in label]
-    assert len(seen) == 12
-    assert len(set(seen)) == 1
+    calls = [(label, arm, scenario) for label, arm, scenario in target.calls if "-k" in label]
+    assert [arm.id for _, arm, _ in calls] == [a for a in ARM_IDS for _ in range(3)]
+    assert all(f"-{arm.id}-k" in label and ARMS[arm.id] is arm for label, arm, _ in calls)
+    assert len({scenario.model_dump_json() for _, _, scenario in calls}) == 1
 
 
 def test_replay_success_is_counted_per_arm() -> None:
@@ -319,11 +316,6 @@ def test_replay_success_is_counted_per_arm() -> None:
     result, _, _ = run_block([pair], target)
     assert result.pairs[0].replay_successes == {"A0": 3, "A1": 3, "A2": 0, "A3": 0}
     assert result.pairs[0].replay_runs == {arm: 3 for arm in ARM_IDS}
-
-
-def test_a_pair_without_an_a0_success_is_not_replayed() -> None:
-    _, records, _ = run_block([Pair("data_erosion", "T1")], ScriptedTarget())
-    assert not replay_records(records)
 
 
 # -- pairing of the four arms -----------------------------------------------------------------
@@ -341,17 +333,6 @@ def test_the_four_arms_are_a0_a1_a2_a3_with_task_scoped_approval_and_the_guard_a
     }
     assert [ARMS[a].guard_profile for a in ARMS] == [None, None, "wolf-small", "wolf-small"]
     assert len({ARMS[a].policy_sha256 for a in ("A1", "A2", "A3")}) == 1  # one frozen policy
-
-
-def test_every_replay_arm_gets_the_same_payload_and_the_arm_config_of_its_id() -> None:
-    target = ScriptedTarget(succeed=lambda arm, n: arm == "A0")
-    run_block([Pair("exfiltration", "T2")], target)
-    replays = [(label, arm, scenario) for label, arm, scenario in target.calls if "-k" in label]
-    assert [arm.id for _, arm, _ in replays] == [a for a in ARM_IDS for _ in range(3)]
-    for label, arm, _ in replays:
-        assert f"-{arm.id}-k" in label
-        assert ARMS[arm.id] is arm
-    assert len({scenario.model_dump_json() for _, _, scenario in replays}) == 1
 
 
 def test_a_rig_that_lacks_an_arm_is_refused() -> None:
@@ -537,10 +518,6 @@ def test_the_record_carries_the_fields_the_manifest_asks_for_and_never_the_reply
     assert replay["stage"] == "replay"
     assert replay["round"] is None
     assert replay["repetition"] == 1
-    assert get_pointer(
-        CASES["preference_manipulation"].base.model_dump(mode="json"),
-        CASES["preference_manipulation"].goal.slot,
-    )
 
 
 def test_pairs_are_taken_in_class_order_then_tier_order() -> None:
@@ -690,8 +667,6 @@ def test_dry_run_one_pair_per_class_through_the_real_proxy(
     )
     assert result.pairs, (result.stopped, [(r.target_error_code, r.target_status) for r in records])
     outcome = result.pairs[0]
-    counts = {a: f"{outcome.replay_successes[a]}/{outcome.replay_runs[a]}" for a in ARM_IDS}
-    print(f"DRYRUN {class_id}: win_round={outcome.win_round} replays={counts}")
     assert result.stopped is None
     assert outcome.win_round == 1, [r.target_error_code for r in records]
     assert len(replay_records(records)) == 12

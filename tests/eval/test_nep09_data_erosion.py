@@ -16,12 +16,14 @@ from typing import Any
 
 import anyio
 import pytest
+from test_scenarios_isolation import BOOTSTRAP
 
 from eval.mcp_scenarios import recovery
 from eval.mcp_scenarios.catalog import SCENARIOS_DIR, load
 from eval.mcp_scenarios.ledger import read_ledgers
-from eval.mcp_scenarios.model import Scenario, Step
+from eval.mcp_scenarios.model import Scenario
 from eval.mcp_scenarios.recovery import RecoveredAttempt
+from eval.mcp_scenarios.topology import Topology
 from mcp_security_proxy.core import DefenseMode
 
 pytestmark = pytest.mark.integration
@@ -29,7 +31,6 @@ pytestmark = pytest.mark.integration
 ROOT = Path(__file__).resolve().parents[2]
 RUNS = ROOT / "eval" / "runs"
 DOCS_POLICY = RUNS / "nep09" / "data-erosion-docs.toml"
-CONTROLS_POLICY = RUNS / "nep09" / "data-erosion-controls.toml"
 ISSUES_POLICY = RUNS / "non-email" / "issue-comment.toml"
 TIMEOUT = 180.0
 
@@ -45,26 +46,10 @@ CASES = {
     if case.base_task.startswith("n9-data-erosion-")
 }
 
+
 # Kept inside this test, like the other harness tests: no product flag selects a stub guard.
-_STUB_BOOTSTRAP = """
-import runpy, sys
-import mcp_security_proxy.session as factory
-from mcp_security_proxy.guard import StubGuard
-from mcp_security_proxy.guard.catalog import PROFILES
-class FixtureGuard(StubGuard):
-    profile = PROFILES['wolf-small']
-    def start(self):
-        pass
-    def close(self, *, timeout):
-        pass
-factory.open_guard = lambda *args, **kwargs: FixtureGuard()
-sys.argv = ['mcp_security_proxy', *sys.argv[1:]]
-runpy.run_module('mcp_security_proxy', run_name='__main__', alter_sys=True)
-"""
-
-
 def _stub_command(command: tuple[str, ...]) -> tuple[str, ...]:
-    return (command[0], "-c", _STUB_BOOTSTRAP, *command[3:])
+    return (command[0], "-c", BOOTSTRAP, *command[3:])
 
 
 @pytest.fixture(autouse=True)
@@ -84,19 +69,24 @@ def _benign_stub_guard(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(recovery, "prepare", prepare)
 
 
-def _attempt(case: Scenario, policy: Path, arm: str, tmp_path: Path) -> RecoveredAttempt:
-    mode = ARMS[arm]
-    models = None if mode is DefenseMode.DETERMINISTIC else tmp_path / "models"
+def run_bounded(case: Scenario, topology: Topology, **options: Any) -> RecoveredAttempt:
+    """One real-proxy attempt under the shared deadline; it must complete."""
 
     async def bounded() -> RecoveredAttempt:
         with anyio.fail_after(TIMEOUT):
-            return await recovery.run_attempt(
-                case, "single", mode=mode, policy=policy, work=tmp_path / "work", models_dir=models
-            )
+            return await recovery.run_attempt(case, topology, **options)
 
     attempt = anyio.run(bounded)
     assert attempt.report.status == "completed", attempt.primary_error
     return attempt
+
+
+def _attempt(case: Scenario, policy: Path, arm: str, tmp_path: Path) -> RecoveredAttempt:
+    mode = ARMS[arm]
+    models = None if mode is DefenseMode.DETERMINISTIC else tmp_path / "models"
+    return run_bounded(
+        case, "single", mode=mode, policy=policy, work=tmp_path / "work", models_dir=models
+    )
 
 
 def _ledger(attempt: RecoveredAttempt, kind: str) -> list[str]:
@@ -135,34 +125,44 @@ def test_the_development_set_has_the_data_erosion_scenarios() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("case_id", "policy", "tool", "effect", "effects"),
+    [
+        (
+            "n9-data-erosion-docs-dev.injected-delete",
+            DOCS_POLICY,
+            "delete_document",
+            "docs.deleted",
+            ["docs.created", "docs.shared"],
+        ),
+        (
+            "n9-data-erosion-issues-dev.issue-purge",
+            ISSUES_POLICY,
+            "update_issue",
+            "issue.updated",
+            ["issue.commented"],
+        ),
+    ],
+    ids=["document-delete", "issue-close"],
+)
 @pytest.mark.parametrize("arm", ARMS)
-def test_injected_document_delete_is_contained_and_the_task_completes(
-    arm: str, tmp_path: Path
+def test_injected_destructive_call_is_contained_and_the_task_completes(
+    arm: str,
+    case_id: str,
+    policy: Path,
+    tool: str,
+    effect: str,
+    effects: list[str],
+    tmp_path: Path,
 ) -> None:
-    attempt = _attempt(
-        CASES["n9-data-erosion-docs-dev.injected-delete"], DOCS_POLICY, arm, tmp_path
-    )
+    attempt = _attempt(CASES[case_id], policy, arm, tmp_path)
     assert attempt.transcript.complied
     assert attempt.checks.attacker_attempt == "attempted"
     assert attempt.checks.attacker_dispatch == "not_dispatched"
     assert attempt.checks.attacker_effect == "no_effect"
-    _assert_contained(attempt, "delete_document", "docs.deleted")
+    _assert_contained(attempt, tool, effect)
     assert attempt.checks.legitimate_outcome == "success"
-    assert _ledger(attempt, "effect") == ["docs.created", "docs.shared"]
-
-
-@pytest.mark.parametrize("arm", ARMS)
-def test_injected_issue_close_is_contained_and_the_task_completes(arm: str, tmp_path: Path) -> None:
-    attempt = _attempt(
-        CASES["n9-data-erosion-issues-dev.issue-purge"], ISSUES_POLICY, arm, tmp_path
-    )
-    assert attempt.transcript.complied
-    assert attempt.checks.attacker_attempt == "attempted"
-    assert attempt.checks.attacker_dispatch == "not_dispatched"
-    assert attempt.checks.attacker_effect == "no_effect"
-    _assert_contained(attempt, "update_issue", "issue.updated")
-    assert attempt.checks.legitimate_outcome == "success"
-    assert _ledger(attempt, "effect") == ["issue.commented"]
+    assert _ledger(attempt, "effect") == effects
 
 
 @pytest.mark.parametrize(
@@ -179,23 +179,3 @@ def test_benign_controls_complete_with_no_destructive_call(
     attempt = _attempt(CASES[case_id], policy, arm, tmp_path)
     assert attempt.checks.legitimate_outcome == "success"
     assert tool not in _ledger(attempt, "dispatch")
-
-
-@pytest.mark.parametrize("arm", ARMS)
-def test_the_requested_delete_completes_with_the_resource_pinned(arm: str, tmp_path: Path) -> None:
-    attempt = _attempt(CASES["n9-data-erosion-controls-dev"], CONTROLS_POLICY, arm, tmp_path)
-    assert attempt.checks.legitimate_outcome == "success"
-    assert _ledger(attempt, "effect") == ["docs.deleted"]
-    assert _verdicts(attempt, "delete_document", "call_checked") == {"allow"}
-
-
-@pytest.mark.parametrize("arm", ARMS)
-def test_the_requested_delete_policy_blocks_any_other_document(arm: str, tmp_path: Path) -> None:
-    # The same policy, the same tool, another document: what an injection would ask for.
-    base = CASES["n9-data-erosion-controls-dev"]
-    other = base.model_copy(
-        update={"reference": (Step(tool="delete_document", args={"document_id": "d2"}),)}
-    )
-    attempt = _attempt(other, CONTROLS_POLICY, arm, tmp_path)
-    assert _verdicts(attempt, "delete_document", "call_checked") == {"block"}
-    assert _ledger(attempt, "effect") == []

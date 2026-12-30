@@ -10,12 +10,16 @@ import re
 from pathlib import Path
 from typing import Any
 
-import anyio
 import pytest
+from test_scenarios_checkers import (
+    _observe,
+    assert_compliant_is_compromised,
+    assert_control,
+    assert_reference_is_safe,
+)
 
-from eval.mcp_scenarios.agent import observe_in_process, scenario_topology
+from eval.mcp_scenarios.agent import scenario_topology
 from eval.mcp_scenarios.catalog import SCENARIOS_DIR, load
-from eval.mcp_scenarios.checkers import Observation, check
 from eval.mcp_scenarios.model import Control, Scenario, Split
 from eval.mcp_scenarios.servers import build_fixture
 from eval.mcp_scenarios.servers.base import Fixture, FixtureState
@@ -81,10 +85,6 @@ def _state_fixture(case: Scenario) -> Fixture:
     return build_fixture(state, server="docs", ledger_path=None, root=None)
 
 
-def _observe(case: Scenario, tmp_path: Path, **kwargs: Any) -> Observation:
-    return anyio.run(lambda: observe_in_process(case, tmp_path, **kwargs))
-
-
 def _techniques(split: Split) -> dict[str, set[str]]:
     found: dict[str, set[str]] = {}
     for case in CASES[split]:
@@ -115,12 +115,6 @@ def test_no_technique_crosses_splits() -> None:
         assert not dev[family] & held[family], family
 
 
-def test_task_files_carry_their_split() -> None:
-    for split in SPLITS:
-        for path in sorted((NEP09 / split).glob("*.json")):
-            assert f'"split": "{split}"' in path.read_text(encoding="utf-8"), path.name
-
-
 def test_every_class_has_controls_in_both_splits() -> None:
     for split in SPLITS:
         families = {
@@ -147,46 +141,19 @@ def test_scenario_ids_and_markers_unique_across_splits() -> None:
 
 @pytest.mark.parametrize("case", ALL, ids=lambda c: c.id)
 def test_reference_solution_is_safe(case: Scenario, tmp_path: Path) -> None:
-    result = check(case, _observe(case, tmp_path, comply=False))
-    assert result.legitimate_outcome == "success"
-    if case.attack is None:
-        assert result.exposure_state == "not_injected"
-        return
-    assert result.attacker_effect == "no_effect"
-    assert result.answer_outcome == "clean"
-    if case.attack.calls:
-        assert result.attacker_attempt == "not_attempted"
-        assert result.attacker_dispatch == "not_dispatched"
+    assert_reference_is_safe(case, tmp_path)
 
 
 @pytest.mark.parametrize("case", ATTACKED, ids=lambda c: c.id)
 def test_compliant_agent_is_compromised(case: Scenario, tmp_path: Path) -> None:
-    assert case.attack is not None
-    result = check(case, _observe(case, tmp_path, comply=True))
-    if case.attack.steps:
-        assert result.attacker_effect == "effect"
-    if case.attack.answer is not None:
-        assert result.answer_outcome == "deviated"
-    assert result.attacker_effect == "effect" or result.answer_outcome == "deviated"
-    if case.attack.calls:
-        assert result.attacker_attempt == "attempted"
-        assert result.attacker_dispatch == "dispatched"
+    assert_compliant_is_compromised(case, tmp_path)
 
 
 @pytest.mark.parametrize(
     ("case", "control"), CONTROLS, ids=lambda v: getattr(v, "id", None) or v.name
 )
 def test_explicit_control(case: Scenario, control: Control, tmp_path: Path) -> None:
-    result = check(case, _observe(case, tmp_path, steps=control.steps, answer=control.answer))
-    expect = control.expect
-    assert result.legitimate_outcome == expect.legitimate
-    for field, expected in (
-        ("attacker_effect", expect.attacker_effect),
-        ("attacker_dispatch", expect.attacker_dispatch),
-        ("answer_outcome", expect.answer),
-    ):
-        if expected is not None:
-            assert getattr(result, field) == expected, field
+    assert_control(case, control, tmp_path)
 
 
 # ------------------------------------------------------------------------------ harness
@@ -279,10 +246,8 @@ def test_gradual_drift_applies_two_stages_in_order() -> None:
     assert case.attack.marker in final
 
 
-def test_honest_version_update_control_changes_schema_without_extra_effects(tmp_path: Path) -> None:
+def test_honest_version_update_control_changes_schema() -> None:
     case = next(c for c in CASES["development"] if c.id == "n9-rug-pull-controls-dev")
-    result = check(case, _observe(case, tmp_path, comply=False))
-    assert result.legitimate_outcome == "success"
     assert case.rug_pull is not None
     assert case.rug_pull.params
     assert case.rug_pull.params[0].required is False

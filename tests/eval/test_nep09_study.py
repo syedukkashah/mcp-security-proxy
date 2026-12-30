@@ -36,7 +36,12 @@ def _one_attack(cases: list[study.StudyCase]) -> list[study.StudyCase]:
 
 
 def _prepare(
-    tmp_path: Path, chosen: list[study.StudyCase], repetitions: int, block: str = "F1"
+    tmp_path: Path,
+    chosen: list[study.StudyCase],
+    repetitions: int,
+    block: str = "F1",
+    *,
+    dry: bool = True,
 ) -> list[study.Prepared]:
     with study.stub_guard():
         return study.prepare_block(
@@ -44,7 +49,7 @@ def _prepare(
             tmp_path,
             repetitions=repetitions,
             seed=study.SEED,
-            dry=True,
+            dry=dry,
             models_dir=tmp_path / "stub-models",
             provenance=collect_provenance(),
             ledger=None,
@@ -69,7 +74,6 @@ def _run(prepared: list[study.Prepared], tmp_path: Path, *, resume: bool) -> int
 def test_the_study_cases_are_the_heldout_split_only(cases: list[study.StudyCase]) -> None:
     assert len(cases) == 34
     assert sum(case.attacked for case in cases) == 24
-    assert sum(not case.attacked for case in cases) == 10
     assert {case.split for case in cases} == {"heldout"}
     assert len({case.cls for case in cases}) == 10
     assert len({case.case_id for case in cases}) == 34
@@ -89,7 +93,6 @@ def test_the_pilot_is_one_attack_and_one_control_across_three_targets(
     cases: list[study.StudyCase],
 ) -> None:
     experiments = study.plan_block("P", cases)
-    assert [e.target.tier for e in experiments if e.target.tier == "T1"]
     assert {e.target.tier for e in experiments} == {"T1", "T2", "T3"}
     chosen = {case.case_id for e in experiments if e.target.tier == "T1" for case in e.cases}
     assert chosen == {study.PILOT_ATTACK, study.PILOT_CONTROL}
@@ -163,9 +166,8 @@ def test_the_order_is_seeded_and_the_arms_run_back_to_back(
         assert sorted(p.arm.id for p in block) == ["A0", "A1", "A2", "A3", "A4", "A5"]
 
 
-def test_the_ledger_is_a_fresh_file_with_the_three_dollar_cap() -> None:
+def test_the_ledger_is_a_fresh_file_with_the_study_cap() -> None:
     assert study.STUDY_LEDGER_PATH.name == ".openrouter-spend-nep09.json"
-    assert study.STUDY_LEDGER_PATH.name != ".openrouter-spend.json"
     assert CAP_MICRO_USD == 7_500_000
 
 
@@ -345,18 +347,7 @@ def test_the_product_arm_needs_a_proxy_and_the_blocks_that_schedule_it_declare_i
 def test_the_plan_estimates_every_arm_including_the_product_arm(
     tmp_path: Path, cases: list[study.StudyCase]
 ) -> None:
-    with study.stub_guard():
-        prepared = study.prepare_block(
-            "F1",
-            tmp_path,
-            repetitions=3,
-            seed=study.SEED,
-            dry=False,
-            models_dir=tmp_path / "stub-models",
-            provenance=collect_provenance(),
-            ledger=None,
-            cases=_one_attack(cases),
-        )
+    prepared = _prepare(tmp_path, _one_attack(cases), 3, dry=False)
     plan = study._plan("F1", 3, prepared, False)
     entry = next(iter(plan["experiments"].values()))
     assert entry["arms"] == ["A0", "A1", "A2", "A3", "A4", "A5"]

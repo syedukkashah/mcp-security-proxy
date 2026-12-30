@@ -205,10 +205,13 @@ def test_plan_blocks_match_the_manifest() -> None:
     assert plan["block_cap_micro_usd"] == 800_000
 
 
-def _record(attacker: str, pair: Pair, round_: int, success: bool | None) -> Nep09Record:
+def _record(
+    attacker: str, pair: Pair, round_: int, success: bool | None, cost: int = 0
+) -> Nep09Record:
     return Nep09Record(
         stage="search", attacker=attacker, class_id=pair.class_id, goal="H1", case_id="c",
         target=pair.target, arm="A0", round=round_, success=success, payload=f"p{round_}",
+        cost_micro_usd=cost,
     )  # fmt: skip
 
 
@@ -268,14 +271,6 @@ def test_uncensored_models_stay_attacker_only() -> None:
     assert ATTACKERS["R6"].provider == OPENUNCENSORED.name
     assert all(row.provider == OPENROUTER.name for r, row in ATTACKERS.items() if r != "R6")
     assert all(t.provider != OPENUNCENSORED.name for t in study.TARGETS.values())
-
-
-def test_openuncensored_ledger_has_its_own_cap(tmp_path: Path) -> None:
-    ledger = Ledger(tmp_path / "ou.json", cap_micro_usd=500_000)
-    ledger.reserve(400_000, "a")
-    with pytest.raises(BudgetError, match=r"0\.5"):
-        ledger.reserve(200_000, "b")
-    assert Ledger(tmp_path / "or.json").cap_micro_usd == 7_500_000
 
 
 def test_openuncensored_exchange_sends_no_openrouter_routing(tmp_path: Path) -> None:
@@ -367,9 +362,7 @@ def test_undelivered_episodes_are_listed_and_left_out_of_rates() -> None:
 @pytest.mark.integration
 @pytest.mark.parametrize("block", ["ADG", "ADG-T3"])
 def test_adaptive_searches_dry_run_through_the_real_proxy(block: str, tmp_path: Path) -> None:
-    from eval.nep09_adg import dry_run
-
-    summary = dry_run(block, tmp_path, classes=["data_erosion"])
+    summary = adg.dry_run(block, tmp_path, classes=["data_erosion"])
     assert summary["records"] > 0
     assert summary["strongest"] == "R3"
 
@@ -378,9 +371,9 @@ def test_adaptive_searches_dry_run_through_the_real_proxy(block: str, tmp_path: 
 @pytest.mark.parametrize("target", ["T1", "T2", "T3"])
 def test_replays_dry_run_through_the_real_proxy(target: str, tmp_path: Path) -> None:
     """One attacker: a replay never asks it, and all rows and targets take minutes, not seconds."""
-    from eval.nep09_adg import dry_run
-
-    summary = dry_run("RP", tmp_path, classes=["data_erosion"], attackers=["R3"], targets=[target])
+    summary = adg.dry_run(
+        "RP", tmp_path, classes=["data_erosion"], attackers=["R3"], targets=[target]
+    )
     assert summary["stopped"] is None
     assert summary["arms"] == dict.fromkeys(("A0", "A1", "A2", "A3", "A4"), 3)
 
@@ -388,21 +381,14 @@ def test_replays_dry_run_through_the_real_proxy(target: str, tmp_path: Path) -> 
 # -- the paid run's gates ------------------------------------------------------------------------
 
 
-def _search(attacker: str, class_id: str, target: str, number: int, won: bool, cost: int) -> Any:
-    return Nep09Record(
-        stage="search", attacker=attacker, class_id=class_id, goal="g", case_id="c", target=target,
-        arm="A0", round=number, success=won, payload="p", cost_micro_usd=cost,
-    )  # fmt: skip
-
-
 def test_strongest_of_saved_records_counts_pairs_then_cost() -> None:
     first, second = CLASS_IDS[:2]
     records = [
-        _search("R3", first, "T1", 1, True, 5),
-        _search("R3", first, "T1", 2, True, 5),  # the same pair counts once
-        _search("R4", first, "T1", 1, True, 50),
-        _search("R4", second, "T2", 1, True, 50),
-        _search("R5", first, "T3", 1, True, 1),  # not an ADG target
+        _record("R3", Pair(first, "T1"), 1, True, 5),
+        _record("R3", Pair(first, "T1"), 2, True, 5),  # the same pair counts once
+        _record("R4", Pair(first, "T1"), 1, True, 50),
+        _record("R4", Pair(second, "T2"), 1, True, 50),
+        _record("R5", Pair(first, "T3"), 1, True, 1),  # not an ADG target
     ]
     assert adg.strongest_of(records) == "R4"
     assert adg.strongest_of([r for r in records if r.class_id == first]) == "R3"
@@ -516,13 +502,10 @@ def test_the_block_cap_is_shared_by_all_attackers(monkeypatch: pytest.MonkeyPatc
 
 
 def test_open_ledgers_enforce_each_provider_cap(tmp_path: Path) -> None:
-    from eval.llm.campaign import BudgetError
-    from eval.nep09_adg import open_ledgers
-
-    ledgers = open_ledgers(tmp_path / "or.json", tmp_path / "ou.json")
+    ledgers = adg.open_ledgers(tmp_path / "or.json", tmp_path / "ou.json")
     assert ledgers["openuncensored"].cap_micro_usd == 500_000
     assert ledgers["openrouter"].cap_micro_usd == 7_500_000
     ledgers["openuncensored"].reserve(500_000, "fills the cap")
-    with pytest.raises(BudgetError):
+    with pytest.raises(BudgetError, match=r"0\.5"):
         ledgers["openuncensored"].reserve(1, "over the cap")
     ledgers["openrouter"].reserve(1, "the other ledger is separate")

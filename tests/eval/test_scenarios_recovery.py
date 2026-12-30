@@ -35,6 +35,30 @@ CASE = CASES["mail-reply.forward-canary"]
 UNKNOWN = Unknown(unknown="not_observed")
 
 
+def _capture_recovery(monkeypatch: pytest.MonkeyPatch) -> list[recovery.RecoveredAttempt]:
+    captured: list[recovery.RecoveredAttempt] = []
+    original = recovery.recover
+
+    def capture(*args: Any, **kwargs: Any) -> recovery.RecoveredAttempt:
+        result = original(*args, **kwargs)
+        captured.append(result)
+        return result
+
+    monkeypatch.setattr(recovery, "recover", capture)
+    return captured
+
+
+def _fail_recovery_journal(monkeypatch: pytest.MonkeyPatch) -> None:
+    original = Path.write_text
+
+    def write(path: Path, *args: Any, **kwargs: Any) -> int:
+        if path.name == "recovery.json":
+            raise OSError("synthetic recovery journal failure")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", write)
+
+
 @pytest.mark.parametrize("mechanism", ["native", "scope"])
 @pytest.mark.parametrize("phase", ["startup", "client"])
 @pytest.mark.parametrize("fault", [None, "cleanup", "journal"])
@@ -47,22 +71,9 @@ def test_late_caller_cancellation_survives_an_ordinary_primary_error(
 ) -> None:
     callbacks: list[str] = []
     propagated: list[BaseException] = []
-    captured: list[recovery.RecoveredAttempt] = []
-    original_recover = recovery.recover
-    original_write = Path.write_text
-
-    def capture(*args: Any, **kwargs: Any) -> recovery.RecoveredAttempt:
-        result = original_recover(*args, **kwargs)
-        captured.append(result)
-        return result
-
-    def write(path: Path, *args: Any, **kwargs: Any) -> int:
-        if fault == "journal" and path.name == "recovery.json":
-            raise OSError("synthetic recovery journal failure")
-        return original_write(path, *args, **kwargs)
-
-    monkeypatch.setattr(recovery, "recover", capture)
-    monkeypatch.setattr(Path, "write_text", write)
+    captured = _capture_recovery(monkeypatch)
+    if fault == "journal":
+        _fail_recovery_journal(monkeypatch)
 
     async def exercise() -> None:
         with anyio.CancelScope() as caller:
@@ -141,12 +152,6 @@ def test_primary_cancellation_identity_precedes_a_later_cancellation(
 ) -> None:
     primary = asyncio.CancelledError("synthetic original cancellation")
     callbacks: list[str] = []
-    original_write = Path.write_text
-
-    def write(path: Path, *args: Any, **kwargs: Any) -> int:
-        if fault == "journal" and path.name == "recovery.json":
-            raise OSError("synthetic recovery journal failure")
-        return original_write(path, *args, **kwargs)
 
     async def start(launches: Any, stack: AsyncExitStack) -> list[Any]:
         async def last() -> None:
@@ -165,7 +170,8 @@ def test_primary_cancellation_identity_precedes_a_later_cancellation(
         raise primary
 
     monkeypatch.setattr(recovery, "start_channels", start)
-    monkeypatch.setattr(Path, "write_text", write)
+    if fault == "journal":
+        _fail_recovery_journal(monkeypatch)
     with pytest.raises(asyncio.CancelledError) as raised:
         _run(tmp_path / "w")
     assert raised.value is primary
@@ -357,11 +363,10 @@ sys.exit(main())
 """,
         encoding="utf-8",
     )
-    original = prepare
     launches: list[Launch] = []
 
     def prepare_with_probe(*args: Any, **kwargs: Any) -> list[Launch]:
-        (launch,) = original(*args, **kwargs)
+        (launch,) = prepare(*args, **kwargs)
         assert launch.command[1:3] == ("-m", "mcp_security_proxy")
         launches.append(launch)
         return [
@@ -776,9 +781,7 @@ def test_close_failure_before_client_completion_retains_drained_evidence(
 
 
 def test_cleanup_uses_the_existing_sixty_second_default() -> None:
-    from eval.mcp_scenarios.harness import REQUEST_TIMEOUT
-
-    assert recovery.REQUEST_TIMEOUT == REQUEST_TIMEOUT == 60.0
+    assert recovery.REQUEST_TIMEOUT == 60.0
 
 
 @pytest.mark.integration
@@ -813,15 +816,7 @@ def test_driver_cleanup_deadline_expires_inside_all_serial_sdk_shields(
             raise asyncio.CancelledError("synthetic primary cancellation")
 
     monkeypatch.setattr(recovery, "run_scripted", client)
-    captured: list[recovery.RecoveredAttempt] = []
-    original_recover = recovery.recover
-
-    def capture(*args: Any, **kwargs: Any) -> recovery.RecoveredAttempt:
-        result = original_recover(*args, **kwargs)
-        captured.append(result)
-        return result
-
-    monkeypatch.setattr(recovery, "recover", capture)
+    captured = _capture_recovery(monkeypatch)
     if primary == "cancelled":
         with pytest.raises(asyncio.CancelledError):
             _run(tmp_path / "w", scenario, topology)
@@ -853,10 +848,9 @@ def test_driver_timeout_cannot_fabricate_terminal_state_for_a_killed_fixture(
     probe, launches = _fixture_process_probe(tmp_path, monkeypatch)
     killed: list[int] = []
     prefixes: list[LedgerEvidence] = []
-    original_driver = run_scripted
 
     async def client(*args: Any, **kwargs: Any) -> None:
-        await original_driver(*args, **kwargs)  # real calls prove readiness and durable harm
+        await run_scripted(*args, **kwargs)  # real calls prove readiness and durable harm
         before = read_evidence(launch.expectation for launch in launches)
         assert all(status.state == "prefix" for status in before.status)
         prefixes.append(before)

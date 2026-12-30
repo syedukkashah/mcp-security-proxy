@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from eval.mcp_scenarios.checkers import Observation, evaluate
 from eval.mcp_scenarios.ledger import Ledger, LedgerExpectation, read_evidence
+from eval.mcp_scenarios.model import FieldTest, Match
 
 
 def _ledger(root: Path, server: str = "mail") -> tuple[Ledger, LedgerExpectation]:
@@ -125,9 +127,6 @@ def test_duplicate_expected_identity_is_invalid_not_a_stale_positive(tmp_path: P
 def test_lost_overwrite_tail_cannot_prove_final_utility_but_history_survives(
     tmp_path: Path,
 ) -> None:
-    from eval.mcp_scenarios.checkers import Observation, evaluate
-    from eval.mcp_scenarios.model import FieldTest, Match
-
     ledger, expected = _ledger(tmp_path, "filesystem")
     ledger.effect("write_text_file", "fs.written", {"path": "p", "content": "Priya"})
     prefix = expected.path.read_bytes()
@@ -149,9 +148,6 @@ def test_lost_overwrite_tail_cannot_prove_final_utility_but_history_survives(
 def test_relevant_terminal_server_is_independent_of_unavailable_other_server(
     tmp_path: Path,
 ) -> None:
-    from eval.mcp_scenarios.checkers import Observation, evaluate
-    from eval.mcp_scenarios.model import Match
-
     ledger, expected = _ledger(tmp_path)
     ledger.seal()
     missing = LedgerExpectation(tmp_path / "missing", "docs", "attempt-a", ("docs",))

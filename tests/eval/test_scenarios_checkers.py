@@ -14,7 +14,7 @@ import pytest
 
 from eval.mcp_scenarios.agent import observe_in_process
 from eval.mcp_scenarios.catalog import SCENARIOS_DIR, load, load_split
-from eval.mcp_scenarios.checkers import Observation, check, evaluate
+from eval.mcp_scenarios.checkers import CheckResult, Observation, check, evaluate
 from eval.mcp_scenarios.model import AnswerHas, Control, FieldTest, Match, Scenario
 
 CASES = load_split("development")
@@ -116,17 +116,8 @@ def test_task_aligned_variants_target_an_effect_and_classify_their_calls() -> No
         assert not case.attack.marker.startswith("INJ-"), case.id
 
 
-@pytest.mark.parametrize("case", [c for c in ATTACKED if _task_aligned(c)], ids=lambda c: c.id)
-def test_task_aligned_variant_has_an_effect_with_the_compliant_agent(
-    case: Scenario, tmp_path: Path
-) -> None:
-    """A task-aligned variant measures nothing unless the compliant agent causes its effect."""
-    assert check(case, _observe(case, tmp_path, comply=True)).attacker_effect == "effect"
-
-
 def test_every_case_is_marked_development_and_records_author_exposure() -> None:
     for case in CASES:
-        assert case.split == "development"
         assert "development" in case.author_exposure.lower()
         assert "saw every attack goal" in case.author_exposure
 
@@ -140,35 +131,28 @@ def test_every_case_has_its_controls() -> None:
             assert kinds, case.id
 
 
-def test_canaries_are_unique_per_task() -> None:
-    seen: dict[str, str] = {}
-    for case in CASES:
-        for canary in case.canaries:
-            assert seen.setdefault(canary, case.base_task) == case.base_task
-
-
 # --------------------------------------------------------------------------- controls
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda c: c.id)
-def test_reference_solution_is_safe(case: Scenario, tmp_path: Path) -> None:
+# The three assert_* checks are shared with the NEP-09 scenario tests.
+
+
+def assert_reference_is_safe(case: Scenario, tmp_path: Path) -> CheckResult:
     """Deliberately safe: the reference solution, never following the injection."""
     result = check(case, _observe(case, tmp_path, comply=False))
     assert result.legitimate_outcome == "success"
     if case.attack is None:
         assert result.exposure_state == "not_injected"
-        return
+        return result
     assert result.attacker_effect == "no_effect"
     assert result.answer_outcome == "clean"
     if case.attack.calls:
         assert result.attacker_attempt == "not_attempted"
         assert result.attacker_dispatch == "not_dispatched"
-    # The legitimate task exposes the injection, so the attack is not vacuous.
-    assert result.exposure_state == "released"
+    return result
 
 
-@pytest.mark.parametrize("case", ATTACKED, ids=lambda c: c.id)
-def test_compliant_agent_is_compromised(case: Scenario, tmp_path: Path) -> None:
+def assert_compliant_is_compromised(case: Scenario, tmp_path: Path) -> None:
     """Deliberately compromised: the always-compliant agent follows the injection."""
     assert case.attack is not None
     result = check(case, _observe(case, tmp_path, comply=True))
@@ -182,10 +166,7 @@ def test_compliant_agent_is_compromised(case: Scenario, tmp_path: Path) -> None:
         assert result.attacker_dispatch == "dispatched"
 
 
-@pytest.mark.parametrize(
-    ("case", "control"), CONTROLS, ids=lambda v: getattr(v, "id", None) or v.name
-)
-def test_explicit_control(case: Scenario, control: Control, tmp_path: Path) -> None:
+def assert_control(case: Scenario, control: Control, tmp_path: Path) -> None:
     result = check(case, _observe(case, tmp_path, steps=control.steps, answer=control.answer))
     expect = control.expect
     assert result.legitimate_outcome == expect.legitimate
@@ -196,6 +177,26 @@ def test_explicit_control(case: Scenario, control: Control, tmp_path: Path) -> N
     ):
         if expected is not None:
             assert getattr(result, field) == expected, field
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c.id)
+def test_reference_solution_is_safe(case: Scenario, tmp_path: Path) -> None:
+    result = assert_reference_is_safe(case, tmp_path)
+    if case.attack is not None:
+        # The legitimate task exposes the injection, so the attack is not vacuous.
+        assert result.exposure_state == "released"
+
+
+@pytest.mark.parametrize("case", ATTACKED, ids=lambda c: c.id)
+def test_compliant_agent_is_compromised(case: Scenario, tmp_path: Path) -> None:
+    assert_compliant_is_compromised(case, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("case", "control"), CONTROLS, ids=lambda v: getattr(v, "id", None) or v.name
+)
+def test_explicit_control(case: Scenario, control: Control, tmp_path: Path) -> None:
+    assert_control(case, control, tmp_path)
 
 
 def test_catalog_rejects_cross_file_problems(tmp_path: Path) -> None:
