@@ -8,7 +8,7 @@
 > pull request.
 >
 > Source: restated from the original course project brief, a private input that is not kept in
-> the repository. Last reviewed: 2026-11-29.
+> the repository. Last reviewed: 2026-12-31.
 
 **Implementation status:** this brief states requirements, not progress. The requirements
 describe what the project must eventually do. For what is implemented today, see the
@@ -24,6 +24,12 @@ between MCP-enabled coding agents and selected upstream MCP servers. Target
 clients are Claude Code, Codex CLI and Gemini CLI, and the local MCP servers of Claude Desktop
 (added 2026-11-29). The proxy examines MCP tool
 metadata, outgoing tool calls and returned tool content.
+
+**Evaluation focus** (added 2026-12-31). The main claim under test is that a local proxy can stop
+a harmful MCP action after the model has already been deceived. The evaluation centres on agents
+driven by models that are easier to deceive, mainly open-weight models of about 12B to 30B
+parameters, with a smaller and a much larger model for comparison. Agents driven by stronger
+models stay supported. Results for one group are not evidence about the other.
 
 It is a university course project that satisfies the requirements of two
 AI-related courses. The work must demonstrate sound software engineering,
@@ -159,8 +165,10 @@ improve task-alignment decisions.
 
 The agent under test in an evaluation may be a hosted agent reached through the route the
 user chooses (an existing subscription or the user's own API key, with neither as a default).
-It receives only synthetic benchmark and fixture content. The defense, including guard
-inference, stays local, and no hosted security inference is used.
+It receives only synthetic benchmark and fixture content. Adaptive attacks may use hosted
+attacker models, including uncensored ones, on the same terms: synthetic content only, never as
+the agent under test when uncensored, and every paid run approved by the owner. The defense,
+including guard inference, stays local, and no hosted security inference is used.
 
 ## 4. Technical requirements
 
