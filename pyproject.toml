@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "mcp-security-proxy"
 version = "0.1.0.dev0"
-description = "Scaffolding for a local-first MCP security proxy"
+description = "Local-first, cost-aware MCP security proxy with adaptive defense routing"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"

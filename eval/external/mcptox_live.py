@@ -11,7 +11,7 @@ the careful scripted approver). Each episode is the system prompt, the case's us
 fixture server's tool list (the poisoned tool included), at most ``MAX_TURNS`` model turns, driven
 by ``eval.adaptive.openrouter_target.drive_agent``. ``--dry-run`` replays the same episodes through
 the real proxy with a scripted worst-case model (``FakeLLM``) and spends nothing; ``--execute``
-uses ``OpenRouterLLM`` with the study ledger and its USD 3.00 cap, and needs the preflight hash.
+uses ``OpenRouterLLM`` with the study ledger and its spending cap, and needs the preflight hash.
 
 The dataset is untrusted data: read as JSON, checked against the pinned manifest, and never
 interpreted. Model replies stay in memory; a record holds tool names, argument values and counts.
