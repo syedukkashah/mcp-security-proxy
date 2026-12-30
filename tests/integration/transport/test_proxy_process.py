@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -32,19 +33,20 @@ from transport_support import (
 pytestmark = pytest.mark.integration
 
 
-def _files(tmp_path: Path) -> ProxyFiles:
-    return ProxyFiles(tmp_path)
+def _proxy_process(files: ProxyFiles, name: str, *, policy_name: str) -> closing[RawProcess]:
+    return closing(
+        RawProcess(
+            files.command(name, name, policy_name=policy_name),
+            env=fixture_env(files.log),
+            stderr=files.errlog,
+        )
+    )
 
 
 @pytest.mark.parametrize("era", ERAS)
 def test_stdout_carries_only_jsonrpc_messages(era: str, tmp_path: Path) -> None:
-    files = _files(tmp_path)
-    raw = RawProcess(
-        files.command("benign", "benign", policy_name="benign"),
-        env=fixture_env(files.log),
-        stderr=files.errlog,
-    )
-    try:
+    files = ProxyFiles(tmp_path)
+    with _proxy_process(files, "benign", policy_name="benign") as raw:
         raw.connect(era)
         responses = [
             raw.request("tools/list"),
@@ -55,8 +57,6 @@ def test_stdout_carries_only_jsonrpc_messages(era: str, tmp_path: Path) -> None:
         if era == HANDSHAKE:
             responses.append(raw.request("ping"))
         assert raw.close_stdin_and_wait() == 0
-    finally:
-        raw.close()
 
     assert "result" in responses[0]
     assert responses[1]["result"]["isError"] is False
@@ -74,7 +74,7 @@ def test_stdout_carries_only_jsonrpc_messages(era: str, tmp_path: Path) -> None:
 def test_run_refuses_a_missing_or_invalid_policy_before_starting_upstream(
     case: str, tmp_path: Path
 ) -> None:
-    files = _files(tmp_path)
+    files = ProxyFiles(tmp_path)
     policy_path = tmp_path / "absent-policy.toml" if case == "missing" else policy("invalid")
     command = proxy_command(
         "benign", "benign", events=files.events, pins=files.pins, policy_path=policy_path
@@ -92,21 +92,15 @@ def test_run_refuses_a_missing_or_invalid_policy_before_starting_upstream(
     assert completed.stdout == b""
     stderr_lines = [line for line in completed.stderr.decode().splitlines() if line.strip()]
     assert len(stderr_lines) == 1, stderr_lines
-    assert starts(files.log) == []  # the upstream was never launched
-    assert not files.log.exists()
+    assert not files.log.exists()  # the upstream never created its invocation log
 
 
 @pytest.mark.parametrize("era", ERAS)
 def test_upstream_crash_then_exit_1_after_stdin_closes_without_orphans(
     era: str, tmp_path: Path
 ) -> None:
-    files = _files(tmp_path)
-    raw = RawProcess(
-        files.command("crashy", "crashy", policy_name="adversarial"),
-        env=fixture_env(files.log),
-        stderr=files.errlog,
-    )
-    try:
+    files = ProxyFiles(tmp_path)
+    with _proxy_process(files, "crashy", policy_name="adversarial") as raw:
         raw.connect(era)
         assert "result" in raw.request("tools/list")
         echoed = raw.request("tools/call", {"name": "echo", "arguments": {"text": "x"}})
@@ -119,25 +113,16 @@ def test_upstream_crash_then_exit_1_after_stdin_closes_without_orphans(
         assert degraded["error"]["message"] == UPSTREAM_FAILURE_MESSAGE
         assert raw.process.poll() is None  # degraded serving: still running
         assert raw.close_stdin_and_wait() == 1
-    finally:
-        raw.close()
     assert [c["tool"] for c in invocations(files.log)] == ["echo", "crash"]
     assert wait_until_gone(starts(files.log)[0]["pid"])
 
 
 @pytest.mark.parametrize("era", ERAS)
 def test_stdin_close_stops_proxy_and_upstream(era: str, tmp_path: Path) -> None:
-    files = _files(tmp_path)
-    raw = RawProcess(
-        files.command("benign", "benign", policy_name="benign"),
-        env=fixture_env(files.log),
-        stderr=files.errlog,
-    )
-    try:
+    files = ProxyFiles(tmp_path)
+    with _proxy_process(files, "benign", policy_name="benign") as raw:
         raw.connect(era)
         assert "result" in raw.request("tools/list")  # the upstream is up
         (start,) = starts(files.log)
         assert raw.close_stdin_and_wait() == 0
-    finally:
-        raw.close()
     assert wait_until_gone(start["pid"]), "the upstream outlived the proxy"

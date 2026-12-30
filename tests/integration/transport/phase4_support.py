@@ -195,13 +195,20 @@ async def call(session: Any, name: str = "write_file", arguments: Any = None, **
     )
 
 
-async def retry(session: Any, pending: Any, name: str = "write_file", arguments: Any = None) -> Any:
+async def retry(
+    session: Any,
+    pending: Any,
+    name: str = "write_file",
+    arguments: Any = None,
+    *,
+    action: str = "accept",
+) -> Any:
     return await call(
         session,
         name,
         arguments,
         request_state=pending.request_state,
-        input_responses={next(iter(pending.input_requests)): answer(form_of(pending))},
+        input_responses={next(iter(pending.input_requests)): answer(form_of(pending), action)},
     )
 
 

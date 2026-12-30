@@ -402,10 +402,6 @@ def test_rug_pull_direct(era: str, after: int, tmp_path: Path) -> None:
             received.append("list_changed")
             changed.set()
 
-    async def wait_for_change(session: object) -> None:
-        with anyio.fail_after(REQUEST_TIMEOUT):
-            await changed.wait()
-
     async def scenario() -> None:
         async with open_session(
             direct_command("rug_pull"),
@@ -425,7 +421,8 @@ def test_rug_pull_direct(era: str, after: int, tmp_path: Path) -> None:
                 for _ in range(after):
                     assert received == []
                     await session.call_tool("get_forecast", {"city": "Paris"})
-                await wait_for_change(session)
+                with anyio.fail_after(REQUEST_TIMEOUT):
+                    await changed.wait()
             else:
                 async with listen(session, tools_list_changed=True) as subscription:
                     for _ in range(after):

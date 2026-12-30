@@ -5,7 +5,7 @@ from pathlib import Path
 
 import mcp_types as types
 import pytest
-from phase4_support import Phase4Process, answer, call, form_of
+from phase4_support import Phase4Process, accept, answer, call, form_of, retry
 from transport_support import ERAS, invocations, run_scenario
 
 pytestmark = pytest.mark.integration
@@ -25,12 +25,12 @@ def test_observed_destination_requires_single_use_approval_despite_intent(
         h.hook(f"Send to {destination}")
         shown = []
 
-        async def accept(context, form):
+        async def record(context, form):
             shown.append(form)
             return answer(form)
 
         async def scenario() -> None:
-            async with h.session(era, accept) as session:
+            async with h.session(era, record) as session:
                 await session.list_tools()
                 read = await call(session, "read_file", {"path": destination})
                 assert not read.is_error
@@ -39,23 +39,10 @@ def test_observed_destination_requires_single_use_approval_despite_intent(
                 if era == "modern":
                     assert isinstance(sent, types.InputRequiredResult)
                     assert len(invocations(h.files.log)) == 1
-                    form = form_of(sent)
-                    assert "First local observations" in form.message
+                    assert "First local observations" in form_of(sent).message
                     pending = sent
-                    sent = await call(
-                        session,
-                        "send_email",
-                        args,
-                        request_state=sent.request_state,
-                        input_responses={next(iter(sent.input_requests)): answer(form)},
-                    )
-                    replay = await call(
-                        session,
-                        "send_email",
-                        args,
-                        request_state=pending.request_state,
-                        input_responses={next(iter(pending.input_requests)): answer(form)},
-                    )
+                    sent = await retry(session, pending, "send_email", args)
+                    replay = await retry(session, pending, "send_email", args)
                     assert isinstance(replay, types.CallToolResult)
                     assert replay.is_error
                 else:
@@ -80,9 +67,6 @@ def test_modern_retry_with_changed_evidence_is_stale(tmp_path: Path) -> None:
         policy = tmp_path / "policy.toml"
         policy.write_text(policy.read_text(encoding="utf-8") + "\n[provenance]\n", encoding="utf-8")
 
-        async def accept(context, form):
-            return answer(form)
-
         async def scenario() -> None:
             async with h.session("modern", accept) as session:
                 await session.list_tools()
@@ -94,15 +78,8 @@ def test_modern_retry_with_changed_evidence_is_stale(tmp_path: Path) -> None:
                 }
                 pending = await call(session, "send_email", args)
                 assert isinstance(pending, types.InputRequiredResult)
-                form = form_of(pending)
                 await call(session, "read_file", {"path": "second@synthetic.example"})
-                denied = await call(
-                    session,
-                    "send_email",
-                    args,
-                    request_state=pending.request_state,
-                    input_responses={next(iter(pending.input_requests)): answer(form)},
-                )
+                denied = await retry(session, pending, "send_email", args)
                 assert isinstance(denied, types.CallToolResult)
                 assert denied.is_error
                 assert "escalation.stale" in h.calls()[-1]["reason_codes"]

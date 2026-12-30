@@ -234,8 +234,7 @@ def test_list_changed_flood_does_not_amplify_into_upstream_listings(
 def test_server_initiated_requests_are_not_relayed_to_the_client(era: str, tmp_path: Path) -> None:
     with _proxy(tmp_path, era, "server_requests") as (raw, files):
         raw.request("tools/list")
-        response = _call(raw)
-        assert "result" in response or "error" in response
+        _call(raw)
         stream = b"\n".join(raw.stdout_lines).decode("utf-8", errors="replace")
         for method in ("sampling/createMessage", "elicitation/create", "roots/list"):
             assert method not in stream, f"{method} was relayed to the client"

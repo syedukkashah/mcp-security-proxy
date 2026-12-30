@@ -396,10 +396,6 @@ def run_scenario(scenario: Callable[[], Awaitable[None]]) -> None:
 # --------------------------------------------------------------------------- raw processes
 
 
-class ProcessExitedError(RuntimeError):
-    """The raw process ended before it answered a request."""
-
-
 class RawProcess:
     """Newline-delimited JSON-RPC over a real subprocess, with every stdout line kept.
 
@@ -445,7 +441,7 @@ class RawProcess:
             self.process.stdin.flush()
         except OSError as exc:  # a closed pipe: the process has gone
             code = self.process.wait(timeout=5)
-            raise ProcessExitedError(f"the process exited with code {code}") from exc
+            raise RuntimeError(f"the process exited with code {code}") from exc
 
     def _stamp(self, params: dict[str, Any] | None) -> dict[str, Any] | None:
         if self._era != MODERN:
@@ -480,7 +476,7 @@ class RawProcess:
                 # Fail fast once the process is gone and its stdout fully drained.
                 if not self._reader.is_alive() and self._messages.empty():
                     code = self.process.wait(timeout=5)
-                    raise ProcessExitedError(
+                    raise RuntimeError(
                         f"the process exited with code {code} before answering {method}"
                     ) from None
                 continue

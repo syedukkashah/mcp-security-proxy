@@ -33,7 +33,6 @@ from test_flow_support import (
     ENV_SECRET,
     URL_SECRET,
     make_context,
-    merged,
     snapshot,
 )
 
@@ -96,7 +95,7 @@ def _fixtures(tmp_path: Path) -> Fixtures:
         project_servers={"gemini-project": _server()},
         system_servers={"gemini-system": _server()},
     )
-    env = merged(claude.env, codex.env, gemini.env)
+    env = {**claude.env, **codex.env, **gemini.env}
     return Fixtures(Sandbox.create(root, env), claude.project)
 
 

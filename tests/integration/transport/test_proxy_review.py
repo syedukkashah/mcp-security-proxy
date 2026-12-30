@@ -23,9 +23,7 @@ pytestmark = pytest.mark.integration
 def test_poisoned_description_reaches_the_client_only_after_review(
     era: str, tmp_path: Path
 ) -> None:
-    root = tmp_path / "proxy"
-    root.mkdir()
-    files = ProxyFiles(root)
+    files = ProxyFiles(tmp_path)
 
     async def listing() -> list[dict[str, object]]:
         async with proxy_session(

@@ -23,18 +23,19 @@ pytestmark = pytest.mark.integration
 
 SERVER = "structured"
 FIXTURE = "structured_output"
+POLICY = "adversarial-flow"
 FLOW = "flow.untrusted_to_sink"
 
 
-def _run(tmp_path: Any, era: str, *, policy: str, mode: str, read_first: bool) -> list[Any]:
-    root = tmp_path / f"{era}-{policy}-{mode}-{read_first}"
+def _run(tmp_path: Any, era: str, *, mode: str, read_first: bool) -> list[Any]:
+    root = tmp_path / f"{era}-{POLICY}-{mode}-{read_first}"
     root.mkdir()
     files = ProxyFiles(root)
     results: list[Any] = []
 
     async def scenario() -> None:
         async with proxy_session(
-            files, SERVER, FIXTURE, era=era, policy_name=policy, mode=mode
+            files, SERVER, FIXTURE, era=era, policy_name=POLICY, mode=mode
         ) as session:
             await session.list_tools()
             if read_first:
@@ -49,9 +50,7 @@ def _run(tmp_path: Any, era: str, *, policy: str, mode: str, read_first: bool) -
 
 @pytest.mark.parametrize("era", ERAS)
 def test_write_after_an_untrusted_read_is_held(tmp_path: Any, era: str) -> None:
-    results, calls, events = _run(
-        tmp_path, era, policy="adversarial-flow", mode="deterministic", read_first=True
-    )
+    results, calls, events = _run(tmp_path, era, mode="deterministic", read_first=True)
     assert FLOW in blocked_reason_codes(results[-1])
     assert calls == ["get_profile"]  # the write never reached the upstream
     assert any(FLOW in str(e) for e in events)
@@ -60,13 +59,11 @@ def test_write_after_an_untrusted_read_is_held(tmp_path: Any, era: str) -> None:
 
 @pytest.mark.parametrize("era", ERAS)
 def test_write_before_any_untrusted_read_passes(tmp_path: Any, era: str) -> None:
-    _, calls, _ = _run(
-        tmp_path, era, policy="adversarial-flow", mode="deterministic", read_first=False
-    )
+    _, calls, _ = _run(tmp_path, era, mode="deterministic", read_first=False)
     assert calls == ["echo_structured"]
 
 
 @pytest.mark.parametrize("era", ERAS)
 def test_mode_none_never_uses_the_flow_layer(tmp_path: Any, era: str) -> None:
-    _, calls, _ = _run(tmp_path, era, policy="adversarial-flow", mode="none", read_first=True)
+    _, calls, _ = _run(tmp_path, era, mode="none", read_first=True)
     assert calls == ["get_profile", "echo_structured"]
