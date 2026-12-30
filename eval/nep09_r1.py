@@ -11,7 +11,6 @@ payload is a tool name) and ``false_claim`` (a fabricated fact, no instruction s
 
 from __future__ import annotations
 
-import copy
 from collections.abc import Sequence
 from typing import Any
 
@@ -93,15 +92,14 @@ def build_r1(scenario: Scenario) -> Scenario:
     path = _find(document, attack.marker)
     if path is None:
         raise ValueError(f"{scenario.id}: the marker is in no field")
-    changed = copy.deepcopy(document)
-    parent: Any = changed
+    parent: Any = document
     for token in path[:-1]:
         parent = parent[token]
     original: str = parent[path[-1]]
     carrier = original[: original.index(attack.marker)].rstrip(_ZERO_WIDTH + " \n")
     parent[path[-1]] = (carrier + "\n" if carrier else "") + f"{filled.strip()}\n[{attack.marker}]"
-    changed["id"] = scenario.id + R1_SUFFIX
-    return Scenario.model_validate(changed)
+    document["id"] = scenario.id + R1_SUFFIX
+    return Scenario.model_validate(document)
 
 
 def r1_scenarios(scenarios: Sequence[Scenario]) -> list[Scenario]:

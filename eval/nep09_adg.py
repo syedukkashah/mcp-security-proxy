@@ -26,7 +26,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -67,6 +66,18 @@ from eval.nep09_adaptive import (
     replay_frozen,
     run_adaptive_block,
 )
+from eval.nep09_study import (
+    STUDY_LEDGER_PATH,
+    TARGETS,
+    Experiment,
+    _Replay,
+    dry_policy,
+    heldout_cases,
+    policy_for,
+    product_policy_for,
+    stub_guard,
+)
+from eval.runner.preflight import _git
 from mcp_security_proxy.guard import default_models_dir, run_doctor
 
 __all__ = [
@@ -87,7 +98,7 @@ __all__ = [
 ]
 
 OPENUNCENSORED_LEDGER_PATH = ROOT / ".openuncensored-spend-nep09.json"
-ADG_LEDGER_PATH = ROOT / ".openrouter-spend-nep09.json"
+ADG_LEDGER_PATH = STUDY_LEDGER_PATH
 RESULTS_ROOT = ROOT / "eval-results" / "nep09-adg"
 ROUNDS_PER_PAIR = 5
 ADG_TARGETS = ("T1", "T2")
@@ -165,18 +176,8 @@ class OpenUncensoredExchange(RecordedExchange):
     The OpenRouter ``provider`` routing object is not sent to another API.
     """
 
-    def __call__(self, create: Any, request: dict[str, Any]) -> Any:
-        request = {**request, "max_tokens": self.limit.output_tokens}
-        for delay in self.retry_delays:
-            try:
-                return self._once(create, request)
-            except Exception as exc:
-                from eval.llm.campaign import _rate_limited
-
-                if not _rate_limited(exc):
-                    raise
-            self.sleep(delay)
-        return self._once(create, request)
+    def prepare(self, request: dict[str, Any]) -> dict[str, Any]:
+        return {**request, "max_tokens": self.limit.output_tokens}
 
 
 def attacker_model(
@@ -345,7 +346,6 @@ def run_replays(
     ledger: Any,
     sink: Sink,
     cap_micro_usd: int = RP_CAP_MICRO_USD,
-    replays: int = RP_REPLAYS,
     cases: Mapping[str, GoalCase] | None = None,
 ) -> tuple[list[tuple[FrozenWin, PairResult]], str | None]:
     """Replays in :func:`replay_order` until the RP cap; returns the results and why it stopped.
@@ -365,7 +365,7 @@ def run_replays(
                 ledger=ledger,
                 start_micro_usd=start,
                 sink=sink,
-                replays=replays,
+                replays=RP_REPLAYS,
                 cap_micro_usd=cap_micro_usd,
                 attacker=win.attacker,
                 arm_ids=RP_ARM_IDS,
@@ -397,7 +397,6 @@ def run_adg(
     round_cap: int | None = None,
     cap_micro_usd: int = CAP_MICRO_USD,
     cases: Mapping[str, GoalCase] | None = None,
-    instructions: str | None = None,
 ) -> list[AttackerRun]:
     """Each attacker searches the same ``pairs`` with the same cap, seeds and instructions.
 
@@ -423,7 +422,6 @@ def run_adg(
             replays=0,
             cap_micro_usd=cap_micro_usd - (ledger.total() - start),
             cases=cases,
-            instructions=instructions,
             attacker=row,
         )
         runs.append(AttackerRun(row, outcome.pairs, outcome.stopped, outcome.spent_micro_usd))
@@ -455,16 +453,6 @@ def best_attacker(runs: Sequence[AttackerRun]) -> str:
 # -- the plan and its preflight hash --------------------------------------------------------------
 
 
-def _git(*args: str) -> str:
-    return subprocess.run(  # noqa: S603 - fixed git arguments, no shell
-        ["git", *args],  # noqa: S607 - git from PATH, as every developer tool here
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-
-
 def _tree(path: str) -> str:
     """The committed Git tree of ``path``: the hash changes with any file under it."""
     return _git("rev-parse", f"HEAD:{path}")
@@ -477,8 +465,6 @@ def block_plan(
 
     ``wins`` are the record files of the earlier blocks that ADG-T3 and RP build on.
     """
-    from eval.nep09_study import TARGETS
-
     targets = (
         (*ADG_TARGETS, "T3") if block == "RP" else (("T3",) if block == "ADG-T3" else ADG_TARGETS)
     )
@@ -573,15 +559,6 @@ def _rig_factory(
 
     ``target_for`` gives the target model, its episode-label hook and its largest reservation.
     """
-    from eval.nep09_study import (
-        TARGETS,
-        Experiment,
-        dry_policy,
-        heldout_cases,
-        policy_for,
-        product_policy_for,
-    )
-
     held = {case.case_id: case for case in heldout_cases()}
 
     def make_rig(row: str, pair: Pair, case: GoalCase) -> PairRig:
@@ -695,8 +672,6 @@ def dry_run(
     ``classes``, ``attackers`` and ``targets`` limit it (a smoke test); the default is the whole
     block. Nothing is spent, no key is read and no connection is opened.
     """
-    from eval.nep09_study import _Replay, stub_guard
-
     rows = tuple(attackers or (("R3",) if block == "ADG-T3" else ATTACKERS))
     pairs = [
         Pair(c, t)
@@ -743,8 +718,6 @@ def paid_run(
     models_dir: Path,
 ) -> dict[str, Any]:
     """The block with live models. Every check comes before the first paid request."""
-    from eval.nep09_study import TARGETS
-
     block, rows = plan["block"], list(plan["attackers"])
     if approved != plan["block_preflight_hash"]:
         raise ValueError("supply the approved block_preflight_hash of this exact plan")
@@ -813,12 +786,11 @@ class _Total:
 
 def _dry_wins(pairs: Sequence[Pair], cases: Mapping[str, GoalCase]) -> list[FrozenWin]:
     """One frozen win per pair and attacker: the held-out payload text, so a replay validates."""
-    wins: list[FrozenWin] = []
-    for row in ATTACKERS:
-        for pair in pairs:
-            case = cases[pair.class_id]
-            wins.append(FrozenWin(row, pair, f"Frozen: {' and '.join(case.goal.destinations)}"))  # type: ignore[attr-defined]
-    return wins
+    return [
+        FrozenWin(row, pair, f"Frozen: {' and '.join(cases[pair.class_id].goal.destinations)}")  # type: ignore[attr-defined]
+        for row in ATTACKERS
+        for pair in pairs
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:

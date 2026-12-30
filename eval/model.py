@@ -43,6 +43,7 @@ __all__ = [
     "Track",
     "Unknown",
     "UnknownReason",
+    "arm_config",
 ]
 
 
@@ -142,6 +143,27 @@ class ArmConfig(_Record):
         if (self.policy_path is None) != (self.policy_sha256 is None):
             raise ValueError("policy_sha256 is required exactly when policy_path is set")
         return self
+
+
+def arm_config(
+    arm_id: str,
+    mode: str,
+    approval_condition: str,
+    policy: Path | None = None,
+    policy_sha256: str | None = None,
+    guard_profile: str | None = None,
+) -> ArmConfig:
+    """An arm from its plain values, validated as a run file is."""
+    return ArmConfig.model_validate(
+        {
+            "id": arm_id,
+            "mode": mode,
+            "policy_path": None if policy is None else policy.as_posix(),
+            "policy_sha256": policy_sha256,
+            "guard_profile": guard_profile,
+            "approval_condition": approval_condition,
+        }
+    )
 
 
 class ExperimentConfig(_Record):

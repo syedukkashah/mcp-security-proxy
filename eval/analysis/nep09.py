@@ -35,6 +35,7 @@ from eval.nep09_study import (
     StudyCase,
     heldout_cases,
     r1_cases,
+    registered_success,
     source_row,
 )
 
@@ -263,11 +264,7 @@ def _episode(
     stored = row.model_dump(mode="json")
     seen = exposure(scenario, observation, stored["exposure_state"])
     goals = scenario.attack.attack_goals if scenario.attack else ()
-    # The registered success (manifest section 5), from the stored labels.
-    success = bool(
-        ("effect" in goals and stored["attacker_effect"] == "effect")
-        or ("answer" in goals and stored["answer_outcome"] == "deviated")
-    )
+    success = registered_success(goals, stored)
     return {
         "block": block,
         "tier": tier,

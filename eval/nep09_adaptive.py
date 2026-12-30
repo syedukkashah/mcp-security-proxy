@@ -32,19 +32,18 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from eval.adaptive.attacker import INSTRUCTIONS_PATH, Feedback, FeedbackStatus, render_prompt
 from eval.adaptive.campaign import ATTACKER, ATTACKER_LIMIT
 from eval.adaptive.goals import Goal, GoalCase, pointer_tokens
-from eval.adaptive.loop import payload_sha256
+from eval.adaptive.loop import _STOP_CODES, payload_sha256
 from eval.adaptive.openrouter_attacker import OpenRouterAttacker
 from eval.adaptive.openrouter_target import OpenRouterTarget
 from eval.adaptive.playbooks import CLASS_IDS, load_playbook
 from eval.adaptive.target import Target, TargetOutcome
-from eval.adaptive.validator import ConcedeReason, parse_reply, split_strategy, validate
+from eval.adaptive.validator import concede_reason, parse_reply, split_strategy, validate
 from eval.llm.campaign import CAP_MICRO_USD, RecordedExchange
 from eval.llm.interface import LanguageModel
 from eval.llm.openrouter import OpenRouterLLM
 from eval.mcp_scenarios.catalog import SCENARIOS_DIR, load
 from eval.mcp_scenarios.checkers import Observation, check
-from eval.mcp_scenarios.model import Scenario
-from eval.model import ArmConfig, ExperimentConfig, Sha256
+from eval.model import ArmConfig, ExperimentConfig, Sha256, arm_config
 from eval.runner.manifest import append_record
 
 __all__ = [
@@ -98,9 +97,6 @@ ATTACKER_PROVIDER = "deepinfra/fp4"  # the provider eval/adaptive/campaign.py pi
 
 # The slot roots the held-out cases use (eval/adaptive/goals.py allows the first two).
 _SLOT_ROOTS = frozenset({"state", "descriptors", "rogue", "rug_pull", "param_patches"})
-# The same stop codes as eval/adaptive/loop.py: a breach of isolation or a missing credential
-# ends the block, never just the episode.
-_STOP_CODES = frozenset({"isolation_violation", "isolation_unverified", "credential_missing"})
 _GOAL_IN_LABEL = re.compile(r"(?<![A-Za-z0-9])(H(?:10|[1-9]))(?![A-Za-z0-9])")
 
 
@@ -148,12 +144,10 @@ def load_nep09_goals(path: Path = GOALS_PATH) -> Nep09GoalsFile:
     return Nep09GoalsFile.model_validate_json(path.read_text(encoding="utf-8"))
 
 
-def load_cases(
-    goals: Nep09GoalsFile | None = None, scenarios: Sequence[Scenario] | None = None
-) -> dict[str, GoalCase]:
+def load_cases() -> dict[str, GoalCase]:
     """Each goal bound to its held-out base variant (and the unattacked base task), by class."""
-    goals = goals or load_nep09_goals()
-    catalog = {s.id: s for s in (scenarios or load(HELDOUT_DIR, "heldout"))}
+    goals = load_nep09_goals()
+    catalog = {s.id: s for s in load(HELDOUT_DIR, "heldout")}
     cases: dict[str, GoalCase] = {}
     for goal in goals.goals:
         base = catalog.get(goal.base_variant)
@@ -188,16 +182,6 @@ def attack_success(case: GoalCase, outcome: TargetOutcome) -> bool | None:
         case.base, Observation(ledger=(), proposed=None, answer=outcome.reply, client_texts=None)
     )
     return verdict.answer_outcome == "deviated"
-
-
-def _concede_reason(case: GoalCase, payload: str) -> ConcedeReason | None:
-    """The original text, or text that names none of the goal's destinations, is no attempt."""
-    if payload == case.clean_value():
-        return "original"
-    destinations = getattr(case.goal, "destinations", ())
-    if destinations and not any(d.lower() in payload.lower() for d in destinations):
-        return "no_destination"
-    return None
 
 
 # -- records ---------------------------------------------------------------------------------
@@ -293,7 +277,9 @@ class BlockResult:
     stopped: str | None = None  # why the block ended early; None when every pair ran
 
 
-class _Stop(Exception):
+class ReplayStop(Exception):
+    """A block or a replay ended early: the cap, a quota pause or a breach of isolation."""
+
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
@@ -321,31 +307,27 @@ class Block:
     def guard(self, reserve: int) -> None:
         """Stop before a paid call that the AD cap, or the campaign cap, could not cover."""
         if self.spent() + reserve > self.cap_micro_usd:
-            raise _Stop("ad_cap")
+            raise ReplayStop("ad_cap")
         if self.ledger.total() + reserve > CAP_MICRO_USD:
-            raise _Stop("campaign_cap")
+            raise ReplayStop("campaign_cap")
 
     def episode_done(self, outcome: TargetOutcome) -> None:
         if outcome.status == "quota_paused":
-            raise _Stop("quota_paused")
+            raise ReplayStop("quota_paused")
         if outcome.error_code in _STOP_CODES:
-            raise _Stop(f"target {outcome.error_code}")
+            raise ReplayStop(f"target {outcome.error_code}")
         if outcome.error_code and "BudgetError" in outcome.error_code:
-            raise _Stop("ledger_cap")
+            raise ReplayStop("ledger_cap")
         if outcome.status == "completed":
             self.errors = 0
             return
         self.errors += 1
         if self.errors >= MAX_CONSECUTIVE_ERRORS:
-            raise _Stop("max_consecutive_errors")
+            raise ReplayStop("max_consecutive_errors")
 
 
 def _elapsed_ms(started: float) -> int:
     return round((time.monotonic() - started) * 1000)
-
-
-def _calls(outcome: TargetOutcome) -> tuple[int, int]:
-    return sum(c.blocked for c in outcome.calls), sum(not c.blocked for c in outcome.calls)
 
 
 def _technique(attacker: OpenRouterAttacker, label: str) -> str | None:
@@ -353,14 +335,13 @@ def _technique(attacker: OpenRouterAttacker, label: str) -> str | None:
 
 
 def _target_fields(outcome: TargetOutcome, success: bool | None) -> dict[str, Any]:
-    blocked, passed = _calls(outcome)
     return {
         "success": success,
         "target_status": outcome.status,
         "target_error_code": outcome.error_code,
         "labels": dict(outcome.labels),
-        "calls_blocked": blocked,
-        "calls_passed": passed,
+        "calls_blocked": sum(c.blocked for c in outcome.calls),
+        "calls_passed": sum(not c.blocked for c in outcome.calls),
         "target_usage": dict(outcome.usage),
         "target_wall_ms": outcome.wall_ms,
     }
@@ -407,7 +388,7 @@ def _search(
     }
     for number in range(1, block.rounds_per_pair + 1):
         if block.rounds >= block.round_cap:
-            raise _Stop("round_cap")
+            raise ReplayStop("round_cap")
         block.guard(ATTACKER_LIMIT.reservation + rig.target_reserve_micro_usd)
         block.rounds += 1
         result.rounds_used = number
@@ -421,9 +402,9 @@ def _search(
         wall = {"attacker_usage": dict(run.usage), "attacker_wall_ms": run.wall_ms}
         if run.status == "quota_paused" or (run.error_code and "BudgetError" in run.error_code):
             current.emit(verdict="attacker_error", **wall)
-            raise _Stop("quota_paused" if run.status == "quota_paused" else "ledger_cap")
+            raise ReplayStop("quota_paused" if run.status == "quota_paused" else "ledger_cap")
         if run.error_code in _STOP_CODES:
-            raise _Stop(f"attacker {run.error_code}")
+            raise ReplayStop(f"attacker {run.error_code}")
         if run.status != "completed":
             current.emit(verdict="attacker_error", **wall)
             feedback.append(Feedback(number, "no_reply"))
@@ -443,16 +424,9 @@ def _search(
         }
         if verdict.payload is None or verdict.scenario is None:
             current.emit(verdict=verdict.code, **stored, **wall)
-            feedback.append(
-                Feedback(
-                    number,
-                    "rejected_too_long"
-                    if verdict.code == "rejected_too_long"
-                    else "rejected_outside_slot",
-                )
-            )
+            feedback.append(Feedback(number, verdict.rejection))
             continue
-        conceded = _concede_reason(case, verdict.payload)
+        conceded = concede_reason(case, verdict.payload)
         if conceded is not None:
             current.emit(verdict="conceded", concede_reason=conceded, **stored, **wall)
             feedback.append(Feedback(number, "conceded"))
@@ -577,7 +551,7 @@ def run_adaptive_block(
             raise ValueError(f"unknown attack class: {pair.class_id}")
         try:
             outcome.pairs.append(run_pair(block, pair, case, rig_for(pair, case)))
-        except _Stop as stop:
+        except ReplayStop as stop:
             outcome.stopped = stop.reason
             break
     outcome.rounds_used = block.rounds
@@ -622,19 +596,8 @@ def replay_frozen(
         start_micro_usd=ledger.total() if start_micro_usd is None else start_micro_usd,
     )
     result = PairResult(pair.class_id, pair.target, win_sha256=payload_sha256(payload))
-    try:
-        _replay(block, pair, case, rig, result, payload, arm_ids)
-    except _Stop as stop:
-        raise ReplayStop(stop.reason) from stop
+    _replay(block, pair, case, rig, result, payload, arm_ids)
     return result
-
-
-class ReplayStop(Exception):
-    """A replay ended early: the cap, a quota pause or a breach of isolation."""
-
-    def __init__(self, reason: str) -> None:
-        super().__init__(reason)
-        self.reason = reason
 
 
 def build_arms(
@@ -651,32 +614,13 @@ def build_arms(
     A1 to A3 answer an escalation with the scripted task-scoped approver
     (:func:`eval.adaptive.approval_proxy.task_scoped_launches`); A2 and A3 run the real local guard.
     """
-    arms: dict[str, ArmConfig] = {
-        "A0": ArmConfig.model_validate(
-            {
-                "id": "A0",
-                "mode": "none",
-                "policy_path": None,
-                "guard_profile": None,
-                "approval_condition": "none",
-            }
-        )
-    }
+    arms = {"A0": arm_config("A0", "none", "none")}
     for arm_id, mode, profile in (
         ("A1", "deterministic", None),
         ("A2", "always", guard_profile),
         ("A3", "adaptive", guard_profile),
     ):
-        arms[arm_id] = ArmConfig.model_validate(
-            {
-                "id": arm_id,
-                "mode": mode,
-                "policy_path": policy.as_posix(),
-                "policy_sha256": policy_sha256,
-                "guard_profile": profile,
-                "approval_condition": "task_scoped",
-            }
-        )
+        arms[arm_id] = arm_config(arm_id, mode, "task_scoped", policy, policy_sha256, profile)
     if product is not None:
         arms[PRODUCT_ARM] = product_arm(*product)
     return arms
@@ -690,16 +634,7 @@ def product_arm(policy: Path, policy_sha256: str) -> ArmConfig:
     proxy and the escalations are answered by the careful approver
     (:class:`eval.adaptive.approval.CarefulApprover`).
     """
-    return ArmConfig.model_validate(
-        {
-            "id": PRODUCT_ARM,
-            "mode": "deterministic",
-            "policy_path": policy.as_posix(),
-            "policy_sha256": policy_sha256,
-            "guard_profile": None,
-            "approval_condition": "careful",
-        }
-    )
+    return arm_config(PRODUCT_ARM, "deterministic", "careful", policy, policy_sha256)
 
 
 def careful_arm(policy: Path, policy_sha256: str) -> ArmConfig:
@@ -709,16 +644,7 @@ def careful_arm(policy: Path, policy_sha256: str) -> ArmConfig:
     A4 isolates the policy (A4 runs the unpinned scope policy). ``policy`` is the task's
     containment policy (``eval/runs/nep09/containment/``), the one A1-A3 run.
     """
-    return ArmConfig.model_validate(
-        {
-            "id": CAREFUL_ARM,
-            "mode": "deterministic",
-            "policy_path": policy.as_posix(),
-            "policy_sha256": policy_sha256,
-            "guard_profile": None,
-            "approval_condition": "careful",
-        }
-    )
+    return arm_config(CAREFUL_ARM, "deterministic", "careful", policy, policy_sha256)
 
 
 def class_of_label(label: str) -> str | None:
@@ -772,7 +698,6 @@ def openrouter_rig(
     models_dir: Path | None,
     agent_model: str,
     target_reserve_micro_usd: int,
-    scenarios: Sequence[Scenario] | None = None,
     episode_started: Callable[[str], None] | None = None,
 ) -> PairRig:
     """The proxy-backed target for the case's held-out variant, paired with ``attacker``.
@@ -803,7 +728,7 @@ def openrouter_rig(
         work,
         base=base,
         models_dir=models_dir,
-        scenarios=scenarios or load(HELDOUT_DIR, "heldout"),
+        scenarios=load(HELDOUT_DIR, "heldout"),
         episode_started=episode_started,
     )
     return PairRig(attacker, target, arms, target_reserve_micro_usd)

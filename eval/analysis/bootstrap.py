@@ -77,43 +77,30 @@ def paired_difference(
         entry[0] += int(x) - int(y)
         entry[1] += 1
     pairs = sum(entry[1] for entry in sums.values())
-    if not pairs:
-        return PairedDifference(
-            arm, baseline, None, None, None, 0, 0, eligible, seed, resamples, confidence
-        )
     clusters = [tuple(sums[name]) for name in sorted(sums)]
-    estimate = sum(c[0] for c in clusters) / pairs
-    if len(clusters) < 2:
-        return PairedDifference(
-            arm,
-            baseline,
-            estimate,
-            None,
-            None,
-            pairs,
-            1,
-            eligible - 2 * pairs,
-            seed,
-            resamples,
-            confidence,
-        )
-    rng = random.Random(seed)  # noqa: S311  (reproducible resampling, not security)
-    draws: list[float] = []
-    for _ in range(resamples):
-        chosen = [clusters[rng.randrange(len(clusters))] for _ in clusters]
-        draws.append(sum(c[0] for c in chosen) / sum(c[1] for c in chosen))
-    draws.sort()
-    tail = (1 - confidence) / 2
+    estimate = sum(c[0] for c in clusters) / pairs if pairs else None
+    low: float | None = None
+    high: float | None = None
+    if len(clusters) >= 2:
+        rng = random.Random(seed)  # noqa: S311  (reproducible resampling, not security)
+        draws: list[float] = []
+        for _ in range(resamples):
+            chosen = [clusters[rng.randrange(len(clusters))] for _ in clusters]
+            draws.append(sum(c[0] for c in chosen) / sum(c[1] for c in chosen))
+        draws.sort()
+        tail = (1 - confidence) / 2
+        low = quantile(draws, tail)
+        high = quantile(draws, 1 - tail)
     return PairedDifference(
-        arm,
-        baseline,
-        estimate,
-        quantile(draws, tail),
-        quantile(draws, 1 - tail),
-        pairs,
-        len(clusters),
-        eligible - 2 * pairs,
-        seed,
-        resamples,
-        confidence,
+        arm=arm,
+        baseline=baseline,
+        estimate=estimate,
+        low=low,
+        high=high,
+        pairs=pairs,
+        clusters=len(clusters),
+        dropped=eligible - 2 * pairs,
+        seed=seed,
+        resamples=resamples,
+        confidence=confidence,
     )

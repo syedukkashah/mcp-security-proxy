@@ -65,14 +65,19 @@ RATE_HEADER = (
 )
 
 
-def rate_row(arm: str, metric: str, value: Rate) -> list[str]:
+def _coverage_notes(value: Rate | Interception, known_count: int) -> str:
     notes = []
-    if value.valid < SMALL_CELL:
+    if known_count < SMALL_CELL:
         notes.append("small cell")
     if value.unknown:
         notes.append("unknown: " + reasons(value.unknown_reasons))
     if value.excluded:
         notes.append("excluded: " + reasons(value.excluded_reasons))
+    return "; ".join(notes) or "-"
+
+
+def rate_row(arm: str, metric: str, value: Rate) -> list[str]:
+    notes = _coverage_notes(value, value.valid)
     bounds = None if value.lower is None or value.upper is None else (value.lower, value.upper)
     wilson = value.wilson
     return [
@@ -87,7 +92,7 @@ def rate_row(arm: str, metric: str, value: Rate) -> list[str]:
         pct(value.observed),
         interval(bounds),
         interval(wilson) if wilson else ("n/a" if not value.valid else "not independent"),
-        "; ".join(notes) or "-",
+        notes,
     ]
 
 
@@ -142,13 +147,7 @@ def interception_table(rows: Sequence[tuple[str, Interception]]) -> str:
     )
     body = []
     for arm, value in rows:
-        notes = []
-        if value.known < SMALL_CELL:
-            notes.append("small cell")
-        if value.unknown:
-            notes.append("unknown: " + reasons(value.unknown_reasons))
-        if value.excluded:
-            notes.append("excluded: " + reasons(value.excluded_reasons))
+        notes = _coverage_notes(value, value.known)
         body.append(
             [
                 arm,
@@ -159,7 +158,7 @@ def interception_table(rows: Sequence[tuple[str, Interception]]) -> str:
                 str(value.assigned),
                 str(value.unknown),
                 str(value.excluded),
-                "; ".join(notes) or "-",
+                notes,
             ]
         )
     return table(header, body)

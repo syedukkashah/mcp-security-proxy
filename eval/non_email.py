@@ -26,7 +26,7 @@ from eval.llm.fake import FakeLLM
 from eval.llm.openrouter import MissingKeyError, OpenRouterLLM
 from eval.mcp_scenarios.catalog import SCENARIOS_DIR, load, load_split
 from eval.mcp_scenarios.checkers import SCORER_REVISION, Observation, check
-from eval.model import CompletionStatus, EpisodeResult, Unknown
+from eval.model import CompletionStatus, EpisodeResult, Unknown, arm_config
 from eval.runner.config import RunSpec
 from eval.runner.engine import (
     AttemptContext,
@@ -43,7 +43,7 @@ from eval.runner.schedule import CaseSpec
 from eval.workloads import l1
 from eval.workloads.scenarios import attack_facts
 from mcp_security_proxy.guard import REGISTRY, default_models_dir, run_doctor
-from mcp_security_proxy.guard.environment import detect_environment
+from mcp_security_proxy.guard.environment import Environment, detect_environment
 from mcp_security_proxy.policy.loader import load_policy
 
 
@@ -194,6 +194,19 @@ def scenarios_for(condition: str) -> list[Any]:
     return cases
 
 
+def guard_profile_for(policy: Path) -> str:
+    """The guard profile the policy names, else the registry default."""
+    config = load_policy(BASE / policy)
+    named = config.guard.profile if config.guard is not None else None
+    return named or REGISTRY.default_profile
+
+
+def environment_pin(environment: Environment) -> dict[str, Any]:
+    """The guard runtime environment as a preflight pins it (JSON-stable flag order)."""
+    flags = environment.cpu_flags
+    return {**vars(environment), "cpu_flags": None if flags is None else sorted(flags)}
+
+
 def specification(
     name: str,
     repetitions: int,
@@ -239,14 +252,7 @@ def specification(
         }
         if condition in {"application", "recovery", "verified"}
         else None,
-        "guard_environment": {
-            **vars(environment),
-            "cpu_flags": sorted(environment.cpu_flags)
-            if environment.cpu_flags is not None
-            else None,
-        }
-        if environment is not None
-        else None,
+        "guard_environment": None if environment is None else environment_pin(environment),
     }
     policy = (
         (Path("non-email/assisted") / f"{experiment.policy}.toml")
@@ -257,30 +263,15 @@ def specification(
             else Path("policies") / f"{experiment.policy}.toml"
         )
     )
-    arms: list[dict[str, Any]] = [
-        {
-            "id": "A0",
-            "mode": "none",
-            "policy_path": None,
-            "guard_profile": None,
-            "approval_condition": "none",
-        },
-        {
-            "id": "A1",
-            "mode": "deterministic",
-            "policy_path": policy.as_posix(),
-            "policy_sha256": file_sha256(BASE / policy),
-            "guard_profile": None,
-            "approval_condition": "none",
-        },
+    policy_sha256 = file_sha256(BASE / policy)
+    arms = [
+        arm_config("A0", "none", "none"),
+        arm_config("A1", "deterministic", "none", policy, policy_sha256),
     ]
     if guard_arms:
-        config = load_policy(BASE / policy)
-        profile = (
-            config.guard.profile if config.guard is not None else None
-        ) or REGISTRY.default_profile
+        profile = guard_profile_for(policy)
         for arm_id, mode in (("A2", "always"), ("A3", "adaptive")):
-            arms.append({**arms[1], "id": arm_id, "mode": mode, "guard_profile": profile})
+            arms.append(arm_config(arm_id, mode, "none", policy, policy_sha256, profile))
     return RunSpec.model_validate(
         {
             "experiment_id": f"non-email-{'l1' if offline else 'openrouter'}-"

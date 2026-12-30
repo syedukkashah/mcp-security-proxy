@@ -112,7 +112,12 @@ def _by(
 
 
 def stratum_section(results: list[EpisodeResult], seed: int, resamples: int) -> list[str]:
+    """Validate arm settings and render one stratum."""
     _validate_arm_settings(results)
+    return _render_stratum_section(results, seed, resamples)
+
+
+def _render_stratum_section(results: list[EpisodeResult], seed: int, resamples: int) -> list[str]:
     arms = _by(results, lambda r: r.key.arm)
     rows = [
         tables.rate_row(arm, name, metrics.rate(group, outcome))
@@ -362,7 +367,7 @@ def build(
             "Unknown metadata includes its recorded reason; equal Unknown labels do not establish "
             "that the underlying client/model/settings matched.",
             "",
-            *stratum_section(strata[stratum], seed, resamples),
+            *_render_stratum_section(strata[stratum], seed, resamples),
         ]
     for assessment in assessments:
         out += classifier_section(assessment)
