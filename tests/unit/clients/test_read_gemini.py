@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from clients_support import gemini_fixture, gemini_settings_text
+from file_snapshots import snapshot_regular_files
 
 from mcp_security_proxy.clients.gemini import GeminiAdapter
 from mcp_security_proxy.clients.model import (
@@ -19,18 +20,12 @@ from mcp_security_proxy.clients.model import (
 SECRET = "gemini-SECRET"  # noqa: S105 (a fake value the tests look for)
 
 
-def _snapshot(root: Path) -> dict[Path, bytes]:
-    return {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
-
-
 def _server(command: str, *args: str) -> dict[str, object]:
     return {"command": command, "args": list(args), "env": {"KEY": SECRET}}
 
 
-def _read_all(
-    env: dict[str, str], project: Path | None, adapter: GeminiAdapter | None = None
-) -> list[ConfigDocument]:
-    adapter = adapter or GeminiAdapter()
+def _read_all(env: dict[str, str], project: Path | None) -> list[ConfigDocument]:
+    adapter = GeminiAdapter()
     documents = [adapter.read(x) for x in adapter.locations(env, project) if x.path.exists()]
     return adapter.resolve(documents)
 
@@ -52,9 +47,9 @@ def test_user_project_and_system_files(tmp_path: Path) -> None:
         },
         system_servers={"s": _server("sys-srv")},
     )
-    before = _snapshot(tmp_path)
+    before = snapshot_regular_files(tmp_path)
     documents = _read_all(fx.env, fx.project)
-    assert _snapshot(tmp_path) == before
+    assert snapshot_regular_files(tmp_path) == before
 
     u = _entry(documents, fx.user_file, "u")
     assert (u.scope, u.state, u.env_names) == (Scope.USER, EntryState.UNPROTECTED, ("KEY",))

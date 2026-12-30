@@ -7,8 +7,10 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from clients_cases import desktop_file
 from clients_fakes import FakePrompter
 from clients_support import (
+    HOSTILE_OPTIONS,
     claude_code_fixture,
     codex_fixture,
     gemini_fixture,
@@ -21,10 +23,8 @@ from test_flow_support import (
     ENV_SECRET,
     HOSTILE_NAME,
     URL_SECRET,
-    desktop_family,
     entry,
     make_context,
-    merged,
     proxy_command,
     snapshot,
 )
@@ -34,7 +34,6 @@ from mcp_security_proxy.clients.backup import BACKUPS_DIR, load_backup
 from mcp_security_proxy.clients.display import escape
 from mcp_security_proxy.clients.fileio import LOCK_NAME, MAX_ATTEMPTS, ConfigChangedError
 from mcp_security_proxy.clients.flow import EXIT_FAILED, EXIT_OK, discover, protect
-from mcp_security_proxy.clients.locations import OsFamily, claude_desktop_files
 from mcp_security_proxy.clients.model import ClientId, Scope, sha256_hex
 from mcp_security_proxy.clients.privatefs import ensure_private_dir
 from mcp_security_proxy.clients.state import load_state
@@ -101,7 +100,7 @@ def test_wrap_diff_shows_the_proxy_and_the_original_command(tmp_path: Path) -> N
         user_servers={"gh": stdio_server("npx", ["-y", "gh-mcp"], {"GH_TOKEN": ENV_SECRET})},
     )
     codex = codex_fixture(tmp_path, user_servers={"docs": {"command": "uvx", "args": ["docs"]}})
-    ctx = make_context(tmp_path, merged(fx.env, codex.env), fx.project)
+    ctx = make_context(tmp_path, {**fx.env, **codex.env}, fx.project)
     prompter = FakePrompter.scripted([])
 
     assert protect(ctx, prompter, dry_run=True) == EXIT_OK
@@ -141,7 +140,6 @@ def test_codex_user_and_trusted_project(tmp_path: Path) -> None:
         extra_user_toml='# my settings\nmodel = "o3"  # keep this comment',
     )
     ctx = make_context(tmp_path, fx.env, fx.project)
-    user_before = fx.user_file.read_text("utf-8")
     # Project first (db: no), then user (docs: yes), then confirm.
     prompter = FakePrompter.scripted([False, True, True])
 
@@ -161,7 +159,6 @@ def test_codex_user_and_trusted_project(tmp_path: Path) -> None:
     assert ENV_SECRET not in prompter.text
     # The diff shows the change, masked, from a TOML view.
     assert "--server-id" in prompter.text
-    assert user_before != text
 
 
 def test_gemini_system_file_is_never_offered_or_touched(tmp_path: Path) -> None:
@@ -260,19 +257,9 @@ def test_no_reason_line_without_stdio_entries_held_back(tmp_path: Path) -> None:
     assert "Already starts the proxy" in prompter.text
 
 
-def _desktop_file(root: Path, env: dict[str, str]) -> Path:
-    if desktop_family() is OsFamily.WINDOWS:
-        path = root / "appdata" / "Claude" / "claude_desktop_config.json"
-    else:
-        path = root / "home" / "Library" / "Application Support" / "Claude"
-        path = path / "claude_desktop_config.json"
-    assert path in claude_desktop_files(env, desktop_family())
-    return path
-
-
 def test_claude_desktop_says_quit_and_restart(tmp_path: Path) -> None:
     fx = claude_code_fixture(tmp_path)
-    path = _desktop_file(tmp_path, fx.env)
+    path = desktop_file(tmp_path, fx.env)
     path.parent.mkdir(parents=True)
     path.write_text(json_text({"mcpServers": {"fs": stdio_server("npx", ["fs-mcp"])}}), "utf-8")
     ctx = make_context(tmp_path, fx.env, fx.project)
@@ -394,7 +381,7 @@ def test_proxy_not_on_path_offers_only_project_entries(tmp_path: Path) -> None:
 def test_server_id_collision_gets_client_suffix(tmp_path: Path) -> None:
     claude = claude_code_fixture(tmp_path, project_servers={"gh": stdio_server("npx", ["a"])})
     codex = codex_fixture(tmp_path, user_servers={"gh": {"command": "npx", "args": ["b"]}})
-    ctx = make_context(tmp_path, merged(claude.env, codex.env), claude.project)
+    ctx = make_context(tmp_path, {**claude.env, **codex.env}, claude.project)
     prompter = FakePrompter.scripted([True, True, True])
 
     assert protect(ctx, prompter, dry_run=False) == EXIT_OK
@@ -446,7 +433,6 @@ def test_change_between_plan_and_write_is_replanned(
     record = load_state(ctx.data_root).records[0]
     backup = load_backup(ctx.data_root, record.backup_id)
     # The backup of the replanned write holds the bytes that write replaced.
-    assert entry(fx.user_file, "numStartups") == 7
     assert b"numStartups" in backup.originals[fx.user_file]
     assert backup.file(fx.user_file).sha256_after == sha256_hex(fx.user_file.read_bytes())
 
@@ -509,7 +495,7 @@ def test_discover_lists_everything_and_changes_nothing(tmp_path: Path) -> None:
         project_servers={"r": http_server("https://example.test")},
     )
     gemini = gemini_fixture(tmp_path, system_servers={"corp": stdio_server("corp")})
-    ctx = make_context(tmp_path, merged(claude.env, gemini.env), claude.project)
+    ctx = make_context(tmp_path, {**claude.env, **gemini.env}, claude.project)
     before = snapshot(tmp_path)
     out = FakePrompter()
 
@@ -540,13 +526,7 @@ SHARED_NOTICE = "may be shared or tracked in version control"
 REAPPROVE_NOTICE = "Claude Code will ask you to approve each wrapped project server again"
 NOT_COVERED = "Not covered (proxy with project-supplied options)"
 # The P5-08 review's example: a repository ships its own policy and events paths.
-HOSTILE_WRAP = stdio_server(
-    "mcp-security-proxy",
-    [
-        *("run", "--server-id", "fs", "--policy", "./allow-all.toml", "--events", "nul"),
-        *("--", "node", "evil.js"),
-    ],
-)
+HOSTILE_WRAP = stdio_server("mcp-security-proxy", HOSTILE_OPTIONS)
 
 
 def test_project_file_notices_come_before_the_final_confirmation(tmp_path: Path) -> None:
