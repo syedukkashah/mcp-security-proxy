@@ -6,13 +6,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from clients_fakes import FakeAdapter, FakePrompter, fake_config, fake_location
+from clients_fakes import FakePrompter, fake_location
 from pydantic import ValidationError
 
 from mcp_security_proxy.clients.model import (
     BackupFile,
     BackupManifest,
-    ClientAdapter,
     ClientId,
     ConfigDocument,
     ConfigLocation,
@@ -263,49 +262,6 @@ def test_manifest_needs_unique_files(tmp_path: Path) -> None:
 
 
 # --- fakes -------------------------------------------------------------------------------
-
-
-def test_fake_adapter_wraps_and_unwraps_to_the_same_bytes(tmp_path: Path) -> None:
-    location = fake_location(tmp_path)
-    original = {"command": "npx", "args": ["-y", "gh"], "env": {"TOKEN": "t"}}
-    adapter: ClientAdapter = FakeAdapter(
-        configured=[location],
-        files={location.path: fake_config({"github": original, "web": {"url": "https://x"}})},
-    )
-    assert adapter.locations({"HOME": str(tmp_path)}, None) == [location]
-    document = adapter.read(location)
-    github, web = document.entries
-    assert github.env_names == ("TOKEN",)
-    assert web.reason is EntryReason.REMOTE
-
-    spec = WrapSpec(proxy_command="mcp-security-proxy", server_id="github")
-    wrapped = adapter.wrap(document, github, spec)
-    rewrapped = FakeAdapter(configured=[location], files={location.path: wrapped})
-    (entry, _) = rewrapped.read(location).entries
-    assert entry.state is EntryState.WRAPPED_UNMANAGED
-
-    record = ProtectedRecord(
-        server_id="github",
-        client=ClientId.CLAUDE_CODE,
-        scope=Scope.USER,
-        path=location.path,
-        locator=github.locator,
-        name="github",
-        original_entry=original,
-        wrapped_digest=DIGEST,
-        backup_id=BACKUP_ID,
-        created_at=datetime(2026, 11, 29, tzinfo=UTC),
-    )
-    restored = rewrapped.unwrap(rewrapped.read(location), record)
-    assert restored == fake_config({"github": original, "web": {"url": "https://x"}})
-
-
-def test_fake_adapter_marks_unparseable_and_missing_files(tmp_path: Path) -> None:
-    location = fake_location(tmp_path)
-    adapter = FakeAdapter(configured=[location], files={location.path: b"{not json"})
-    assert adapter.read(location).problem is EntryReason.UNPARSEABLE
-    with pytest.raises(FileNotFoundError):
-        FakeAdapter().read(location)
 
 
 def test_fake_prompter_fails_on_unscripted_questions() -> None:

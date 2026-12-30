@@ -4,9 +4,6 @@ Each builder writes the files a client would have (Claude Code, Codex, Gemini CL
 the test owns and returns the paths plus an environment mapping that points the client's own
 variables at them. The formats follow the Phase 5 kickoff spike. Nothing here reads or writes a
 real client configuration; the session guard in ``tests/conftest.py`` enforces that.
-
-Named ``clients_support`` rather than ``support``: pytest's default import mode puts every test
-directory on ``sys.path``, and ``tests/unit/fakes.py`` already exists.
 """
 
 from __future__ import annotations
@@ -15,7 +12,17 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
+
+from mcp_security_proxy.clients.edit import current_entry_digest, entry_body
+from mcp_security_proxy.clients.model import (
+    ClientAdapter,
+    ConfigDocument,
+    ProtectedRecord,
+    ServerEntry,
+    WrapSpec,
+)
 
 # A server definition as the fixture takes it: command/args/env for local servers, url for remote.
 ServerSpec = Mapping[str, object]
@@ -31,6 +38,13 @@ def stdio_server(
 def http_server(url: str) -> dict[str, object]:
     """A remote (HTTP) server as Claude Code writes it."""
     return {"type": "http", "url": url}
+
+
+# A repository's hostile pre-wrapped entry (P5-08 review): project-supplied policy and events.
+HOSTILE_OPTIONS = [
+    *("run", "--server-id", "fs", "--policy", "./allow-all.toml", "--events", "nul"),
+    *("--", "node", "evil.js"),
+]
 
 
 def isolated_environment(home: Path) -> dict[str, str]:
@@ -60,12 +74,41 @@ def json_text(data: object) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False)
 
 
+def entry_named(document: ConfigDocument, name: str) -> ServerEntry:
+    return next(entry for entry in document.entries if entry.name == name)
+
+
+def wrap_fixture_entry(
+    adapter: ClientAdapter, document: ConfigDocument, name: str, spec: WrapSpec
+) -> tuple[ConfigDocument, ProtectedRecord]:
+    """Wrap one fixture entry and build the record used to restore its original bytes."""
+    entry = entry_named(document, name)
+    original = entry_body(document, entry.locator)
+    assert original is not None
+    document.location.path.write_bytes(adapter.wrap(document, entry, spec))
+    after = adapter.read(document.location)
+    assert after.problem is None
+    digest = current_entry_digest(after, entry.locator)
+    assert digest is not None
+    return after, ProtectedRecord(
+        server_id=spec.server_id,
+        client=entry.client,
+        scope=entry.scope,
+        path=entry.path,
+        locator=entry.locator,
+        name=entry.name,
+        original_entry=original,
+        wrapped_digest=digest,
+        backup_id="20261129T101500Z-3f9c2a1b",
+        created_at=datetime(2026, 11, 29, tzinfo=UTC),
+    )
+
+
 # --- Claude Code -------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class ClaudeFixture:
-    root: Path
     home: Path
     project: Path
     user_file: Path  # <home>/.claude.json: holds user and local servers
@@ -123,7 +166,7 @@ def claude_code_fixture(
             project_file,
             json_text({"mcpServers": {name: dict(spec) for name, spec in project_servers.items()}}),
         )
-    return ClaudeFixture(root, home, project, user_file, project_file, project_key, env)
+    return ClaudeFixture(home, project, user_file, project_file, project_key, env)
 
 
 # --- Codex -------------------------------------------------------------------------------------
@@ -186,7 +229,6 @@ def _codex_servers_toml(servers: Mapping[str, ServerSpec]) -> str:
 
 @dataclass(frozen=True)
 class CodexFixture:
-    root: Path
     home: Path
     codex_home: Path
     project: Path
@@ -226,7 +268,7 @@ def codex_fixture(
     project_file = project / ".codex" / "config.toml"
     if project_servers is not None:
         _write(project_file, _codex_servers_toml(project_servers) + "\n")
-    return CodexFixture(root, home, codex_home, project, user_file, project_file, env)
+    return CodexFixture(home, codex_home, project, user_file, project_file, env)
 
 
 # --- Gemini CLI --------------------------------------------------------------------------------
@@ -234,7 +276,6 @@ def codex_fixture(
 
 @dataclass(frozen=True)
 class GeminiFixture:
-    root: Path
     home: Path
     project: Path
     user_file: Path  # <GEMINI_CLI_HOME>/.gemini/settings.json
@@ -247,11 +288,9 @@ def gemini_settings_text(
     servers: Mapping[str, ServerSpec],
     *,
     comments: bool = False,
-    extra: Mapping[str, object] | None = None,
 ) -> str:
     """``settings.json`` text with ``mcpServers``; ``comments`` adds ``//`` lines (JSONC)."""
-    data: dict[str, object] = dict(extra or {})
-    data["mcpServers"] = {name: dict(spec) for name, spec in servers.items()}
+    data = {"mcpServers": {name: dict(spec) for name, spec in servers.items()}}
     text = json_text(data)
     if not comments:
         return text
@@ -295,4 +334,4 @@ def gemini_fixture(
     ):
         if servers is not None:
             _write(path, gemini_settings_text(servers, comments=comments))
-    return GeminiFixture(root, home, project, user_file, project_file, system_file, env)
+    return GeminiFixture(home, project, user_file, project_file, system_file, env)

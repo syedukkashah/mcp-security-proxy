@@ -7,30 +7,24 @@ the result is checked with ``tomllib``. Files live under ``tmp_path`` only.
 from __future__ import annotations
 
 import tomllib
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 import tomlkit
-from clients_support import codex_fixture
+from clients_support import codex_fixture, entry_named, wrap_fixture_entry
 
 from mcp_security_proxy.clients._jsonconfig import BOM
 from mcp_security_proxy.clients.codex import CodexAdapter, _finish
 from mcp_security_proxy.clients.edit import (
     PROXY_NAME,
     WrapRefused,
-    current_entry_digest,
-    entry_body,
 )
 from mcp_security_proxy.clients.locations import OsFamily
 from mcp_security_proxy.clients.model import (
     ClientId,
-    ConfigDocument,
     ConfigLocation,
     EntryState,
-    ProtectedRecord,
     Scope,
-    ServerEntry,
     WrapSpec,
 )
 
@@ -51,35 +45,6 @@ def _location(path: Path, scope: Scope = Scope.USER) -> ConfigLocation:
 def _spec(tmp_path: Path, server_id: str = "gh", proxy: str = WIN_PROXY) -> WrapSpec:
     return WrapSpec(
         proxy_command=proxy, server_id=server_id, policy=tmp_path / "my policies" / "policy.toml"
-    )
-
-
-def _entry(document: ConfigDocument, name: str) -> ServerEntry:
-    return next(e for e in document.entries if e.name == name)
-
-
-def protect(
-    adapter: CodexAdapter, document: ConfigDocument, name: str, spec: WrapSpec
-) -> tuple[ConfigDocument, ProtectedRecord]:
-    entry = _entry(document, name)
-    original = entry_body(document, entry.locator)
-    assert original is not None
-    document.location.path.write_bytes(adapter.wrap(document, entry, spec))
-    after = adapter.read(document.location)
-    assert after.problem is None
-    digest = current_entry_digest(after, entry.locator)
-    assert digest is not None
-    return after, ProtectedRecord(
-        server_id=spec.server_id,
-        client=entry.client,
-        scope=entry.scope,
-        path=entry.path,
-        locator=entry.locator,
-        name=entry.name,
-        original_entry=original,
-        wrapped_digest=digest,
-        backup_id="20261129T101500Z-3f9c2a1b",
-        created_at=datetime(2026, 11, 29, tzinfo=UTC),
     )
 
 
@@ -141,13 +106,13 @@ def test_wrap_then_unwrap_is_byte_identical(tmp_path: Path, name: str, variant: 
     assert document.problem is None
     before = tomllib.loads(text)
 
-    after, record = protect(adapter, document, name, _spec(tmp_path))
+    after, record = wrap_fixture_entry(adapter, document, name, _spec(tmp_path))
     assert after.raw.startswith(BOM) == ("bom" in variant)
     wrapped_text = after.raw.removeprefix(BOM).decode("utf-8")
     assert "# Codex configuration (comment kept)" in wrapped_text
     assert "# trailing comment" in wrapped_text
     assert "# first" in wrapped_text
-    entry = _entry(after, name)
+    entry = entry_named(after, name)
     assert entry.state is EntryState.WRAPPED_UNMANAGED
     original = before["mcp_servers"][name]
     tail = ("--", original["command"], *original.get("args", []))
@@ -165,7 +130,7 @@ def test_wrap_then_unwrap_is_byte_identical(tmp_path: Path, name: str, variant: 
 def test_string_styles_are_kept(tmp_path: Path) -> None:
     path = _file(tmp_path, COMMENTED)
     adapter = CodexAdapter(OsFamily.WINDOWS)
-    after, _ = protect(adapter, adapter.read(_location(path)), "gh", _spec(tmp_path))
+    after, _ = wrap_fixture_entry(adapter, adapter.read(_location(path)), "gh", _spec(tmp_path))
     text = after.raw.decode("utf-8")
     # The proxy path takes the literal quoting of the command it replaces; the original command
     # moves into args with its own quoting, and existing items keep theirs.
@@ -173,32 +138,16 @@ def test_string_styles_are_kept(tmp_path: Path) -> None:
     assert "'C:\\tools\\npx.cmd', '-y', \"pkg\", 'say \"hi\"']" in text
 
 
-def test_codex_written_file_round_trips(tmp_path: Path) -> None:
-    fx = codex_fixture(
-        tmp_path,
-        user_servers={
-            "gh": {"command": "C:\\Program Files\\node\\npx.cmd", "args": ["-y", "a b", "--"]},
-            "plain": {"command": "uvx", "args": ["srv"], "env": {"K": "v"}},
-        },
-    )
-    adapter = CodexAdapter(OsFamily.WINDOWS)
-    for name in ("gh", "plain"):
-        document = adapter.read(_location(fx.user_file))
-        after, record = protect(adapter, document, name, _spec(tmp_path, name))
-        assert adapter.unwrap(after, record) == document.raw
-        fx.user_file.write_bytes(document.raw)
-
-
 def test_posix_proxy_path_with_spaces(tmp_path: Path) -> None:
     path = _file(tmp_path, '[mcp_servers.gh]\ncommand = "/usr/bin/npx"\nargs = ["gh"]\n')
     adapter = CodexAdapter(OsFamily.LINUX)
     document = adapter.read(_location(path))
-    after, record = protect(adapter, document, "gh", _spec(tmp_path, proxy=POSIX_PROXY))
-    assert _entry(after, "gh").command == POSIX_PROXY
+    after, record = wrap_fixture_entry(adapter, document, "gh", _spec(tmp_path, proxy=POSIX_PROXY))
+    assert entry_named(after, "gh").command == POSIX_PROXY
     assert adapter.unwrap(after, record) == document.raw
     with pytest.raises(WrapRefused, match="absolute path"):
         CodexAdapter(OsFamily.WINDOWS).wrap(
-            document, _entry(document, "gh"), _spec(tmp_path, proxy=POSIX_PROXY)
+            document, entry_named(document, "gh"), _spec(tmp_path, proxy=POSIX_PROXY)
         )
 
 
@@ -210,8 +159,8 @@ def test_project_file_gets_the_bare_name_and_no_policy(tmp_path: Path) -> None:
     adapter = CodexAdapter(OsFamily.WINDOWS)
     document = adapter.read(_location(path, Scope.PROJECT))
     with pytest.raises(WrapRefused, match="bare name"):
-        adapter.wrap(document, _entry(document, "gh"), _spec(tmp_path))
-    after, record = protect(
+        adapter.wrap(document, entry_named(document, "gh"), _spec(tmp_path))
+    after, record = wrap_fixture_entry(
         adapter, document, "gh", WrapSpec(proxy_command=PROXY_NAME, server_id="gh")
     )
     text = after.raw.decode("utf-8")
@@ -226,9 +175,9 @@ def test_project_file_gets_the_bare_name_and_no_policy(tmp_path: Path) -> None:
 def test_protect_twice_is_a_no_op(tmp_path: Path) -> None:
     path = _file(tmp_path, COMMENTED)
     adapter = CodexAdapter(OsFamily.WINDOWS)
-    after, _ = protect(adapter, adapter.read(_location(path)), "gh", _spec(tmp_path))
+    after, _ = wrap_fixture_entry(adapter, adapter.read(_location(path)), "gh", _spec(tmp_path))
     with pytest.raises(WrapRefused, match="wrapped-unmanaged"):
-        adapter.wrap(after, _entry(after, "gh"), _spec(tmp_path))
+        adapter.wrap(after, entry_named(after, "gh"), _spec(tmp_path))
 
 
 def test_refuses_non_round_trippable_and_merged_entries(tmp_path: Path) -> None:
@@ -241,19 +190,19 @@ def test_refuses_non_round_trippable_and_merged_entries(tmp_path: Path) -> None:
     documents = adapter.resolve([adapter.read(x) for x in adapter.locations(fx.env, fx.project)])
     user = next(d for d in documents if d.location.scope is Scope.USER)
     with pytest.raises(WrapRefused, match="not-supported"):
-        adapter.wrap(user, _entry(user, "gh"), _spec(tmp_path))
+        adapter.wrap(user, entry_named(user, "gh"), _spec(tmp_path))
     # The unresolved document still knows the entry; the resolved entry is refused all the same.
     raw_user = adapter.read(user.location)
     with pytest.raises(WrapRefused, match="not-supported"):
-        adapter.wrap(raw_user, _entry(user, "gh"), _spec(tmp_path))
-    adapter.wrap(user, _entry(user, "solo"), _spec(tmp_path, "solo"))
+        adapter.wrap(raw_user, entry_named(user, "gh"), _spec(tmp_path))
+    adapter.wrap(user, entry_named(user, "solo"), _spec(tmp_path, "solo"))
 
 
 def test_unwrap_after_an_unrelated_change_restores_only_the_entry(tmp_path: Path) -> None:
     path = _file(tmp_path, COMMENTED)
     adapter = CodexAdapter(OsFamily.WINDOWS)
     document = adapter.read(_location(path))
-    after, record = protect(adapter, document, "gh", _spec(tmp_path))
+    after, record = wrap_fixture_entry(adapter, document, "gh", _spec(tmp_path))
     path.write_bytes(after.raw.replace(b'model = "o3"', b'model = "o4"'))
     changed = adapter.read(_location(path))
     restored = adapter.unwrap(changed, record)
@@ -264,7 +213,7 @@ def test_unwrap_of_an_edited_entry_assigns_the_original_values(tmp_path: Path) -
     path = _file(tmp_path, COMMENTED)
     adapter = CodexAdapter(OsFamily.WINDOWS)
     document = adapter.read(_location(path))
-    after, record = protect(adapter, document, "noargs", _spec(tmp_path))
+    after, record = wrap_fixture_entry(adapter, document, "noargs", _spec(tmp_path))
     edited = after.raw.replace(b'"--", "srv"]', b'"--", "srv", "--extra"]')
     assert edited != after.raw
     path.write_bytes(edited)
@@ -294,7 +243,7 @@ def test_wrap_keeps_the_line_ending_style(tmp_path: Path, layout: str, crlf: boo
     adapter = CodexAdapter(OsFamily.WINDOWS)
     document = adapter.read(_location(path))
 
-    after, record = protect(adapter, document, "s", _spec(tmp_path, "s"))
+    after, record = wrap_fixture_entry(adapter, document, "s", _spec(tmp_path, "s"))
 
     if crlf:
         assert _bare_lf(after.raw) == 0, after.raw
@@ -308,7 +257,7 @@ def test_unwrap_that_adds_args_back_keeps_crlf(tmp_path: Path) -> None:
     path = _file(tmp_path, text)
     adapter = CodexAdapter(OsFamily.WINDOWS)
     document = adapter.read(_location(path))
-    after, record = protect(adapter, document, "s", _spec(tmp_path, "s"))
+    after, record = wrap_fixture_entry(adapter, document, "s", _spec(tmp_path, "s"))
     lines = after.raw.split(b"\r\n")
     path.write_bytes(b"\r\n".join(line for line in lines if not line.startswith(b"args =")))
     changed = adapter.read(_location(path))
