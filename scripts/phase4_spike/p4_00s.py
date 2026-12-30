@@ -195,15 +195,12 @@ def hook_summary(payload: object, initial_session: str) -> dict[str, Any] | None
 
 
 def observe_hook(root: Path) -> None:
-    try:
-        data = sys.stdin.buffer.read(LIMIT + 1)
-        if len(data) <= LIMIT:
-            session = json.loads((root / "manifest.json").read_text())["session"]
-            summary = hook_summary(json.loads(data), session)
-            if summary is not None:
-                append_summary(root, summary)
-    except (OSError, ValueError, TypeError, KeyError):
-        pass
+    data = sys.stdin.buffer.read(LIMIT + 1)
+    if len(data) <= LIMIT:
+        session = json.loads((root / "manifest.json").read_text())["session"]
+        summary = hook_summary(json.loads(data), session)
+        if summary is not None:
+            append_summary(root, summary)
 
 
 def serve(root: Path) -> None:
@@ -395,10 +392,7 @@ def main() -> int:
         return 0
     if args.action == "probe":
         return probe(root, args.claude, args.legacy, args.scenario)
-    if args.action == "serve":
-        serve(root)
-    else:
-        observe_hook(root)
+    serve(root)
     return 0
 
 
