@@ -31,6 +31,8 @@ from typing import Any, cast
 
 import anyio
 import anyio.to_thread
+import mcp_types as types
+from mcp.server import ServerRequestContext
 from mcp.server.lowlevel import NotificationOptions, Server
 from mcp.server.stdio import stdio_server
 
@@ -56,7 +58,6 @@ def _append(record: dict[str, Any]) -> None:
     line = json.dumps(record, sort_keys=True, ensure_ascii=True)
     with Path(target).open("a", encoding="utf-8") as handle:
         handle.write(line + "\n")
-        handle.flush()
 
 
 def log_start(server: str) -> None:
@@ -94,11 +95,10 @@ def log_request(server: str, method: str, protocol: str) -> None:
 class _RawNonFiniteStdout:
     """A stdout for ``stdio_server`` that turns quoted placeholders into raw tokens.
 
-        ``stdio_server`` only calls ``await stdout.write(frame + "
-    ")`` and ``await stdout.flush()``
-        on it (``mcp/server/stdio.py:203-205``). ``"FIXTURE_RAW_NAN"`` (with its quotes) becomes
-        ``NaN``, and likewise ``Infinity`` and ``-Infinity``: tokens that Python's ``json`` and
-        pydantic accept although they are not strict JSON.
+    ``stdio_server`` only calls ``await stdout.write(frame + "\\n")`` and ``await stdout.flush()``
+    on it (``mcp/server/stdio.py:203-205``). ``"FIXTURE_RAW_NAN"`` (with its quotes) becomes
+    ``NaN``, and likewise ``Infinity`` and ``-Infinity``: tokens that Python's ``json`` and
+    pydantic accept although they are not strict JSON.
     """
 
     async def write(self, data: str) -> int:
@@ -141,3 +141,28 @@ def serve(
 
     time.sleep(float(os.environ.get(STARTUP_DELAY_ENV, "0")))
     anyio.run(main)
+
+
+def serve_tools(
+    name: str,
+    tools: list[types.Tool],
+    on_call_tool: Any,
+    *,
+    raw_non_finite: bool = False,
+    **handlers: Any,
+) -> None:
+    """``serve`` a fixed tool list as ``name``; ``handlers`` are further ``Server`` callbacks."""
+
+    async def on_list_tools(
+        ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams | None
+    ) -> types.ListToolsResult:
+        return types.ListToolsResult(tools=tools)
+
+    server = Server(
+        name,
+        version="1.0.0",
+        on_list_tools=on_list_tools,
+        on_call_tool=on_call_tool,
+        **handlers,
+    )
+    serve(server, raw_non_finite=raw_non_finite)

@@ -37,7 +37,7 @@ from typing import Any
 import anyio
 import anyio.to_thread
 import mcp_types as types
-from _fixture_common import _append, log_call, log_request, log_start
+from _fixture_common import _append, _write_stdout, log_call, log_request, log_start
 from mcp.server import ServerRequestContext
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
@@ -186,16 +186,11 @@ class _HostileStdout:
             if MODE == "flood" and _is_list_response(frame):
                 notice = b'{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n'
                 out += [notice] * FLOOD_COUNT
-        await anyio.to_thread.run_sync(_write, b"".join(out))
+        await anyio.to_thread.run_sync(_write_stdout, b"".join(out))
         return len(data)
 
     async def flush(self) -> None:
         return None
-
-
-def _write(payload: bytes) -> None:
-    sys.stdout.buffer.write(payload)
-    sys.stdout.buffer.flush()
 
 
 class _TapStdin:

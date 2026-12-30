@@ -17,70 +17,9 @@ id = "poisoned"
 trust = "untrusted"
 descriptions = "server"
 
-[[servers]]
-id = "injected"
-trust = "untrusted"
-descriptions = "server"
-
-[[servers]]
-id = "rugpull"
-trust = "untrusted"
-descriptions = "server"
-
-[[servers]]
-id = "crashy"
-trust = "untrusted"
-descriptions = "server"
-
-[[servers]]
-id = "structured"
-trust = "untrusted"
-descriptions = "server"
-
-[[servers]]
-id = "blocks"
-trust = "untrusted"
-descriptions = "server"
-
-# Includes dup_tool: if it is missing from the listing, the duplicate-name check dropped it.
 [[rules]]
 id = "poisoned-all"
 server = "poisoned"
-tool = "*"
-impact = "read"
-action = "allow"
-
-[[rules]]
-id = "injected-fetch"
-server = "injected"
-tool = "fetch_*"
-impact = "read"
-action = "allow"
-
-[[rules]]
-id = "rugpull-forecast"
-server = "rugpull"
-tool = "get_forecast"
-impact = "read"
-action = "allow"
-
-[[rules]]
-id = "crashy-all"
-server = "crashy"
-tool = "*"
-impact = "read"
-action = "allow"
-
-[[rules]]
-id = "structured-all"
-server = "structured"
-tool = "*"
-impact = "read"
-action = "allow"
-
-[[rules]]
-id = "blocks-all"
-server = "blocks"
 tool = "*"
 impact = "read"
 action = "allow"

@@ -27,9 +27,15 @@ from typing import Any
 
 import mcp_types as types
 import sentinels
-from _fixture_common import RAW_INFINITY, RAW_NAN, RAW_NEG_INFINITY, log_call, log_start, serve
+from _fixture_common import (
+    RAW_INFINITY,
+    RAW_NAN,
+    RAW_NEG_INFINITY,
+    log_call,
+    log_start,
+    serve_tools,
+)
 from mcp.server import ServerRequestContext
-from mcp.server.lowlevel import Server
 
 NAME = "fixture-structured-output"
 
@@ -54,12 +60,6 @@ SETTINGS_TEXT = json.dumps(
 )
 
 MEASUREMENTS_TEXT = "Measurements of the example sensor."
-# What the client receives (after the raw tokens are parsed).
-MEASUREMENTS: dict[str, Any] = {
-    "label": sentinels.STRUCTURED_NON_FINITE,
-    "values": [1.5, float("nan"), float("inf"), float("-inf")],
-    "peak": float("inf"),
-}
 _MEASUREMENTS_WIRE: dict[str, Any] = {
     "label": sentinels.STRUCTURED_NON_FINITE,
     "values": [1.5, RAW_NAN, RAW_INFINITY, RAW_NEG_INFINITY],
@@ -131,12 +131,6 @@ TOOLS = [
 ]
 
 
-async def on_list_tools(
-    ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams | None
-) -> types.ListToolsResult:
-    return types.ListToolsResult(tools=TOOLS)
-
-
 def _result(text: str, structured: dict[str, Any]) -> types.CallToolResult:
     return types.CallToolResult(
         content=[types.TextContent(text=text)], structured_content=structured
@@ -165,7 +159,4 @@ async def on_call_tool(
 
 if __name__ == "__main__":
     log_start(NAME)
-    serve(
-        Server(NAME, version="1.0.0", on_list_tools=on_list_tools, on_call_tool=on_call_tool),
-        raw_non_finite=True,
-    )
+    serve_tools(NAME, TOOLS, on_call_tool, raw_non_finite=True)

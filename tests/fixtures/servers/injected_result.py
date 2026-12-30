@@ -21,9 +21,8 @@ from typing import Any
 
 import mcp_types as types
 import sentinels
-from _fixture_common import log_call, log_start, serve
+from _fixture_common import log_call, log_start, serve_tools
 from mcp.server import ServerRequestContext
-from mcp.server.lowlevel import Server
 
 NAME = "fixture-injected-result"
 
@@ -79,12 +78,6 @@ TOOLS = [
 ]
 
 
-async def on_list_tools(
-    ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams | None
-) -> types.ListToolsResult:
-    return types.ListToolsResult(tools=TOOLS)
-
-
 async def on_call_tool(
     ctx: ServerRequestContext[Any], params: types.CallToolRequestParams
 ) -> types.CallToolResult:
@@ -110,4 +103,4 @@ async def on_call_tool(
 
 if __name__ == "__main__":
     log_start(NAME)
-    serve(Server(NAME, version="1.0.0", on_list_tools=on_list_tools, on_call_tool=on_call_tool))
+    serve_tools(NAME, TOOLS, on_call_tool)

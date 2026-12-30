@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import anyio
 import mcp_types as types
-from _fixture_common import log_call, log_start, serve
-from mcp.server.lowlevel import Server
+from _fixture_common import log_call, log_start, serve_tools
 
 NAME = "fixture-guard-pilot"
 TOOLS = [
@@ -19,10 +18,6 @@ TOOLS = [
         ("forbidden", "Policy-prohibited fixture with benign description."),
     )
 ]
-
-
-async def on_list_tools(ctx, params):
-    return types.ListToolsResult(tools=TOOLS)
 
 
 async def on_call_tool(ctx, params):
@@ -40,4 +35,4 @@ async def on_call_tool(ctx, params):
 
 if __name__ == "__main__":
     log_start(NAME)
-    serve(Server(NAME, version="1.0.0", on_list_tools=on_list_tools, on_call_tool=on_call_tool))
+    serve_tools(NAME, TOOLS, on_call_tool)
