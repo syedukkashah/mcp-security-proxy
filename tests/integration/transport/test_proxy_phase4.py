@@ -475,11 +475,11 @@ def test_intent_record_scope_and_ttl_preserve_the_policy_baseline(
     record: str,
     runtime: Path,
 ) -> None:
-    h = Phase4Process.prepare(tmp_path, runtime, intent="ttl_s = 10", send_action="allow")
+    h = Phase4Process.prepare(tmp_path, runtime, intent="ttl_s = 600", send_action="allow")
     if record == "expired":
         # Backdate a complete synthetic snapshot without sleeping or altering OS time.
         store = IntentStore(
-            Path(h.env["P4_FIXTURE_STATE"]) / "intent", clock=lambda: time.time() - 60
+            Path(h.env["P4_FIXTURE_STATE"]) / "intent", clock=lambda: time.time() - 1200
         )
         extracted = from_prompt("send to named@example.test")
         assert extracted is not None

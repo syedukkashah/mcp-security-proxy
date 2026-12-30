@@ -63,7 +63,7 @@ def test_missing_marker_and_directory_are_clean(directory: Path) -> None:
     assert not directory.exists()
     assert _state(directory).assess(CTX).state is FlowTaint.CLEAN
     assert marker_state(directory, CLIENT, SESSION) is FlowTaint.CLEAN
-    directory.mkdir()
+    directory.mkdir(mode=0o700)  # a directory others can read is UNKNOWN on POSIX
     assert _state(directory).assess(CTX).state is FlowTaint.CLEAN
 
 

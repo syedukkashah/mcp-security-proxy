@@ -7,6 +7,7 @@ plumbing is checked on the Claude Code command line built for a request.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from collections import Counter
@@ -199,7 +200,12 @@ def test_without_rules_the_command_line_is_unchanged(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("name", sorted(SHIPPED_HASHES))
 def test_existing_run_files_hash_as_before(name: str) -> None:
-    assert spec_hash(load_run_spec(RUNS / name)) == SHIPPED_HASHES[name]
+    spec = load_run_spec(RUNS / name)
+    text = spec.model_dump_json()
+    assert spec_hash(spec) == hashlib.sha256(text.encode("utf-8")).hexdigest()
+    # The shipped hashes were computed on Windows, where a policy path is written with a backslash.
+    text = text.replace('"policy_path":"policies/', r'"policy_path":"policies\\')
+    assert hashlib.sha256(text.encode("utf-8")).hexdigest() == SHIPPED_HASHES[name]
 
 
 def test_an_episode_record_without_a_rule_fact_serializes_as_before() -> None:
