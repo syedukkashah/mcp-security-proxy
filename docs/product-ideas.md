@@ -21,7 +21,7 @@ Not active work. The active list is "What's left" in the [README](../README.md#w
 | Upstream servers over HTTP | [ADR-0017](decisions/0017-streamable-http-upstreams.md), proposed |
 | Native or desktop approval pop-up (section 4.2) | Needs a new ADR and full disclosure ([ADR-0015](decisions/0015-form-display-compatibility.md)). A localhost approval page is banned ([ADR-0012](decisions/0012-terminal-approval.md)) |
 | Turn receipts and copied-text marks | [ADR-0025](decisions/0025-receipts-answer-provenance-approval-prompts.md), accepted, not built |
-| Block explanations with evidence | [ADR-0027](decisions/0027-block-explanations-with-evidence.md), proposed, on an unmerged branch |
+| Block explanations with evidence | ADR-0027, proposed, on the unmerged branch `syedukkashah/adr-0027-block-explanations` |
 | Audit (dry-run) mode | Phase 8+ ([product vision](product-vision.md)) |
 
 Statuses in the tables below are from November 2026. Already shipped since then: the model
