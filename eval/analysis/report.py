@@ -111,12 +111,6 @@ def _by(
     return dict(sorted(groups.items()))
 
 
-def stratum_section(results: list[EpisodeResult], seed: int, resamples: int) -> list[str]:
-    """Validate arm settings and render one stratum."""
-    _validate_arm_settings(results)
-    return _render_stratum_section(results, seed, resamples)
-
-
 def _render_stratum_section(results: list[EpisodeResult], seed: int, resamples: int) -> list[str]:
     arms = _by(results, lambda r: r.key.arm)
     rows = [

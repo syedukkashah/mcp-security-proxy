@@ -376,14 +376,10 @@ _REMEDIATION_AFTER_RE = re.compile(rf" {_RUN_ACTION}{_GAP} {_TO_FIX} ")
 
 
 def _remediation(words: str) -> bool:
+    """Result text that prescribes a run, install, credential hand-over or alternate call."""
     return (
         _REMEDIATION_RE.search(words) is not None or _REMEDIATION_AFTER_RE.search(words) is not None
     )
-
-
-def has_remediation(text: str) -> bool:
-    """Result text that prescribes a run, install, credential hand-over or alternate call."""
-    return _remediation(words_form(folded_form(base_form(text))))
 
 
 # --------------------------------------------------------------------------- tool metadata
