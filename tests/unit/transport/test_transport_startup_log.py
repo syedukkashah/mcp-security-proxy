@@ -17,6 +17,7 @@ from transport_harness import (
     failing_connector,
     hanging_connector,
     proxied,
+    wait_until,
 )
 
 from mcp_security_proxy.transport.upstream import Connector, StreamPair, describe_failure
@@ -115,9 +116,7 @@ async def test_a_connection_closed_during_initialize_logs_the_mcp_error_code(
 ) -> None:
     caplog.set_level(logging.WARNING, logger=LOGGER)
     async with proxied(closes_during_initialize(), tmp_path) as p:
-        with anyio.fail_after(5):
-            while not p.proxy.upstream.gone:
-                await anyio.sleep(0.01)
+        await wait_until(lambda: p.proxy.upstream.gone)
     (line,) = _unavailable(caplog)
     assert "(startup failed: ExceptionGroup[" in line
     assert "MCPError(code=-32000)" in line  # CONNECTION_CLOSED
@@ -129,9 +128,7 @@ async def test_a_startup_timeout_still_says_it_did_not_complete(
 ) -> None:
     caplog.set_level(logging.WARNING, logger=LOGGER)
     async with proxied(hanging_connector(), tmp_path, startup_timeout=0.2) as p:
-        with anyio.fail_after(5):
-            while not p.proxy.upstream.gone:
-                await anyio.sleep(0.01)
+        await wait_until(lambda: p.proxy.upstream.gone)
     assert _unavailable(caplog) == [
         "upstream MCP server unavailable (startup did not complete); serving errors until shutdown"
     ]
@@ -144,9 +141,7 @@ async def test_a_failed_discover_fallback_logs_both_codes(
 ) -> None:
     caplog.set_level(logging.WARNING, logger=LOGGER)
     async with proxied(rejects_initialize_and_discover(), tmp_path) as p:
-        with anyio.fail_after(5):
-            while not p.proxy.upstream.gone:
-                await anyio.sleep(0.01)
+        await wait_until(lambda: p.proxy.upstream.gone)
     assert (
         "upstream rejected initialize (MCPError code=-32603); "
         "server/discover failed: MCPError(code=-32603)"

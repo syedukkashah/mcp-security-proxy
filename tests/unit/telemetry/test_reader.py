@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from file_snapshots import snapshot
 
 from mcp_security_proxy.core import DecisionLayer, EventType, SecurityEvent, Verdict
 from mcp_security_proxy.telemetry import JsonlEventSink
@@ -49,14 +49,6 @@ def _write(events_dir: Path, day: str, name: str, *lines: bytes) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"".join(lines))
     return path
-
-
-def _tree(root: Path) -> dict[Path, bytes]:
-    return {
-        Path(directory) / name: (Path(directory) / name).read_bytes()
-        for directory, _dirs, files in os.walk(root)
-        for name in files
-    }
 
 
 def test_missing_directory_is_an_empty_summary_and_creates_nothing(tmp_path: Path) -> None:
@@ -274,10 +266,10 @@ def test_reads_what_the_real_sink_writes_and_changes_nothing(tmp_path: Path) -> 
         sink.emit(event("gh", EventType.CALL_CHECKED, Verdict.BLOCK))
         sink.emit(event("gh", EventType.TOOLS_CHECKED, Verdict.BLOCK))
         sink.emit(event("gh", EventType.CALL_CHECKED, Verdict.ALLOW))
-    before = _tree(tmp_path)
+    before = snapshot(tmp_path)
 
     summary = summarise_events(tmp_path, NOW)
 
     assert [(s.server_id, s.blocks) for s in summary.servers] == [("gh", 2)]
     assert summary.lines_skipped == 0
-    assert _tree(tmp_path) == before
+    assert snapshot(tmp_path) == before

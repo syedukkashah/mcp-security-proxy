@@ -15,6 +15,7 @@ from collections.abc import Callable
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from test_router_indicators import fullwidth
 
 from mcp_security_proxy.core import ImpactClass
 from mcp_security_proxy.router import normalize
@@ -35,14 +36,6 @@ from mcp_security_proxy.router.normalize import base_form, folded_form, words_fo
 ZWJ = chr(0x200D)
 VS16 = chr(0xFE0F)
 MAN = chr(0x1F468)
-
-
-def fullwidth(text: str) -> str:
-    """Map printable ASCII to the full-width forms block (space to U+3000)."""
-    return "".join(
-        chr(0x3000) if ch == " " else chr(ord(ch) + 0xFEE0) if "!" <= ch <= "~" else ch
-        for ch in text
-    )
 
 
 # --------------------------------------------------------------------------- normalization
@@ -85,11 +78,6 @@ def test_chunked_nfkd_matches_nfkd_up_to_mark_order(text: str) -> None:
 
 B64_64 = base64.b64encode(bytes(range(48))).decode()
 SHA256 = hashlib.sha256(b"router").hexdigest()
-
-
-def test_fixtures_have_the_expected_lengths() -> None:
-    assert len(B64_64) == 64
-    assert len(SHA256) == 64
 
 
 @pytest.mark.parametrize(

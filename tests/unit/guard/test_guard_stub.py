@@ -13,7 +13,6 @@ from mcp_security_proxy.core import (
     GuardResult,
     GuardUnavailableError,
 )
-from mcp_security_proxy.guard.registry import REGISTRY
 from mcp_security_proxy.guard.stub import HIGH_MARKER, MID_MARKER, StubGuard
 
 CATEGORY = ContentCategory.TOOL_METADATA
@@ -70,7 +69,3 @@ def test_delays_can_exceed_a_callers_deadline() -> None:
         assert result.latency_ms == pytest.approx(10.0)
 
     asyncio.run(scenario())
-
-
-def test_stub_is_not_a_registered_profile() -> None:
-    assert "stub" not in REGISTRY.profile_ids

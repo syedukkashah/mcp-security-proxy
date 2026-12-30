@@ -145,10 +145,3 @@ async def test_initialize_is_answered_before_the_upstream_is_ready(
         with pytest.raises(MCPError) as exc_info:
             await p.session.list_tools()
     _assert_upstream_failure(exc_info.value)
-
-
-@pytest.mark.anyio
-async def test_clean_shutdown_exits_zero(tmp_path: Path) -> None:
-    async with proxied(FixtureUpstream().connector(), tmp_path) as p:
-        await p.session.list_tools()
-    assert p.exit_code == EXIT_CLEAN

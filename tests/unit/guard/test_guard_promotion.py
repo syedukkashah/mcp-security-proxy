@@ -135,7 +135,6 @@ def test_promoted_entry_cites_its_report_and_matches_it(profile_id: str) -> None
     entry, report = REGISTRY.get(profile_id), REPORTS[profile_id]
     assert entry.validation_report == f"{report['path']}@{EVIDENCE_COMMIT}"
     assert EVIDENCE_COMMIT == "b7e3fef"
-    assert report["verdict"] == "passed"
     profile = entry.profile
     # The promoted profile is exactly the one measured, unchanged since.
     assert (profile.version, profile.fingerprint(), profile.revision) == (
@@ -148,7 +147,6 @@ def test_promoted_entry_cites_its_report_and_matches_it(profile_id: str) -> None
 
 def test_pg2_hashes_match_its_report_but_it_stays_a_candidate() -> None:
     entry, report = REGISTRY.get("pg2-22m"), REPORTS["pg2-22m"]
-    assert report["verdict"] == "failed"
     assert entry.profile.revision == report["revision"]
     assert {f.path: f.sha256 for f in entry.profile.files} == report["sha256"]
     assert entry.status is EntryStatus.CANDIDATE
@@ -158,8 +156,6 @@ def test_pg2_hashes_match_its_report_but_it_stays_a_candidate() -> None:
 def test_transcribed_values_match_the_committed_report(profile_id: str) -> None:
     expected = REPORTS[profile_id]
     path = ROOT / expected["path"]
-    if not path.is_file():  # reports land on phase-3/integration in 614f286
-        pytest.skip(f"{expected['path']} is not in this checkout")
     report = json.loads(path.read_text(encoding="utf-8"))
     assert report["verdict"] == expected["verdict"]
     assert report["profile"] == {

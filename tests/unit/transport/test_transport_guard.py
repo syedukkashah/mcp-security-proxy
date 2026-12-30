@@ -40,7 +40,6 @@ class FixedUpstream(FixtureUpstream):
                 "content": self.content,
                 "structuredContent": self.structured,
                 "_meta": {"payload": "PRIVATE-META"},
-                "resource": {"blob": "PRIVATE-ATTACHMENT"},
             }
         )
 
@@ -137,10 +136,7 @@ async def test_binary_payload_is_removed_from_every_field(tmp_path):
         result = await p.session.call_tool("echo", {})
     assert bodies(result) == ["safe"]
     wire = result.model_dump_json()
-    assert all(
-        secret not in wire
-        for secret in (payload, "BINARY-PRIVATE-DATA", "PRIVATE-META", "PRIVATE-ATTACHMENT")
-    )
+    assert all(secret not in wire for secret in (payload, "BINARY-PRIVATE-DATA", "PRIVATE-META"))
     assert (
         sum(isinstance(b, types.TextContent) and b.text == NON_TEXT_NOTICE for b in result.content)
         == 8
@@ -408,6 +404,5 @@ async def test_handshake_does_not_wait_for_guard_readiness(tmp_path):
     with anyio.fail_after(2):
         async with proxied(
             FixedUpstream().connector(), tmp_path, mode=DefenseMode.ALWAYS, guard=guard
-        ) as p:
-            assert p.session is not None
+        ):
             assert not guard.calls

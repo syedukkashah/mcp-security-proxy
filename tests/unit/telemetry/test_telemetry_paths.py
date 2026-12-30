@@ -7,6 +7,7 @@ import os
 import re
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import platformdirs
 import pytest
@@ -27,21 +28,19 @@ def _file(prefix: str, session_id: str) -> Path:
     return DAY_DIR / f"{prefix}-{digest[:12]}.jsonl"
 
 
-def test_layout_for_a_plain_session_id() -> None:
-    assert default_events_path("abc-123_XYZ", NOW) == _file("abc-123_XYZ", "abc-123_XYZ")
+@pytest.mark.parametrize("session_id", ["abc-123_XYZ", "s"])
+def test_layout_for_a_plain_session_id(session_id: str) -> None:
+    assert default_events_path(session_id, NOW) == _file(session_id, session_id)
 
 
-def test_uses_the_platform_state_dir_without_an_author_segment() -> None:
-    path = default_events_path("s", NOW)
-    assert path.parents[2] == platformdirs.user_state_path("mcp-security-proxy", appauthor=False)
-    assert path.parent.name == "2026-11-06"
-    assert path.parent.parent.name == "events"
-
-
-def test_does_not_touch_the_file_system() -> None:
-    # A unique ID that no real session uses; the call must not create anything.
+def test_does_not_touch_the_file_system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    state_root = tmp_path / "state"
+    user_state_path = Mock(return_value=state_root)
+    monkeypatch.setattr(platformdirs, "user_state_path", user_state_path)
     path = default_events_path("p1-04-path-test-no-create", NOW)
-    assert not path.exists()
+    user_state_path.assert_called_once_with("mcp-security-proxy", appauthor=False)
+    assert path.parents[2] == state_root
+    assert not state_root.exists()
 
 
 @pytest.mark.parametrize(

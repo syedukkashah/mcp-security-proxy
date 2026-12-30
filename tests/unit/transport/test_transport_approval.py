@@ -29,6 +29,30 @@ from mcp_security_proxy.transport.approval import INPUT_KEY, ModernChannel, form
 ARGUMENTS = {"text": SENTINEL_ARG}
 
 
+def controller(
+    *, record: Any = lambda event: None, settings: ApprovalSettings | None = None, **kwargs: Any
+) -> ApprovalModeController:
+    return ApprovalModeController(
+        ApprovalModePolicy(startup=settings or ApprovalSettings()),
+        record=record,
+        session_id="test-session",
+        server_id="fx",
+        **kwargs,
+    )
+
+
+def switch(
+    modes: ApprovalModeController,
+    mode: ApprovalMode = ApprovalMode.TERMINAL_ONLY,
+    *,
+    revision: int = 0,
+    **commit: Any,
+) -> None:
+    prepared = modes.prepare(mode, expected_revision=revision)
+    assert prepared.prepared is not None
+    assert modes.commit(prepared.prepared.prepared_id, **commit).result == "applied"
+
+
 def code_of(params: types.ElicitRequestFormParams) -> str:
     return params.message.splitlines()[0].removeprefix("Approval code: ")
 
@@ -220,12 +244,7 @@ async def test_a_policy_block_never_shows_a_form(tmp_path: Path, client_era: Era
 @pytest.mark.parametrize("change", ["replay", "arguments", "state", "descriptor", "mode"])
 async def test_modern_answer_is_bound_and_single_use(tmp_path: Path, change: str) -> None:
     upstream = FixtureUpstream()
-    modes = ApprovalModeController(
-        ApprovalModePolicy(startup=ApprovalSettings()),
-        record=lambda event: None,
-        session_id="test-session",
-        server_id="fx",
-    )
+    modes = controller()
     async with proxied(
         upstream.connector(),
         tmp_path,
@@ -253,9 +272,7 @@ async def test_modern_answer_is_bound_and_single_use(tmp_path: Path, change: str
             ]
             await p.session.list_tools()
         else:
-            prepared = modes.prepare(ApprovalMode.TERMINAL_ONLY, expected_revision=0)
-            assert prepared.prepared is not None
-            assert modes.commit(prepared.prepared.prepared_id).result == "applied"
+            switch(modes)
         result = await p.session.call_tool(
             "ask",
             arguments,
@@ -546,12 +563,7 @@ async def test_a_control_audit_failure_prevents_upstream_dispatch(
     def fail_record(event: Any) -> None:
         raise OSError("private-audit-sentinel")
 
-    modes = ApprovalModeController(
-        ApprovalModePolicy(startup=ApprovalSettings()),
-        record=fail_record,
-        session_id="test-session",
-        server_id="fx",
-    )
+    modes = controller(record=fail_record)
     upstream = FixtureUpstream()
     async with proxied(
         upstream.connector(),
@@ -576,17 +588,10 @@ async def test_a_control_audit_failure_prevents_upstream_dispatch(
 async def test_mode_change_respects_the_upstream_handoff_boundary(
     tmp_path: Path, client_era: Era, when: str, monkeypatch: Any
 ) -> None:
-    modes = ApprovalModeController(
-        ApprovalModePolicy(startup=ApprovalSettings()),
-        record=lambda event: None,
-        session_id="test-session",
-        server_id="fx",
-    )
+    modes = controller()
 
     def tighten() -> None:
-        prepared = modes.prepare(ApprovalMode.TERMINAL_ONLY, expected_revision=0)
-        assert prepared.prepared is not None
-        assert modes.commit(prepared.prepared.prepared_id).result == "applied"
+        switch(modes)
 
     async def respond(context: Any, params: Any) -> types.ElicitResult:
         if when == "form":
@@ -639,22 +644,12 @@ async def test_invalidated_modern_pending_is_not_delivered(
     tmp_path: Path, change: str, monkeypatch: Any
 ) -> None:
     now = [0.0]
-    modes = ApprovalModeController(
-        ApprovalModePolicy(
-            startup=ApprovalSettings(
-                runtime_downgrade="confirm",
-                mode_lease_s=30,
-            )
-        ),
-        record=lambda event: None,
-        session_id="test-session",
-        server_id="fx",
+    modes = controller(
+        settings=ApprovalSettings(runtime_downgrade="confirm", mode_lease_s=30),
         clock=lambda: now[0],
     )
     if change == "lease_expiry":
-        prepared = modes.prepare(ApprovalMode.IN_CHAT, expected_revision=0)
-        assert prepared.prepared is not None
-        assert modes.commit(prepared.prepared.prepared_id, confirmed=True).result == "applied"
+        switch(modes, ApprovalMode.IN_CHAT, confirmed=True)
     initial_revision = modes.snapshot().revision
     recorded = []
     original_ask = ModernChannel.ask
@@ -663,12 +658,7 @@ async def test_invalidated_modern_pending_is_not_delivered(
         if change == "lease_expiry":
             now[0] = 31.0  # The final gate must enforce expiry even without the timer.
         else:
-            prepared = modes.prepare(
-                ApprovalMode.TERMINAL_ONLY,
-                expected_revision=initial_revision,
-            )
-            assert prepared.prepared is not None
-            assert modes.commit(prepared.prepared.prepared_id).result == "applied"
+            switch(modes, revision=initial_revision)
 
     async def race(channel: ModernChannel, form: Any) -> None:
         await original_ask(channel, form)

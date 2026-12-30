@@ -8,12 +8,13 @@ import anyio
 import pytest
 from mcp.client.subscriptions import listen
 from mcp.shared.exceptions import MCPError
-from mcp_types import INTERNAL_ERROR, TextContent
+from mcp_types import INTERNAL_ERROR
 from transport_harness import (
     ERAS,
     SENTINEL_META,
     Era,
     FixtureUpstream,
+    content_text,
     dump,
     predicate,
     proxied,
@@ -26,11 +27,6 @@ from mcp_security_proxy.transport import MAX_TOOL_PAGES, MAX_TOOLS, UPSTREAM_FAI
 
 UPSTREAM_ERA_IDS = ["upstream-handshake", "upstream-modern"]
 UPSTREAM_ERAS = (False, True)  # FixtureUpstream(modern_only=...)
-
-
-def _text(content: object) -> str:
-    assert isinstance(content, TextContent)
-    return content.text
 
 
 @pytest.mark.anyio
@@ -62,7 +58,7 @@ async def test_blocked_tools_are_hidden_and_escalated_tools_listed(tmp_path: Pat
     async with proxied(FixtureUpstream().connector(), tmp_path) as p:
         names = [t.name for t in (await p.session.list_tools()).tools]
     assert "danger" not in names  # BLOCK -> hidden
-    assert "ask" in names  # ESCALATE -> listed (its calls are blocked until Phase 4)
+    assert "ask" in names  # ESCALATE -> listed
     assert "echo" in names
     danger = [e for e in p.events if e.tool_name == "danger"]
     assert [(e.event_type, e.verdict) for e in danger] == [(EventType.TOOLS_CHECKED, Verdict.BLOCK)]
@@ -88,7 +84,7 @@ async def test_invalid_and_duplicate_names_are_dropped_and_recorded(tmp_path: Pa
     assert "SENTINEL_TOOL_NAME" not in p.events_json()
     # A dropped duplicate was never checked, so a call to it is an unknown tool, not forwarded.
     assert call.is_error
-    assert "policy.unknown_tool" in _text(call.content[0])
+    assert "policy.unknown_tool" in content_text(call.content[0])
     assert "dup" not in upstream.calls
 
 
@@ -146,7 +142,7 @@ async def test_relisting_prunes_tools_the_upstream_stopped_listing(tmp_path: Pat
         result = await p.session.call_tool("echo", {"text": "hi"})
     assert "echo" not in names
     assert result.is_error
-    assert "policy.unknown_tool" in _text(result.content[0])
+    assert "policy.unknown_tool" in content_text(result.content[0])
     assert "echo" not in upstream.calls
 
 
@@ -176,7 +172,7 @@ async def test_list_changed_is_forwarded_and_a_rug_pull_is_hidden(
         result = await p.session.call_tool("echo", {"text": "hi"})
     assert "echo" not in names  # the changed descriptor no longer matches its pin
     assert result.is_error
-    assert "pinning.changed" in _text(result.content[0])
+    assert "pinning.changed" in content_text(result.content[0])
     assert upstream.calls.count("echo") == 0
     changed = [e for e in p.events if e.tool_name == "echo" and e.trust is TrustStatus.CHANGED]
     assert changed
