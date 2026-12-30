@@ -122,10 +122,6 @@ module = [
     "openai.*",
     "anthropic",
     "anthropic.*",
-    "google.genai",
-    "google.genai.*",
-    "cohere",
-    "cohere.*",
 ]
 ignore_missing_imports = true
 follow_imports = "skip"
@@ -137,6 +133,8 @@ warn_required_dynamic_aliases = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The repository root (for ``eval``, outside the package, ADR-0019 §1) and the guard fakes.
+pythonpath = [".", "tests/unit/guard"]
 addopts = "-ra --strict-markers"
 markers = [
     "integration: crosses component boundaries with real files, spawns subprocesses or uses the installed package",

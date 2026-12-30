@@ -3,11 +3,10 @@ verification, a label on every row, and no route from the product CLI or ``open_
 
 import ast
 import asyncio
-import importlib.util
 import json
-import sys
 from pathlib import Path
 
+import guard_fakes as fakes
 import pytest
 
 from mcp_security_proxy.cli import main as product_main
@@ -31,13 +30,6 @@ from scripts.phase3_pilot.observation import (
 )
 
 ROOT = Path(__file__).resolve().parents[3]
-_path = ROOT / "tests/unit/guard/guard_fakes.py"
-_spec = importlib.util.spec_from_file_location("observation_guard_fakes", _path)
-assert _spec is not None
-assert _spec.loader is not None
-fakes = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = fakes
-_spec.loader.exec_module(fakes)
 
 
 class FakeLocal(StubGuard):
