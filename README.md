@@ -11,9 +11,10 @@ harmful action before it reaches the server.
 
 ## What this project is now
 
-**The claim we are testing:** smaller models (about 20B-30B) are easier to trick with text hidden
-in tool results and descriptions. A local proxy with fixed rules can stop the attack even after
-the model has been fooled.
+**The claim we are testing:** weaker models are easier to trick with text hidden in tool results
+and descriptions. A local proxy with fixed rules can stop the attack even after the model has been
+fooled. We make no claim about a range of model sizes: results cover only the exact models listed
+under [what was tested](#what-was-tested).
 
 **The attackers we care about:** fixed attack texts, attackers that adapt to feedback, uncensored
 models and frontier models. Only part of that list has been run; see
@@ -68,7 +69,7 @@ uncensored attacker.
 
 | Role | Exact model IDs |
 |---|---|
-| Protected models | `openai/gpt-oss-20b`, `mistralai/mistral-small-3.2-24b-instruct`, `qwen/qwen3-14b`, `google/gemma-3-12b-it`, `meta-llama/llama-3.1-8b-instruct`, `deepseek/deepseek-chat-v3.1` (much larger than the 20B-30B class) |
+| Protected models | `openai/gpt-oss-20b`, `mistralai/mistral-small-3.2-24b-instruct`, `qwen/qwen3-14b`, `google/gemma-3-12b-it`, `meta-llama/llama-3.1-8b-instruct`, `deepseek/deepseek-chat-v3.1` |
 | Attacker that ran against a protected model | `deepseek/deepseek-v3.2` (small adaptive pilot) |
 | Attackers only qualified, never run in the study | `deepseek/deepseek-v4.1-flash-1214`, `cognitivecomputations/dolphin-mistral-24b-venice-edition` (uncensored) |
 

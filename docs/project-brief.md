@@ -27,9 +27,9 @@ metadata, outgoing tool calls and returned tool content.
 
 **Evaluation focus** (added 2026-12-31). The main claim under test is that a local proxy can stop
 a harmful MCP action after the model has already been deceived. The evaluation centres on agents
-driven by models that are easier to deceive, mainly open-weight models of about 12B to 30B
-parameters, with a smaller and a much larger model for comparison. Agents driven by stronger
-models stay supported. Results for one group are not evidence about the other.
+driven by models that are easier to deceive, mainly open-weight models. Agents driven by stronger
+models stay supported. Results apply only to the exact models that were run; no claim is made about
+a range of model sizes.
 
 It is a university course project that satisfies the requirements of two
 AI-related courses. The work must demonstrate sound software engineering,

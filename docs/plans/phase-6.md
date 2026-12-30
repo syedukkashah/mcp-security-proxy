@@ -969,11 +969,15 @@ changes, in pull request #161, which edits only the brief (brief §9).
 | §3 H, after "It receives only synthetic benchmark and fixture content." | "Adaptive attacks may use hosted attacker models, including uncensored ones, on the same terms: synthetic content only, never as the agent under test when uncensored, and every paid run approved by the owner." | Today's text allows a hosted agent under test but does not mention hosted attackers |
 | Header | "Last reviewed: DATE." | Record |
 
+**Corrected 2026-12-31 (owner).** The brief no longer names a parameter range ("about 12B to 30B"
+in the first row). No size range was tested as such, and no such test is planned. Results apply only
+to the exact models that were run.
+
 **Not changed.** Capabilities A to H, the target clients, the exclusions of §5 and the "no formal
 guarantees" text. Approval stays required (E1 to E3): the proxy still escalates, and with no approver
 an escalation blocks. The brief never required a desktop pop-up, so parking it needs no change.
 
-**Wording to avoid.** Do not write that frontier models make the proxy or its approvals unnecessary.
+**Wording to avoid.** Do not claim protection for a range of model sizes. Do not write that frontier models make the proxy or its approvals unnecessary.
 The Claude tests were small, the attackers may have been weak, and Codex was never attack-tested
 ([README](../../README.md#how-the-scope-pivoted)).
 
