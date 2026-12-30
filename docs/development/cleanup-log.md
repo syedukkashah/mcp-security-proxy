@@ -938,3 +938,5 @@ Verification used the project's Python 3.12.6 environment, without API keys and 
 | The eight failing eval files on a clean clone of `HEAD` (`3a18b1f`) | 142 passed, 81 failed |
 
 The 81 failures are the same on both trees: 66 have the same test ID, 15 map one to one to merged names, and the assertion messages match in kind and number. The cleanup did not cause them, but their cause is not known. Assertions after the failing line in those tests still have not run. Ruff, mypy and `git diff --check` passed.
+
+The budget-cap failure has a known cause: `test_cap_applies_across_process_restarts_and_unknown_requests` assumes the earlier USD 3.00 cap, which was raised to USD 7.50. A direct check on 2026-12-31 confirmed that the ledger, reopened after each reservation, refuses one micro-dollar over USD 7.50. The test is stale; the cap works. The cleanup was committed on 2026-12-31 in `d73349d` to `377d2f9`.

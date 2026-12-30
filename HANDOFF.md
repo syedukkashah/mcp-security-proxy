@@ -3,7 +3,7 @@
 The only handoff file. Update it in place; keep it to 30 lines. Goal, status and task list: [README](README.md).
 **State.** Phase 6 is active on `phase-6/non-email-experiments` (for the head, run `git log -1`; its origin copy stops at `fb0199f`). `origin/main` is `e0a72de`: Phase 6 was merged in #158, failed CI, and was reverted in #160.
 
-**Cleanup audit done, uncommitted** (2026-12-30): 619 candidates decided, see [the log](docs/development/cleanup-log.md). Commit it with the new files `clients/_adapter.py`, `tests/file_snapshots.py`, `tests/unit/intent/intent_fakes.py`. The six review findings are fixed. 81 eval tests fail identically on clean `HEAD`; the cause is not known (groups listed in the log). Source hashes changed, so earlier paid-run approval hashes no longer match.
+**Cleanup audit done and committed, not pushed** (2026-12-31): 619 candidates decided, see [the log](docs/development/cleanup-log.md). The six review findings are fixed. 81 eval tests fail identically on clean `HEAD`; the cause is not known (groups listed in the log). Source hashes changed, so earlier paid-run approval hashes no longer match.
 
 **Next: finish NEP-09** (owner, 2026-12-24).
 1. ADG with R3, R4 and R5: print the plan with `python -m eval.nep09_adg --block ADG --attackers R3 R4 R5`, get the owner's approval of its hash, then add `--execute --approve-preflight <hash>`. Any committed change under `src/` or `eval/` changes the hash.
