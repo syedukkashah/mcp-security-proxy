@@ -9,7 +9,7 @@ Each phase starts only after the owner writes `APPROVED: PHASE N.` (AGENTS.md ru
 | Phase | State |
 |---|---|
 | 0-5 | Closed and merged to `main` (last gate: G5, 2026-11-30) |
-| **6. Evaluation** | **Active.** Not on `main`; gate G6 not passed |
+| **6. Evaluation** | **Active.** On `main` since 2026-12-31 (#162); gate G6 not passed |
 | 7. Hardening and course deliverables | Not started, not approved |
 | 8+. After the course | Deferred |
 
@@ -19,7 +19,7 @@ Each phase starts only after the owner writes `APPROVED: PHASE N.` (AGENTS.md ru
 and overhead.
 
 - Approved plan: [phase-6.md](phase-6.md). Worker contract: [phases/phase-6.md](../phases/phase-6.md).
-- Still open: landing on `main`, the evaluation sign-off, one results page, final review, gate G6.
+- Still open: the remaining NEP-09 runs, one results page, final review, gate G6.
 - NEP-09 is the evaluation: the owner approved the plan amendment on 2026-12-31 (section 13).
 
 ## Phase 7: hardening and course deliverables

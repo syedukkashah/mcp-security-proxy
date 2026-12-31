@@ -1,7 +1,7 @@
 # Architecture overview
 
-> **Status, 2026-12-24:** Phases 0-5 are closed. Phase 6 (evaluation) is active and its code is not
-> on `main` yet. Current status per mechanism is in the [README](../../README.md#status).
+> **Status, 2026-12-31:** Phases 0-5 are closed. Phase 6 (evaluation) is active and its code is on
+> `main` (#162). Current status per mechanism is in the [README](../../README.md#status).
 > Requirements come from [`../project-brief.md`](../project-brief.md); this document
 > describes how the code is meant to be organized to meet them.
 

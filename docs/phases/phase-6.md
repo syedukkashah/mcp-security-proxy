@@ -1,13 +1,12 @@
 # Phase 6 contract (remaining work)
 
-> **Status, 2026-12-24: Phase 6 is ACTIVE. It is not on `main` and gate G6 has not passed.**
+> **Status, 2026-12-31: Phase 6 is ACTIVE. Its code is on `main` and gate G6 has not passed.**
 >
 > - The status section below is from 2026-12-02. #144 and #146-#148 reached `main` through #158 and
->   were removed again by the revert #160 on 2026-12-20. Check the pull requests before using a brief.
-> - `origin/main` is now `e0a72de`. Phase 6 work is on `phase-6/non-email-experiments`.
-> - Whether the pilot and frozen protocol still run is an open owner decision
->   ([README](../../README.md#whats-left), item 2). Do not start P6-05a, P6-05b, P6-06a or P6-06b
->   until it is made.
+>   were removed again by the revert #160 on 2026-12-20. #162 brought them back on 2026-12-31. Check
+>   the pull requests before using a brief.
+> - NEP-09 replaces P6-05a, P6-05b, P6-06a and P6-06b (owner, 2026-12-31;
+>   [plan](../plans/phase-6.md), section 13). Do not start them.
 > - The worker briefs below are unchanged. Older worklogs moved to `docs/archive/worklogs/`.
 
 Source plan: [`docs/plans/phase-6.md`](../plans/phase-6.md). This contract covers only the

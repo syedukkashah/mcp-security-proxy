@@ -6,8 +6,8 @@ harmful action before it reaches the server.
 
 > [!WARNING]
 > **Research prototype, no guarantees.** It is a university course project, currently in
-> **Phase 6 (evaluation)**. Phase 6 code is on the branch `phase-6/non-email-experiments`, not
-> on `main`: it was merged on 2026-12-20, failed CI and was reverted.
+> **Phase 6 (evaluation)**. The Phase 6 code is on `main` since 2026-12-31 (#162). The evaluation
+> is not finished; see [what's left](#whats-left).
 
 ## What this project is now
 
@@ -113,10 +113,8 @@ OS dialog, and that would need a new ADR.
    Left: the adaptive attacker blocks ADG, ADG-T3 and RP, each after the owner approves its hash, and
    a controlled overhead run with the real guard. The [Phase 6 plan](docs/plans/phase-6.md)
    names NEP-09 as the evaluation since 2026-12-31 (section 13).
-2. **Land Phase 6 on `main`.** Run the full suite with integration tests, then merge again
-   ([HANDOFF.md](HANDOFF.md)).
-3. **Write one results page,** then do the final review and pass gate G6.
-4. **Phase 7:** security review, limitations page, example policies, release, demo and report.
+2. **Write one results page,** then do the final review and pass gate G6.
+3. **Phase 7:** security review, limitations page, example policies, release, demo and report.
 
 Work that does not map to this list gets parked.
 
@@ -177,7 +175,7 @@ uv run pytest
 
 - `docs/research/phase-3/`: finished guard-model study (Phase 3, before Phase 6).
 - `docs/plans/` files other than `phase-6.md` and `phase-roadmap.md`: finished side studies.
-- `docs/eval/` and `docs/reports/`: protocols, manifests and dated results. Item 3 above will
+- `docs/eval/` and `docs/reports/`: protocols, manifests and dated results. Item 2 above will
   replace them with one page.
 - [`docs/archive/`](docs/archive/README.md): finished phases and old handoffs.
 
