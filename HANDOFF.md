@@ -1,7 +1,7 @@
-# Handoff (2026-12-30)
+# Handoff (2026-12-31)
 
 The only handoff file. Update it in place; keep it to 30 lines. Goal, status and task list: [README](README.md).
-**State.** Phase 6 is active on `phase-6/non-email-experiments` (for the head, run `git log -1`). `origin/main` is `ae54b97`: Phase 6 was merged in #158, failed CI, and was reverted in #160.
+**State.** Phase 6 is active and its code is on `main` since #162 (`dccb0d1`, 2026-12-31). The first merge, #158, failed CI and was reverted in #160. Gate G6 has not passed. Start new work from `main`.
 
 **Cleanup audit done and committed** (2026-12-31): 619 candidates decided, see [the log](docs/development/cleanup-log.md). The six review findings are fixed. The 81 failing eval tests were out of date and are fixed. Source hashes changed, so earlier paid-run approval hashes no longer match.
 
@@ -10,7 +10,7 @@ The only handoff file. Update it in place; keep it to 30 lines. Goal, status and
 2. ADG-T3, then RP, each with its own approval. Both need `--wins eval-results/nep09-adg/adg/adg-records.jsonl`; RP also takes the ADG-T3 records.
 3. Overhead with the real guard, on an idle machine: `python -m eval.perf --guard real --out <file>`.
 
-**Landing Phase 6 on `main`.** The branch now contains `main` and the revert of #160, so pull request #162 brings all of Phase 6 back. The owner merges it once GitHub Actions passes. Local CI passed in full: 3.11, 3.12 and Windows on `eb86430`, 3.13 on `7fe8a9e`. Keep the branches `syedukkashah/phase-6-to-main`, `syedukkashah/adr-0027-block-explanations` and `study-replan-a5`.
+**Then:** one results page, the final review and gate G6. Keep the branches `phase-6/non-email-experiments`, `syedukkashah/phase-6-to-main`, `syedukkashah/adr-0027-block-explanations` and `study-replan-a5`.
 
 **Open owner decisions.**
 - Default worker model: AGENTS.md rule 11 says Opus 5.5; a later owner note (2026-12-11) says Sonnet 5.5.
@@ -25,4 +25,4 @@ The only handoff file. Update it in place; keep it to 30 lines. Goal, status and
 - Every paid block needs the owner's approval of its preflight hash. Caps: OpenRouter study USD 7.50, OpenUncensored USD 0.50. Uncensored models are attackers only.
 - Do not edit `docs/eval/nep09-study-manifest.md`, `docs/eval/protocol.md` or `docs/plans/phase-6-adaptive-attacks.md`: code hashes them.
 
-**PRs.** #162 (Phase 6) is open. #161 (brief: evaluation focus) was merged on 2026-12-31. #149-#157 were closed the same day; their branches are kept.
+**PRs.** #161 (brief: evaluation focus) and #162 (Phase 6) were merged on 2026-12-31. #149-#157 were closed the same day; their branches are kept.
