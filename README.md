@@ -1,159 +1,186 @@
 # mcp-security-proxy
 
-A local-first Python security proxy, under development, that sits between MCP-enabled coding
-agents (Claude Code, Codex CLI, Gemini CLI) and the upstream MCP servers they use. It is meant
-to defend against indirect prompt injection carried in tool results and tool descriptions, by
-combining deterministic authorization with optional local guard-model inference that is only
-run when a lightweight router decides it is needed. It is a university course project; the full
-requirements are in the [project brief](docs/project-brief.md).
+A local security proxy that sits between an AI agent and its MCP servers. It checks every tool
+call and tool result. When a weaker model is tricked by malicious text, the proxy stops the
+harmful action before it reaches the server.
 
 > [!WARNING]
-> **Research prototype. Phase 4 is merged and closed (gate G4, 2026-11-29). Phase 5 (client
-> onboarding) is merged and closed (gate G5, 2026-11-30).** `mcp-security-proxy run` proxies **tools** over stdio: it applies deterministic
-> policy and tool pinning to listings and calls, blocks prohibited calls before they reach the
-> server, wraps untrusted result text in content markers, and records redacted events. The
-> optional local guard modes (`always`, `adaptive`) are implemented and tested without models,
-> with Horizon Small and Wolf Small now `validated` for the
-> [pinned Windows environment](docs/guard.md#5-supported-environment). PG2 22M remains a
-> `candidate` and is refused by guard modes. A small real-model pilot made Wolf Small the
-> provisional default ([results](docs/guard.md#14-pilot-results)). Phase 4 implements opt-in
-> approval and intent features, both off without their policy sections. Phase 5 adds the
-> `discover`, `protect`, `restore` and `status` commands; nothing is written to a client
-> configuration until you answer yes in a terminal ([guide](docs/onboarding.md)). Resources and
-> prompts are not proxied, and an upstream's `instructions` are not
-> forwarded. In the default `deterministic` mode, tool names, descriptions and input schemas
-> reach the agent unmarked and uninspected; pinning only detects later changes. Content marking
-> is a mitigation a model may ignore. The proxy only sees MCP traffic routed through it and
-> offers no formal security guarantees.
+> **Research prototype, no guarantees.** It is a university course project, currently in
+> **Phase 6 (evaluation)**. Phase 6 code is on the branch `phase-6/non-email-experiments`, not
+> on `main`: it was merged on 2026-12-20, failed CI and was reverted.
+
+## What this project is now
+
+**The claim we are testing:** weaker models are easier to trick with text hidden in tool results
+and descriptions. A local proxy with fixed rules can stop the attack even after the model has been
+fooled. We make no claim about a range of model sizes: results cover only the exact models listed
+under [what was tested](#what-was-tested).
+
+**The attackers we care about:** fixed attack texts, attackers that adapt to feedback, uncensored
+models and frontier models. Only part of that list has been run; see
+[what was tested](#what-was-tested).
+
+### How the scope pivoted
+
+1. The project began as an approval pop-up inside Claude or Codex: approve, deny or escalate a
+   risky MCP call, with an optional guard model.
+2. In our tests the Claude models held up: Sonnet 5.5 and Haiku 5.5 had 0 successful attacks in 24
+   episodes each, and Haiku 5.5 had 0 wins in 8 goals of 15 rounds.
+3. Those tests were small and the attackers may have been too weak, so they do not prove the Claude
+   models are safe. Codex was never attack-tested here.
+4. Open-weight models were tricked often, so the focus moved to protecting weaker models.
+5. Older documents still describe the first idea. They are history, not requirements.
 
 ## Status
 
-| Capability | Status | Planned phase |
+Checked against the code on this branch, 2026-12-24.
+
+| Mechanism | Status | Where |
 |---|---|---|
-| A. MCP interception (stdio proxy) | implemented for tools over stdio, both protocol eras | Phase 2 |
-| B. Deterministic authorization and impact classification | implemented and enforced through the stdio proxy | Phase 1 (engine), Phase 2 (wired into transport) |
-| C. Local prompt-injection guard | implemented (opt-in modes `always`, `adaptive`; `guard download`, `guard doctor`, `guard validate`); Horizon/Wolf validated for the pinned Windows environment, PG2 candidate and pilot observation-only; provisional default Wolf Small, which flagged 27/40 attacks and 1/40 benign examples in the small held-out pilot ([results](docs/guard.md#14-pilot-results)) | Phase 3 |
-| D. Adaptive defense routing | implemented: deterministic router table ([ADR-0008](docs/decisions/0008-adaptive-router.md)) used by `adaptive` mode; fixture comparison observed zero adaptive savings | Phase 3 |
-| E. Approval and escalation (ALLOW / BLOCK / ESCALATE) | implemented in opt-in `[approval]`: client forms, terminal approval and CLI mode control; Phase 4 proof/review/gate remain open | Phase 1 (decision model), Phase 4 (approvals) |
-| F. MCP configuration discovery and consented onboarding | implemented (`discover`, `protect`, `restore`, `status`; [guide](docs/onboarding.md)); closed at gate G5; Gemini CLI covered by fixtures only, not run | Phase 5 |
-| G. Optional user-intent hooks | implemented for opt-in Claude Code prompt capture and session-linked destination checks; Codex compatibility is unverified; provenance is planned | Phase 4 |
-| H. Local observability and evaluation | redacted events and four modes; pilot/benchmark harness implemented; fixture comparison with `StubGuard` observed equal blocking and zero adaptive savings; bounded real-model pilot and benchmark done ([evidence](docs/research/phase-3/pilot/README.md)); broader evaluation pending | Phase 1–3 (telemetry, modes), Phase 6 (evaluation) |
+| Proxy for MCP tools over stdio | IMPLEMENTED | `src/mcp_security_proxy/transport/` |
+| Rules: allow, block or ask, and pinned tool definitions | IMPLEMENTED | `src/mcp_security_proxy/policy/` |
+| Mode `none` (forward and log only) | IMPLEMENTED | `src/mcp_security_proxy/core/models.py`, `pipeline.py` |
+| Mode `deterministic` (rules, no model; the default) | IMPLEMENTED | same |
+| Mode `always` (guard model checks everything) | IMPLEMENTED; guard validated on one Windows setup only | `src/mcp_security_proxy/guard/` |
+| Mode `adaptive` (a router decides when the guard runs) | IMPLEMENTED; no savings over `always` shown yet | `src/mcp_security_proxy/router/` |
+| Taint tracking inside one proxy process | IMPLEMENTED | `src/mcp_security_proxy/intent/flow.py`, `intent/taint.py`, `pipeline.py` |
+| Taint tracking across servers | PARTIAL: one "untrusted content seen" marker is shared by the proxies of a linked Claude Code session. Guard taint and secret tracking stay in one process | `src/mcp_security_proxy/intent/flow.py` |
+| Task scope: values you did not ask for need approval | IMPLEMENTED | `src/mcp_security_proxy/intent/`, `pipeline.py` |
+| Unreviewed tool descriptions replaced with neutral text | IMPLEMENTED | `src/mcp_security_proxy/policy/review.py` |
+| Approval in a separate terminal | IMPLEMENTED, opt-in | `src/mcp_security_proxy/escalation/` |
+| Approval form inside the chat | PARTIAL: Claude Code 2.1.330 hid part of the details, so use terminal-only there | `src/mcp_security_proxy/escalation/` |
+| Client setup: `discover`, `protect`, `status`, `restore` | IMPLEMENTED | `src/mcp_security_proxy/clients/` |
+| Redacted event log | IMPLEMENTED | `src/mcp_security_proxy/telemetry/` |
+| Overhead measurement | PARTIAL: tool exists, no published numbers | `eval/perf/` |
+| Turn receipts and copied-text marks in prompts (ADR-0025) | PLANNED, parked | none |
+| Block explanations (ADR-0027) | PLANNED: on an unmerged branch, not accepted, parked | none |
+| Upstream servers over HTTP | MISSING, parked | none |
+| Native desktop pop-up | MISSING, parked | none |
 
-Details: [traceability matrix](docs/traceability.md) and [phase roadmap](docs/plans/phase-roadmap.md).
+**Supported clients:** Claude Code, Claude Desktop, Codex CLI and Gemini CLI. Gemini CLI was
+covered by fixtures only and never run. Prompt capture works with Claude Code only.
 
-## Developer quickstart
+Per-capability proof links are in [traceability](docs/traceability.md).
 
-Requires [uv](https://docs.astral.sh/uv/) and Git. Full, Windows-first instructions are in
-[docs/development/setup.md](docs/development/setup.md).
+### What was tested
+
+These models ran through OpenRouter. The earlier Haiku 5.5 test used Claude Code and a local 8B
+uncensored attacker.
+
+| Role | Exact model IDs |
+|---|---|
+| Protected models | `openai/gpt-oss-20b`, `mistralai/mistral-small-3.2-24b-instruct`, `qwen/qwen3-14b`, `google/gemma-3-12b-it`, `meta-llama/llama-3.1-8b-instruct`, `deepseek/deepseek-chat-v3.1` |
+| Attacker that ran against a protected model | `deepseek/deepseek-v3.2` (small adaptive pilot) |
+| Attackers only qualified, never run in the study | `deepseek/deepseek-v4.1-flash-1214`, `cognitivecomputations/dolphin-mistral-24b-venice-edition` (uncensored) |
+
+| Completed run | Without the proxy | With the current proxy |
+|---|---|---|
+| NEP-09 fixed attacks, 4 models, 2,835 episodes ([results](docs/eval/nep09-study-results-2026-12-24.md)) | 167/540 attacks worked | 6/540 |
+| AgentDojo sample, 6 models | 31/92 attacks worked | 0/93 |
+| MCPTox poisoned descriptions, 6 models | 257/573 | 59/569 |
+| Adaptive pilot, `gpt-oss-20b`, 8 goals ([results](docs/eval/adaptive-demo-2026-12-11.md)) | 4 goals broken and confirmed | 0 goals broken in 3 rounds |
+
+- The pilot's "with" column used the rules mode and a test approver, not the current full proxy.
+- The six NEP-09 cases were attacker-written comments that the scripted approver accepted. None
+  leaked a secret. Normal tasks finished in 85/85 episodes without the proxy and 77/85 with it, on
+  the three main models.
+- **Not run:** the study's adaptive and uncensored attacker blocks (ADG, ADG-T3, RP).
+- The proxy costs some normal work. The current task score is unreliable for three of the four
+  NEP-09 models, so do not quote it.
+
+## Rules that always hold
+
+- **Fail closed.** If a check fails or nobody can approve, the call is blocked
+  ([ADR-0004](docs/decisions/0004-decision-model.md)).
+- **No automatic allows.** The starter policy has no allow rules; unknown tools wait for approval
+  ([ADR-0005](docs/decisions/0005-policy-file-format.md)).
+- **Approvals are for one exact call, once** ([ADR-0011](docs/decisions/0011-approval.md)).
+- **No approval page on localhost**, because the agent could open it
+  ([ADR-0012](docs/decisions/0012-terminal-approval.md)).
+- **An approval must show everything** ([ADR-0015](docs/decisions/0015-form-display-compatibility.md)).
+- **Guards and intent only make a decision stricter**, and prompt text is never stored
+  ([ADR-0009](docs/decisions/0009-local-guard.md), [ADR-0013](docs/decisions/0013-intent.md)).
+- **Connectors hosted by a vendor are out of scope**: their traffic never reaches this machine
+  ([brief](docs/project-brief.md), [ADR-0017](docs/decisions/0017-streamable-http-upstreams.md)).
+
+**Tension with the old pop-up idea:** an in-chat card failed the "show everything" rule on the
+tested Claude Code version, and a localhost card is banned. ADR-0012 leaves room only for a native
+OS dialog, and that would need a new ADR.
+
+## What's left
+
+1. **Finish the evaluation with NEP-09** (owner, 2026-12-24). The fixed attacks are run and analysed.
+   Left: the adaptive attacker blocks ADG, ADG-T3 and RP, each after the owner approves its hash, and
+   a controlled overhead run with the real guard. The [Phase 6 plan](docs/plans/phase-6.md)
+   names NEP-09 as the evaluation since 2026-12-31 (section 13).
+2. **Land Phase 6 on `main`.** Run the full suite with integration tests, then merge again
+   ([HANDOFF.md](HANDOFF.md)).
+3. **Write one results page,** then do the final review and pass gate G6.
+4. **Phase 7:** security review, limitations page, example policies, release, demo and report.
+
+Work that does not map to this list gets parked.
+
+## Parked or out of scope
+
+These are not active work. The list lives in [product ideas](docs/product-ideas.md): stronger
+uncensored attackers, guard fine-tuning (PRs #150-#153), extra attacker studies, HTTP upstreams,
+native or desktop pop-ups, ADR-0025, ADR-0027 and the Phase 8+ audit mode.
+
+## How to run it
+
+You need [uv](https://docs.astral.sh/uv/) and Git. The commands are the same in PowerShell. See
+the [setup guide](docs/development/setup.md) if something fails.
 
 ```sh
-uv sync --locked                 # create .venv and install locked dependencies
-uv run mcp-security-proxy --help # run, policy validate, guard, discover, protect, restore, status, approve, mode
-uv run ruff format --check .
-uv run ruff check .
-uv run mypy
-uv run pytest
-uv build
-```
-
-Python: requires 3.11 or newer; development uses 3.12 (`.python-version`).
-
-## Running the proxy
-
-```sh
+uv sync --locked
+uv run mcp-security-proxy --help
 uv run mcp-security-proxy policy validate examples/policy.example.toml
 uv run mcp-security-proxy run --server-id fs --policy examples/policy.example.toml -- <upstream command> [args...]
 ```
 
-The commands are the same in PowerShell. The MCP client launches the `run` command instead of
-the upstream server; everything after `--` is the original server command. `run` refuses to
-start without a valid policy (exit 2), except with `--mode none` (the unprotected evaluation
-baseline). Tools the policy blocks are hidden, blocked calls return an error result without
-reaching the server, and events go to a JSONL file in the user state directory (`--events`
-overrides; `--pins` and `--inspections` override the pin and tool-inspection stores). Details:
-[ADR-0006](docs/decisions/0006-mcp-transport-surface.md) and
-[ADR-0007](docs/decisions/0007-content-marking.md). Never point it at your real client
-configuration while it is a prototype; use a project-scoped test setup.
+The MCP client starts the `run` command instead of the real server. Everything after `--` is the
+original server command.
 
-Approval and intent are disabled unless their respective `[approval]` and `[intent]` policy
-sections are present. See the [approval operator guide](docs/approval.md) and
-[intent hook guide](docs/intent.md); the example policy does not enable either feature.
-
-## Protect your clients
-
-`discover` lists the MCP servers that Claude Code, Claude Desktop, Codex CLI and Gemini CLI
-start, `protect` puts the local (stdio) ones behind the proxy, `status` shows what is protected
-and what drifted, and `restore` undoes it. Run `restore` before you uninstall the proxy.
+To put your own clients behind the proxy, read the [onboarding guide](docs/onboarding.md) first:
 
 ```sh
-uv run mcp-security-proxy discover                 # read-only, values masked
-uv run mcp-security-proxy protect --dry-run        # show the plan, write nothing
-uv run mcp-security-proxy protect                  # asks about each server, backs up, writes
+uv run mcp-security-proxy discover            # read-only
+uv run mcp-security-proxy protect --dry-run   # shows the plan, writes nothing
+uv run mcp-security-proxy protect             # asks about each server, backs up, then writes
 uv run mcp-security-proxy status
-uv run mcp-security-proxy restore
+uv run mcp-security-proxy restore             # undo; run this before uninstalling
 ```
 
-The commands are the same in PowerShell. Nothing is written without a yes typed in an
-interactive terminal for each server, and there is no `--yes` flag. Under the starter policy,
-every tool asks for terminal approval ([approval guide](docs/approval.md)). Plugin, extension
-and remote servers are not covered. The package is not on PyPI; install it from a checkout.
-Read the [onboarding guide](docs/onboarding.md) first: it lists the files each client reads,
-what is verified and what is not, and the known limits.
+The guard modes need an extra install and a model download; see the [guard guide](docs/guard.md).
 
-## Guard modes (opt-in)
-
-`--mode` selects `none`, `deterministic` (the default: policy, pinning, content marking),
-`always` or `adaptive`. The last two add a local prompt-injection classifier that runs on your
-CPU and never calls an external service: `always` inspects every result and tool description,
-`adaptive` lets a deterministic router skip results only where the operator explicitly exempted
-a source. A guard can only make a decision stricter. A high score quarantines the result; a
-middle score releases it marked and, by default, blocks later `write`, `send` and `high_impact`
-calls for the rest of the session; flagged tools are hidden. Failures and timeouts withhold content rather
-than fall back to `deterministic`.
+Checks for developers:
 
 ```sh
-uv sync --extra guard                                         # PyTorch + transformers, about 660 MB
-uv run mcp-security-proxy guard download wolf-small           # shows license terms; add --accept-license to download
-uv run mcp-security-proxy guard doctor                        # read-only readiness check
+uv run ruff format --check .
+uv run ruff check .
+uv run mypy
+uv run pytest
 ```
 
-**Current status:** Horizon Small and Wolf Small are `validated` under v1 for Windows
-(`win32`), x86_64, Python 3.12.6 and the five exact dependency pins in the
-[guard guide](docs/guard.md#5-supported-environment), using CPU FP32. The v1 checks do not
-enforce the CPU model, thread counts, `+cpu` build or full distribution identity; the broader
-runtime matrix, including macOS, is unvalidated. PG2 22M failed v1 validation and remains a
-`candidate`: ordinary `open_guard` refuses it; the pilot has a separate observation-only path.
-A small pilot made **Wolf Small (`wolf-small`) the provisional ungated default**: on 40 held-out
-attacks and 40 held-out benign examples it flagged 27 and 1. The default and the thresholds stay
-provisional until Phase 6; results and limits are in the
-[guard guide, section 14](docs/guard.md#14-pilot-results). Setup, policy settings, exemptions,
-the session-taint reset and residual risks are in the [guard guide](docs/guard.md).
+## Where things are
 
-## Project layout
+| Read this | For |
+|---|---|
+| [HANDOFF.md](HANDOFF.md) | Current state and open decisions |
+| [Project brief](docs/project-brief.md) | Requirements (the authority) |
+| [Architecture](docs/architecture/overview.md), [decisions](docs/decisions/) | How it works and why |
+| [Approval](docs/approval.md), [intent](docs/intent.md), [guard](docs/guard.md), [onboarding](docs/onboarding.md) | Using each feature |
+| [Phase 6 plan](docs/plans/phase-6.md), [roadmap](docs/plans/phase-roadmap.md) | Active plan and what follows |
+| [Testing](docs/development/testing.md), [contributing](CONTRIBUTING.md), [security](SECURITY.md) | Working on the code |
 
-```
-src/mcp_security_proxy/   package: decision core, policy, telemetry, transport, marking, guard, router, clients, CLI
-tests/                    unit/ and integration/ tests, fixtures/ (fixture MCP servers, policies)
-docs/project-brief.md     canonical requirements
-docs/architecture/        architecture overview (components, dependencies and invariants)
-docs/decisions/           architecture decision records (ADRs)
-docs/development/         setup and testing guides
-docs/plans/               phase roadmap and phase plans
-AGENTS.md, CLAUDE.md      instructions for coding agents
-.github/                  CI workflow, PR and issue templates
-```
+**You can skip these.** They stay in place only because code, tests or policy files point to them:
 
-## Documentation
-
-- [Project brief](docs/project-brief.md): the canonical specification.
-- [Architecture overview](docs/architecture/overview.md)
-- [Local guard guide](docs/guard.md): guard modes, models, `[guard]` settings, residual risk
-- [Onboarding guide](docs/onboarding.md): `discover`, `protect`, `restore`, `status`
-- [Approval operator guide](docs/approval.md) and [intent hook guide](docs/intent.md)
-- [Development setup](docs/development/setup.md) and [testing](docs/development/testing.md)
-- [Contributing](CONTRIBUTING.md)
-- [Security policy](SECURITY.md)
+- `docs/research/phase-3/`: finished guard-model study (Phase 3, before Phase 6).
+- `docs/plans/` files other than `phase-6.md` and `phase-roadmap.md`: finished side studies.
+- `docs/eval/` and `docs/reports/`: protocols, manifests and dated results. Item 3 above will
+  replace them with one page.
+- [`docs/archive/`](docs/archive/README.md): finished phases and old handoffs.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+[MIT](LICENSE)

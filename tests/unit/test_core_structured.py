@@ -128,8 +128,6 @@ def test_result_notes_are_a_closed_set_of_reason_codes() -> None:
 
 
 def test_every_defense_mode_has_a_marking_decision() -> None:
-    # Fails when a new mode (Phase 3: always, adaptive) is added without deciding whether it
-    # marks results; an unclassified mode would forward structuredContent unmarked.
     decided = {mode: marks_results(mode) for mode in DefenseMode}
     assert decided == {
         DefenseMode.NONE: False,

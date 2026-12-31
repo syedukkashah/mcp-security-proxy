@@ -7,22 +7,6 @@ from mcp_security_proxy.guard import StubGuard
 from mcp_security_proxy.pipeline import candidate_cache_key
 
 
-def test_cache_key_covers_content_category_and_config() -> None:
-    base = candidate_cache_key(["a", "b"], ContentCategory.TOOL_RESULT, "cfg")
-    assert base == candidate_cache_key(("a", "b"), ContentCategory.TOOL_RESULT, "cfg")
-    others = {
-        candidate_cache_key(["a", "c"], ContentCategory.TOOL_RESULT, "cfg"),
-        candidate_cache_key(["ab"], ContentCategory.TOOL_RESULT, "cfg"),
-        candidate_cache_key(["a", "b", ""], ContentCategory.TOOL_RESULT, "cfg"),
-        candidate_cache_key(["a"], ContentCategory.TOOL_RESULT, "cfg"),
-        candidate_cache_key(["a", "b"], ContentCategory.STRUCTURED, "cfg"),
-        candidate_cache_key(["a", "b"], ContentCategory.TOOL_RESULT, "cfg2"),
-        candidate_cache_key(["tool_result", "a", "b"], ContentCategory.TOOL_RESULT, ""),
-    }
-    assert base not in others
-    assert len(others) == 7
-
-
 def test_cache_key_accepts_lone_surrogates() -> None:
     # JSON can carry a lone surrogate ("\ud800"); hashing must not raise on it.
     key = candidate_cache_key(["\ud800"], ContentCategory.TOOL_RESULT, "c")

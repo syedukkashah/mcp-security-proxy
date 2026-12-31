@@ -18,6 +18,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from mcp_security_proxy.clients._jsonconfig import _no_duplicates
 from mcp_security_proxy.clients.model import ProtectedRecord, ProtectedState
 from mcp_security_proxy.clients.privatefs import (
     PrivateFileError,
@@ -50,15 +51,6 @@ def state_path(root: Path) -> Path:
     return root / STATE_NAME
 
 
-def _reject_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate key")
-        result[key] = value
-    return result
-
-
 def _key(record: ProtectedRecord) -> tuple[Path, tuple[str, ...]]:
     return (record.path, record.locator)
 
@@ -82,7 +74,7 @@ def load_state(root: Path) -> ProtectedState:
     except PrivateFileError as exc:
         raise StateError(f"protected-state file is not private: {exc}") from None
     try:
-        parsed = json.loads(data.decode("utf-8"), object_pairs_hook=_reject_duplicates)
+        parsed = json.loads(data.decode("utf-8"), object_pairs_hook=_no_duplicates)
     except (UnicodeDecodeError, ValueError):
         raise StateError("protected-state file is not valid JSON") from None
     if not isinstance(parsed, dict):

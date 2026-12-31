@@ -18,9 +18,10 @@ rejected token; for a call it counts as a destination the user cannot have named
 raise a verdict. Scanning prose is deliberately lenient about trailing sentence punctuation.
 
 Only digests leave this module: unsalted SHA-256 of the UTF-8 bytes
-``intent-destination/1 NUL <kind> NUL <canonical value>``, kind ``email`` or ``host``. They are
-guessable pseudonyms, not encryption. For ``host_match = "subdomains"`` each call host also
-carries the digests of its ancestors with at least two labels, nearest first.
+``intent-destination/1 NUL <kind> NUL <canonical value>``, kind ``email`` or ``host`` (and, in
+``scope.py``, a sensitive kind). They are guessable pseudonyms, not encryption. For
+``host_match = "subdomains"`` each call host also carries the digests of its ancestors with at
+least two labels, nearest first.
 """
 
 from __future__ import annotations
@@ -107,7 +108,7 @@ def _intent_host(host: str) -> str:
     return canonical
 
 
-def destination_digest(kind: Kind, canonical: str) -> str:
+def destination_digest(kind: str, canonical: str) -> str:
     """SHA-256 of ``intent-destination/1 NUL kind NUL canonical`` (UTF-8), as hex."""
     data = f"{DIGEST_VERSION}\0{kind}\0{canonical}".encode("utf-8", "surrogatepass")
     return hashlib.sha256(data).hexdigest()

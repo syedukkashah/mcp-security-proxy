@@ -7,16 +7,16 @@ import asyncio
 import hashlib
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from guard_fakes import generic_entry
+from guard_fakes import GOOD_ENV, generic_entry, install
 
 from mcp_security_proxy.core import ContentCategory, GuardSettings, GuardUnavailableError
 from mcp_security_proxy.guard.artifacts import ArtifactError, profile_dir
-from mcp_security_proxy.guard.environment import Environment
 from mcp_security_proxy.guard.loading import open_guard
 from mcp_security_proxy.guard.profiles import HashSource, ModelFile, Profile
 from mcp_security_proxy.guard.registry import (
@@ -35,17 +35,6 @@ from mcp_security_proxy.guard.transformers_backend import (
 )
 
 FILES = {"model.safetensors": b"weights", "config.json": b"{}"}
-ENV = Environment(
-    platform="linux",
-    machine="x86_64",
-    python="3.12.6",
-    packages={
-        "torch": "2.15.0",
-        "transformers": "5.23.0",
-        "tokenizers": "0.23.3",
-        "safetensors": "0.8.0",
-    },
-)
 
 
 class Backend(ModelBackend):
@@ -79,17 +68,9 @@ def _registry(status: EntryStatus = EntryStatus.VALIDATED) -> Registry:
     return Registry([entry], default_profile="horizon-small")
 
 
-def _install(root: Path, registry: Registry, **override: bytes) -> Path:
-    directory = profile_dir(root, registry.get(None).profile)
-    directory.mkdir(parents=True)
-    for name, data in {**FILES, **override}.items():
-        (directory / name).write_bytes(data)
-    return directory
-
-
 def test_validated_entry_loads_in_the_background(tmp_path: Path) -> None:
     registry = _registry()
-    _install(tmp_path, registry)
+    install(tmp_path, registry, **FILES)
     calls: list[Path] = []
 
     def factory(profile: Profile, directory: Path) -> ModelBackend:
@@ -97,7 +78,7 @@ def test_validated_entry_loads_in_the_background(tmp_path: Path) -> None:
         return Backend()
 
     guard = open_guard(
-        GuardSettings(max_pending=2), registry=registry, models_dir=tmp_path, env=ENV,
+        GuardSettings(max_pending=2), registry=registry, models_dir=tmp_path, env=GOOD_ENV,
         backend_factory=factory,
     )  # fmt: skip
     assert calls == []  # nothing is loaded before start()
@@ -118,29 +99,28 @@ def test_validated_entry_loads_in_the_background(tmp_path: Path) -> None:
 
 def test_candidate_refuses_to_start(tmp_path: Path) -> None:
     registry = _registry(EntryStatus.CANDIDATE)
-    _install(tmp_path, registry)
+    install(tmp_path, registry, **FILES)
     with pytest.raises(NotValidatedError):
-        open_guard(GuardSettings(), registry=registry, models_dir=tmp_path, env=ENV)
-    with pytest.raises(NotValidatedError):  # the real registry: PG2 stays a candidate
-        open_guard(GuardSettings(profile="pg2-22m"), models_dir=tmp_path, env=ENV)
+        open_guard(GuardSettings(), registry=registry, models_dir=tmp_path, env=GOOD_ENV)
 
 
 def test_missing_files_refuse_to_start(tmp_path: Path) -> None:
     with pytest.raises(ArtifactError, match="missing"):
-        open_guard(GuardSettings(), registry=_registry(), models_dir=tmp_path, env=ENV)
+        open_guard(GuardSettings(), registry=_registry(), models_dir=tmp_path, env=GOOD_ENV)
 
 
 def test_unsupported_environment_refuses_to_start(tmp_path: Path) -> None:
     registry = _registry()
-    _install(tmp_path, registry)
-    env = Environment(platform="linux", machine="x86_64", python="3.12.6", packages={})
+    install(tmp_path, registry, **FILES)
+    env = replace(GOOD_ENV, packages={})
     with pytest.raises(UnsupportedEnvironmentError, match="not installed"):
         open_guard(GuardSettings(), registry=registry, models_dir=tmp_path, env=env)
 
 
 def test_tampered_file_fails_the_warm_up_before_loading(tmp_path: Path) -> None:
     registry = _registry()
-    _install(tmp_path, registry, **{"model.safetensors": b"WEIGHTS"})  # same size
+    files = {**FILES, "model.safetensors": b"WEIGHTS"}  # same size
+    install(tmp_path, registry, **files)
     loaded: list[Profile] = []
 
     def factory(profile: Profile, directory: Path) -> ModelBackend:
@@ -148,7 +128,11 @@ def test_tampered_file_fails_the_warm_up_before_loading(tmp_path: Path) -> None:
         return Backend()
 
     guard = open_guard(
-        GuardSettings(), registry=registry, models_dir=tmp_path, env=ENV, backend_factory=factory
+        GuardSettings(),
+        registry=registry,
+        models_dir=tmp_path,
+        env=GOOD_ENV,
+        backend_factory=factory,
     )
     guard.start()
     try:

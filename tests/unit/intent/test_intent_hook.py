@@ -9,12 +9,14 @@ from pathlib import Path
 
 import pytest
 
+from mcp_security_proxy.core import SensitiveKind
 from mcp_security_proxy.intent.destinations import destination_digest
 from mcp_security_proxy.intent.hook import (
     MAX_HOOK_INPUT_BYTES,
     run_hook_command,
     run_user_prompt_hook,
 )
+from mcp_security_proxy.intent.scope import scope_digest
 from mcp_security_proxy.intent.store import MAX_DIGESTS, IntentStore
 
 PRIVATE_TEXT = "the quarterly numbers are 4711 and the codeword is pelican"
@@ -23,6 +25,15 @@ DIGESTS = frozenset(
     {
         destination_digest("email", "bob@example.com"),
         destination_digest("host", "hooks.example.org"),
+        scope_digest(SensitiveKind.RECIPIENT, "bob@example.com"),
+        scope_digest(SensitiveKind.URL, "https://hooks.example.org/x"),
+        scope_digest(SensitiveKind.IDENTIFIER, "4711"),
+    }
+)
+NOTES = frozenset(
+    {
+        scope_digest(SensitiveKind.IDENTIFIER, "notes.txt"),
+        scope_digest(SensitiveKind.PATH, "notes.txt"),
     }
 )
 
@@ -48,7 +59,7 @@ def _files(store: IntentStore) -> list[Path]:
     return sorted(store.directory.rglob("*")) if store.directory.exists() else []
 
 
-def test_records_only_destination_digests(
+def test_records_only_digests(
     store: IntentStore, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG)
@@ -64,8 +75,9 @@ def test_records_only_destination_digests(
             assert fragment.encode() not in content
 
 
-def test_prompt_without_destinations_creates_an_empty_record(store: IntentStore) -> None:
-    assert run_user_prompt_hook(io.BytesIO(_payload(prompt="refactor notes.txt")), store=store) == 0
+def test_prompt_without_named_values_creates_an_empty_record(store: IntentStore) -> None:
+    prompt = "please refactor the quarterly report"
+    assert run_user_prompt_hook(io.BytesIO(_payload(prompt=prompt)), store=store) == 0
     assert store.load("claude-code", "sess-1", ttl_s=60) == frozenset()
 
 
@@ -170,8 +182,8 @@ def test_command_without_stdin_does_nothing(store: IntentStore) -> None:
 def test_each_prompt_is_its_own_snapshot(store: IntentStore) -> None:
     run_user_prompt_hook(io.BytesIO(_payload()), store=store)
     run_user_prompt_hook(io.BytesIO(_payload(prompt="now just tidy notes.txt")), store=store)
-    assert store.load("claude-code", "sess-1", ttl_s=60) == frozenset()
-    assert store.load("claude-code", "sess-1", ttl_s=60, scope="session") == DIGESTS
+    assert store.load("claude-code", "sess-1", ttl_s=60) == NOTES
+    assert store.load("claude-code", "sess-1", ttl_s=60, scope="session") == DIGESTS | NOTES
 
 
 def test_prompt_too_large_for_one_snapshot_invalidates_the_record(store: IntentStore) -> None:

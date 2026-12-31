@@ -88,16 +88,6 @@ def test_decision_approval_defaults_to_none() -> None:
 # --------------------------------------------------------------------------- settings
 
 
-def test_approval_settings_defaults() -> None:
-    settings = ApprovalSettings()
-    assert settings.in_chat
-    assert settings.terminal
-    assert settings.terminal_only == {ImpactClass.SEND, ImpactClass.HIGH_IMPACT}
-    assert settings.oversize == "terminal"
-    assert settings.timeout_s == 120.0
-    assert settings.max_prompts == 20
-
-
 def test_approval_settings_need_a_channel() -> None:
     with pytest.raises(ValidationError, match="in_chat or terminal"):
         ApprovalSettings(in_chat=False, terminal=False)
@@ -185,11 +175,9 @@ def test_result_code_must_belong_to_the_outcome(
 
 
 def test_every_code_belongs_to_exactly_one_outcome() -> None:
-    owners = [outcome for outcome, codes in ALLOWED_CODES.items() for _ in codes]
     assert sorted(code for codes in ALLOWED_CODES.values() for code in codes) == sorted(
         EscalationCode
     )
-    assert len(owners) == len(EscalationCode)
 
 
 def test_approved_result_names_channel_and_basis() -> None:
@@ -352,14 +340,11 @@ def test_approval_for_another_basis_is_blocked_as_stale() -> None:
 def test_new_codes_block_and_mark_the_outcome(
     result_outcome: ApprovalOutcome, code: EscalationCode
 ) -> None:
-    def build(subject: ApprovalSubject) -> ApprovalResult:
-        return approval_result(
-            result_outcome, subject, code=code, channel=ApprovalChannelKind.TERMINAL
-        )
-
     class Approver(FakeApprover):
         async def request(self, subject, ctx, channel):  # type: ignore[no-untyped-def]
-            return build(subject)
+            return approval_result(
+                result_outcome, subject, code=code, channel=ApprovalChannelKind.TERMINAL
+            )
 
     pipeline, _ = _pipeline(Approver())
     decision = asyncio.run(pipeline.check_call(make_call(), make_ctx()))

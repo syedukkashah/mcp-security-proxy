@@ -1,12 +1,10 @@
 """Command line interface (frozen surface: docs/plans/phase-2.md §3, ADR-0006).
 
-The orchestrator owns the argument surface in this module. The bodies of ``_run_command`` and
-``_policy_validate_command`` are owned by the Phase 2 transport task (P2-03): ``run`` starts the
-stdio proxy (ADR-0006) with content marking in ``deterministic`` mode (ADR-0007), and
-``policy validate`` checks a policy file. ``discover``, ``protect`` and ``restore`` are the guided
-onboarding flows of ``clients.ui`` (ADR-0016), and ``status`` its read-only report; this module
-passes them the policy and event-reader callbacks, so ``clients`` never imports ``policy`` or
-``telemetry``.
+``run`` starts the stdio proxy (ADR-0006) with content marking in ``deterministic`` mode
+(ADR-0007). ``policy validate`` checks a policy file. ``discover``, ``protect`` and ``restore``
+are the guided onboarding flows of ``clients.ui`` (ADR-0016), and ``status`` is its read-only
+report. This module passes them the policy and event-reader callbacks, so ``clients`` never
+imports ``policy`` or ``telemetry``.
 
 ``run`` takes the upstream command after a literal ``--``. The split is done here rather than by
 argparse, whose handling of ``--`` with ``nargs=REMAINDER`` differs between Python versions.
@@ -21,8 +19,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
-
-import platformdirs
 
 from mcp_security_proxy import __version__
 from mcp_security_proxy.core import (
@@ -56,7 +52,13 @@ from mcp_security_proxy.policy.model import (
     ApprovalSection,
     PolicyConfig,
 )
-from mcp_security_proxy.session import SessionError, SessionOptions, build_session
+from mcp_security_proxy.session import (
+    SessionError,
+    SessionOptions,
+    _validate_provenance_settings,
+    build_session,
+)
+from mcp_security_proxy.session import default_policy_path as _default_policy_path
 from mcp_security_proxy.transport import run_stdio
 
 if TYPE_CHECKING:
@@ -147,9 +149,15 @@ def _build_parser() -> argparse.ArgumentParser:
     add_parsers(commands)
     commands.add_parser(
         "hook",
-        help="Client hooks: 'hook user-prompt --client claude-code' (silent, always exits 0)",
-        description="Client hooks (ADR-0013). Prints nothing and always exits 0.",
+        help=(
+            "Client hooks: 'hook user-prompt|post-tool --client claude-code' "
+            "(silent, always exits 0)"
+        ),
+        description="Client hooks (ADR-0013, ADR-0024). Prints nothing and always exits 0.",
     )
+    from mcp_security_proxy.policy.review_ui import add_parser as add_review_parser
+
+    add_review_parser(commands)
     from mcp_security_proxy.clients.ui import add_parsers as add_client_parsers
 
     add_client_parsers(commands)
@@ -277,8 +285,21 @@ def _guard_command(parsed: argparse.Namespace) -> int:
     return _guard_validate_command(parsed.profile, parsed.output)
 
 
-def _default_policy_path() -> Path:
-    return platformdirs.user_config_path("mcp-security-proxy", appauthor=False) / "policy.toml"
+def _print_review_status(pins: Path | None) -> None:
+    """ADR-0026 section 4: how many tools wait for review.
+
+    The review store sits beside the pin store the proxy uses: ``status --pins`` names it as
+    ``run --pins`` does, and the default is the one ``protect`` wraps servers with.
+    """
+    from mcp_security_proxy.policy.review_ui import waiting_count
+
+    count = waiting_count(pins)
+    if count is None:
+        print("Tool review: the review store cannot be read; unreviewed tools stay neutral.")
+    elif count:
+        print(f"Tool review: {count} tool(s) waiting; run: mcp-security-proxy tools review")
+    else:
+        print("Tool review: no tools waiting.")
 
 
 class _SdkLogRedactor(logging.Filter):
@@ -344,6 +365,7 @@ def _run_command(options: RunOptions) -> int:
             marker=session.marker,
             server_version=__version__,
             approval_endpoint=session.approval_endpoint,
+            max_result_bytes=session.max_result_bytes,
         )
     finally:
         session.close()
@@ -359,13 +381,7 @@ def _client_hooks() -> "CliHooks":
     from mcp_security_proxy.telemetry.reader import EventSummary, summarise_events
 
     def summary(config: PolicyConfig) -> PolicyCheck:
-        if config.provenance is not None:
-            from mcp_security_proxy.intent.provenance import compile_exemptions
-
-            try:
-                compile_exemptions(config.provenance)
-            except ValueError:
-                raise PolicyError("Invalid provenance configuration") from None
+        _validate_provenance_settings(config.provenance)
         return PolicyCheck(
             ruled_ids=frozenset(rule.server for rule in config.rules),
             approval=config.approval is not None,
@@ -394,16 +410,10 @@ def _client_hooks() -> "CliHooks":
 
 
 def _policy_validate_command(path: Path) -> int:
-    """Validate a policy file. Owned by P2-03."""
+    """Validate a policy file."""
     try:
         config = load_policy(path)
-        if config.provenance is not None:
-            from mcp_security_proxy.intent.provenance import compile_exemptions
-
-            try:
-                compile_exemptions(config.provenance)
-            except ValueError:
-                raise PolicyError("Invalid provenance configuration") from None
+        _validate_provenance_settings(config.provenance)
     except PolicyError as exc:
         print(f"mcp-security-proxy policy validate: {exc}", file=sys.stderr)
         return EXIT_USAGE
@@ -419,6 +429,13 @@ def _policy_validate_command(path: Path) -> int:
         )
     if config.approval is None:
         print("approval: off (no [approval] section; every escalation is blocked)")
+        if any(rule.sensitive for rule in config.rules):
+            print(
+                "warning: a rule declares sensitive arguments but there is no [approval] "
+                "section, so every call with a sensitive value outside the request or the "
+                "policy is blocked",
+                file=sys.stderr,
+            )
     else:
         for line in approval_report(config.approval):
             print(line)
@@ -427,14 +444,11 @@ def _policy_validate_command(path: Path) -> int:
 
 # ``policy validate`` approval table (ADR-0011 section 1a). Fixed labels and bounded values
 # only: never policy text, paths or credentials.
-_IMPACT_ORDER = tuple(ImpactClass)
-
-
 def _shown(value: object) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, frozenset):
-        names = [impact.value for impact in _IMPACT_ORDER if impact in value]
+        names = [impact.value for impact in ImpactClass if impact in value]
         return ", ".join(names) if names else "(none)"
     if isinstance(value, float):
         return f"{value:g}"
@@ -464,7 +478,7 @@ def mode_availability(policy: ApprovalModePolicy) -> list[tuple[ApprovalMode, st
             rows.append((mode, "unavailable: invalid with the explicit fields"))
             continue
         change = classify_change(startup, target)
-        only = ", ".join(i.value for i in _IMPACT_ORDER if i in target.terminal_only)
+        only = ", ".join(i.value for i in ImpactClass if i in target.terminal_only)
         label = f"in_chat={_shown(target.in_chat)}, terminal_only=[{only}]"
         if mode is startup.mode:
             status = "current"
@@ -506,12 +520,9 @@ def approval_report(section: ApprovalSection) -> list[str]:
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse arguments and dispatch to a command."""
     args = list(sys.argv[1:] if argv is None else argv)
-    if args[:1] in (["approve"], ["mode"]):
-        from mcp_security_proxy.escalation.ui import command_main
-
-        return command_main(args)
-    if args[:1] == ["hook"]:
-        # The same path as the console entry point (__main__.main): no argparse, always 0.
+    if args[:1] in (["approve"], ["mode"], ["hook"]):
+        # The same path as the console entry point (__main__.main): no argparse here, and
+        # ``hook`` always returns 0.
         from mcp_security_proxy.__main__ import main as entry_main
 
         return entry_main(args)
@@ -555,9 +566,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _policy_validate_command(parsed.path)
     if parsed.command == "guard":
         return _guard_command(parsed)
+    if parsed.command == "tools":
+        from mcp_security_proxy.policy.review_ui import run as run_review
+
+        return run_review(parsed)
     if parsed.command in {"discover", "protect", "restore", "status"}:
         from mcp_security_proxy.clients.ui import run_command
 
-        return run_command(parsed, _client_hooks())
+        code = run_command(parsed, _client_hooks())
+        if parsed.command == "status":
+            _print_review_status(parsed.pins)
+        return code
     parser.print_help(sys.stderr)
     return EXIT_USAGE

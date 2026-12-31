@@ -4,11 +4,11 @@
   Phase 5 plan (section 12, Q1-Q13, 2026-11-29); this record and the contract shapes in
   `clients/model.py` were accepted the same day.
 - **Deciders:** project owner; orchestrator
-- **Related:** [brief F1-F7](../project-brief.md), [Phase 5 plan](../plans/phase-5.md),
-  [S3](../research/S3-client-capabilities.md), [PX-01](../research/PX-01-product-ux-proposal.md),
+- **Related:** [brief F1-F7](../project-brief.md), [Phase 5 plan](../archive/plans/phase-5.md),
+  [S3](../archive/research/S3-client-capabilities.md), [PX-01](../archive/research/PX-01-product-ux-proposal.md),
   [ADR-0002](0002-python-tooling-stack.md), [ADR-0005](0005-policy-file-format.md),
   [ADR-0006](0006-mcp-transport-surface.md), [ADR-0015](0015-form-display-compatibility.md),
-  [kickoff spike](../research/phase-5/P5-00s-client-spike.md)
+  [kickoff spike](../archive/research/phase-5/P5-00s-client-spike.md)
 
 ## Context
 

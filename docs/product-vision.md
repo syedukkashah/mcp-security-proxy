@@ -4,6 +4,10 @@
 > add requirements: [`project-brief.md`](project-brief.md) stays the single source of truth and
 > wins on any conflict, and design changes still need an ADR and the owner's sign-off
 > (AGENTS.md rule 11). Items for later phases are **planned**, not implemented.
+>
+> **Scope note, 2026-12-24:** the current focus is protecting weaker models; see the
+> [README](../README.md#how-the-scope-pivoted). The desktop and non-technical-user items below are
+> parked.
 
 ## Positioning
 
@@ -58,8 +62,8 @@ IDs, verdicts and reason codes, never content; no cloud or external inference AP
 - **8+ (planned, each needs an ADR):** Streamable HTTP upstreams (ADR-0017); native OS approval
   dialog; compact in-chat summary with full disclosure reachable; guided setup of vetted local
   email and file-storage servers (candidates named by the owner, to be evaluated: Google's
-  Workspace MCP tooling and `taylorwilsdon/google_workspace_mcp`); cross-server and
-  policy-triggered taint (ADR-0018).
+  Workspace MCP tooling and `taylorwilsdon/google_workspace_mcp`); cross-server taint for the guard. A shared untrusted-content marker already exists
+  ([ADR-0024](decisions/0024-untrusted-flow-tracking.md), which replaced ADR-0018).
 
 ## From deny-by-default to low friction (direction for Phase 8+)
 

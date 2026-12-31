@@ -43,7 +43,6 @@ from mcp_security_proxy.core import (
     EventType,
     SecurityEvent,
     Verdict,
-    marks_results,
 )
 from mcp_security_proxy.core.structured import canonical_json
 from mcp_security_proxy.marking import WITHHELD_TEXT, SpotlightMarker
@@ -352,18 +351,14 @@ async def test_mode_none_forwards_schema_and_structured_content_unchanged(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("mode", list(DefenseMode))
-async def test_every_mode_either_marks_or_forwards_structured_output(
+@pytest.mark.parametrize("mode", [m for m in DefenseMode if m is not DefenseMode.NONE])
+async def test_every_defending_mode_marks_structured_output(
     tmp_path: Path, mode: DefenseMode
 ) -> None:
     listed, result, _ = await call(tmp_path, raw(["summary"], STRUCTURED), mode=mode)
-    if marks_results(mode):
-        assert listed.tools[0].output_schema is None
-        assert result.structured_content is None
-        assert texts(result) == [marked("summary"), marked(COMPACT)]
-    else:
-        assert listed.tools[0].output_schema == OUTPUT_SCHEMA
-        assert result.structured_content == STRUCTURED
+    assert listed.tools[0].output_schema is None
+    assert result.structured_content is None
+    assert texts(result) == [marked("summary"), marked(COMPACT)]
 
 
 @pytest.mark.anyio

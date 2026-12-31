@@ -11,7 +11,12 @@ from pathlib import Path
 
 import pytest
 
-from mcp_security_proxy.escalation.ipc_windows import PIPE_PREFIX, WindowsAccess, WindowsPipe
+from mcp_security_proxy.escalation.ipc_windows import (
+    PIPE_PREFIX,
+    WindowsAccess,
+    WindowsPipe,
+    _Attributes,
+)
 
 pytestmark = [
     pytest.mark.integration,
@@ -191,8 +196,38 @@ def test_default_pipe_acl_is_refused_before_token_disclosure(access: WindowsAcce
         access.k.CreateNamedPipeW(endpoint, 0x40080003, 8, 1, 4096, 4096, 1000, None)
     )
     try:
+        # Windows may reject the descriptor query before the proxy inspects the ACL.
         with pytest.raises(OSError, match=r"."):
             WindowsPipe.connect(access, endpoint, deadline=time.monotonic() + 2)
+    finally:
+        access.k.CloseHandle(handle)
+
+
+def test_pipe_with_nonconforming_owner_ace_is_refused(access: WindowsAccess) -> None:
+    endpoint = name()
+    descriptor = ctypes.c_void_p()
+    # Grant the owner enough access to connect and read the ACL, but omit full access.
+    sddl = f"O:{access.sid}G:{access.sid}D:P(A;;FRFW;;;{access.sid})"
+    access.check(
+        access.a.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl, 1, ctypes.byref(descriptor), None
+        )
+    )
+    try:
+        attributes = _Attributes(ctypes.sizeof(_Attributes), descriptor, False)
+        handle = access.handle(
+            access.k.CreateNamedPipeW(
+                endpoint, 0x40080003, 8, 1, 4096, 4096, 1000, ctypes.byref(attributes)
+            )
+        )
+    finally:
+        access.k.LocalFree(descriptor)
+    try:
+        with (
+            pytest.raises(PermissionError, match=r"^Unexpected IPC ACE$"),
+            WindowsPipe.connect(access, endpoint, deadline=time.monotonic() + 2),
+        ):
+            pass
     finally:
         access.k.CloseHandle(handle)
 

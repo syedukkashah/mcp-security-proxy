@@ -1,9 +1,10 @@
-"""Local intent records: per-prompt snapshots of destination digests (ADR-0013 §1, D18).
+"""Local intent records: per-prompt snapshots of destination and scope digests (ADR-0013 §1, D18).
 
 One JSON file per (client, session) under ``<user state dir>/intent/``, named from a versioned
 digest of both. It holds an ordered list of snapshots, one per prompt: the capture time and the
-destination digests that prompt named (possibly none). Prompt text, raw destinations and session
-IDs are never written.
+digests of what that prompt named (possibly none): destinations (ADR-0013) and, from record
+version 3, the kind-tagged forms of the sensitive values it names (ADR-0023 section 2). Prompt
+text, raw values and session IDs are never written.
 
 Writer bounds (implementation limits, not settings): a serialized record of at most 1 MiB, at
 most 128 snapshots and 4,096 digest entries, and at most seven days of history (the largest TTL
@@ -16,7 +17,9 @@ Readers filter each snapshot with their own ``ttl_s``. ``scope = "latest_prompt"
 newest snapshot, even if it is empty; ``scope = "session"`` uses the union of the unexpired
 snapshots. A snapshot keeps its own capture time: a later prompt never refreshes it. A corrupt,
 future-dated, unknown-version, unreadable or foreign record is no record. A record whose newest
-snapshot has expired is removed.
+snapshot has expired is removed. A version 2 record still serves ``load`` (destinations) but gives
+no scope information to ``load_scope``; the next prompt replaces it with a version 3 record,
+without its older snapshots, which hold no scope digests.
 
 On POSIX the directory is ``0700`` and each file ``0600``; a record that is not a regular file,
 that the current user does not own, or that grants the group or others any access is ignored, and
@@ -56,7 +59,9 @@ __all__ = [
 ]
 
 APP_NAME = "mcp-security-proxy"  # the same application directory as telemetry/paths.py
-RECORD_VERSION = 2
+RECORD_VERSION = 3  # 3 added request-derived scope digests (ADR-0023)
+_LEGACY_VERSION = 2  # still read for destinations; it holds no scope information
+_NAME_VERSION = 2  # in the file name: unchanged, so an upgrade replaces the old record in place
 MAX_RECORD_BYTES = 1 << 20
 MAX_SNAPSHOTS = 128
 MAX_DIGESTS = 4096
@@ -72,6 +77,7 @@ _TEMP_PREFIX = ".tmp-"
 
 Scope = Literal["latest_prompt", "session"]
 _Snapshot = tuple[float, frozenset[str]]
+_Record = tuple[int, list[_Snapshot]]  # (version, snapshots)
 
 
 def default_intent_dir() -> Path:
@@ -81,7 +87,7 @@ def default_intent_dir() -> Path:
 
 def record_name(client: str, session_id: str) -> str:
     """The file name of the record for (client, session): a digest, never the raw IDs."""
-    key = f"intent-record/{RECORD_VERSION}\0{client}\0{session_id}"
+    key = f"intent-record/{_NAME_VERSION}\0{client}\0{session_id}"
     return hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest() + ".json"
 
 
@@ -102,13 +108,14 @@ def _timestamp(value: object) -> float | None:
     return number if math.isfinite(number) and number >= 0.0 else None
 
 
-def _parse(data: bytes) -> list[_Snapshot] | None:
-    """Snapshots oldest first, or ``None`` for anything malformed or out of bounds."""
+def _parse(data: bytes) -> _Record | None:
+    """Version and snapshots oldest first, or ``None`` if malformed or out of bounds."""
     try:
         obj = json.loads(data.decode("utf-8"))
     except (ValueError, RecursionError):
         return None
-    if not isinstance(obj, dict) or obj.get("version") != RECORD_VERSION:
+    version = obj.get("version") if isinstance(obj, dict) else None
+    if version not in (RECORD_VERSION, _LEGACY_VERSION) or not isinstance(obj, dict):
         return None
     raw = obj.get("snapshots")
     if not isinstance(raw, list) or not raw or len(raw) > MAX_SNAPSHOTS:
@@ -130,7 +137,7 @@ def _parse(data: bytes) -> list[_Snapshot] | None:
             return None
         snapshots.append((when, frozenset(digests)))
         previous = when
-    return snapshots
+    return version, snapshots
 
 
 def _serialize(snapshots: list[_Snapshot]) -> bytes:
@@ -168,7 +175,7 @@ class IntentStore:
             return False
         return stat.S_ISDIR(st.st_mode) and _private(st)
 
-    def _read(self, path: Path) -> list[_Snapshot] | None:
+    def _read(self, path: Path) -> _Record | None:
         """The parsed record, or ``None`` if missing, unreadable, foreign or malformed."""
         if not self._directory_ok():
             return None
@@ -208,10 +215,30 @@ class IntentStore:
         A record whose newest snapshot is older than ``ttl_s`` is removed. Never raises
         ``OSError``.
         """
-        path = self.path_for(client, session_id)
-        snapshots = self._read(path)
-        if snapshots is None:
+        loaded = self._load(client, session_id, ttl_s, scope)
+        return None if loaded is None else loaded[1]
+
+    def load_scope(
+        self, client: str, session_id: str, ttl_s: float, scope: Scope = "latest_prompt"
+    ) -> frozenset[str] | None:
+        """Like ``load``, but ``None`` for a record that holds no request-derived scope.
+
+        A record of an older version names destinations only: it is a record for ``load`` and
+        gives no scope information here (ADR-0023 section 2).
+        """
+        loaded = self._load(client, session_id, ttl_s, scope)
+        if loaded is None or loaded[0] != RECORD_VERSION:
             return None
+        return loaded[1]
+
+    def _load(
+        self, client: str, session_id: str, ttl_s: float, scope: Scope
+    ) -> tuple[int, frozenset[str]] | None:
+        path = self.path_for(client, session_id)
+        record = self._read(path)
+        if record is None:
+            return None
+        version, snapshots = record
         now = self._clock()
         newest = snapshots[-1][0]
         if newest > now + CLOCK_SKEW_S:
@@ -222,12 +249,13 @@ class IntentStore:
             with contextlib.suppress(OSError), self._locked(path):
                 current = self._read(path)
                 current_now = self._clock()
-                if current and current_now - current[-1][0] > ttl_s:
+                if current and current_now - current[1][-1][0] > ttl_s:
                     self._remove(path)
             return None
         if scope == "latest_prompt":
-            return snapshots[-1][1]
-        return frozenset().union(*(digests for when, digests in snapshots if now - when <= ttl_s))
+            return version, snapshots[-1][1]
+        union = frozenset().union(*(digests for when, digests in snapshots if now - when <= ttl_s))
+        return version, union
 
     # ------------------------------------------------------------------ writing
 
@@ -304,9 +332,12 @@ class IntentStore:
             if len(new) > MAX_DIGESTS:
                 self._remove(path)
                 return
+            previous = self._read(path)
+            # An older-version record holds no scope digests: a v3 record must not carry its
+            # snapshots, or a value named in them would read as unnamed.
             kept = [
                 (when, old)
-                for when, old in (self._read(path) or [])
+                for when, old in (previous[1] if previous and previous[0] == RECORD_VERSION else [])
                 if when <= now and now - when <= MAX_TTL_S
             ]
             snapshots = [*kept, (now, new)]

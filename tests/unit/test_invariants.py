@@ -26,6 +26,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fakes import (
+    FailingSink,
     FakeApprover,
     FakeIdentityStore,
     FakePolicy,
@@ -33,9 +34,11 @@ from fakes import (
     make_ctx,
     make_decision,
     make_descriptor,
+    make_result,
 )
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from test_pipeline import _assert_internal_error, _codes
 
 from mcp_security_proxy.core import (
     ApprovalOutcome,
@@ -110,10 +113,6 @@ def _clock_failing_with(mode: str, value: object) -> Callable[[], datetime]:
         return value  # type: ignore[return-value]
 
     return clock
-
-
-def _codes(decision: Decision) -> tuple[str, ...]:
-    return tuple(reason.code for reason in decision.reasons)
 
 
 def _build(
@@ -223,20 +222,12 @@ def test_only_policy_allow_or_explicit_approval_allows(
     )
     assert (decision.verdict is Verdict.ALLOW) == allowed
     assert decision.verdict is not Verdict.ESCALATE, "check_call must resolve every escalation"
-    if policy_verdict is Verdict.BLOCK:
-        assert decision.verdict is Verdict.BLOCK
     if approver is not None:
         expected_requests = 1 if policy_verdict is Verdict.ESCALATE else 0
         assert len(approver.requests) == expected_requests
 
 
 # --------------------------------------------------------------------------- 4. fail closed
-
-
-def _assert_internal_error(decision: Decision) -> None:
-    assert decision.verdict is Verdict.BLOCK
-    assert decision.layer is DecisionLayer.PIPELINE
-    assert _codes(decision) == ("pipeline.internal_error",)
 
 
 @settings(deadline=None)
@@ -258,7 +249,7 @@ def test_any_dependency_failure_blocks(
     telemetry_fails = sink_also_fails or dependency in {"sink", "clock"}
     sink: object = None
     if sink_also_fails or dependency == "sink":
-        sink = _RaisingSink(value if dependency == "sink" else OSError("sink down"))  # type: ignore[arg-type]
+        sink = FailingSink(value if dependency == "sink" else OSError("sink down"))  # type: ignore[arg-type]
     clock = _clock_failing_with(mode, value) if dependency == "clock" else None
     # The tool policy allows; the call policy escalates so that the approver is reached.
     pipeline, policy, store, approver, _ = _build(
@@ -279,7 +270,7 @@ def test_any_dependency_failure_blocks(
         [(_, tool_decision)] = await pipeline.check_tools([make_descriptor()], ctx)
         call = make_call()
         call_decision = await pipeline.check_call(call, ctx)
-        result = ToolResult(call_id=call.call_id, items=(ContentItem(kind="text", text="r"),))
+        result = make_result(call, "r")
         result_decision = await pipeline.check_result(call, result, ctx)
         return tool_decision, call_decision, result_decision
 
@@ -305,14 +296,6 @@ def _inject(fake: object, error_attr: str, value_attr: str, mode: str, value: ob
         setattr(fake, error_attr, value)
     else:
         setattr(fake, value_attr, value)
-
-
-class _RaisingSink:
-    def __init__(self, error: Exception) -> None:
-        self.error = error
-
-    def emit(self, event: SecurityEvent) -> None:
-        raise self.error
 
 
 # --------------------------------------------------------------------------- 5. one attempt each
@@ -388,9 +371,7 @@ def test_exactly_one_emission_attempt_per_decision(
                 expected.append(EventType.CALL_CHECKED)
             else:
                 call = make_call(str(arg))
-                result = ToolResult(
-                    call_id=call.call_id, items=(ContentItem(kind="text", text="r"),)
-                )
+                result = make_result(call, "r")
                 returned.append(await pipeline.check_result(call, result, ctx))
                 expected.append(EventType.RESULT_CHECKED)
         return returned, expected

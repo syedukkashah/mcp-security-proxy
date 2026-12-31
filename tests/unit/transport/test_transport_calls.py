@@ -14,6 +14,8 @@ from transport_harness import (
     SENTINEL_OUTPUT,
     Era,
     FixtureUpstream,
+    PassThroughMarker,
+    content_text,
     dump,
     proxied,
 )
@@ -39,19 +41,7 @@ from mcp_security_proxy.transport import (
 UPSTREAM_ERA_IDS = ["upstream-handshake", "upstream-modern"]
 
 
-def _text(content: object) -> str:
-    assert isinstance(content, TextContent)
-    return content.text
-
-
-class NeverCollides:
-    """Test markers' collision check: never withholds (``ResultMarker.would_withhold``)."""
-
-    def would_withhold(self, result: ToolResult) -> bool:
-        return False
-
-
-class FakeMarker(NeverCollides):
+class FakeMarker(PassThroughMarker):
     """A ``ResultMarker`` that prefixes text items and records what it was given."""
 
     def __init__(self) -> None:
@@ -68,7 +58,7 @@ class FakeMarker(NeverCollides):
         return result.model_copy(update={"items": items})
 
 
-class AllTextMarker(NeverCollides):
+class AllTextMarker(PassThroughMarker):
     """Changes every item that has text (text items and embedded text resources)."""
 
     def __call__(self, result: ToolResult, *, server_id: str, tool_name: str) -> ToolResult:
@@ -79,12 +69,12 @@ class AllTextMarker(NeverCollides):
         return result.model_copy(update={"items": items})
 
 
-class RaisingMarker(NeverCollides):
+class RaisingMarker(PassThroughMarker):
     def __call__(self, result: ToolResult, *, server_id: str, tool_name: str) -> ToolResult:
         raise RuntimeError(SENTINEL_OUTPUT)
 
 
-class ShapeChangingMarker(NeverCollides):
+class ShapeChangingMarker(PassThroughMarker):
     def __call__(self, result: ToolResult, *, server_id: str, tool_name: str) -> ToolResult:
         return result.model_copy(
             update={"items": (*result.items, ContentItem(kind="text", text="extra"))}
@@ -143,7 +133,7 @@ async def test_blocked_call_never_reaches_the_upstream(tmp_path: Path, client_er
         result = await p.session.call_tool("danger", {"text": SENTINEL_ARG})
     assert upstream.calls == []
     assert result.is_error
-    assert [_text(c) for c in result.content] == [
+    assert [content_text(c) for c in result.content] == [
         "Blocked by mcp-security-proxy policy (policy.rule_block). The tool was not run."
     ]
     calls = [e for e in p.events if e.event_type is EventType.CALL_CHECKED]
@@ -159,7 +149,7 @@ async def test_fixed_texts_carry_reason_codes_but_no_content(tmp_path: Path) -> 
         escalated = await p.session.call_tool("ask", {"text": SENTINEL_ARG})
         invalid = await p.session.call_tool(f"bad name {SENTINEL_ARG}", {"text": SENTINEL_ARG})
         unlisted = await p.session.call_tool("never_listed", {"text": SENTINEL_ARG})
-    texts = [_text(r.content[0]) for r in (escalated, invalid, unlisted)]
+    texts = [content_text(r.content[0]) for r in (escalated, invalid, unlisted)]
     assert texts == [
         BLOCKED_CALL_TEMPLATE.format(codes="policy.rule_escalate, escalation.unavailable"),
         BLOCKED_CALL_TEMPLATE.format(codes="transport.invalid_tool_name"),
@@ -180,7 +170,7 @@ async def test_upstream_is_error_result_is_an_ordinary_result(tmp_path: Path) ->
         await p.session.list_tools()
         result = await p.session.call_tool("tool_error", {})
     assert result.is_error
-    assert [_text(c) for c in result.content] == ["it failed"]
+    assert [content_text(c) for c in result.content] == ["it failed"]
     results = [e for e in p.events if e.event_type is EventType.RESULT_CHECKED]
     assert [(e.tool_name, e.verdict) for e in results] == [("tool_error", Verdict.ALLOW)]
 
@@ -240,7 +230,7 @@ async def test_marker_is_applied_only_in_deterministic_mode_when_injected(
     deterministic = mode is DefenseMode.DETERMINISTIC
     texts = ["hello", '{"echo":"hello"}'] if deterministic else ["hello"]
     expected = [f"[[marked fx/echo]]{t}" if marked else t for t in texts]
-    assert [_text(c) for c in result.content] == expected
+    assert [content_text(c) for c in result.content] == expected
     # deterministic drops structuredContent (P2-08 F1); mode none forwards it unchanged.
     assert result.structured_content == (None if deterministic else {"echo": "hello"})
     if marker is not None:
@@ -271,8 +261,13 @@ def _raise_on_rebuild(*args: object, **kwargs: object) -> object:
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("marker", "rebuild_raises"),
-    [(RaisingMarker(), False), (ShapeChangingMarker(), False), (FakeMarker(), True)],
-    ids=["marker-raises", "rebuild-mismatch", "rebuild-raises"],
+    [
+        (RaisingMarker(), False),
+        (ShapeChangingMarker(), False),
+        (FakeMarker(), True),
+        (RaisingCollisionCheck(), False),
+    ],
+    ids=["marker-raises", "rebuild-mismatch", "rebuild-raises", "collision-check-raises"],
 )
 async def test_a_failing_marker_or_rebuild_withholds_the_result_with_one_event(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker: object, rebuild_raises: bool
@@ -283,7 +278,7 @@ async def test_a_failing_marker_or_rebuild_withholds_the_result_with_one_event(
         await p.session.list_tools()
         result = await p.session.call_tool("echo", {"text": SENTINEL_OUTPUT})
     assert result.is_error
-    assert [_text(c) for c in result.content] == [
+    assert [content_text(c) for c in result.content] == [
         WITHHELD_RESULT_TEMPLATE.format(codes="transport.marking_failure")
     ]
     # Marking and rebuilding run before check_result (P2-09 m4): exactly one result event.
@@ -320,26 +315,7 @@ async def test_mode_none_still_enforces_transport_integrity(tmp_path: Path) -> N
     async with proxied(upstream.connector(), tmp_path, mode=DefenseMode.NONE) as p:
         result = await p.session.call_tool("bad name", {})
     assert result.is_error
-    assert _text(result.content[0]) == BLOCKED_CALL_TEMPLATE.format(
+    assert content_text(result.content[0]) == BLOCKED_CALL_TEMPLATE.format(
         codes="transport.invalid_tool_name"
     )
     assert upstream.calls == []
-
-
-@pytest.mark.anyio
-async def test_a_failing_collision_check_withholds_the_result_and_records_it(
-    tmp_path: Path,
-) -> None:
-    upstream = FixtureUpstream()
-    async with proxied(upstream.connector(), tmp_path, marker=RaisingCollisionCheck()) as p:
-        await p.session.list_tools()
-        result = await p.session.call_tool("echo", {"text": SENTINEL_OUTPUT})
-    assert result.is_error
-    assert [_text(c) for c in result.content] == [
-        WITHHELD_RESULT_TEMPLATE.format(codes="transport.marking_failure")
-    ]
-    results = [e for e in p.events if e.event_type is EventType.RESULT_CHECKED]
-    assert [(e.verdict, e.reason_codes) for e in results] == [
-        (Verdict.BLOCK, ("transport.marking_failure",))
-    ]
-    assert SENTINEL_OUTPUT not in p.events_json()

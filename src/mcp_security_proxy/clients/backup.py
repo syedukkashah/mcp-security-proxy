@@ -29,6 +29,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from mcp_security_proxy.clients._jsonconfig import _no_duplicates
 from mcp_security_proxy.clients.model import (
     BACKUP_ID_PATTERN,
     BackupFile,
@@ -138,18 +139,9 @@ def _manifest_bytes(manifest: BackupManifest) -> bytes:
     return manifest.model_dump_json(indent=2).encode("utf-8") + b"\n"
 
 
-def _reject_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate key")
-        result[key] = value
-    return result
-
-
 def _parse_manifest(data: bytes) -> BackupManifest:
     try:
-        parsed = json.loads(data.decode("utf-8"), object_pairs_hook=_reject_duplicates)
+        parsed = json.loads(data.decode("utf-8"), object_pairs_hook=_no_duplicates)
     except (UnicodeDecodeError, ValueError):
         raise BackupError("manifest is not valid JSON") from None
     try:

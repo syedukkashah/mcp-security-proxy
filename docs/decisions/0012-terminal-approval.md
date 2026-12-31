@@ -1,20 +1,20 @@
 # ADR-0012: Terminal approval channel (`mcp-security-proxy approve`)
 
 - **Status:** Accepted (2026-11-20), by the owner, subject to the P4-01c demonstration below. Proposed 2026-11-19. The channel itself was settled by PX-01 decision 1 and the
-  approved [Phase 4 plan](../plans/phase-4.md#45-terminal-channel-mcp-security-proxy-approve-in-scope).
+  approved [Phase 4 plan](../archive/plans/phase-4.md#45-terminal-channel-mcp-security-proxy-approve-in-scope).
   P4-01c must demonstrate the IPC requirements below before the endpoint is merged; an
   infeasible requirement returns to the owner, not to a weaker silent fallback.
 - **Revised:** Revised 2026-11-20 by the P4-00d design session.
   Changes remain proposed until owner sign-off. Options and worker deltas:
-  [P4-00d](../research/phase-4/P4-00d-design-decisions.md).
+  [P4-00d](../archive/research/phase-4/P4-00d-design-decisions.md).
 - **Owner decisions (2026-11-20):** accepted user-only Windows access for the pipe and the
   discovery files with no weak fallback; P4-01c must prove it. A runtime approval-mode switch
   (one command or one key) is being designed as P4-00e and may extend the endpoint protocol.
 - **Revised:** Revised 2026-11-20 by P4-00e. Runtime controls and protocol v2 were accepted by the owner on 2026-11-20.
-  [Options and owner questions](../research/phase-4/P4-00e-mode-switching.md).
+  [Options and owner questions](../archive/research/phase-4/P4-00e-mode-switching.md).
 - **Deciders:** project owner; orchestrator
 - **Related:** [project brief](../project-brief.md) §2, §3 E;
-  [ADR-0011](0011-approval.md); [PX-01](../research/PX-01-product-ux-proposal.md)
+  [ADR-0011](0011-approval.md); [PX-01](../archive/research/PX-01-product-ux-proposal.md)
 
 ## Context
 
@@ -150,7 +150,7 @@ mode confirmation or a code entry is data/invalid input, never a hidden mode com
 Drain already queued keys when entering a confirmation; auto-repeat cannot select and confirm.
 The built-in one-key menu is the supported binding independent of shell/client key maps.
 Manual external launch bindings are documented in the
-[P4-00e report](../research/phase-4/P4-00e-mode-switching.md#manual-keyboard-bindings);
+[P4-00e report](../archive/research/phase-4/P4-00e-mode-switching.md#manual-keyboard-bindings);
 never install or edit client/shell configuration automatically.
 
 **Protocol v2** replaces v1 for this feature. Retain the 1 MiB framing, authentication and

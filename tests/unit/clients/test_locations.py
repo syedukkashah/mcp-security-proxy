@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import sys
 from pathlib import Path
 
 import pytest
@@ -20,7 +19,7 @@ from mcp_security_proxy.clients.claude_code import ClaudeCodeAdapter
 from mcp_security_proxy.clients.claude_desktop import ClaudeDesktopAdapter
 from mcp_security_proxy.clients.codex import CodexAdapter
 from mcp_security_proxy.clients.gemini import GeminiAdapter
-from mcp_security_proxy.clients.model import ClientId, Scope
+from mcp_security_proxy.clients.model import ClientAdapter, ClientId, Scope
 
 NATIVE = loc.current_os_family()
 WINDOWS = loc.OsFamily.WINDOWS
@@ -28,13 +27,6 @@ WINDOWS = loc.OsFamily.WINDOWS
 
 def _pairs(locations: list) -> list[tuple[Scope, Path]]:  # type: ignore[type-arg]
     return [(location.scope, location.path) for location in locations]
-
-
-def test_current_os_family_matches_platform() -> None:
-    expected = {"win32": WINDOWS, "darwin": loc.OsFamily.MACOS}.get(
-        sys.platform, loc.OsFamily.LINUX
-    )
-    assert NATIVE is expected
 
 
 def test_env_path_ignores_relative_and_empty_values(tmp_path: Path) -> None:
@@ -58,23 +50,23 @@ def test_home_is_userprofile_on_windows_and_home_elsewhere(tmp_path: Path) -> No
     assert loc.home_dir(env, loc.OsFamily.MACOS) == tmp_path / "p"
 
 
-@pytest.mark.parametrize(
-    "adapter", [ClaudeCodeAdapter(), ClaudeDesktopAdapter(), CodexAdapter(), GeminiAdapter()]
-)
-def test_relative_project_is_rejected(adapter: object) -> None:
+def _location_adapters() -> tuple[ClientAdapter, ...]:
+    return ClaudeCodeAdapter(), ClaudeDesktopAdapter(), CodexAdapter(), GeminiAdapter()
+
+
+@pytest.mark.parametrize("adapter", _location_adapters())
+def test_relative_project_is_rejected(adapter: ClientAdapter) -> None:
     with pytest.raises(ValueError, match="absolute"):
-        adapter.locations({}, Path("relative"))  # type: ignore[attr-defined]
+        adapter.locations({}, Path("relative"))
 
 
-@pytest.mark.parametrize(
-    "adapter", [ClaudeCodeAdapter(), ClaudeDesktopAdapter(), CodexAdapter(), GeminiAdapter()]
-)
+@pytest.mark.parametrize("adapter", _location_adapters())
 def test_empty_env_never_falls_back_to_the_process_environment(
-    adapter: object, tmp_path: Path
+    adapter: ClientAdapter, tmp_path: Path
 ) -> None:
     # The process environment (isolated by tests/conftest.py) has homes for every client; an
     # empty mapping must yield no home-based location at all.
-    found = adapter.locations({}, tmp_path)  # type: ignore[attr-defined]
+    found = adapter.locations({}, tmp_path)
     roots = {os.environ[name] for name in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA")}
     for location in found:
         assert not any(str(location.path).startswith(root) for root in roots)

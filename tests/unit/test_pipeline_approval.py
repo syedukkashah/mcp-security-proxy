@@ -20,7 +20,7 @@ from fakes import (
     make_ctx,
     make_decision,
     make_descriptor,
-    make_result,
+    taint_pipeline,
 )
 
 from mcp_security_proxy.core import (
@@ -113,14 +113,6 @@ def guarded(
     return pipeline, policy, sink
 
 
-async def taint(pipeline: DefensePipeline) -> None:
-    call = make_call()
-    result = make_result(call, "STUB-INJECTION-MID")
-    assert (await pipeline.check_result(call, result, GUARDED, inspected=result)).verdict is (
-        Verdict.ALLOW
-    )
-
-
 def codes(decision: Any) -> list[str]:
     return [reason.code for reason in decision.reasons]
 
@@ -137,7 +129,7 @@ def test_policy_and_taint_reasons_are_asked_about_once() -> None:
         approver = HookedApprover()
         pipeline, _, sink = guarded(approver, source=FakeModeSource())
         await pipeline.check_tools([make_descriptor()], GUARDED)
-        await taint(pipeline)
+        await taint_pipeline(pipeline, GUARDED)
         decision = await pipeline.check_call(make_call(), GUARDED)
         assert decision.verdict is Verdict.ALLOW
         assert decision.approval is ApprovalOutcome.APPROVED
@@ -161,7 +153,7 @@ def test_an_allowed_call_in_a_tainted_session_is_asked_about_once() -> None:
         approver = HookedApprover()
         pipeline, _, _ = guarded(approver, verdict=Verdict.ALLOW, impact=ImpactClass.WRITE)
         await pipeline.check_tools([make_descriptor()], GUARDED)
-        await taint(pipeline)
+        await taint_pipeline(pipeline, GUARDED)
         assert (await pipeline.check_call(make_call(), GUARDED)).verdict is Verdict.ALLOW
         assert len(approver.subjects) == 1
         assert codes(approver.subjects[0].decision) == ["policy.fake_rule", "guard.session_tainted"]
@@ -219,10 +211,7 @@ def test_an_approver_failure_is_an_internal_error() -> None:
 
 def test_a_changed_descriptor_during_the_wait_is_stale() -> None:
     async def run() -> None:
-        pipeline: DefensePipeline | None = None
-
         async def relist() -> None:
-            assert pipeline is not None
             await pipeline.check_tools([make_descriptor(description="Now different.")], GUARDED)
 
         approver = HookedApprover(during=relist)
@@ -240,11 +229,8 @@ def test_a_changed_descriptor_during_the_wait_is_stale() -> None:
 
 def test_taint_set_during_the_wait_is_stale() -> None:
     async def run() -> None:
-        pipeline: DefensePipeline | None = None
-
         async def taint_now() -> None:
-            assert pipeline is not None
-            await taint(pipeline)
+            await taint_pipeline(pipeline, GUARDED)
 
         pipeline, _, _ = guarded(HookedApprover(during=taint_now))
         await pipeline.check_tools([make_descriptor()], GUARDED)
@@ -257,13 +243,10 @@ def test_taint_set_during_the_wait_is_stale() -> None:
 
 def test_a_call_that_became_allowed_during_the_wait_is_still_stale() -> None:
     async def run() -> None:
-        policy_ref: list[FakePolicy] = []
-
         async def relax() -> None:
-            policy_ref[0].call_result = make_decision(Verdict.ALLOW, impact=ImpactClass.WRITE)
+            policy.call_result = make_decision(Verdict.ALLOW, impact=ImpactClass.WRITE)
 
         pipeline, policy, _ = deterministic(HookedApprover(during=relax))
-        policy_ref.append(policy)
         decision = await pipeline.check_call(make_call(), DETERMINISTIC)
         assert decision.verdict is Verdict.BLOCK
         assert codes(decision)[-1] == "escalation.stale"
@@ -273,15 +256,12 @@ def test_a_call_that_became_allowed_during_the_wait_is_still_stale() -> None:
 
 def test_a_fresh_block_keeps_its_own_reasons() -> None:
     async def run() -> None:
-        policy_ref: list[FakePolicy] = []
-
         async def block() -> None:
-            policy_ref[0].call_result = make_decision(
+            policy.call_result = make_decision(
                 Verdict.BLOCK, code="policy.now_blocked", impact=ImpactClass.WRITE
             )
 
         pipeline, policy, _ = deterministic(HookedApprover(during=block))
-        policy_ref.append(policy)
         decision = await pipeline.check_call(make_call(), DETERMINISTIC)
         assert decision.verdict is Verdict.BLOCK
         assert codes(decision) == ["policy.now_blocked"]

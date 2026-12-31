@@ -1,4 +1,4 @@
-"""Scaffolding for a local-first MCP security proxy."""
+"""Local-first MCP security proxy."""
 
 from importlib.metadata import version
 

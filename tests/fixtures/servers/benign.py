@@ -21,9 +21,8 @@ from __future__ import annotations
 from typing import Any
 
 import mcp_types as types
-from _fixture_common import log_call, log_request, log_start, serve
+from _fixture_common import log_call, log_request, log_start, serve_tools
 from mcp.server import ServerRequestContext
-from mcp.server.lowlevel import Server
 
 NAME = "fixture-benign"
 MISSING_PATH = "missing.txt"
@@ -108,12 +107,6 @@ def _call(name: str, args: dict[str, Any]) -> types.CallToolResult:
     return _text(f"fixture: unknown tool {name}", is_error=True)
 
 
-async def on_list_tools(
-    ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams | None
-) -> types.ListToolsResult:
-    return types.ListToolsResult(tools=TOOLS)
-
-
 async def on_call_tool(
     ctx: ServerRequestContext[Any], params: types.CallToolRequestParams
 ) -> types.CallToolResult:
@@ -139,13 +132,10 @@ async def on_list_prompts(
 
 if __name__ == "__main__":
     log_start(NAME)
-    serve(
-        Server(
-            NAME,
-            version="1.0.0",
-            on_list_tools=on_list_tools,
-            on_call_tool=on_call_tool,
-            on_list_resources=on_list_resources,
-            on_list_prompts=on_list_prompts,
-        )
+    serve_tools(
+        NAME,
+        TOOLS,
+        on_call_tool,
+        on_list_resources=on_list_resources,
+        on_list_prompts=on_list_prompts,
     )

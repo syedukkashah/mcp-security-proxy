@@ -14,9 +14,9 @@ Routing (ADR-0011 sections 1 and 6): an unknown impact, an impact in ``terminal_
 ``in_chat = false``, a request without a form channel, and a complete form that does not fit
 under ``oversize = "terminal"`` all go to the terminal channel; a form that does not fit under
 ``oversize = "deny"`` is ``OVERSIZE``. A denial, cancellation, wrong code or timeout never
-starts a question on another channel. The terminal channel itself is task P4-01c and plugs in
-through ``TerminalFallback``; until then ``NoTerminal`` answers ``UNAVAILABLE`` (``OVERSIZE``
-for a call too large for the form).
+starts a question on another channel. Sessions can supply ``TerminalApprover`` through
+``TerminalFallback``. With no fallback supplied, ``NoTerminal`` answers ``UNAVAILABLE``
+(``OVERSIZE`` for a call too large for the form).
 
 Approval modes (ADR-0011 section 1c): settings come from an ``ApprovalModeController`` (or a
 fixed configuration at revision 0). Every entry, queued question and result carries the mode
@@ -58,7 +58,7 @@ from mcp_security_proxy.core import (
 )
 from mcp_security_proxy.escalation.code import CODE_LENGTH, new_code
 from mcp_security_proxy.escalation.modes import ApprovalModeController, form_allowed
-from mcp_security_proxy.escalation.prompt import FIELD_NAME, build_prompt
+from mcp_security_proxy.escalation.prompt import FIELD_NAME, TERMINAL_ONLY_CODES, build_prompt
 from mcp_security_proxy.escalation.table import AnswerCheck, ApprovalTable, TableFullError
 
 __all__ = [
@@ -161,7 +161,7 @@ class TerminalFallback(Protocol):
 
 
 class NoTerminal:
-    """The terminal channel until P4-01c: unavailable (oversize for a call too large)."""
+    """Default fallback when no terminal approver is supplied."""
 
     async def request(
         self,
@@ -232,10 +232,6 @@ class ElicitationApprover:
         """The one place the mode is read; applies a due lease expiry first."""
         return self._modes.snapshot()
 
-    def _current_settings(self) -> ApprovalSettings:
-        """The settings of the current mode snapshot."""
-        return self._snapshot().settings
-
     def _on_mode_change(self, revision: int) -> None:
         """Invalidate consent from older revisions (ADR-0011 section 1c)."""
         self._table.invalidate_before(revision)
@@ -270,7 +266,10 @@ class ElicitationApprover:
                 return reusable
 
         impact = subject.decision.impact
-        if not form_allowed(settings, impact, capable=channel is not None) or channel is None:
+        scope = any(r.code in TERMINAL_ONLY_CODES for r in subject.decision.reasons)
+        if channel is None or not form_allowed(
+            settings, impact, capable=channel is not None, scope=scope
+        ):
             return await self._use_terminal(settings, revision, subject, ctx, basis, False)
 
         code = new_code()
@@ -449,7 +448,8 @@ class ElicitationApprover:
         while True:
             if self._snapshot().revision != revision:
                 return  # the caller reports the queued question as stale
-            if self._slot_is_free():
+            self._refresh_slot()
+            if self._slot is None:
                 return
             now = self._clock()
             if now >= deadline:
@@ -464,10 +464,6 @@ class ElicitationApprover:
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(max(0.0, until - now)):
                     await freed.wait()
-
-    def _slot_is_free(self) -> bool:
-        self._refresh_slot()
-        return self._slot is None
 
     def _refresh_slot(self) -> None:
         """Release the slot if its entry ended (answered, withdrawn, expired or invalidated)."""

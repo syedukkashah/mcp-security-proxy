@@ -209,10 +209,6 @@ def test_stdio_connector_rejects_an_empty_command() -> None:
 STRUCTURED = {"b": "é", "a": [1, None]}
 
 
-def _result(*items: ContentItem, structured: Any = None) -> ToolResult:
-    return ToolResult(call_id="c1", items=items, structured=structured)
-
-
 def test_synthesized_items_become_text_content_after_the_upstream_blocks() -> None:
     upstream_result = types.CallToolResult(
         content=[types.ImageContent(data="aGk=", mime_type="image/png")],
@@ -240,6 +236,8 @@ def test_a_reshaped_synthesized_item_is_rejected(
     extra: tuple[ContentItem, ...], synthesized: int
 ) -> None:
     upstream_result = types.CallToolResult(content=[types.TextContent(text="t")])
-    checked = _result(ContentItem(kind="text", text="t"), *extra)
+    checked = ToolResult(
+        call_id="c1", items=(ContentItem(kind="text", text="t"), *extra), structured=None
+    )
     with pytest.raises(MarkedResultMismatchError):
         client_result(upstream_result, checked, synthesized=synthesized)

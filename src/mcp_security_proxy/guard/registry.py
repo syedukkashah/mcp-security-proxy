@@ -27,7 +27,7 @@ import json
 from collections.abc import Iterable
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from mcp_security_proxy.guard.catalog import PROFILES
 from mcp_security_proxy.guard.environment import (
@@ -35,7 +35,7 @@ from mcp_security_proxy.guard.environment import (
     parse_specifier,
     version_in_range,
 )
-from mcp_security_proxy.guard.profiles import Profile
+from mcp_security_proxy.guard.profiles import Profile, _Model
 from mcp_security_proxy.guard.windows import INPUT_ASSEMBLY_VERSION
 
 __all__ = [
@@ -55,10 +55,6 @@ __all__ = [
     "UnsupportedEnvironmentError",
     "WrongRevisionError",
 ]
-
-
-class _Model(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class EntryStatus(StrEnum):

@@ -8,8 +8,8 @@
   Complete disclosure and all approval invariants remain mandatory.
 - **Related:** [brief E2/E3](../project-brief.md#e-approval-and-escalation),
   [ADR-0012](0012-terminal-approval.md), [ADR-0014](0014-destination-provenance.md),
-  [Phase 4 exit criteria](../plans/phase-4.md#7-exit-criteria),
-  [dated evidence and checks](../worklogs/phase-4/P4-display-compatibility.md).
+  [Phase 4 exit criteria](../archive/plans/phase-4.md#7-exit-criteria),
+  [dated evidence and checks](../archive/worklogs/phase-4/P4-display-compatibility.md).
 
 ## Context
 

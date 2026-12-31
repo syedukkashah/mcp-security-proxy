@@ -1,9 +1,14 @@
-"""POSIX IPC spike primitives for ADR-0012; no approval state or activation."""
+"""POSIX socket and private-file primitives for terminal approval (ADR-0012).
+
+Callers manage activation and approval state.
+"""
 
 from __future__ import annotations
 
 import contextlib
+import math
 import os
+import secrets
 import socket
 import stat
 import struct
@@ -92,8 +97,6 @@ def read_private(path: Path) -> bytes:
 
 def write_private(path: Path, data: bytes) -> None:
     """Publish a fully written private file by an exclusive, atomic hard link."""
-    import secrets
-
     if not 0 < len(data) <= MAX_BYTES:
         raise ValueError("IPC file size")
     temporary = f".{secrets.token_hex(16)}.tmp"
@@ -243,8 +246,6 @@ class PosixSocket:
 
 
 def _remaining(deadline: float) -> float:
-    import math
-
     remaining = deadline - time.monotonic()
     if not math.isfinite(remaining) or remaining <= 0:
         raise TimeoutError("IPC deadline")

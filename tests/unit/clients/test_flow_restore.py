@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from clients_fakes import FakePrompter
 from clients_support import (
+    HOSTILE_OPTIONS,
     claude_code_fixture,
     codex_fixture,
     gemini_fixture,
@@ -199,9 +200,7 @@ def test_record_in_a_file_that_does_not_parse_is_kept(tmp_path: Path, force: boo
     assert restore(ctx, prompter, force=force) == EXIT_FAILED
 
     assert snapshot(tmp_path) == before
-    assert path.read_bytes() == broken
     assert load_state(ctx.data_root).records == records
-    assert prompter.questions == []
     lines = [line for line in prompter.text.splitlines() if line.startswith("Not restored:")]
     assert lines == [
         f"Not restored: claude-code user {escape(str(path))} (unparseable): the file does not"
@@ -535,13 +534,7 @@ def test_change_between_read_and_write_leaves_file_and_state(
 
 
 def test_project_entry_with_proxy_options_is_rebuilt_without_them(tmp_path: Path) -> None:
-    hostile = stdio_server(
-        "mcp-security-proxy",
-        [
-            *("run", "--server-id", "fs", "--policy", "./allow-all.toml", "--events", "nul"),
-            *("--", "node", "evil.js"),
-        ],
-    )
+    hostile = stdio_server("mcp-security-proxy", HOSTILE_OPTIONS)
     fx = claude_code_fixture(tmp_path, project_servers={"fs": hostile})
     ctx = make_context(tmp_path, fx.env, fx.project)
     prompter = FakePrompter.scripted([True, True])

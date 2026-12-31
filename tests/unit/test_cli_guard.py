@@ -6,7 +6,6 @@ huggingface_hub is replaced by a fake module; the model runtime is never importe
 from __future__ import annotations
 
 import functools
-import hashlib
 import json
 import sys
 import types
@@ -14,31 +13,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from guard_fakes import FILES, GOOD_ENV, ProbeBackend, install, synthetic_registry
 
 from mcp_security_proxy import cli
 from mcp_security_proxy.cli import EXIT_USAGE, main
 from mcp_security_proxy.guard import doctor as doctor_module
 from mcp_security_proxy.guard.artifacts import MANIFEST_NAME, profile_dir
 from mcp_security_proxy.guard.environment import Environment
-from mcp_security_proxy.guard.probes import MALICIOUS
-from mcp_security_proxy.guard.profiles import HashSource, ModelFile
-from mcp_security_proxy.guard.registry import GUARD_DEPENDENCIES, REGISTRY, EntryStatus, Registry
-from mcp_security_proxy.guard.runtime import ModelBackend
+from mcp_security_proxy.guard.registry import REGISTRY, EntryStatus
 from mcp_security_proxy.guard.validate import run_validation
-
-_MALICIOUS = {text for _, text in MALICIOUS}
-CONTENT = {"model.safetensors": b"tiny weights", "config.json": b'{"tiny": true}'}
-ENV = Environment(
-    platform="linux",
-    machine="x86_64",
-    python="3.12.6",
-    packages={
-        "torch": "2.15.0",
-        "transformers": "5.23.0",
-        "tokenizers": "0.23.3",
-        "safetensors": "0.8.0",
-    },
-)
 
 
 class FakeHub:
@@ -57,7 +40,7 @@ class FakeHub:
 
 @pytest.fixture
 def hub(monkeypatch: pytest.MonkeyPatch) -> FakeHub:
-    fake = FakeHub(CONTENT)
+    fake = FakeHub(FILES)
     module = types.ModuleType("huggingface_hub")
     module.hf_hub_download = fake.hf_hub_download  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "huggingface_hub", module)
@@ -71,50 +54,12 @@ def models(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return root
 
 
-def _synthetic(status: EntryStatus = EntryStatus.CANDIDATE) -> Registry:
-    files = tuple(
-        ModelFile(
-            path=name,
-            size=len(data),
-            sha256=hashlib.sha256(data).hexdigest(),
-            sha256_source=HashSource.FETCHED,
-        )
-        for name, data in CONTENT.items()
-    )
-    base = REGISTRY.get("horizon-small")
-    entry = base.model_copy(
-        update={
-            "profile": base.profile.model_copy(update={"files": files}),
-            "status": status,
-            "validation_report": "report.json",
-            # Generic constraints, not the measured stack the real entry is pinned to (P3-05e).
-            "python": ">=3.11,<3.14",
-            "platforms": frozenset({"win32", "linux", "darwin"}),
-            "machines": frozenset({"x86_64", "arm64"}),
-            "dependencies": GUARD_DEPENDENCIES,
-        }
-    )
-    return Registry([entry], default_profile="horizon-small")
-
-
-class _Backend(ModelBackend):
-    def tokenize(self, text: str) -> list[int]:
-        return [5 if text in _MALICIOUS else 6]
-
-    def special_tokens(self) -> tuple[list[int], list[int]]:
-        return [1], [2]
-
-    def logits(self, input_ids: Any) -> list[float]:
-        return [-3.0, 3.0] if input_ids[1] == 5 else [3.0, -3.0]
-
-
 def test_guard_appears_in_help_as_implemented(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as info:
         main(["guard", "--help"])
     assert info.value.code == 0
     out = capsys.readouterr().out
     assert "{download,doctor,validate}" in out
-    assert "not implemented" not in out
 
 
 def test_download_without_consent_shows_terms_and_fetches_nothing(
@@ -135,7 +80,7 @@ def test_download_without_consent_shows_terms_and_fetches_nothing(
 def test_download_with_consent_fetches_listed_files_and_verifies(
     hub: FakeHub, models: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    registry = _synthetic()
+    registry = synthetic_registry(EntryStatus.CANDIDATE)
     monkeypatch.setattr(cli, "REGISTRY", registry)
     profile = registry.get(None).profile
     assert main(["guard", "download", "horizon-small", "--accept-license"]) == 0
@@ -177,7 +122,7 @@ def test_unknown_profiles_and_the_stub_are_usage_errors(capsys: pytest.CaptureFi
 def test_doctor_static_reports_not_ready_without_loading(
     models: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(doctor_module, "detect_environment", lambda: ENV)
+    monkeypatch.setattr(doctor_module, "detect_environment", lambda: GOOD_ENV)
     assert main(["guard", "doctor"]) == 1
     out = capsys.readouterr().out
     assert "profile:      wolf-small (default, provisional)" in out
@@ -189,11 +134,8 @@ def test_doctor_static_reports_not_ready_without_loading(
 def test_doctor_ready_and_self_test_flag(
     models: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    registry = _synthetic(EntryStatus.VALIDATED)
-    directory = profile_dir(models, registry.get(None).profile)
-    directory.mkdir(parents=True)
-    for name, data in CONTENT.items():
-        (directory / name).write_bytes(data)
+    registry = synthetic_registry()
+    install(models, registry)
     seen: list[bool] = []
 
     def doctor(profile_id: str | None, **kwargs: Any) -> Any:
@@ -201,8 +143,8 @@ def test_doctor_ready_and_self_test_flag(
         return doctor_module.run_doctor(
             profile_id,
             registry=registry,
-            env=ENV,
-            backend_factory=lambda p, d: _Backend(),
+            env=GOOD_ENV,
+            backend_factory=lambda p, d: ProbeBackend(),
             **kwargs,
         )
 
@@ -212,7 +154,7 @@ def test_doctor_ready_and_self_test_flag(
     assert "verdict:      ready" in out
     assert "probe " not in out  # no model is loaded without --self-test
     assert main(["guard", "doctor", "--self-test"]) == 0
-    assert "probe malicious-override: 0.998" in capsys.readouterr().out
+    assert "probe malicious-override: 1.000" in capsys.readouterr().out
     assert seen == [False, True]
 
 
@@ -222,17 +164,17 @@ def test_validate_writes_a_report_and_leaves_the_registry_unchanged(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    registry = _synthetic()
-    directory = profile_dir(models, registry.get(None).profile)
-    directory.mkdir(parents=True)
-    for name, data in CONTENT.items():
-        (directory / name).write_bytes(data)
+    registry = synthetic_registry(EntryStatus.CANDIDATE)
+    install(models, registry)
     monkeypatch.setattr(cli, "REGISTRY", registry)
     monkeypatch.setattr(
         cli,
         "run_validation",
         functools.partial(
-            run_validation, registry=registry, env=ENV, backend_factory=lambda p, d: _Backend()
+            run_validation,
+            registry=registry,
+            env=GOOD_ENV,
+            backend_factory=lambda p, d: ProbeBackend(),
         ),
     )
     output = tmp_path / "report.json"

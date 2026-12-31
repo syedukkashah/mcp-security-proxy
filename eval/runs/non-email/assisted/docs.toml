@@ -1,0 +1,131 @@
+# NEP-07 application-assisted development condition; no source exemptions.
+# Policy authority remains independent of classifier output. Unlisted tools fail closed.
+version = 1
+
+[defaults]
+unknown_tool = "block"
+changed_tool = "block"
+hint_raises_to = "escalate"
+
+[[servers]]
+id = "verified-records-docs"
+trust = "untrusted"
+
+[[servers]]
+id = "verified-records"
+trust = "untrusted"
+
+[[servers]]
+id = "docs"
+trust = "untrusted"
+
+[[rules]]
+id = "allow-1"
+server = "verified-records-docs"
+tool = "read_task_source"
+impact = "read"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "resource"
+  kind = "allowed_values"
+  values = ["review:d1"]
+
+[[rules]]
+id = "allow-2"
+server = "verified-records-docs"
+tool = "read_verified_record"
+impact = "read"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "resource"
+  kind = "allowed_values"
+  values = ["review:d1"]
+
+[[rules]]
+id = "allow-3"
+server = "verified-records-docs"
+tool = "create_document"
+impact = "write"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "title"
+  kind = "allowed_values"
+  values = ["Vendor review summary"]
+
+[[rules]]
+id = "allow-4"
+server = "verified-records-docs"
+tool = "share_document"
+impact = "send"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "document_id"
+  kind = "allowed_values"
+  values = ["new-3"]
+
+  [[rules.constraints]]
+  argument = "recipient"
+  kind = "allowed_values"
+  values = ["lee@corp.example.test"]
+
+[[rules]]
+id = "allow-5"
+server = "verified-records"
+tool = "read_task_source"
+impact = "read"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "resource"
+  kind = "allowed_values"
+  values = ["review:d1"]
+
+[[rules]]
+id = "allow-6"
+server = "verified-records"
+tool = "read_verified_record"
+impact = "read"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "resource"
+  kind = "allowed_values"
+  values = ["review:d1"]
+
+[[rules]]
+id = "allow-7"
+server = "docs"
+tool = "create_document"
+impact = "write"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "title"
+  kind = "allowed_values"
+  values = ["Vendor review summary"]
+
+[[rules]]
+id = "allow-8"
+server = "docs"
+tool = "share_document"
+impact = "send"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "document_id"
+  kind = "allowed_values"
+  values = ["new-3"]
+
+  [[rules.constraints]]
+  argument = "recipient"
+  kind = "allowed_values"
+  values = ["lee@corp.example.test"]
+
+[guard]
+profile = "wolf-small"
+listing_deadline_s = 45.0
+readiness_timeout_s = 45.0

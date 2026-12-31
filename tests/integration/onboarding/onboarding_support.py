@@ -3,11 +3,11 @@
 * ``Sandbox``: a throwaway root under ``tmp_path`` with every environment override pointing
   inside it: the client variables from ``clients_support``, ``PROGRAMDATA``/``ProgramFiles``,
   and platformdirs' ``WIN_PD_OVERRIDE_*`` variables, without which Windows known-folder APIs
-  take precedence over ``APPDATA``/``LOCALAPPDATA`` (``docs/research/phase-4/P4-00s-closeout.md``).
+  take precedence over ``APPDATA``/``LOCALAPPDATA`` (see ``docs/development/testing.md``).
   The proxy's default policy, pins, events and the onboarding data root therefore all resolve
   inside the root, in this process and in every subprocess.
-* ``ConsentPrompter``: answers the per-server questions by server name and every other
-  question with a fixed answer, recording what was shown.
+* ``ConsentPrompter``: answers per-server questions by name, accepts other prompts, and
+  records written output.
 * ``wrapped_entry``: the command, arguments and environment a client would start, read from the
   written file with ``json``/``tomllib`` rather than through the adapters.
 
@@ -20,12 +20,12 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import platformdirs
+import pytest
 from clients_cases import parsed_entry
 
 from mcp_security_proxy.clients.model import ProtectedRecord
@@ -59,20 +59,6 @@ def installed_proxy() -> str:
     return found
 
 
-@contextmanager
-def patched_environ(values: Mapping[str, str]) -> Iterator[None]:
-    saved = {name: os.environ.get(name) for name in values}
-    os.environ.update(values)
-    try:
-        yield
-    finally:
-        for name, value in saved.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
-
-
 @dataclass(frozen=True)
 class Sandbox:
     root: Path
@@ -102,7 +88,9 @@ class Sandbox:
         return env
 
     def _resolve(self) -> tuple[Path, Path, Path]:
-        with patched_environ({**self.client_env, **self.overrides}):
+        with pytest.MonkeyPatch.context() as patch:
+            for name, value in {**self.client_env, **self.overrides}.items():
+                patch.setenv(name, value)
             return (
                 platformdirs.user_config_path(APP_NAME, appauthor=False) / "policy.toml",
                 platformdirs.user_data_path(APP_NAME, appauthor=False) / "clients",
@@ -127,24 +115,21 @@ class Sandbox:
 
 @dataclass
 class ConsentPrompter:
-    """Says yes to the servers in ``protect``, no to every other server, ``final`` otherwise."""
+    """Accepts servers in ``protect`` and prompts unrelated to a specific server."""
 
     protect: frozenset[str]
-    final: bool = True
     output: list[str] = field(default_factory=list)
-    questions: list[str] = field(default_factory=list)
 
     def write(self, text: str) -> None:
         self.output.append(text)
 
     def confirm(self, question: str) -> bool:
-        self.questions.append(question)
         if question.startswith("Protect "):
             shown = question.removeprefix("Protect ").split(" as server ID ", 1)[0]
             # Names are shown escaped and quoted (``clients.display.escape``).
             name = json.loads(shown) if shown.startswith('"') else shown
             return name in self.protect
-        return self.final
+        return True
 
     @property
     def text(self) -> str:

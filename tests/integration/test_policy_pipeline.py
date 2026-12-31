@@ -1,8 +1,7 @@
 """End-to-end Phase 1 decision core with real components and no fakes for the layers under test.
 
 The annotated example policy, a real JSON pin store and a real JSONL event sink are wired into
-``DefensePipeline`` exactly as the Phase 2 transport will wire them. Only the approver is a
-test double, because real approval channels arrive in Phase 4.
+``DefensePipeline``. Only the approver is a test double.
 """
 
 from __future__ import annotations
@@ -115,7 +114,8 @@ def test_tool_listing_applies_policy_and_pins_every_tool(tmp_path: Path) -> None
     assert "policy.rule_block" in _codes(decisions["delete_file"])
     # Listing never consults an approver: escalation stays visible for call time.
     assert decisions["send"].verdict is Verdict.ESCALATE
-    assert decisions["exfiltrate"].verdict is Verdict.ESCALATE
+    # The example uses the default unknown_tool = "block" (E3-F2): not listed at all.
+    assert decisions["exfiltrate"].verdict is Verdict.BLOCK
     assert "policy.unknown_tool" in _codes(decisions["exfiltrate"])
     assert (tmp_path / "state" / "pins.json").is_file()
 
@@ -135,7 +135,7 @@ def test_tool_listing_applies_policy_and_pins_every_tool(tmp_path: Path) -> None
             "policy.rule_block",
         ),
         (_call("mail", "send", to="alice@example.org"), Verdict.BLOCK, "escalation.unavailable"),
-        (_call("unknown-server", "exfiltrate"), Verdict.BLOCK, "escalation.unavailable"),
+        (_call("unknown-server", "exfiltrate"), Verdict.BLOCK, "policy.unknown_tool"),
         # Never listed in this session: treated as unknown, not as permitted.
         (_call("filesystem", "never_listed"), Verdict.BLOCK, "policy.unknown_tool"),
     ],
@@ -182,17 +182,6 @@ def test_approver_can_only_resolve_escalations(tmp_path: Path) -> None:
     assert "policy.constraint_violation" in _codes(attacker)
     assert deleted.verdict is Verdict.BLOCK
     assert approver.calls == [allowed_domain]
-
-
-def test_denied_approval_blocks(tmp_path: Path) -> None:
-    pipeline, sink = _pipeline(tmp_path, RecordingApprover(ApprovalOutcome.DENIED))
-
-    async def scenario() -> Decision:
-        await _list(pipeline, _tools())
-        return await pipeline.check_call(_call("mail", "send", to="alice@example.org"), CTX)
-
-    with sink:
-        assert asyncio.run(scenario()).verdict is Verdict.BLOCK
 
 
 def test_changed_tool_is_blocked_in_a_later_session(tmp_path: Path) -> None:

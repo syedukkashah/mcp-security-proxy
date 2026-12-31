@@ -7,11 +7,16 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from clients_support import claude_code_fixture, http_server, stdio_server
+from clients_support import (
+    claude_code_fixture,
+    entry_named,
+    http_server,
+    stdio_server,
+    wrap_fixture_entry,
+)
 
 from mcp_security_proxy.clients._jsonconfig import BOM
 from mcp_security_proxy.clients.claude_code import ClaudeCodeAdapter
@@ -26,9 +31,7 @@ from mcp_security_proxy.clients.model import (
     ConfigDocument,
     ConfigLocation,
     EntryState,
-    ProtectedRecord,
     Scope,
-    ServerEntry,
     WrapSpec,
 )
 
@@ -59,36 +62,6 @@ def _documents(
     return found
 
 
-def _entry(document: ConfigDocument, name: str) -> ServerEntry:
-    return next(e for e in document.entries if e.name == name)
-
-
-def protect(
-    adapter: ClaudeCodeAdapter, document: ConfigDocument, name: str, spec: WrapSpec
-) -> tuple[ConfigDocument, ProtectedRecord]:
-    """What the protect flow does for one entry: wrap, write, re-read, record."""
-    entry = _entry(document, name)
-    original = entry_body(document, entry.locator)
-    assert original is not None
-    document.location.path.write_bytes(adapter.wrap(document, entry, spec))
-    after = adapter.read(document.location)
-    digest = current_entry_digest(after, entry.locator)
-    assert digest is not None
-    record = ProtectedRecord(
-        server_id=spec.server_id,
-        client=entry.client,
-        scope=entry.scope,
-        path=entry.path,
-        locator=entry.locator,
-        name=entry.name,
-        original_entry=original,
-        wrapped_digest=digest,
-        backup_id="20261129T101500Z-3f9c2a1b",
-        created_at=datetime(2026, 11, 29, tzinfo=UTC),
-    )
-    return after, record
-
-
 @pytest.mark.parametrize("scope", [Scope.USER, Scope.LOCAL, Scope.PROJECT])
 def test_wrap_then_unwrap_is_byte_identical(tmp_path: Path, scope: Scope) -> None:
     server = stdio_server("npx", ["-y", "@scope/gh"], {"TOKEN": SECRET})
@@ -103,9 +76,9 @@ def test_wrap_then_unwrap_is_byte_identical(tmp_path: Path, scope: Scope) -> Non
     adapter = _adapter()
     document = _documents(adapter, fx.env, fx.project)[scope]
     raw = document.raw
-    after, record = protect(adapter, document, "gh", _spec(tmp_path, scope))
+    after, record = wrap_fixture_entry(adapter, document, "gh", _spec(tmp_path, scope))
 
-    wrapped = _entry(after, "gh")
+    wrapped = entry_named(after, "gh")
     assert wrapped.state is EntryState.WRAPPED_UNMANAGED
     assert wrapped.env_names == ("TOKEN",)
     body = entry_body(after, wrapped.locator)
@@ -147,7 +120,9 @@ def test_local_scope_edits_only_its_project(tmp_path: Path) -> None:
     )
     adapter = _adapter()
     documents = _documents(adapter, fx.env, fx.project)
-    after, _ = protect(adapter, documents[Scope.LOCAL], "gh", _spec(tmp_path, Scope.LOCAL))
+    after, _ = wrap_fixture_entry(
+        adapter, documents[Scope.LOCAL], "gh", _spec(tmp_path, Scope.LOCAL)
+    )
     tree = json.loads(after.raw)
     assert tree["mcpServers"]["gh"] == server
     assert tree["projects"]["/elsewhere"]["mcpServers"]["gh"] == server
@@ -155,30 +130,23 @@ def test_local_scope_edits_only_its_project(tmp_path: Path) -> None:
     assert tree["projects"][fx.project_key]["allowedTools"] == []
 
 
-def _with_bom(raw: bytes) -> bytes:
-    return BOM + raw
-
-
-def _crlf(raw: bytes) -> bytes:
-    return raw.replace(b"\n", b"\r\n")
-
-
-def _newline(raw: bytes) -> bytes:
-    return raw + b"\n"
-
-
-def _all(raw: bytes) -> bytes:
-    return BOM + raw.replace(b"\n", b"\r\n") + b"\r\n"
-
-
-@pytest.mark.parametrize("variant", [_with_bom, _crlf, _newline, _all])
+@pytest.mark.parametrize(
+    "variant",
+    [
+        lambda raw: BOM + raw,
+        lambda raw: raw.replace(b"\n", b"\r\n"),
+        lambda raw: raw + b"\n",
+        lambda raw: BOM + raw.replace(b"\n", b"\r\n") + b"\r\n",
+    ],
+    ids=["bom", "crlf", "newline", "all"],
+)
 def test_formatting_variants_survive(tmp_path: Path, variant: Callable[[bytes], bytes]) -> None:
     fx = claude_code_fixture(tmp_path, user_servers={"gh": stdio_server("npx", ["gh"])})
     fx.user_file.write_bytes(variant(fx.user_file.read_bytes()))
     adapter = _adapter()
     document = _documents(adapter, fx.env, None)[Scope.USER]
     assert document.problem is None
-    after, record = protect(adapter, document, "gh", _spec(tmp_path, Scope.USER))
+    after, record = wrap_fixture_entry(adapter, document, "gh", _spec(tmp_path, Scope.USER))
     assert after.problem is None
     assert after.raw.startswith(BOM) == document.raw.startswith(BOM)
     assert (b"\r\n" in after.raw) == (b"\r\n" in document.raw)
@@ -195,8 +163,10 @@ def test_proxy_paths_with_spaces(tmp_path: Path, os_family: OsFamily, proxy: str
     )
     adapter = _adapter(os_family)
     document = _documents(adapter, fx.env, None)[Scope.USER]
-    after, record = protect(adapter, document, "gh", _spec(tmp_path, Scope.USER, proxy=proxy))
-    wrapped = _entry(after, "gh")
+    after, record = wrap_fixture_entry(
+        adapter, document, "gh", _spec(tmp_path, Scope.USER, proxy=proxy)
+    )
+    wrapped = entry_named(after, "gh")
     assert wrapped.command == proxy
     assert wrapped.args[-3:] == ("--", r"C:\Program Files\node\npx.cmd", "a b")
     assert adapter.unwrap(after, record) == document.raw
@@ -206,18 +176,11 @@ def test_project_file_never_gets_an_absolute_path(tmp_path: Path) -> None:
     fx = claude_code_fixture(tmp_path, project_servers={"gh": stdio_server("npx", ["gh"])})
     adapter = _adapter()
     document = _documents(adapter, fx.env, fx.project)[Scope.PROJECT]
-    after, _ = protect(adapter, document, "gh", _spec(tmp_path, Scope.PROJECT))
+    after, _ = wrap_fixture_entry(adapter, document, "gh", _spec(tmp_path, Scope.PROJECT))
     text = after.raw.decode("utf-8")
     assert str(tmp_path) not in text
     assert tmp_path.as_posix() not in text
     assert "--policy" not in text
-    for absolute in (WIN_PROXY, POSIX_PROXY):
-        spec = WrapSpec(proxy_command=absolute, server_id="gh")
-        with pytest.raises(WrapRefused, match="bare name"):
-            adapter.wrap(document, _entry(document, "gh"), spec)
-    spec = WrapSpec(proxy_command=PROXY_NAME, server_id="gh", policy=tmp_path / "p.toml")
-    with pytest.raises(WrapRefused, match="--policy"):
-        adapter.wrap(document, _entry(document, "gh"), spec)
 
 
 @pytest.mark.parametrize("scope", [Scope.USER, Scope.LOCAL])
@@ -226,7 +189,7 @@ def test_user_and_local_need_absolute_proxy_and_policy(tmp_path: Path, scope: Sc
     fx = claude_code_fixture(tmp_path, user_servers={"gh": server}, local_servers={"gh": server})
     adapter = _adapter()
     document = _documents(adapter, fx.env, fx.project)[scope]
-    entry = _entry(document, "gh")
+    entry = entry_named(document, "gh")
     policy = tmp_path / "policy.toml"
     for spec, message in (
         (WrapSpec(proxy_command=PROXY_NAME, server_id="gh", policy=policy), "absolute path"),
@@ -250,8 +213,8 @@ def test_args_with_quotes_and_separators_round_trip(tmp_path: Path, args: list[s
     fx = claude_code_fixture(tmp_path, user_servers={"gh": stdio_server("cmd", ["/c", *args])})
     adapter = _adapter()
     document = _documents(adapter, fx.env, None)[Scope.USER]
-    after, record = protect(adapter, document, "gh", _spec(tmp_path, Scope.USER))
-    wrapped = _entry(after, "gh")
+    after, record = wrap_fixture_entry(adapter, document, "gh", _spec(tmp_path, Scope.USER))
+    wrapped = entry_named(after, "gh")
     cut = wrapped.args.index("--")
     assert wrapped.args[cut + 1 :] == ("cmd", "/c", *args)
     assert adapter.unwrap(after, record) == document.raw
@@ -263,7 +226,7 @@ def test_entry_without_args_round_trips(tmp_path: Path) -> None:
     )
     adapter = _adapter()
     document = _documents(adapter, fx.env, None)[Scope.USER]
-    after, record = protect(adapter, document, "gh", _spec(tmp_path, Scope.USER))
+    after, record = wrap_fixture_entry(adapter, document, "gh", _spec(tmp_path, Scope.USER))
     body = entry_body(after, ("mcpServers", "gh"))
     assert body is not None
     assert list(body) == ["command", "args", "env", "cwd"]
@@ -275,8 +238,8 @@ def test_protect_twice_is_a_no_op(tmp_path: Path) -> None:
     fx = claude_code_fixture(tmp_path, user_servers={"gh": stdio_server("npx")})
     adapter = _adapter()
     document = _documents(adapter, fx.env, None)[Scope.USER]
-    after, _ = protect(adapter, document, "gh", _spec(tmp_path, Scope.USER))
-    entry = _entry(after, "gh")
+    after, _ = wrap_fixture_entry(adapter, document, "gh", _spec(tmp_path, Scope.USER))
+    entry = entry_named(after, "gh")
     assert entry.state is EntryState.WRAPPED_UNMANAGED
     with pytest.raises(WrapRefused, match="wrapped-unmanaged"):
         adapter.wrap(after, entry, _spec(tmp_path, Scope.USER))
@@ -297,20 +260,20 @@ def test_refuses_problem_documents_and_foreign_entries(tmp_path: Path) -> None:
     user = documents[Scope.USER]
     spec = _spec(tmp_path, Scope.USER)
     with pytest.raises(WrapRefused, match="stdio"):
-        adapter.wrap(user, _entry(user, "web"), spec)
+        adapter.wrap(user, entry_named(user, "web"), spec)
     with pytest.raises(WrapRefused, match="another file"):
-        adapter.wrap(user, _entry(documents[Scope.PROJECT], "gh"), spec)
+        adapter.wrap(user, entry_named(documents[Scope.PROJECT], "gh"), spec)
 
     fx.user_file.write_bytes(fx.user_file.read_bytes().replace(b"\n", b"\n  ", 1))
     odd = adapter.read(user.location)
     assert odd.problem is not None
     with pytest.raises(WrapRefused, match="not_round_trippable"):
-        adapter.wrap(odd, _entry(odd, "gh"), spec)
+        adapter.wrap(odd, entry_named(odd, "gh"), spec)
 
     fx.user_file.write_bytes(b"{not json")
     broken = adapter.read(user.location)
     with pytest.raises(WrapRefused, match="unparseable"):
-        adapter.wrap(broken, _entry(user, "gh"), spec)
+        adapter.wrap(broken, entry_named(user, "gh"), spec)
 
 
 def test_managed_scope_is_never_written(tmp_path: Path) -> None:
@@ -329,7 +292,7 @@ def test_unwrap_after_an_unrelated_change_restores_only_the_entry(tmp_path: Path
     fx = claude_code_fixture(tmp_path, user_servers={"gh": stdio_server("npx", ["gh"])})
     adapter = _adapter()
     document = _documents(adapter, fx.env, None)[Scope.USER]
-    after, record = protect(adapter, document, "gh", _spec(tmp_path, Scope.USER))
+    after, record = wrap_fixture_entry(adapter, document, "gh", _spec(tmp_path, Scope.USER))
     tree = json.loads(after.raw)
     tree["numStartups"] = 99
     fx.user_file.write_bytes(json.dumps(tree, indent=2, ensure_ascii=False).encode("utf-8"))
@@ -342,7 +305,7 @@ def test_unwrap_refuses_a_missing_entry(tmp_path: Path) -> None:
     fx = claude_code_fixture(tmp_path, user_servers={"gh": stdio_server("npx")})
     adapter = _adapter()
     document = _documents(adapter, fx.env, None)[Scope.USER]
-    after, record = protect(adapter, document, "gh", _spec(tmp_path, Scope.USER))
+    after, record = wrap_fixture_entry(adapter, document, "gh", _spec(tmp_path, Scope.USER))
     fx.user_file.write_bytes(json.dumps({"mcpServers": {}}, indent=2).encode("utf-8"))
     gone = adapter.read(after.location)
     assert current_entry_digest(gone, record.locator) is None

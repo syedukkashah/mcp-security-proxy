@@ -84,7 +84,6 @@ RAW_VALUES = (
 class Observed:
     """One proxy session: the client-facing listing, results and the events file."""
 
-    era: str
     tools: dict[str, dict[str, Any]]
     results: dict[str, types.CallToolResult]
     events: dict[str, dict[str, Any]]  # the result_checked event of each call label
@@ -181,7 +180,6 @@ def _observe(tmp_path_factory: pytest.TempPathFactory, era: str, mode: str) -> O
     expected_tools = [CALLS.get(label, ("echo_structured",))[0] for label in labels]
     assert [e["tool_name"] for e in checked] == expected_tools
     return Observed(
-        era=era,
         tools=observed["tools"],
         results=observed["results"],
         events=dict(zip(labels, checked, strict=True)),

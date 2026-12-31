@@ -21,10 +21,13 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
+from mcp_security_proxy.core.scope import SensitiveKind
 from mcp_security_proxy.core.structured import lenient_json
 
 __all__ = [
     "ALLOWED_CODES",
+    "DEFAULT_MAX_RESULT_BYTES",
+    "MAX_RESULT_BYTES_LIMIT",
     "ApprovalChannelKind",
     "ApprovalMode",
     "ApprovalModeCode",
@@ -44,12 +47,19 @@ __all__ = [
     "DefenseMode",
     "EscalationCode",
     "EventType",
+    "FlowAssessment",
+    "FlowEvidence",
+    "FlowSettings",
+    "FlowSource",
+    "FlowTaint",
     "GuardSettings",
     "GuardThresholds",
     "ImpactClass",
     "InspectionStatus",
     "IntentSettings",
     "IntentState",
+    "MetadataFindings",
+    "PinnedTool",
     "Reason",
     "ResultNote",
     "RouteAction",
@@ -158,6 +168,8 @@ class DecisionLayer(StrEnum):
     ESCALATION = "escalation"
     INTENT = "intent"  # ADR-0013: may only raise a verdict
     PROVENANCE = "provenance"
+    SCOPE = "scope"  # ADR-0023: may only raise a verdict
+    FLOW = "flow"  # ADR-0024: may only raise a verdict
 
 
 class ApprovalOutcome(StrEnum):
@@ -466,8 +478,15 @@ class GuardThresholds(_Model):
         return self
 
 
+_EGRESS = frozenset({ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
 _DEFAULT_TAINT_IMPACTS = frozenset({ImpactClass.WRITE, ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
-_NARROWEST_TAINT_IMPACTS = frozenset({ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
+_NARROWEST_TAINT_IMPACTS = _EGRESS
+
+
+def _validate_sink_impacts(value: frozenset[ImpactClass], field: str) -> frozenset[ImpactClass]:
+    if value not in (_DEFAULT_TAINT_IMPACTS, _NARROWEST_TAINT_IMPACTS):
+        raise ValueError(f"{field} must be [write, send, high_impact] or [send, high_impact]")
+    return value
 
 
 class SourceExemption(_Model):
@@ -482,6 +501,30 @@ class SourceExemption(_Model):
     tool_name: NonEmptyStr | None = None
 
 
+class MetadataFindings(_Model):
+    """Which tool-metadata detectors fired for one descriptor (ADR-0021). Flags only, no text."""
+
+    indicator: bool = False  # a row-2 or row-3 indicator of ADR-0008
+    steering: bool = False  # tool-choice steering
+    cross_server: bool = False  # instructs the agent about another server's tool
+
+    @property
+    def strong(self) -> bool:
+        """Any finding withholds a new or changed descriptor."""
+        return self.indicator or self.steering or self.cross_server
+
+
+class PinnedTool(_Model):
+    """One recorded pin, as listed by ``IdentityStore.pinned_tools`` (ADR-0021).
+
+    ``first_seen`` is the first sighting of this server/tool name; re-pinning keeps it.
+    """
+
+    server_id: NonEmptyStr
+    tool_name: NonEmptyStr
+    first_seen: datetime
+
+
 class ToolExemption(_Model):
     """Operator approval of one exact tool descriptor despite a guard finding (ADR-0009).
 
@@ -493,6 +536,12 @@ class ToolExemption(_Model):
     server_id: NonEmptyStr
     tool_name: NonEmptyStr
     fingerprint: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+# E2-F3: the largest tool result the proxy accepts from an upstream, in bytes (policy
+# ``defaults.max_result_bytes``); a bigger one is replaced by the fixed upstream-failure error.
+DEFAULT_MAX_RESULT_BYTES = 4 * 1024 * 1024
+MAX_RESULT_BYTES_LIMIT = 64 * 1024 * 1024
 
 
 class GuardSettings(_Model):
@@ -522,11 +571,7 @@ class GuardSettings(_Model):
     @classmethod
     def _taint_scope(cls, value: frozenset[ImpactClass]) -> frozenset[ImpactClass]:
         # Operators may narrow taint to send + high_impact, never below it.
-        if value not in (_DEFAULT_TAINT_IMPACTS, _NARROWEST_TAINT_IMPACTS):
-            raise ValueError(
-                "taint_impacts must be [write, send, high_impact] or [send, high_impact]"
-            )
-        return value
+        return _validate_sink_impacts(value, "taint_impacts")
 
 
 class ApprovalSettings(_Model):
@@ -539,7 +584,7 @@ class ApprovalSettings(_Model):
     in_chat: bool = True  # a form with a typed code, where the request declares elicitation
     terminal: bool = True  # the second-terminal ``approve`` command (ADR-0012)
     # Impacts a form may not approve; an unknown impact is always terminal-only (ADR-0011 §1).
-    terminal_only: frozenset[ImpactClass] = frozenset({ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
+    terminal_only: frozenset[ImpactClass] = _EGRESS
     oversize: Literal["terminal", "deny"] = "terminal"  # never a partial display
     timeout_s: float = Field(default=120.0, gt=0.0, le=3600.0)
     max_prompts: int = Field(default=20, ge=1, le=1000)
@@ -583,8 +628,6 @@ def _preset(*, in_chat: bool, terminal_only: frozenset[ImpactClass]) -> dict[str
         "max_prompts": 20,
     }
 
-
-_EGRESS = frozenset({ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
 
 # ADR-0011 section 1a. Unknown impact stays terminal-only in every mode (section 1).
 _MODE_PRESETS: dict[ApprovalMode, dict[str, object]] = {
@@ -691,6 +734,13 @@ _ApprovalModeAction = Literal["startup", "tighten", "relax", "expire", "request"
 _ApprovalModeResult = Literal["applied", "denied", "noop"]
 
 
+def _validate_raise_on(value: frozenset[ImpactClass]) -> frozenset[ImpactClass]:
+    # Operators may add read or write, never drop send or high_impact (ADR-0013 §5).
+    if not value.issuperset(_EGRESS):
+        raise ValueError("raise_on must include send and high_impact")
+    return value
+
+
 class IntentSettings(_Model):
     """Operator settings for intent capture: the policy file's ``[intent]`` section (ADR-0013).
 
@@ -701,15 +751,9 @@ class IntentSettings(_Model):
     ttl_s: float = Field(default=43200.0, gt=0.0, le=604800.0)
     scope: Literal["latest_prompt", "session"] = "latest_prompt"
     host_match: Literal["exact", "subdomains"] = "exact"
-    raise_on: frozenset[ImpactClass] = frozenset({ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
+    raise_on: frozenset[ImpactClass] = _EGRESS
 
-    @field_validator("raise_on")
-    @classmethod
-    def _covers_egress(cls, value: frozenset[ImpactClass]) -> frozenset[ImpactClass]:
-        # Operators may add read or write, never drop send or high_impact (ADR-0013 §5).
-        if not {ImpactClass.SEND, ImpactClass.HIGH_IMPACT} <= value:
-            raise ValueError("raise_on must include send and high_impact")
-        return value
+    _covers_egress = field_validator("raise_on")(_validate_raise_on)
 
 
 class ProvenanceState(StrEnum):
@@ -727,15 +771,10 @@ class ProvenanceExemption(_Model):
 
 class ProvenanceSettings(_Model):
     capacity: Annotated[int, Field(strict=True, ge=1, le=16384)] = 4096
-    raise_on: frozenset[ImpactClass] = frozenset({ImpactClass.SEND, ImpactClass.HIGH_IMPACT})
+    raise_on: frozenset[ImpactClass] = _EGRESS
     exemptions: tuple[ProvenanceExemption, ...] = Field(default=(), max_length=256)
 
-    @field_validator("raise_on")
-    @classmethod
-    def _covers_egress(cls, value: frozenset[ImpactClass]) -> frozenset[ImpactClass]:
-        if not {ImpactClass.SEND, ImpactClass.HIGH_IMPACT} <= value:
-            raise ValueError("raise_on must include send and high_impact")
-        return value
+    _covers_egress = field_validator("raise_on")(_validate_raise_on)
 
 
 class ProvenanceEvidence(_Model):
@@ -754,6 +793,23 @@ class ProvenanceAssessment(_Model):
         if (self.state is ProvenanceState.OBSERVED) != bool(self.evidence):
             raise ValueError("inconsistent provenance evidence")
         return self
+
+
+class SecretEcho(_Model):
+    """An outgoing secret-shaped value that repeats one from a tool result (ADR-0022).
+
+    ``kind`` names the detector. It carries no value, digest or argument text. ``ledger_full``
+    marks a match made only because the ledger overflowed.
+    """
+
+    kind: NonEmptyStr
+    ledger_full: bool = False
+
+
+def _require_aware_datetime(value: datetime, message: str) -> datetime:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(message)
+    return value
 
 
 class ToolInspectionRecord(_Model):
@@ -775,9 +831,7 @@ class ToolInspectionRecord(_Model):
     @field_validator("recorded_at")
     @classmethod
     def _aware(cls, value: datetime) -> datetime:
-        if value.tzinfo is None or value.utcoffset() is None:
-            raise ValueError("recorded_at must be timezone-aware")
-        return value
+        return _require_aware_datetime(value, "recorded_at must be timezone-aware")
 
 
 class Reason(_Model):
@@ -791,6 +845,84 @@ class Reason(_Model):
     code: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")]
     message: NonEmptyStr
     rule_id: str | None = None
+    # ADR-0023: the policy argument a scope reason is about. An argument *name* written by the
+    # operator in the policy, never a value from a call or a tool.
+    argument: Annotated[str, Field(min_length=1, max_length=128)] | None = None
+
+
+class FlowSettings(_Model):
+    """The ``[defaults]`` flow settings the pipeline needs (ADR-0024 sections 2, 3 and 7).
+
+    ``untrusted_flow`` is the verdict for a free-text sink call after an untrusted source
+    (``off`` disables the layer). ``flow_sinks`` may be narrowed only to exactly
+    ``send`` + ``high_impact``. ``flow_reads = "untrusted_servers"`` also makes a free-text
+    ``read`` call to a server with ``trust = "untrusted"`` a sink.
+    """
+
+    untrusted_flow: Literal["escalate", "block", "off"] = "escalate"
+    flow_sinks: frozenset[ImpactClass] = _DEFAULT_TAINT_IMPACTS
+    flow_reads: Literal["untrusted_servers", "off"] = "untrusted_servers"
+
+    @field_validator("flow_sinks")
+    @classmethod
+    def _sinks(cls, value: frozenset[ImpactClass]) -> frozenset[ImpactClass]:
+        return _validate_sink_impacts(value, "flow_sinks")
+
+
+class FlowTaint(StrEnum):
+    """Whether a session has seen an untrusted source (ADR-0024 sections 1 and 5).
+
+    Every value except ``CLEAN`` taints. ``LOCAL``: this proxy delivered an untrusted result.
+    ``SESSION``: the shared marker says another proxy or a client hook did. ``UNKNOWN``: the
+    state could not be read; it taints (fail closed).
+    """
+
+    CLEAN = "clean"
+    LOCAL = "local"
+    SESSION = "session"
+    UNKNOWN = "unknown"
+
+
+class FlowSource(_Model):
+    """One untrusted source this proxy delivered, for the approval prompt. No content."""
+
+    server_id: NonEmptyStr
+    tool_name: NonEmptyStr
+    seen_at: datetime
+
+
+class FlowAssessment(_Model):
+    """``state`` and, for ``LOCAL``, the most recent sources (newest first, at most 8)."""
+
+    state: FlowTaint
+    sources: tuple[FlowSource, ...] = Field(default=(), max_length=8)
+
+
+class FlowEvidence(_Model):
+    """What a ``flow.untrusted_to_sink`` approval prompt shows besides the call (ADR-0024 §4).
+
+    ``free_text`` names the sink's top-level free-text arguments; they come from the agent's
+    call, so they are untrusted and the prompt marks and bounds them. ``named`` names its
+    ``[[rules.sensitive]]`` arguments (operator-written). Not part of the approval basis: the
+    arguments and reason codes already are, and source ages change on a retry.
+    """
+
+    assessment: FlowAssessment
+    free_text: tuple[Annotated[str, Field(max_length=4096)], ...] = Field(default=(), max_length=64)
+    named: tuple[Annotated[str, Field(max_length=128)], ...] = Field(default=(), max_length=64)
+
+
+class SensitiveValue(_Model):
+    """One sensitive argument value of a call that the static policy does not pin (ADR-0023).
+
+    ``forms`` are its normalised forms (:func:`mcp_security_proxy.core.scope.forms`), never
+    empty. It is covered by a named or pinned value whose ``canonical`` form is in ``forms``. Held
+    in memory for the scope check only: never logged, stored or put in a reason.
+    """
+
+    argument: Annotated[str, Field(min_length=1, max_length=128)]
+    kind: SensitiveKind
+    forms: tuple[NonEmptyStr, ...] = Field(min_length=1)
 
 
 class Decision(_Model):
@@ -860,9 +992,7 @@ class ContentDigest(_Model):
     def of_result(cls, result: ToolResult) -> ContentDigest | None:
         """Digest all text in a tool result, or ``None`` if it carries no text.
 
-        Text items are joined with a newline in their original order, so the digest identifies
-        exactly the text the agent would see. Non-text items (images, audio, links) contribute
-        nothing here; Phase 2 may extend this if their payloads need fingerprinting.
+        Items with a text value are joined with a newline in their original order.
         """
         texts = [item.text for item in result.items if item.text is not None]
         return cls.of_text("\n".join(texts)) if texts else None
@@ -899,9 +1029,9 @@ class SecurityEvent(_Model):
 
     Versioning rule (ADR-0004 section 6): adding an optional field does not change the schema
     version. Readers must come from the same release: older code rejects newer events, because
-    unknown fields are forbidden. Identity metadata
-    (``server_id``, ``tool_name``, ``session_id``) is retained as given, so it is free text that
-    originates from the server or client; the transport must validate and bound it (Phase 2).
+    unknown fields are forbidden. Identity metadata (``server_id``, ``tool_name``,
+    ``session_id``) is retained as given. The transport must validate and bound any such metadata
+    it accepts from a server or client.
     """
 
     schema_version: Literal[1] = 1
@@ -945,9 +1075,7 @@ class SecurityEvent(_Model):
     @field_validator("timestamp")
     @classmethod
     def _require_timezone(cls, value: datetime) -> datetime:
-        if value.tzinfo is None or value.utcoffset() is None:
-            raise ValueError("timestamp must be timezone-aware")
-        return value
+        return _require_aware_datetime(value, "timestamp must be timezone-aware")
 
     @model_validator(mode="after")
     def _approval_mode_fields(self) -> SecurityEvent:

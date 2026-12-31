@@ -86,25 +86,31 @@ _DIR_FD_ARGUMENTS = {
 }
 _ORIGINAL_OS_OPEN = os.open
 
-# Variables pointed at the temporary root. PATH, TEMP, TMP and TMPDIR are deliberately absent.
-ISOLATED_VARIABLES = (
-    "HOME",
-    "USERPROFILE",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-    "XDG_STATE_HOME",
-    "XDG_CACHE_HOME",
-    "CLAUDE_CONFIG_DIR",
-    "CODEX_HOME",
-    "GEMINI_CLI_HOME",
-    "GEMINI_CLI_SYSTEM_SETTINGS_PATH",
-    "GEMINI_CLI_SYSTEM_DEFAULTS_PATH",
-    "WIN_PD_OVERRIDE_APPDATA",
-    "WIN_PD_OVERRIDE_LOCAL_APPDATA",
-    "WIN_PD_OVERRIDE_COMMON_APPDATA",
-)
+# Variables pointed at the temporary root, each with its place under it. PATH, TEMP, TMP and
+# TMPDIR are deliberately absent.
+_ISOLATED_DIRECTORIES = {
+    "HOME": "home",
+    "USERPROFILE": "home",
+    "APPDATA": "appdata",
+    "LOCALAPPDATA": "localappdata",
+    "XDG_CONFIG_HOME": "xdg/config",
+    "XDG_DATA_HOME": "xdg/data",
+    "XDG_STATE_HOME": "xdg/state",
+    "XDG_CACHE_HOME": "xdg/cache",
+    "CLAUDE_CONFIG_DIR": "claude-config",
+    "CODEX_HOME": "codex-home",
+    "GEMINI_CLI_HOME": "gemini-home",
+    # platformdirs on Windows: without these it asks the known-folder API (see above).
+    "WIN_PD_OVERRIDE_APPDATA": "appdata",
+    "WIN_PD_OVERRIDE_LOCAL_APPDATA": "localappdata",
+    "WIN_PD_OVERRIDE_COMMON_APPDATA": "programdata",
+}
+# Files, not directories: only their parent is created.
+_ISOLATED_FILES = {
+    "GEMINI_CLI_SYSTEM_SETTINGS_PATH": "gemini-system/settings.json",
+    "GEMINI_CLI_SYSTEM_DEFAULTS_PATH": "gemini-system/system-defaults.json",
+}
+ISOLATED_VARIABLES = (*_ISOLATED_DIRECTORIES, *_ISOLATED_FILES)
 
 
 class RealClientConfigAccessError(RuntimeError):
@@ -393,31 +399,16 @@ def _audit_hook(event: str, args: tuple[object, ...]) -> None:
 
 def _isolate(root: Path) -> None:
     """Point every home and client variable at ``root`` and create the directories."""
-    home = root / "home"
-    directories = {
-        "HOME": home,
-        "USERPROFILE": home,
-        "APPDATA": root / "appdata",
-        "LOCALAPPDATA": root / "localappdata",
-        "XDG_CONFIG_HOME": root / "xdg" / "config",
-        "XDG_DATA_HOME": root / "xdg" / "data",
-        "XDG_STATE_HOME": root / "xdg" / "state",
-        "XDG_CACHE_HOME": root / "xdg" / "cache",
-        "CLAUDE_CONFIG_DIR": root / "claude-config",
-        "CODEX_HOME": root / "codex-home",
-        "GEMINI_CLI_HOME": root / "gemini-home",
-        # platformdirs on Windows: without these it asks the known-folder API (see above).
-        "WIN_PD_OVERRIDE_APPDATA": root / "appdata",
-        "WIN_PD_OVERRIDE_LOCAL_APPDATA": root / "localappdata",
-        "WIN_PD_OVERRIDE_COMMON_APPDATA": root / "programdata",
-    }
-    for name, directory in directories.items():
+    # A developer's own Claude Code session ID would link every proxy a test starts to one
+    # session (ADR-0013 section 4, ADR-0024 section 5). Tests that need a link set it themselves.
+    os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+    for name, relative in _ISOLATED_DIRECTORIES.items():
+        directory = root / relative
         directory.mkdir(parents=True, exist_ok=True)
         os.environ[name] = str(directory)
-    system = root / "gemini-system"
-    system.mkdir(parents=True, exist_ok=True)
-    os.environ["GEMINI_CLI_SYSTEM_SETTINGS_PATH"] = str(system / "settings.json")
-    os.environ["GEMINI_CLI_SYSTEM_DEFAULTS_PATH"] = str(system / "system-defaults.json")
+    for name, relative in _ISOLATED_FILES.items():
+        (root / relative).parent.mkdir(parents=True, exist_ok=True)
+        os.environ[name] = str(root / relative)
 
 
 def _install() -> None:

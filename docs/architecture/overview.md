@@ -1,21 +1,11 @@
 # Architecture overview
 
-> **Status:** Phase 1 implemented the transport-independent decision core (`core/`, `policy/`,
-> `telemetry/`, `pipeline.py`). Phase 2 added the MCP stdio transport (`transport/`), content
-> marking (`marking.py`) and the `run` and `policy validate` commands. Phase 3 is implemented
-> and merged as PR #49; its local guard (`guard/`), adaptive router (`router/`), guard pipeline
-> path and `guard` commands are present. Horizon Small and Wolf Small are `validated` under v1 for the pinned Windows
-> environment; PG2 22M remains a `candidate`, refused by ordinary loading (section 9).
-> A bounded real-model pilot made Wolf Small the provisional default
-> ([results](../guard.md#14-pilot-results)). Phase 4 approval, intent and provenance are present
-> and opt-in; corrected hosted CI, revised owner smoke and the final Astra review are complete.
-> Phase 4 is merged to `main` and closed (gate G4, 2026-11-29; [status](../traceability.md)).
-> Phase 5 (client configuration discovery and consented onboarding) is implemented and closed
-> at gate G5 (2026-11-30). See the [onboarding guide](../onboarding.md).
+> **Status, 2026-12-24:** Phases 0-5 are closed. Phase 6 (evaluation) is active and its code is not
+> on `main` yet. Current status per mechanism is in the [README](../../README.md#status).
 > Requirements come from [`../project-brief.md`](../project-brief.md); this document
 > describes how the code is meant to be organized to meet them.
 
-## 1. What exists (Phases 0–5 implementation; phase gates tracked separately)
+## 1. What exists
 
 | Path | Purpose |
 |---|---|
@@ -34,13 +24,16 @@
 | `tests/fixtures/servers/`, `tests/fixtures/policies/` | Phase 2: fixture MCP servers (benign, poisoned description, injected result, structured output, rug pull, crashy) and policies |
 | `src/mcp_security_proxy/guard/` | Phase 3: local prompt-injection guard ([ADR-0009](../decisions/0009-local-guard.md)): profiles and catalog, registry of deployment combinations, model files and download, `guard doctor` and `guard validate`, `LocalGuard` runtime (one worker thread, bounded queue), `StubGuard` for tests. `torch` and `transformers` are imported lazily, only when a model loads |
 | `src/mcp_security_proxy/router/` | Phase 3: `AdaptiveRouter`, the pure decision table and deterministic indicator detectors ([ADR-0008](../decisions/0008-adaptive-router.md)) |
-| `src/mcp_security_proxy/escalation/` | Phase 4: opt-in form and terminal approvers, authenticated local control endpoint, `approve` and `mode` commands ([ADR-0011](../decisions/0011-approval.md), [ADR-0012](../decisions/0012-terminal-approval.md)); tested Claude deployment requires the interim terminal-only settings below; owner merge/G4 remain open |
+| `src/mcp_security_proxy/escalation/` | Phase 4: opt-in form and terminal approvers, authenticated local control endpoint, `approve` and `mode` commands ([ADR-0011](../decisions/0011-approval.md), [ADR-0012](../decisions/0012-terminal-approval.md)); the tested Claude Code version needs the terminal-only settings below |
 | `src/mcp_security_proxy/intent/` | Phase 4: opt-in Claude Code prompt hook and local digest store/source; destination mismatches only raise protection ([ADR-0013](../decisions/0013-intent.md)); Codex compatibility is unverified |
 | `src/mcp_security_proxy/intent/provenance.py` | Opt-in per-proxy destination observation and first-local-observation evidence ([ADR-0014](../decisions/0014-destination-provenance.md)); cross-proxy and native-tool activity is outside coverage |
 | `src/mcp_security_proxy/policy/inspections.py` | Phase 3: `JsonInspectionStore`, persistent tool-metadata inspection records, separate from pins |
 | `src/mcp_security_proxy/pipeline.py`, `marking.py`, `transport/` | Phase 3 additions: guard path in `check_tools`/`check_call`/`check_result` (thresholds, session taint, result cache, inspection states); bounded candidate selection and notices; fixed guard responses |
 | `src/mcp_security_proxy/cli.py` | Phase 3 additions: `run --mode always|adaptive`, `run --inspections`, `guard download`, `guard doctor`, `guard validate` |
 | `src/mcp_security_proxy/clients/` | Phase 5: onboarding ([ADR-0016](../decisions/0016-onboarding.md), [guide](../onboarding.md)). Per-client adapters (`claude_code.py`, `claude_desktop.py`, `codex.py`, `gemini.py`) over `locations.py` (paths from an injected environment mapping, never `os.environ` or `Path.home()`), pure wrap and unwrap rules (`edit.py`), atomic writes and the run lock (`fileio.py`, `privatefs.py`), backups and the restore planner (`backup.py`), protected state (`state.py`), masking and escaping (`display.py`, `diff.py`), and the flows and terminal wiring (`flow.py`, `ui.py`, `status.py`). Imports only `core`; no process, socket or HTTP use |
+| `src/mcp_security_proxy/session.py` | Phase 6: builds one proxy session (policy, pins, guard, approver, intent, telemetry) for `run` and the evaluation |
+| `src/mcp_security_proxy/policy/review.py`, `review_ui.py` | Phase 6: reviewed tool descriptions and `tools review` ([ADR-0026](../decisions/0026-unreviewed-tool-descriptions.md)) |
+| `src/mcp_security_proxy/intent/taint.py`, `flow.py` | Phase 6: secret-value taint ([ADR-0022](../decisions/0022-outgoing-secret-taint.md)) and untrusted-flow tracking with a marker shared by a session's proxies ([ADR-0024](../decisions/0024-untrusted-flow-tracking.md)) |
 | `src/mcp_security_proxy/policy/starter.py` | Phase 5: renders the starter policy `protect` offers when none exists (no allow rules, `[approval] mode = "terminal-only"`) |
 | `src/mcp_security_proxy/telemetry/reader.py` | Phase 5: bounded, read-only reader of the event files behind `status` (IDs and reason codes only) |
 | `scripts/guard_pilot.py`, `scripts/guard_benchmark.py`, `scripts/phase3_pilot/`, `tests/fixtures/guard_pilot/` | Phase 3 (P3-04): pilot corpus, runner and latency/memory benchmark, outside the package and not proxy subcommands |
@@ -94,11 +87,11 @@ rendering. The downstream modern 2026-07-28 approval path and independently nego
 Complete bounded escaped terminal subject and provenance-evidence display, fresh single-use
 consent, one merged question/shared budget, policy authority, raise-only layers and fail-closed
 behavior remain required. An unavailable/incomplete/expired terminal path denies, with no
-clipped-form alternative. The [completed revised owner smoke](../research/phase-4/P4-00s-closeout.md#revised-required-owner-smoke-complete-2026-11-23)
+clipped-form alternative. The [completed revised owner smoke](../archive/research/phase-4/P4-00s-closeout.md#revised-required-owner-smoke-complete-2026-11-23)
 records screenshot-correlated complete terminal subject/provenance display and native named/unnamed
 hook outcomes. It distinguishes those owner observations from scripted native TTY behavior and
 CI denial/single-use checks; one terminal-approved execution alone is insufficient disclosure proof.
-The [corrected hosted matrix](../worklogs/phase-4/P4-final-matrix.md#2026-11-22-corrected-candidate-hosted-revalidation)
+The [corrected hosted matrix](../archive/worklogs/phase-4/P4-final-matrix.md#2026-11-22-corrected-candidate-hosted-revalidation)
 covers native Linux/Windows runtime behavior, not physical keyboard use or a second-login Linux probe.
 Other deployments require actual complete-rendering verification before form support is claimed.
 No later binary is presumed fixed. The extra terminal/retry is an interim cost; the intended

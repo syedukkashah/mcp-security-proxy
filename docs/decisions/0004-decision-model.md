@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-11-06)
 - **Deciders:** project owner; orchestrator
-- **Related:** [`../project-brief.md`](../project-brief.md) capabilities B, D, E and H; [`../architecture/overview.md`](../architecture/overview.md) sections 3 and 6; [ADR-0005](0005-policy-file-format.md); [`../plans/phase-1.md`](../plans/phase-1.md)
+- **Related:** [`../project-brief.md`](../project-brief.md) capabilities B, D, E and H; [`../architecture/overview.md`](../architecture/overview.md) sections 3 and 6; [ADR-0005](0005-policy-file-format.md); [`../plans/phase-1.md`](../archive/plans/phase-1.md)
 
 ## Context
 

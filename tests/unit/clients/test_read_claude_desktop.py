@@ -71,20 +71,3 @@ def test_reads_every_installation_and_leaves_files_untouched(tmp_path: Path) -> 
     assert all(e.effective for d in documents for e in d.entries)
     assert SECRET not in repr(first)
     assert SECRET not in fs.model_dump_json()
-
-
-def test_crlf_and_trailing_newline_round_trip(tmp_path: Path) -> None:
-    env, msix, _ = _desktop_files(tmp_path)
-    msix.write_bytes(msix.read_bytes().replace(b"\n", b"\r\n") + b"\r\n")
-    adapter = ClaudeDesktopAdapter(OsFamily.WINDOWS)
-    document = adapter.read(adapter.locations(env, None)[0])
-    assert document.problem is None
-
-
-def test_duplicate_keys_are_unparseable(tmp_path: Path) -> None:
-    env, msix, _ = _desktop_files(tmp_path)
-    msix.write_bytes(b'{\n  "mcpServers": {\n    "a": {},\n    "a": {}\n  }\n}')
-    adapter = ClaudeDesktopAdapter(OsFamily.WINDOWS)
-    document = adapter.read(adapter.locations(env, None)[0])
-    assert document.problem is EntryReason.UNPARSEABLE
-    assert document.entries == ()

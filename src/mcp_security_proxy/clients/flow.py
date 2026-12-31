@@ -45,6 +45,7 @@ from mcp_security_proxy.clients.diff import masked_diff
 from mcp_security_proxy.clients.display import (
     escape,
     escape_line,
+    lookalike_lines,
     masked_view,
     render_discover,
     render_entry,
@@ -328,11 +329,18 @@ def _load_state(ctx: FlowContext, out: Prompter) -> ProtectedState | None:
 # --- discover --------------------------------------------------------------------------------
 
 
+def _report_lookalikes(out: Prompter, scan: _Scan) -> None:
+    lines = lookalike_lines(entry.name for doc in scan.documents for entry in doc.entries)
+    if lines:
+        out.write("\n".join(lines) + "\n")
+
+
 def discover(ctx: FlowContext, out: Prompter) -> int:
     """List every configuration file and server entry, masked and escaped. Writes nothing."""
     state = _load_state(ctx, out)
     scan = _scan(ctx, state if state is not None else ProtectedState())
     out.write(render_discover(scan.documents))
+    _report_lookalikes(out, scan)
     _report_project_options(out, scan)
     _report_unreadable(out, scan)
     return EXIT_OK
@@ -365,10 +373,6 @@ class _FilePlan:
     # The documents (one per scope of this file) the plan was made from.
     documents: tuple[ConfigDocument, ...]
     choices: tuple[_Choice, ...]
-
-    @property
-    def base_sha(self) -> str:
-        return sha256_hex(self.base)
 
     @property
     def client(self) -> ClientId:
@@ -614,7 +618,7 @@ def protect(ctx: FlowContext, out: Prompter, *, dry_run: bool) -> int:
     if not out.confirm("Write these changes?"):
         _say(out, "Nothing was written.")
         return EXIT_OK
-    return _apply_protect(ctx, out, scan, plans, starter)
+    return _locked(ctx, out, lambda: _protect_locked(ctx, out, scan, plans, starter))
 
 
 def _write_starter_policy(ctx: FlowContext, out: Prompter, text: str) -> bool:
@@ -702,7 +706,7 @@ def _write_with_replan(
     attempt = 1
     while True:
         try:
-            write_config(plan.path, plan.base_sha, plan.new)
+            write_config(plan.path, sha256_hex(plan.base), plan.new)
             return plan, backup_id
         except ConfigChangedError:
             pass
@@ -774,17 +778,12 @@ def _new_records(
     return records, complete
 
 
-def _apply_protect(
-    ctx: FlowContext,
-    out: Prompter,
-    scan: _Scan,
-    plans: Sequence[_FilePlan],
-    starter: str | None,
-) -> int:
+def _locked(ctx: FlowContext, out: Prompter, apply: Callable[[], int]) -> int:
+    """Run ``apply`` holding the data directory's run lock; report why it cannot be held."""
     try:
         ensure_private_dir(ctx.data_root)
         with run_lock(ctx.data_root):
-            return _protect_locked(ctx, out, scan, plans, starter)
+            return apply()
     except LockHeldError as exc:
         _say(out, f"{_message(exc)}; nothing was changed.")
         return EXIT_FAILED
@@ -1294,22 +1293,9 @@ def restore(
         if not out.confirm("Write these changes?"):
             _say(out, "Nothing was written.")
             return EXIT_OK
-    status = _apply_restore(ctx, out, files)
+    status = _locked(ctx, out, lambda: _restore_locked(ctx, out, files))
     _policy_note(ctx, out)
     return EXIT_FAILED if failed else status
-
-
-def _apply_restore(ctx: FlowContext, out: Prompter, files: Sequence[_RestoreFile]) -> int:
-    try:
-        ensure_private_dir(ctx.data_root)
-        with run_lock(ctx.data_root):
-            return _restore_locked(ctx, out, files)
-    except LockHeldError as exc:
-        _say(out, f"{_message(exc)}; nothing was changed.")
-        return EXIT_FAILED
-    except PrivateFileError as exc:
-        _say(out, f"Cannot use the data directory {_path(ctx.data_root)}: {_message(exc)}")
-        return EXIT_FAILED
 
 
 def _restore_locked(ctx: FlowContext, out: Prompter, files: Sequence[_RestoreFile]) -> int:
@@ -1431,7 +1417,7 @@ def restore_whole_file(ctx: FlowContext, out: Prompter, *, backup_id: str, dry_r
     elif not files:
         _say(out, "Nothing was written.")
         return EXIT_FAILED if failed else EXIT_OK
-    status = _apply_restore(ctx, out, files)
+    status = _locked(ctx, out, lambda: _restore_locked(ctx, out, files))
     if status == EXIT_OK:
         for done in files:
             if done.changes:

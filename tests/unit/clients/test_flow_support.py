@@ -9,16 +9,17 @@ can read a real configuration even on a machine that has one.
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+from file_snapshots import snapshot as snapshot
 
 from mcp_security_proxy import cli
 from mcp_security_proxy.clients.claude_code import ClaudeCodeAdapter
 from mcp_security_proxy.clients.claude_desktop import ClaudeDesktopAdapter
 from mcp_security_proxy.clients.codex import CodexAdapter
-from mcp_security_proxy.clients.flow import FlowContext, PolicyHooks
+from mcp_security_proxy.clients.flow import FlowContext
 from mcp_security_proxy.clients.gemini import GeminiAdapter
 from mcp_security_proxy.clients.locations import OsFamily, current_os_family
 from mcp_security_proxy.clients.model import (
@@ -81,11 +82,6 @@ def desktop_family() -> OsFamily:
     return family if family is not OsFamily.LINUX else OsFamily.MACOS
 
 
-def policy_hooks() -> PolicyHooks:
-    """The real callbacks ``cli`` passes in (loader, starter renderer)."""
-    return cli._client_hooks().policy
-
-
 class Clock:
     """A clock that moves one second per call, so backups order deterministically."""
 
@@ -103,7 +99,6 @@ def make_context(
     project: Path,
     *,
     proxy: str | None = "",
-    clock: Clock | None = None,
 ) -> FlowContext:
     """A ``FlowContext`` over the fixture files under ``root``. ``proxy=""`` means the default."""
     family = current_os_family()
@@ -129,24 +124,15 @@ def make_context(
         data_root=root / "data" / "clients",
         policy_path=root / "config" / "policy.toml",
         find_proxy=lambda: proxy_path,
-        policy=policy_hooks(),
+        policy=cli._client_hooks().policy,
         tool_version=TOOL_VERSION,
         os_family=family,
-        now=clock or Clock(),
+        now=Clock(),
     )
 
 
 def proxy_command(root: Path) -> str:
     return str(root / "bin" / "mcp-security-proxy")
-
-
-def snapshot(root: Path) -> dict[Path, bytes]:
-    """Every file under ``root`` with its bytes."""
-    return {
-        Path(directory) / name: (Path(directory) / name).read_bytes()
-        for directory, _dirs, files in os.walk(root)
-        for name in files
-    }
 
 
 def entry(path: Path, *keys: str) -> object:
@@ -156,10 +142,3 @@ def entry(path: Path, *keys: str) -> object:
         assert isinstance(node, dict)
         node = node[key]
     return node
-
-
-def merged(*envs: Mapping[str, str]) -> dict[str, str]:
-    result: dict[str, str] = {}
-    for env in envs:
-        result.update(env)
-    return result

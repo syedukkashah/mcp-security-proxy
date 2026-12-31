@@ -110,7 +110,7 @@ async def test_non_yielding_late_upstream_result_cannot_bypass_release_deadline(
         mode=mode,
         guard=guard,
         guard_settings=GuardSettings(
-            request_deadline_s=0.05,
+            request_deadline_s=0.5,  # the first call must fit on a loaded machine
             delivery_margin_s=0,
             source_exemptions=(SourceExemption(server_id="fx"),) if kind == "exempt" else (),
         ),
@@ -126,7 +126,7 @@ async def test_non_yielding_late_upstream_result_cannot_bypass_release_deadline(
         async def late(*args, **kwargs):
             # A non-cooperative upstream can finish without an async cancellation checkpoint.
             # The pipeline must still reject its late result on every release path.
-            time.sleep(0.08)
+            time.sleep(0.6)
             return types.CallToolResult.model_validate({"content": upstream.content})
 
         monkeypatch.setattr(p.proxy.upstream, "call_tool", late)

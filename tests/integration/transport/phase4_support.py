@@ -33,6 +33,8 @@ runpy.run_module('mcp_security_proxy', run_name='__main__', alter_sys=True)
 POLICY = """
 version = 1
 [defaults]
+# Tests of other layers; the ADR-0024 flow layer is tested with adversarial-flow.toml.
+untrusted_flow = "off"
 unknown_tool = "block"
 changed_tool = "block"
 hint_raises_to = "escalate"
@@ -193,13 +195,20 @@ async def call(session: Any, name: str = "write_file", arguments: Any = None, **
     )
 
 
-async def retry(session: Any, pending: Any, name: str = "write_file", arguments: Any = None) -> Any:
+async def retry(
+    session: Any,
+    pending: Any,
+    name: str = "write_file",
+    arguments: Any = None,
+    *,
+    action: str = "accept",
+) -> Any:
     return await call(
         session,
         name,
         arguments,
         request_state=pending.request_state,
-        input_responses={next(iter(pending.input_requests)): answer(form_of(pending))},
+        input_responses={next(iter(pending.input_requests)): answer(form_of(pending), action)},
     )
 
 

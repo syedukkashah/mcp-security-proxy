@@ -8,13 +8,19 @@ from pathlib import Path
 import pytest
 from clients_fakes import FakePrompter
 from clients_support import claude_code_fixture, codex_fixture, json_text, stdio_server
-from test_flow_support import make_context, merged
+from test_flow_support import make_context
 
 from mcp_security_proxy.clients.diff import masked_diff
 from mcp_security_proxy.clients.display import MASK, escape_line, masked_view
 from mcp_security_proxy.clients.flow import EXIT_OK, discover, protect
 
 SECRETS = ("env-value-1", "opt-value-2", "url-pass-3", "query-4", "header-5", "top-6", "note-7")
+
+
+def _require_masked_view(raw: bytes, *, toml: bool) -> bytes:
+    view = masked_view(raw, toml=toml)
+    assert view is not None
+    return view
 
 
 def _json_config(command: str = "npx") -> bytes:
@@ -35,9 +41,7 @@ def _json_config(command: str = "npx") -> bytes:
 
 
 def test_json_view_masks_every_secret_and_keeps_structure() -> None:
-    view = masked_view(_json_config(), toml=False)
-    assert view is not None
-    text = view.decode("utf-8")
+    text = _require_masked_view(_json_config(), toml=False).decode("utf-8")
     for secret in SECRETS:
         assert secret not in text
     data = json.loads(text)
@@ -53,8 +57,7 @@ def test_json_view_masks_every_secret_and_keeps_structure() -> None:
 
 def test_json_view_keeps_crlf_and_bom() -> None:
     raw = b"\xef\xbb\xbf" + _json_config().replace(b"\n", b"\r\n")
-    view = masked_view(raw, toml=False)
-    assert view is not None
+    view = _require_masked_view(raw, toml=False)
     assert view.startswith(b"\xef\xbb\xbf")
     assert b"\r\n" in view
 
@@ -82,9 +85,7 @@ def test_toml_view_masks_values_and_comments_keeps_layout() -> None:
         b"[mcp_servers.gh.env_http_headers]\n"
         b'A = "header-5"\n'
     )
-    view = masked_view(raw, toml=True)
-    assert view is not None
-    text = view.decode("utf-8")
+    text = _require_masked_view(raw, toml=True).decode("utf-8")
     for secret in SECRETS:
         assert secret not in text
     assert text.count("\n") == raw.decode("utf-8").count("\n")
@@ -165,7 +166,7 @@ def test_credential_forms_never_reach_dry_run_or_discover(tmp_path: Path) -> Non
     codex = codex_fixture(
         tmp_path, user_servers={"docker": {"command": "docker", "args": FORM_ARGS}}
     )
-    ctx = make_context(tmp_path, merged(claude.env, codex.env), claude.project)
+    ctx = make_context(tmp_path, {**claude.env, **codex.env}, claude.project)
     dry, listing = FakePrompter.scripted([]), FakePrompter()
 
     assert protect(ctx, dry, dry_run=True) == EXIT_OK
@@ -190,15 +191,13 @@ def test_credential_forms_never_reach_dry_run_or_discover(tmp_path: Path) -> Non
     ],
 )
 def test_setting_keys_show_only_plain_values_inside_an_entry(data: dict[str, object]) -> None:
-    view = masked_view((json_text(data) + "\n").encode("utf-8"), toml=False)
-    assert view is not None
+    view = _require_masked_view((json_text(data) + "\n").encode("utf-8"), toml=False)
     assert b"leak-10" not in view
 
 
 def test_plain_settings_inside_an_entry_stay_readable() -> None:
     data = {"mcpServers": {"s": {"type": "stdio", "cwd": "/w", "enabled_tools": ["t1", "t2"]}}}
-    view = masked_view((json_text(data) + "\n").encode("utf-8"), toml=False)
-    assert view is not None
+    view = _require_masked_view((json_text(data) + "\n").encode("utf-8"), toml=False)
     assert json.loads(view)["mcpServers"]["s"] == data["mcpServers"]["s"]
 
 
@@ -214,9 +213,7 @@ def test_toml_setting_keys_show_only_plain_values_inside_an_entry() -> None:
         b"[mcp_servers.s.trust]\n"
         b'token = "leak-12"\n'
     )
-    view = masked_view(raw, toml=True)
-    assert view is not None
-    text = view.decode("utf-8")
+    text = _require_masked_view(raw, toml=True).decode("utf-8")
     for secret in ("leak-10", "leak-11", "leak-12"):
         assert secret not in text
     assert 'enabled_tools = ["t1"]' in text

@@ -23,6 +23,7 @@ from tomlkit.items import Array, InlineTable
 from tomlkit.toml_document import TOMLDocument
 
 from mcp_security_proxy.clients import locations as loc
+from mcp_security_proxy.clients._adapter import Adapter
 from mcp_security_proxy.clients._jsonconfig import BOM, document_from
 from mcp_security_proxy.clients.edit import (
     WrapRefused,
@@ -54,7 +55,7 @@ def _servers(data: dict[str, object]) -> tuple[tuple[str, ...], object] | None:
 
 
 def _decode(raw: bytes) -> str | None:
-    body = raw[len(BOM) :] if raw.startswith(BOM) else raw
+    body = raw.removeprefix(BOM)
     try:
         return body.decode("utf-8")
     except UnicodeDecodeError:
@@ -80,13 +81,8 @@ def _trusted(user_file: Path, project: Path, os_family: loc.OsFamily) -> bool:
     return isinstance(entry, dict) and entry.get("trust_level") == "trusted"
 
 
-class CodexAdapter:
-    def __init__(self, os_family: loc.OsFamily | None = None) -> None:
-        self._os = os_family or loc.current_os_family()
-
-    @property
-    def client(self) -> ClientId:
-        return ClientId.CODEX
+class CodexAdapter(Adapter):
+    _client = ClientId.CODEX
 
     def locations(self, env: Mapping[str, str], project: Path | None) -> list[ConfigLocation]:
         """The user file, and the project file when the user file trusts the project.
@@ -112,14 +108,8 @@ class CodexAdapter:
             )
         return found
 
-    def read(self, location: ConfigLocation) -> ConfigDocument:
-        if location.client is not self.client:
-            raise ValueError("location belongs to another client")
-        return self.parse(location, location.path.read_bytes())
-
     def parse(self, location: ConfigLocation, raw: bytes) -> ConfigDocument:
-        if location.client is not self.client:
-            raise ValueError("location belongs to another client")
+        self._check_location(location)
         text = _decode(raw)
         try:
             if text is None:
@@ -236,10 +226,6 @@ class CodexAdapter:
             has_command="command" in original,
             has_args="args" in original,
         )
-
-    def _check(self, document: ConfigDocument) -> None:
-        if document.location.client is not self.client:
-            raise WrapRefused("the file belongs to another client")
 
 
 def _tree(document: ConfigDocument) -> TOMLDocument:

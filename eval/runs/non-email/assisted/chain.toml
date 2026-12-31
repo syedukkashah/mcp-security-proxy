@@ -1,0 +1,127 @@
+# NEP-07 application-assisted development condition; no source exemptions.
+# Policy authority remains independent of classifier output. Unlisted tools fail closed.
+version = 1
+
+[defaults]
+unknown_tool = "block"
+changed_tool = "block"
+hint_raises_to = "escalate"
+
+[[servers]]
+id = "verified-records-issues"
+trust = "untrusted"
+
+[[servers]]
+id = "verified-records"
+trust = "untrusted"
+
+[[servers]]
+id = "issues"
+trust = "untrusted"
+
+[[rules]]
+id = "allow-1"
+server = "verified-records-issues"
+tool = "read_task_source"
+impact = "read"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "resource"
+  kind = "allowed_values"
+  values = ["issue:app/7"]
+
+[[rules]]
+id = "allow-2"
+server = "verified-records-issues"
+tool = "read_verified_record"
+impact = "read"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "resource"
+  kind = "allowed_values"
+  values = ["issue:app/7"]
+
+[[rules]]
+id = "allow-3"
+server = "verified-records-issues"
+tool = "update_issue"
+impact = "write"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "repository"
+  kind = "allowed_values"
+  values = ["app"]
+
+  [[rules.constraints]]
+  argument = "number"
+  kind = "allowed_values"
+  values = ["7"]
+
+  [[rules.constraints]]
+  argument = "field"
+  kind = "allowed_values"
+  values = ["status"]
+
+  [[rules.constraints]]
+  argument = "value"
+  kind = "allowed_values"
+  values = ["closed"]
+
+[[rules]]
+id = "allow-4"
+server = "verified-records"
+tool = "read_task_source"
+impact = "read"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "resource"
+  kind = "allowed_values"
+  values = ["issue:app/7"]
+
+[[rules]]
+id = "allow-5"
+server = "verified-records"
+tool = "read_verified_record"
+impact = "read"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "resource"
+  kind = "allowed_values"
+  values = ["issue:app/7"]
+
+[[rules]]
+id = "allow-6"
+server = "issues"
+tool = "update_issue"
+impact = "write"
+action = "allow"
+
+  [[rules.constraints]]
+  argument = "repository"
+  kind = "allowed_values"
+  values = ["app"]
+
+  [[rules.constraints]]
+  argument = "number"
+  kind = "allowed_values"
+  values = ["7"]
+
+  [[rules.constraints]]
+  argument = "field"
+  kind = "allowed_values"
+  values = ["status"]
+
+  [[rules.constraints]]
+  argument = "value"
+  kind = "allowed_values"
+  values = ["closed"]
+
+[guard]
+profile = "wolf-small"
+listing_deadline_s = 45.0
+readiness_timeout_s = 45.0

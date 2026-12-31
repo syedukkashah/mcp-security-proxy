@@ -32,10 +32,6 @@ verdicts = st.sampled_from(list(Verdict))
 impacts = st.sampled_from(list(ImpactClass))
 
 
-def _reason() -> Reason:
-    return Reason(code="test.reason", message="fixed test message")
-
-
 # ---------------------------------------------------------------- severity ordering
 
 

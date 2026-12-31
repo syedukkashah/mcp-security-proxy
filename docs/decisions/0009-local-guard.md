@@ -1,16 +1,16 @@
 # ADR-0009: Local prompt-injection guard and flagged-content handling
 
 - **Status:** Accepted (2026-11-16), by the owner, under the owner's Phase 3 approval (plan
-  revision 3, 2026-11-15; [approval record](../plans/phase-3.md#approval-record-and-status)),
+  revision 3, 2026-11-15; [approval record](../archive/plans/phase-3.md#approval-record-and-status)),
   including the 2026-11-16 P3-09 amendment (window coverage;
   [amendment](#amendment-2026-11-16-p3-09-window-coverage)), whose design call the owner signed
   off. Proposed 2026-11-14 (revision 3).
 - **Deciders:** project owner; orchestrator
 - **Related:** [`../project-brief.md`](../project-brief.md) §3 C (C1–C6), D3, E3, §5;
-  [S2](../research/S2-prompt-guard-2.md); [S3](../research/S3-client-capabilities.md);
+  [S2](../archive/research/S2-prompt-guard-2.md); [S3](../archive/research/S3-client-capabilities.md);
   [ADR-0004](0004-decision-model.md); [ADR-0006](0006-mcp-transport-surface.md) §5;
   [ADR-0007](0007-content-marking.md); [ADR-0008](0008-adaptive-router.md);
-  [`../plans/phase-3.md`](../plans/phase-3.md) §3–§4 (rationale, limits and tests for each point)
+  [`../plans/phase-3.md`](../archive/plans/phase-3.md) §3–§4 (rationale, limits and tests for each point)
 
 ## Context
 
@@ -97,7 +97,7 @@ and runtimes vary; no CPU latency figures exist; client timeouts are outside the
 
 Design call by Claude Fable 5.2 (AGENTS.md rule 11), signed off by the owner on 2026-11-16, all
 six decisions ([design](../research/phase-3/P3-09-window-coverage-design.md);
-[plan approval record](../plans/phase-3.md#approval-record-and-status)). No point is reversed.
+[plan approval record](../archive/plans/phase-3.md#approval-record-and-status)). No point is reversed.
 
 **Cause.** The pipeline sends the strings of one candidate (one descriptor, or one category of
 one result) and the character budgets assume one continuous document, but the guard treated

@@ -44,8 +44,8 @@ integration for programmers new to proxies. Revisit after complete rendering is 
 verified or separately approved UI work; no desktop integration is implemented or promised here.
 Other deployments may use source form support only after actual complete rendering is verified.
 A newer binary or advertised form capability alone is insufficient, and no `clientInfo`
-version guard is provided. See the [compatibility worklog](worklogs/phase-4/P4-display-compatibility.md)
-for the original display failure and the [completed revised owner smoke](research/phase-4/P4-00s-closeout.md#revised-required-owner-smoke-complete-2026-11-23)
+version guard is provided. See the [compatibility worklog](archive/worklogs/phase-4/P4-display-compatibility.md)
+for the original display failure and the [completed revised owner smoke](archive/research/phase-4/P4-00s-closeout.md#revised-required-owner-smoke-complete-2026-11-23)
 for the subsequent terminal disclosure and acceptance evidence, with its native, scripted and CI limits.
 
 ## Opt in with policy
@@ -113,6 +113,24 @@ cancelled, malformed, stale or unsupported answers block. A single approval cove
 call subject and is consumed once. Before dispatch the proxy rechecks policy, intent, pinning,
 taint and the approval basis; a changed basis blocks as stale. No approval can override a
 policy block or failed audit.
+
+## Sensitive values outside your request (ADR-0023)
+
+A rule can mark arguments as sensitive (`[[rules.sensitive]]`, for example a recipient). When the
+call carries such a value that your request or the policy does not name, the call escalates and
+the question lists one `Out of scope: <argument>` line per argument. Nothing else about the
+text varies: the value itself appears only in the arguments section.
+
+- **Terminal only.** An agent client can answer an in-chat form, so this question is never
+  shown there, whatever `in_chat` says. Approve it with `mcp-security-proxy approve`. With the
+  terminal off, or no `[approval]` section, the call blocks.
+- **No captured request.** Without the hook, an unsupported client or an expired capture, every
+  sensitive value is out of scope when `defaults.unnamed_sensitive = "escalate"` (the default).
+  `"allow"` is a convenience switch that skips the check in that case only.
+- **Unchanged rules.** The check only raises a verdict. A call already blocked, or run in mode
+  `none`, is not checked, and the fresh re-check before dispatch repeats it.
+- **Validation.** `policy validate` warns when a rule declares sensitive arguments and there
+  is no `[approval]` section, because every such escalation then blocks.
 
 ## Approve from a terminal
 

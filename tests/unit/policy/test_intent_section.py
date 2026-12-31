@@ -17,6 +17,9 @@ def test_empty_section_takes_the_defaults() -> None:
     assert config.intent == IntentSettings()
     assert config.intent is not None
     assert config.intent.ttl_s == 43200.0
+    assert config.intent.scope == "latest_prompt"
+    assert config.intent.host_match == "exact"
+    assert config.intent.raise_on == {ImpactClass.SEND, ImpactClass.HIGH_IMPACT}
 
 
 @pytest.mark.parametrize("value", ["3600", "1.5", "604800"])
@@ -42,14 +45,6 @@ def test_unknown_key_is_rejected_without_echoing_values() -> None:
 def test_section_must_be_a_table() -> None:
     with pytest.raises(PolicyError, match="intent"):
         parse_policy("version = 1\nintent = 5\n")
-
-
-def test_new_fields_default_to_the_secure_choices() -> None:
-    config = parse_policy("version = 1\n[intent]\n")
-    assert config.intent is not None
-    assert config.intent.scope == "latest_prompt"
-    assert config.intent.host_match == "exact"
-    assert config.intent.raise_on == {ImpactClass.SEND, ImpactClass.HIGH_IMPACT}
 
 
 def test_all_fields_parse() -> None:

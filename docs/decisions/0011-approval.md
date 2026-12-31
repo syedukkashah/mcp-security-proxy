@@ -7,7 +7,7 @@
 - **P4-00e owner decisions (2026-11-20):** runtime weakening denied by default with opt-in `runtime_downgrade = "confirm"` (same-user limit accepted only by that opt-in); 5-minute lease (30-900 s) back to the preceding stronger state; three modes with startup `mode` and explicit-field overrides; `mode` command and `m` key; revision-based invalidation; fixed control events with audit failure latching dispatch closed.
 - **Revised:** Revised 2026-11-20 by the P4-00d design session.
   These revisions remain proposed; changes to approved plan choices need owner sign-off.
-  Options, rationale and worker deltas: [P4-00d](../research/phase-4/P4-00d-design-decisions.md).
+  Options, rationale and worker deltas: [P4-00d](../archive/research/phase-4/P4-00d-design-decisions.md).
 - **Owner decisions (2026-11-20):** accepted `terminal_only = ["send", "high_impact"]` as the
   default, `oversize = "deny"` replacing `"truncate"`, user-only Windows access with no weak
   fallback (ADR-0012), the provisional numbers, and the look-alike-free alphabet (§6).
@@ -15,13 +15,13 @@
   tool's own interface or a keyboard binding), not editing several policy lines. The recipe
   table was the interim answer; proposed §§1a-1d now supply P4-00e for owner review.
 - **Revised:** Revised 2026-11-20 by P4-00e. Runtime modes below were accepted by the owner on 2026-11-20.
-  [Options, implementation handoff and owner questions](../research/phase-4/P4-00e-mode-switching.md).
+  [Options, implementation handoff and owner questions](../archive/research/phase-4/P4-00e-mode-switching.md).
 - **Deciders:** project owner; orchestrator
 - **Related:** [`../project-brief.md`](../project-brief.md) §3 E (E1-E3), §5;
   [ADR-0004](0004-decision-model.md) §3, §4, §7; [ADR-0006](0006-mcp-transport-surface.md) §1,
   §5, §8; [ADR-0009](0009-local-guard.md) (session taint); [ADR-0012](0012-terminal-approval.md);
-  [ADR-0013](0013-intent.md); [`../plans/phase-4.md`](../plans/phase-4.md);
-  [P4-00 SDK evidence](../research/phase-4/P4-00-elicitation-sdk-evidence.md)
+  [ADR-0013](0013-intent.md); [`../plans/phase-4.md`](../archive/plans/phase-4.md);
+  [P4-00 SDK evidence](../archive/research/phase-4/P4-00-elicitation-sdk-evidence.md)
 
 ## Context
 
@@ -184,7 +184,7 @@ Pending replies invalidated before delivery become ordinary stale blocks, not fr
 ### 1d. Audit (P4-00e, proposed)
 
 Add `EventType.APPROVAL_MODE_CONTROL = "approval_mode_control"` and fixed optional mode
-metadata as specified in the [P4-00e contract table](../research/phase-4/P4-00e-mode-switching.md#core-and-worker-handoff).
+metadata as specified in the [P4-00e contract table](../archive/research/phase-4/P4-00e-mode-switching.md#core-and-worker-handoff).
 Record startup effective settings, applied/denied/no-op mode requests and expiry, using the
 existing configured server/proxy session identifiers, no tool name, layer `escalation`.
 For this control event only, ALLOW means the control request was accepted and BLOCK means
@@ -384,7 +384,7 @@ remembered: there is no "always allow" and no approval that covers more than one
 
 A correct code proves that the client returned the code, not that a person typed it. A Claude
 Code `Elicitation` hook or a Codex reviewer can read the message and answer.
-[S3 X3](../research/S3-client-capabilities.md#x3-mcp-elicitation), source inspection of
+[S3 X3](../archive/research/S3-client-capabilities.md#x3-mcp-elicitation), source inspection of
 Codex 0.163.0, qualifies the earlier blanket claim about `never`: non-empty forms may surface
 under full access when a runtime flag is enabled; otherwise they decline. This session ran
 no client, and current Codex behaviour is unverified. S3 reports no Gemini CLI form support.

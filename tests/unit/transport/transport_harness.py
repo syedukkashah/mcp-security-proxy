@@ -41,6 +41,7 @@ from mcp_security_proxy.core import (
     ContentCategory,
     DecisionContext,
     DefenseMode,
+    EventType,
     Guard,
     GuardSettings,
     GuardThresholds,
@@ -162,8 +163,36 @@ def default_policy(root: Path) -> PolicyEngine:
             "action": "escalate",
         }
     )
-    config = PolicyConfig.model_validate({"version": 1, "rules": rules})
+    # Fixed to the pre-ADR-0026 behaviour these transport tests were written against;
+    # tests/unit/transport/test_transport_review.py covers the new defaults.
+    defaults = {"unknown_tool": "escalate", "unreviewed_description": "forward"}
+    servers = [{"id": "fx", "trust": "untrusted", "descriptions": "server"}]
+    config = PolicyConfig.model_validate(
+        {"version": 1, "rules": rules, "defaults": defaults, "servers": servers}
+    )
     return PolicyEngine(config, root=root)
+
+
+def allow_policy(root: Path, impacts: dict[str, str], *, blocked: str = "") -> PolicyEngine:
+    """Build an allow rule for each supplied fixture tool and impact; ``blocked`` is blocked."""
+    return PolicyEngine(
+        PolicyConfig.model_validate(
+            {
+                "version": 1,
+                "rules": [
+                    {
+                        "id": f"allow-{name}",
+                        "server": SERVER_ID,
+                        "tool": name,
+                        "impact": impact,
+                        "action": "block" if name == blocked else "allow",
+                    }
+                    for name, impact in impacts.items()
+                ],
+            }
+        ),
+        root=root,
+    )
 
 
 class FixtureUpstream:
@@ -390,11 +419,8 @@ class Proxied:
         return "\n".join(event.model_dump_json() for event in self.events)
 
 
-async def connect_client(session: ClientSession, era: Era) -> None:
-    if era == "modern":
-        await session.discover()
-    else:
-        await session.initialize()
+def tools_checked(proxy: Proxied) -> list[SecurityEvent]:
+    return [event for event in proxy.events if event.event_type is EventType.TOOLS_CHECKED]
 
 
 @asynccontextmanager
@@ -408,7 +434,6 @@ async def proxied(
     startup_timeout: float = 5.0,
     policy: PolicyEngine | None = None,
     pins_path: Path | None = None,
-    initialize: bool = True,
     guard: Guard | None = None,
     guard_settings: GuardSettings | None = None,
     approver: Approver | None = None,
@@ -465,8 +490,10 @@ async def proxied(
                 handle = Proxied(
                     session=session, proxy=proxy, sink=sink, notifications=notifications
                 )
-                if initialize:
-                    await connect_client(session, client_era)
+                if client_era == "modern":
+                    await session.discover()
+                else:
+                    await session.initialize()
                 yield handle
         assert handle is not None
         handle.exit_code = exit_code[0] if exit_code else None
@@ -475,6 +502,19 @@ async def proxied(
 def dump(model: Any) -> dict[str, Any]:
     result: dict[str, Any] = json.loads(model.model_dump_json(by_alias=True, exclude_none=True))
     return result
+
+
+def content_text(content: object) -> str:
+    assert isinstance(content, types.TextContent), (
+        f"expected TextContent, got {type(content).__name__}"
+    )
+    return content.text
+
+
+async def wait_until(condition: Callable[[], bool]) -> None:
+    with anyio.fail_after(5):
+        while not condition():
+            await anyio.sleep(0.01)
 
 
 def predicate(**fields: Any) -> Callable[[SecurityEvent], bool]:

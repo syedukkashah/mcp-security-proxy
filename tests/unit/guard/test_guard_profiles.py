@@ -42,16 +42,11 @@ def test_three_candidate_profiles() -> None:
     assert set(PROFILES) == {"pg2-22m", "horizon-small", "wolf-small"}
 
 
-@pytest.mark.parametrize(
-    ("profile_id", "malicious_label"),
-    [("horizon-small", "INJECTION"), ("wolf-small", "INJECTION")],
-)
-def test_malicious_index_points_at_the_injection_label(
-    profile_id: str, malicious_label: str
-) -> None:
+@pytest.mark.parametrize("profile_id", ["horizon-small", "wolf-small"])
+def test_malicious_index_points_at_the_injection_label(profile_id: str) -> None:
     profile = PROFILES[profile_id]
     assert profile.labels is not None
-    assert profile.labels[profile.malicious_index] == malicious_label
+    assert profile.labels[profile.malicious_index] == "INJECTION"
     assert profile.num_labels == 2
 
 

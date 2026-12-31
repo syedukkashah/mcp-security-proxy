@@ -33,13 +33,15 @@ from pathlib import Path
 from typing import Protocol
 
 from mcp_security_proxy.clients._jsonconfig import is_wrapped, project_wrap_problems
-from mcp_security_proxy.clients.display import escape, escape_line
+from mcp_security_proxy.clients.display import escape, escape_line, lookalike_lines
 from mcp_security_proxy.clients.edit import current_entry_digest, entry_body, is_already_wrapped
 from mcp_security_proxy.clients.flow import (
     EXIT_FAILED,
     EXIT_OK,
     PROJECT_OPTIONS_LABEL,
     FlowContext,
+    _path,
+    _say,
     locate_record,
     read_client,
 )
@@ -151,14 +153,6 @@ class _File:
     document: ConfigDocument | None = None
     problem: str | None = None
     records: list[ProtectedRecord] = field(default_factory=list)
-
-
-def _say(out: Prompter, text: str = "") -> None:
-    out.write(text + "\n")
-
-
-def _path(path: Path) -> str:
-    return escape(str(path))
 
 
 # --- reading ---------------------------------------------------------------------------------
@@ -321,6 +315,9 @@ def _files_section(ctx: FlowContext, out: Prompter, state: ProtectedState) -> No
     for file in files:
         for line in _file_block(file, state):
             _say(out, line)
+    names = (e.name for f in files if f.document is not None for e in f.document.entries)
+    for line in lookalike_lines(names):
+        _say(out, line)
 
 
 # --- policy ------------------------------------------------------------------------------------

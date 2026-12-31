@@ -2,7 +2,7 @@
 
 - **Status:** Accepted for implementation, 2026-11-21; reaffirmed 2026-11-22.
 - **Deciders:** project owner; orchestrator.
-- **Related:** [ADR-0008](0008-adaptive-router.md), [ADR-0011](0011-approval.md), [ADR-0012](0012-terminal-approval.md), [ADR-0013](0013-intent.md), [P4-07 proposal](../plans/phase-4-provenance-final-proposal.md).
+- **Related:** [ADR-0008](0008-adaptive-router.md), [ADR-0011](0011-approval.md), [ADR-0012](0012-terminal-approval.md), [ADR-0013](0013-intent.md), [P4-07 proposal](../archive/plans/phase-4-provenance-final-proposal.md).
 
 ## Context
 

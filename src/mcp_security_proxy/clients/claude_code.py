@@ -13,20 +13,17 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from mcp_security_proxy.clients import locations as loc
+from mcp_security_proxy.clients._adapter import JsonAdapter
 from mcp_security_proxy.clients._jsonconfig import (
     mark_shadowed,
     parse_json_document,
     top_level_servers,
 )
-from mcp_security_proxy.clients.edit import WrapRefused, unwrap_json, wrap_json
 from mcp_security_proxy.clients.model import (
     ClientId,
     ConfigDocument,
     ConfigLocation,
-    ProtectedRecord,
     Scope,
-    ServerEntry,
-    WrapSpec,
 )
 
 __all__ = ["ClaudeCodeAdapter", "project_key"]
@@ -51,13 +48,8 @@ def _find_project(projects: dict[str, object], key: str, os_family: loc.OsFamily
     return matches[0] if len(matches) == 1 else None
 
 
-class ClaudeCodeAdapter:
-    def __init__(self, os_family: loc.OsFamily | None = None) -> None:
-        self._os = os_family or loc.current_os_family()
-
-    @property
-    def client(self) -> ClientId:
-        return ClientId.CLAUDE_CODE
+class ClaudeCodeAdapter(JsonAdapter):
+    _client = ClientId.CLAUDE_CODE
 
     def locations(self, env: Mapping[str, str], project: Path | None) -> list[ConfigLocation]:
         project = loc.project_root(project)
@@ -86,14 +78,8 @@ class ClaudeCodeAdapter:
             writable=scope in _RANK,
         )
 
-    def read(self, location: ConfigLocation) -> ConfigDocument:
-        if location.client is not self.client:
-            raise ValueError("location belongs to another client")
-        return self.parse(location, location.path.read_bytes())
-
     def parse(self, location: ConfigLocation, raw: bytes) -> ConfigDocument:
-        if location.client is not self.client:
-            raise ValueError("location belongs to another client")
+        self._check_location(location)
         if location.scope is not Scope.LOCAL:
             return parse_json_document(self.client, location, raw, top_level_servers)
         if location.project_root is None:  # ConfigLocation already rejects this
@@ -120,15 +106,3 @@ class ClaudeCodeAdapter:
 
     def resolve(self, documents: Sequence[ConfigDocument]) -> list[ConfigDocument]:
         return mark_shadowed(documents, lambda document: _RANK.get(document.location.scope))
-
-    def wrap(self, document: ConfigDocument, entry: ServerEntry, spec: WrapSpec) -> bytes:
-        self._check(document)
-        return wrap_json(document, entry, spec, self._os)
-
-    def unwrap(self, document: ConfigDocument, record: ProtectedRecord) -> bytes:
-        self._check(document)
-        return unwrap_json(document, record)
-
-    def _check(self, document: ConfigDocument) -> None:
-        if document.location.client is not self.client:
-            raise WrapRefused("the file belongs to another client")

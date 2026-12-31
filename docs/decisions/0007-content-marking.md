@@ -4,7 +4,7 @@
 - **Deciders:** project owner; orchestrator
 - **Related:** [`../project-brief.md`](../project-brief.md) H2 ("lightweight deterministic
   controls and content marking"); [ADR-0006](0006-mcp-transport-surface.md);
-  [`../plans/phase-2.md`](../plans/phase-2.md)
+  [`../plans/phase-2.md`](../archive/plans/phase-2.md)
 
 ## Context
 

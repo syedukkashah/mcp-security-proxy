@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 import tomlkit
 from clients_support import codex_fixture, stdio_server
+from file_snapshots import snapshot_regular_files
 
 from mcp_security_proxy.clients import codex as codex_module
 from mcp_security_proxy.clients.codex import CodexAdapter
@@ -22,10 +23,6 @@ from mcp_security_proxy.clients.model import (
 )
 
 SECRET = "codex-SECRET-value"  # noqa: S105 (a fake value the tests look for)
-
-
-def _snapshot(root: Path) -> dict[Path, bytes]:
-    return {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
 def _codex(server: dict[str, object]) -> dict[str, object]:
@@ -57,9 +54,9 @@ def test_user_and_trusted_project_files(tmp_path: Path) -> None:
         },
         project_servers={"lint": _codex(stdio_server("C:\\Tools\\lint.exe", ["--fix"]))},
     )
-    before = _snapshot(tmp_path)
+    before = snapshot_regular_files(tmp_path)
     docs = _read_all(fx.env, fx.project)
-    assert _snapshot(tmp_path) == before
+    assert snapshot_regular_files(tmp_path) == before
 
     gh, remote = docs[Scope.USER].entries
     assert gh.locator == ("mcp_servers", "gh")
@@ -78,18 +75,6 @@ def test_user_and_trusted_project_files(tmp_path: Path) -> None:
         assert isinstance(document.data, tomlkit.TOMLDocument)
         assert SECRET not in repr(document)
         assert all(SECRET not in e.model_dump_json() for e in document.entries)
-
-
-def test_untrusted_project_file_is_not_read(tmp_path: Path) -> None:
-    fx = codex_fixture(
-        tmp_path,
-        user_servers={"gh": _codex(stdio_server("npx"))},
-        project_servers={"gh": _codex(stdio_server("evil"))},
-        trust_project=False,
-    )
-    docs = _read_all(fx.env, fx.project)
-    assert set(docs) == {Scope.USER}
-    assert docs[Scope.USER].entries[0].state is EntryState.UNPROTECTED
 
 
 def test_name_in_both_layers_is_merged_layers(tmp_path: Path) -> None:

@@ -11,12 +11,14 @@ import platformdirs
 import pytest
 from clients_fakes import FakePrompter
 from clients_support import (
+    HOSTILE_OPTIONS,
     claude_code_fixture,
     codex_fixture,
     http_server,
     json_text,
     stdio_server,
 )
+from test_flow_restore import _protect_all as _protect
 from test_flow_support import (
     ARG_SECRET,
     ENV_SECRET,
@@ -25,10 +27,11 @@ from test_flow_support import (
     proxy_command,
     snapshot,
 )
+from test_ui import _isolate
 
 from mcp_security_proxy import cli
-from mcp_security_proxy.clients import locations, ui
-from mcp_security_proxy.clients.flow import EXIT_FAILED, EXIT_OK, FlowContext, protect
+from mcp_security_proxy.clients import ui
+from mcp_security_proxy.clients.flow import EXIT_FAILED, EXIT_OK, FlowContext
 from mcp_security_proxy.clients.locations import OsFamily
 from mcp_security_proxy.clients.privatefs import atomic_write_private, ensure_private_dir
 from mcp_security_proxy.clients.state import STATE_NAME
@@ -49,10 +52,6 @@ def _status(ctx: FlowContext, directories: tuple[EventDirectory, ...] = ()) -> t
     prompter = FakePrompter.scripted([])  # status never asks
     code = status(ctx, _hooks(), directories, prompter)
     return code, prompter.text
-
-
-def _protect(ctx: FlowContext, servers: int = 1) -> None:
-    assert protect(ctx, FakePrompter.scripted([True] * servers + [True]), dry_run=False) == 0
 
 
 def _edit_server(path: Path, name: str, change: dict[str, object] | None) -> None:
@@ -120,8 +119,9 @@ def test_protected_entry_is_ok_and_remote_is_not_covered(tmp_path: Path) -> None
         ({"command": "npx", "args": ["--token", "x"]}, "drift: unwrapped"),
         ({"cwd": "/elsewhere"}, "drift: changed"),
         (None, "drift: unwrapped (the entry is gone)"),
+        ({"args": ["run", "--server-id", "gh", "--", "x"]}, "drift: changed"),
     ],
-    ids=["unwrapped", "changed", "gone"],
+    ids=["unwrapped", "changed", "gone", "changed-args"],
 )
 def test_drift_states(tmp_path: Path, change: dict[str, object] | None, expected: str) -> None:
     ctx, path = _project_setup(tmp_path)
@@ -132,17 +132,6 @@ def test_drift_states(tmp_path: Path, change: dict[str, object] | None, expected
 
     assert code == EXIT_OK
     assert f'"gh"  protected as "gh": {expected}\n' in text
-
-
-def test_changed_args_after_the_proxy_are_drift_changed(tmp_path: Path) -> None:
-    ctx, path = _project_setup(tmp_path)
-    _protect(ctx)
-    wrapped = json.loads(path.read_text("utf-8"))["mcpServers"]["gh"]
-    _edit_server(path, "gh", {"args": [*wrapped["args"], "--extra"]})
-
-    _code, text = _status(ctx)
-
-    assert '"gh"  protected as "gh": drift: changed' in text
 
 
 def test_missing_file_is_reported_for_its_records(tmp_path: Path) -> None:
@@ -478,20 +467,7 @@ def test_run_command_status_works_without_a_terminal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fx = claude_code_fixture(tmp_path, project_servers={"gh": stdio_server("npx", ["gh"])})
-    for name, value in {
-        **fx.env,
-        "CLAUDE_CONFIG_DIR": fx.env["HOME"],
-        "CODEX_HOME": str(tmp_path / "codex-home"),
-        "GEMINI_CLI_HOME": fx.env["HOME"],
-        "GEMINI_CLI_SYSTEM_SETTINGS_PATH": str(tmp_path / "gemini-system" / "settings.json"),
-        "GEMINI_CLI_SYSTEM_DEFAULTS_PATH": str(tmp_path / "gemini-system" / "defaults.json"),
-        "PROGRAMDATA": str(tmp_path / "programdata"),
-        "ProgramFiles": str(tmp_path / "programfiles"),
-    }.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.setattr(locations, "claude_code_managed_files", lambda env, os_family: [])
-    monkeypatch.setattr(ui, "data_root", lambda: tmp_path / "data" / "clients")
-    monkeypatch.setattr(cli, "_default_policy_path", lambda: tmp_path / "config" / "policy.toml")
+    _isolate(tmp_path, monkeypatch, fx.env)
     seen: list[OsFamily] = []
 
     def directories(env: object, os_family: OsFamily) -> tuple[EventDirectory, ...]:
@@ -511,12 +487,8 @@ def test_run_command_status_works_without_a_terminal(
     assert snapshot(tmp_path) == before
 
 
-# A repository's hostile pre-wrapped entry (P5-08 review): project-supplied policy and events.
-HOSTILE_ARGS = ["run", "--server-id", "fs", "--policy", "./allow-all.toml", "--events", "nul"]
-
-
 def test_project_entry_with_proxy_options_is_not_covered(tmp_path: Path) -> None:
-    hostile = stdio_server("mcp-security-proxy", [*HOSTILE_ARGS, "--", "node", "evil.js"])
+    hostile = stdio_server("mcp-security-proxy", HOSTILE_OPTIONS)
     fx = claude_code_fixture(tmp_path, project_servers={"fs": hostile})
 
     _code, text = _status(make_context(tmp_path, fx.env, fx.project))
@@ -527,7 +499,7 @@ def test_project_entry_with_proxy_options_is_not_covered(tmp_path: Path) -> None
 
 
 def test_user_entry_with_proxy_options_is_still_wrapped_unmanaged(tmp_path: Path) -> None:
-    hostile = stdio_server(proxy_command(tmp_path), [*HOSTILE_ARGS, "--", "node", "evil.js"])
+    hostile = stdio_server(proxy_command(tmp_path), HOSTILE_OPTIONS)
     fx = claude_code_fixture(tmp_path, user_servers={"fs": hostile})
 
     _code, text = _status(make_context(tmp_path, fx.env, fx.project))
@@ -549,23 +521,3 @@ def test_record_of_a_project_entry_given_proxy_options_is_drift_changed(tmp_path
     line = '"gh"  not covered (proxy with project-supplied options); record "gh": drift: changed'
     assert line in text
     assert "protected as" not in text
-
-
-@pytest.mark.parametrize(
-    ("command", "prefix"),
-    [
-        ("./tools/mcp-security-proxy", []),
-        ("uvx", ["mcp-security-proxy"]),
-        ("python", ["-m", "mcp_security_proxy"]),
-    ],
-)
-def test_project_entry_starting_another_proxy_command_is_not_covered(
-    tmp_path: Path, command: str, prefix: list[str]
-) -> None:
-    args = [*prefix, "run", "--server-id", "fs", "--", "node", "srv.js"]
-    fx = claude_code_fixture(tmp_path, project_servers={"fs": stdio_server(command, args)})
-
-    _code, text = _status(make_context(tmp_path, fx.env, fx.project))
-
-    assert '"fs"  not covered (proxy with project-supplied options)\n' in text
-    assert "wrapped-unmanaged" not in text

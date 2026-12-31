@@ -19,12 +19,12 @@ import os
 import tempfile
 from contextlib import suppress
 from pathlib import Path
-from typing import Literal
 
 import platformdirs
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from mcp_security_proxy.core import ToolInspectionRecord
+from mcp_security_proxy.policy.pinning import _VersionOne
 
 __all__ = ["InspectionStoreError", "JsonInspectionStore", "default_inspections_path"]
 
@@ -38,15 +38,8 @@ class InspectionStoreError(ValueError):
 class _Document(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    version: Literal[1]
+    version: _VersionOne
     records: tuple[ToolInspectionRecord, ...]
-
-    @field_validator("version", mode="before")
-    @classmethod
-    def _integer_version(cls, value: object) -> object:
-        if type(value) is not int:
-            raise ValueError("version must be an integer")
-        return value
 
     @model_validator(mode="after")
     def _unique_keys(self) -> _Document:

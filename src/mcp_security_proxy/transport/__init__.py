@@ -3,7 +3,7 @@
 The client-facing low-level ``Server`` (``server_side``) serves an explicit method allowlist in
 both protocol eras; the upstream ``ClientSession`` (``upstream``) speaks to the proxied server;
 ``mapping`` translates between SDK types and the core models; ``stdio`` is the production entry.
-This package may import ``core`` and ``pipeline`` and nothing else from the proxy.
+Within the proxy, this package may import ``core``, ``marking``, and ``pipeline``.
 """
 
 from mcp_security_proxy.transport.mapping import (

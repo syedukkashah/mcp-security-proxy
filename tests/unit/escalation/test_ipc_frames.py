@@ -68,9 +68,16 @@ def test_invalid_payload_fixed_error(payload: bytes) -> None:
     assert "unclosed" not in str(error.value)
 
 
-@pytest.mark.parametrize("data", [b"", b"\0", b"\0\0\0\x05{}"])
-def test_short_frames_denied(data: bytes) -> None:
-    with pytest.raises(FrameError):
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (b"", "Incomplete IPC frame"),
+        (b"\0", "Incomplete IPC frame"),
+        (b"\0\0\0\x05{}", "Invalid IPC JSON"),
+    ],
+)
+def test_short_frames_denied(data: bytes, message: str) -> None:
+    with pytest.raises(FrameError, match=message):
         receive(Channel(data), deadline=7)
 
 

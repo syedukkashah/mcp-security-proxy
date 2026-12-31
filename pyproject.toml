@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "mcp-security-proxy"
 version = "0.1.0.dev0"
-description = "Scaffolding for a local-first MCP security proxy"
+description = "Local-first, cost-aware MCP security proxy with adaptive defense routing"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
@@ -52,6 +52,10 @@ dev = [
 eval = [
     "agentdojo==0.1.35",
     "matplotlib>=3.9",
+    # Phase-6 open-weight target backend (plan phase-6-openweight-targets): the OpenAI SDK drives
+    # an OpenRouter model in process. Imported lazily by eval/llm/openrouter.py; never in CI or
+    # the base install (mcp is already a core dependency).
+    "openai>=1.40,<2",
 ]
 
 [tool.uv]
@@ -118,10 +122,6 @@ module = [
     "openai.*",
     "anthropic",
     "anthropic.*",
-    "google.genai",
-    "google.genai.*",
-    "cohere",
-    "cohere.*",
 ]
 ignore_missing_imports = true
 follow_imports = "skip"
@@ -133,6 +133,8 @@ warn_required_dynamic_aliases = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The repository root (for ``eval``, outside the package, ADR-0019 §1) and the guard fakes.
+pythonpath = [".", "tests/unit/guard"]
 addopts = "-ra --strict-markers"
 markers = [
     "integration: crosses component boundaries with real files, spawns subprocesses or uses the installed package",

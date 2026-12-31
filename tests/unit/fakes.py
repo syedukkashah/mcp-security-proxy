@@ -1,17 +1,17 @@
 """Fakes of the core protocols for the pipeline tests (P1-05).
 
-The real policy engine and pin store are built in parallel (P1-02/P1-03) and wired in by P1-07,
-so the pipeline is tested only against these. Every fake records what it was asked, can return
-an arbitrary (even invalid) value, and can raise, so tests can drive every pipeline path.
+Every fake records what it was asked, can return an arbitrary (even invalid) value, and can
+raise, so tests can drive every pipeline path.
 """
 
 from __future__ import annotations
 
 import asyncio
-import math
 import uuid
 import zlib
 from collections.abc import Sequence
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Literal
 
 from mcp_security_proxy.core import (
     ApprovalAnswer,
@@ -30,16 +30,21 @@ from mcp_security_proxy.core import (
     DecisionContext,
     DecisionLayer,
     EscalationCode,
+    FlowAssessment,
+    FlowSource,
+    FlowTaint,
     GuardBusyError,
     GuardResult,
     GuardThresholds,
     ImpactClass,
     IntentState,
+    PinnedTool,
     Reason,
     RouteAction,
     RouteDecision,
     RouteRequest,
     SecurityEvent,
+    SensitiveValue,
     ToolCall,
     ToolDescriptor,
     ToolInspectionRecord,
@@ -50,6 +55,10 @@ from mcp_security_proxy.core import (
 from mcp_security_proxy.guard.catalog import PROFILES
 from mcp_security_proxy.guard.profiles import Profile
 from mcp_security_proxy.guard.runtime import LocalGuard, ModelBackend
+from mcp_security_proxy.guard.stub import MID_MARKER
+
+if TYPE_CHECKING:
+    from mcp_security_proxy.pipeline import DefensePipeline
 
 
 def make_decision(
@@ -115,6 +124,14 @@ def make_result(call: ToolCall, *texts: str) -> ToolResult:
     )
 
 
+async def taint_pipeline(pipeline: DefensePipeline, ctx: DecisionContext) -> None:
+    """Set session taint with the stub guard while still allowing the result."""
+    call = make_call()
+    result = make_result(call, MID_MARKER)
+    decision = await pipeline.check_result(call, result, ctx, inspected=result)
+    assert decision.verdict is Verdict.ALLOW
+
+
 def make_ctx(session_id: str = "session-1") -> DecisionContext:
     return DecisionContext(session_id=session_id)
 
@@ -129,7 +146,16 @@ class FakePolicy:
         call_result: object = None,
         tool_error: Exception | None = None,
         call_error: Exception | None = None,
+        sensitive: tuple[SensitiveValue, ...] = (),
+        declared: frozenset[str] = frozenset(),
+        trust: Literal["trusted", "untrusted"] = "trusted",
+        output: Literal["trusted", "untrusted"] = "trusted",
     ) -> None:
+        self.sensitive = sensitive
+        self.declared = declared
+        self.trust: Literal["trusted", "untrusted"] = trust
+        self.output: Literal["trusted", "untrusted"] = output
+        self.sensitive_requests: list[ToolCall] = []
         self.tool_result = tool_result if tool_result is not None else make_decision(Verdict.ALLOW)
         self.call_result = call_result if call_result is not None else make_decision(Verdict.ALLOW)
         self.tool_error = tool_error
@@ -146,6 +172,22 @@ class FakePolicy:
         if self.tool_error is not None:
             raise self.tool_error
         return self.tool_result  # type: ignore[return-value]
+
+    def sensitive_values(self, call: ToolCall) -> tuple[SensitiveValue, ...]:
+        self.sensitive_requests.append(call)
+        return self.sensitive
+
+    def sensitive_arguments(self, call: ToolCall) -> frozenset[str]:
+        return self.declared
+
+    def server_trust(self, server_id: str) -> Literal["trusted", "untrusted"]:
+        return self.trust
+
+    def result_trust(self, call: ToolCall) -> Literal["trusted", "untrusted"]:
+        return self.output
+
+    def descriptions(self, server_id: str) -> Literal["server", "schema"]:
+        return "server" if self.trust == "trusted" else "schema"
 
     def evaluate_call(
         self,
@@ -169,10 +211,12 @@ class FakeIdentityStore:
         *,
         by_name: dict[str, object] | None = None,
         error: Exception | None = None,
+        pinned: tuple[PinnedTool, ...] = (),
     ) -> None:
         self.status = status
         self.by_name = by_name or {}
         self.error = error
+        self.pinned = pinned
         self.checked: list[ToolDescriptor] = []
         self.repinned: list[ToolDescriptor] = []
 
@@ -184,6 +228,11 @@ class FakeIdentityStore:
 
     def repin(self, descriptor: ToolDescriptor) -> None:
         self.repinned.append(descriptor)
+
+    def pinned_tools(self) -> tuple[PinnedTool, ...]:
+        if self.error is not None:
+            raise self.error
+        return self.pinned
 
 
 class FakeInspectionStore:
@@ -292,37 +341,13 @@ class FakeModeSource:
 
 
 class FakeApprovalChannel:
-    """A client channel that returns a configured answer (or raises) and records each form."""
+    """An elicitation channel, for tests that only check which channel reaches the approver."""
 
-    def __init__(
-        self,
-        kind: ApprovalChannelKind = ApprovalChannelKind.ELICITATION,
-        *,
-        answer: ApprovalAnswer | None = None,
-        carried: CarriedAnswer | None = None,
-        error: Exception | None = None,
-    ) -> None:
-        self._kind = kind
-        self._carried = carried
-        self.answer = answer
-        self.error = error
-        self.forms: list[ApprovalForm] = []
-
-    @property
-    def kind(self) -> ApprovalChannelKind:
-        return self._kind
-
-    @property
-    def carried(self) -> CarriedAnswer | None:
-        return self._carried
+    kind = ApprovalChannelKind.ELICITATION
+    carried: CarriedAnswer | None = None
 
     async def ask(self, form: ApprovalForm) -> ApprovalAnswer | None:
-        self.forms.append(form)
-        if self.error is not None:
-            raise self.error
-        if self._kind is ApprovalChannelKind.INPUT_REQUIRED:
-            return None
-        return self.answer
+        return None
 
 
 class FakeIntentSource:
@@ -334,11 +359,23 @@ class FakeIntentSource:
         *,
         by_name: dict[str, object] | None = None,
         error: Exception | None = None,
+        unnamed: tuple[SensitiveValue, ...] | None = None,
     ) -> None:
         self.state = state
         self.by_name = by_name or {}
         self.error = error
+        self.unnamed_result = unnamed
+        self.unnamed_requests: list[tuple[tuple[SensitiveValue, ...], DecisionContext]] = []
         self.calls: list[tuple[ToolCall, DecisionContext]] = []
+
+    def unnamed(
+        self, values: Sequence[SensitiveValue], ctx: DecisionContext
+    ) -> tuple[SensitiveValue, ...] | None:
+        self.unnamed_requests.append((tuple(values), ctx))
+        return self.unnamed_result
+
+    def observe_result(self, call: ToolCall, texts: Sequence[str], ctx: DecisionContext) -> None:
+        return None
 
     def assess(self, call: ToolCall, ctx: DecisionContext) -> IntentState:
         self.calls.append((call, ctx))
@@ -471,18 +508,17 @@ class FakeRouter:
         )
 
 
-# Marker phrases of the planning guard: several words, so a phrase can be split across strings.
+# Marker phrase of the planning guard: several words, so it can be split across strings.
 PLANNING_HIGH = "PLANNED INJECTION HIGH"
-PLANNING_MID = "PLANNED INJECTION MID"
-_PLANNING_MARGINS = ((PLANNING_HIGH, 12.0), (PLANNING_MID, math.log(1.5)))  # p ~ 1.0 and 0.6
+_PLANNING_HIGH_MARGIN = 12.0  # p ~ 1.0
 _PLANNING_BENIGN_MARGIN = -12.0  # p ~ 0.0
 
 
 class WordBackend(ModelBackend):
-    """A fake model: one token per whitespace-separated word, scored by marker phrases.
+    """A fake model: one token per whitespace-separated word, scored by a marker phrase.
 
-    A window whose content holds ``PLANNING_HIGH`` (as consecutive words) scores about 1.0, one
-    holding ``PLANNING_MID`` 0.6, anything else about 0.0, in the profile's own label layout.
+    A window whose content holds ``PLANNING_HIGH`` (as consecutive words) scores about 1.0,
+    anything else about 0.0, in the profile's own label layout.
     Every document it tokenizes is recorded in ``documents``.
     """
 
@@ -492,7 +528,7 @@ class WordBackend(ModelBackend):
     def __init__(self, profile: Profile) -> None:
         self._labels = profile.num_labels
         self._malicious = profile.malicious_index
-        self._phrases = [(self.tokens(phrase), margin) for phrase, margin in _PLANNING_MARGINS]
+        self._phrase = self.tokens(PLANNING_HIGH)
         self.documents: list[str] = []
 
     @staticmethod
@@ -509,16 +545,12 @@ class WordBackend(ModelBackend):
 
     def logits(self, input_ids: Sequence[int]) -> Sequence[float]:
         content = list(input_ids[1:-1])
-        margin = _PLANNING_BENIGN_MARGIN
-        for phrase, value in self._phrases:
-            if any(
-                content[i : i + len(phrase)] == phrase
-                for i in range(len(content) - len(phrase) + 1)
-            ):
-                margin = value
-                break
+        phrase = self._phrase
+        found = any(
+            content[i : i + len(phrase)] == phrase for i in range(len(content) - len(phrase) + 1)
+        )
         values = [0.0] * self._labels
-        values[self._malicious] = margin
+        values[self._malicious] = _PLANNING_HIGH_MARGIN if found else _PLANNING_BENIGN_MARGIN
         return values
 
 
@@ -549,3 +581,23 @@ class PlanningGuard(LocalGuard):
 def all_thresholds(low: float = 0.5, high: float = 0.9) -> dict[ContentCategory, GuardThresholds]:
     """The same thresholds for every content category."""
     return {category: GuardThresholds(low=low, high=high) for category in ContentCategory}
+
+
+class FakeFlowState:
+    """In-memory ``FlowState``: ``state`` is returned as is; ``marks`` records every mark."""
+
+    def __init__(self, state: FlowTaint = FlowTaint.CLEAN) -> None:
+        self.state = state
+        self.marks: list[tuple[str, str, DecisionContext]] = []
+
+    def mark(self, server_id: str, tool_name: str, ctx: DecisionContext) -> None:
+        self.marks.append((server_id, tool_name, ctx))
+        if self.state is FlowTaint.CLEAN:
+            self.state = FlowTaint.LOCAL
+
+    def assess(self, ctx: DecisionContext) -> FlowAssessment:
+        sources = tuple(
+            FlowSource(server_id=server, tool_name=tool, seen_at=datetime(2026, 12, 16, tzinfo=UTC))
+            for server, tool, _ in reversed(self.marks[-8:])
+        )
+        return FlowAssessment(state=self.state, sources=sources)

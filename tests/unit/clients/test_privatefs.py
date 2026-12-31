@@ -77,14 +77,10 @@ def test_failed_fsync_leaves_no_temp_file(tmp_path: Path, monkeypatch: pytest.Mo
     assert list(tmp_path.iterdir()) == []
 
 
-def test_read_missing_file_raises_file_not_found(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["missing", "missing/file"], ids=["file", "directory"])
+def test_read_missing_path_raises_file_not_found(tmp_path: Path, name: str) -> None:
     with pytest.raises(FileNotFoundError):
-        read_private(tmp_path / "missing")
-
-
-def test_read_missing_directory_raises_file_not_found(tmp_path: Path) -> None:
-    with pytest.raises(FileNotFoundError):
-        read_private(tmp_path / "missing" / "file")
+        read_private(tmp_path / name)
 
 
 def test_read_refuses_a_directory(tmp_path: Path) -> None:

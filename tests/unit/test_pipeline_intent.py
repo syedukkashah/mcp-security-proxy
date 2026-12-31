@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -24,7 +25,9 @@ from fakes import (
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
+from test_pipeline_approval import HookedApprover
 
+import mcp_security_proxy.pipeline as pipeline_module
 from mcp_security_proxy.core import (
     ApprovalOutcome,
     Decision,
@@ -197,8 +200,6 @@ def test_raw_prompt_is_no_longer_a_context_field() -> None:
     [(UNMENTIONED, PRESENT), (PRESENT, UNMENTIONED), (UNMENTIONED, ABSENT), (ABSENT, UNMENTIONED)],
 )
 def test_changed_reason_basis_during_approval_is_stale(before, after) -> None:
-    from test_pipeline_approval import HookedApprover
-
     async def run() -> None:
         async def changed() -> None:
             h.source.state = after
@@ -218,8 +219,6 @@ def test_changed_reason_basis_during_approval_is_stale(before, after) -> None:
 
 @pytest.mark.parametrize(("before", "after"), [(UNMENTIONED, UNMENTIONED), (ABSENT, PRESENT)])
 def test_equal_reason_basis_after_reassessment_can_use_one_approval(before, after) -> None:
-    from test_pipeline_approval import HookedApprover
-
     async def run() -> None:
         async def changed() -> None:
             h.source.state = after
@@ -335,8 +334,6 @@ def test_no_text_and_exact_valid_cache_hit_precede_forced_router_inspection() ->
 
 
 def test_evicted_admission_cannot_lose_forced_inspection(monkeypatch) -> None:
-    import mcp_security_proxy.pipeline as pipeline_module
-
     monkeypatch.setattr(pipeline_module, "_MAX_PENDING_CALLS", 1)
 
     async def run() -> None:
@@ -403,10 +400,6 @@ def test_admitted_state_is_cleaned_on_failures_and_shutdown(cleanup) -> None:
 def test_hook_records_are_session_isolated_and_new_capture_stales_a_waiting_grant(
     tmp_path: Path,
 ) -> None:
-    from io import BytesIO
-
-    from test_pipeline_approval import HookedApprover
-
     store = IntentStore(tmp_path / "intent")
 
     def capture(session: str, prompt: str) -> None:

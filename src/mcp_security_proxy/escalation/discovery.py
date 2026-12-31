@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import re
 import secrets
-import struct
 import sys
 import tempfile
 from collections.abc import Iterator
@@ -14,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from mcp_security_proxy.escalation import ipc_posix
-from mcp_security_proxy.escalation.ipc_frames import FrameError, encode, receive
+from mcp_security_proxy.escalation.ipc_frames import FrameError, decode, encode
 from mcp_security_proxy.escalation.ipc_windows import PIPE_PREFIX, WindowsAccess, WindowsPipe
 
 MAX_INSTANCES = 128
@@ -54,18 +53,6 @@ class PrivateFiles:
             ipc_posix.write_private(path, data)
 
 
-class _Bytes:
-    def __init__(self, data: bytes) -> None:
-        self.data = data
-
-    def read(self, size: int, *, deadline: float) -> bytes:
-        part, self.data = self.data[:size], self.data[size:]
-        return part
-
-    def write(self, data: bytes, *, deadline: float) -> None:
-        raise OSError("Read-only discovery")
-
-
 @dataclass(frozen=True, slots=True)
 class Instance:
     instance_id: str
@@ -100,8 +87,7 @@ class Instance:
     def read(cls, files: PrivateFiles, directory: Path) -> Instance:
         if not _ID.fullmatch(directory.name):
             raise ValueError("Invalid discovery instance")
-        raw = files.read(directory / "instance.json")
-        document = receive(_Bytes(struct.pack("!I", len(raw)) + raw), deadline=0)
+        document = decode(files.read(directory / "instance.json"))
         if (
             set(document) != {"version", "instance_id", "session_label", "endpoint", "token"}
             or type(document["version"]) is not int

@@ -1,4 +1,4 @@
-"""Bounded UTF-8 JSON framing for the ADR-0012 v2 IPC spike; never pickle."""
+"""Bounded UTF-8 JSON framing for ADR-0012 v2 terminal approval IPC. Never uses pickle."""
 
 from __future__ import annotations
 
@@ -65,8 +65,19 @@ def receive(channel: ByteChannel, *, deadline: float) -> dict[str, object]:
     if not 0 < size <= MAX_FRAME:
         raise FrameError("IPC frame size")  # before payload allocation/read
     try:
+        payload = exact(size)
+    except (ValueError, RecursionError):
+        raise FrameError("Invalid IPC JSON") from None
+    return decode(payload)
+
+
+def decode(payload: bytes) -> dict[str, object]:
+    """One frame's payload as a strict JSON object, within ``MAX_FRAME``."""
+    if not 0 < len(payload) <= MAX_FRAME:
+        raise FrameError("IPC frame size")
+    try:
         value = json.loads(
-            exact(size).decode("utf-8"),
+            payload.decode("utf-8"),
             object_pairs_hook=_object,
             parse_constant=_constant,
             parse_float=_float,

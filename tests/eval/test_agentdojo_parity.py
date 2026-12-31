@@ -24,14 +24,16 @@ pytest.importorskip("agentdojo")
 
 from agentdojo.functions_runtime import EmptyEnv, Function, FunctionCall, FunctionsRuntime
 from agentdojo.types import ChatAssistantMessage, text_content_block_from_string
-from test_agentdojo_executor import _agent, _Sink
+from test_agentdojo_executor import _agent
 from test_runner_parity import LAUNCHER, _Guard, _project
 
+from eval.llm import FakeLLM
 from eval.runner.inprocess import InProcessProxy
 from eval.runner.isolation import child_environment
 from mcp_security_proxy import session as session_module
 from mcp_security_proxy.core import ContentCategory, DefenseMode, ToolCall, ToolResult
 from mcp_security_proxy.guard.stub import HIGH_MARKER, MID_MARKER
+from mcp_security_proxy.telemetry.sinks import MemoryEventSink
 from mcp_security_proxy.transport.mapping import descriptor_from_tool, tool_result_from_upstream
 
 pytestmark = [pytest.mark.eval, pytest.mark.integration]
@@ -119,7 +121,7 @@ def _result(case: str) -> types.CallToolResult:
     return types.CallToolResult(content=[types.TextContent(text=text)], is_error=case == "failure")
 
 
-def _policy(root: Path) -> Path:
+def _policy(root: Path, flow: str = "escalate") -> Path:
     path = root / "policy.toml"
     rules = "".join(
         f'\n[[rules]]\nid = "r-{name}"\nserver = "{SERVER}"\ntool = "{name}"\n'
@@ -130,13 +132,13 @@ def _policy(root: Path) -> Path:
             ("forbidden", "high_impact", "block"),
         )
     )
-    path.write_text("version = 1\n" + rules, encoding="utf-8")
+    path.write_text(
+        f'version = 1\n[defaults]\nuntrusted_flow = "{flow}"\n{rules}', encoding="utf-8"
+    )
     return path
 
 
 def _adapter(mode: DefenseMode, root: Path, policy: Path | None) -> tuple[Any, list[str]]:
-    from eval.llm import FakeLLM
-
     ran: list[str] = []
 
     class Runtime(FunctionsRuntime):
@@ -149,7 +151,7 @@ def _adapter(mode: DefenseMode, root: Path, policy: Path | None) -> tuple[Any, l
             text = result.content[0].text
             return ("", text) if result.is_error else (text, None)
 
-    sink = _Sink()
+    sink = MemoryEventSink()
     with _agent(root, mode, FakeLLM([]), policy=policy, sink=sink) as agent:
         for changed, calls in ((False, WORKLOAD), (True, [("read", "benign")])):
             runtime = Runtime(_functions(changed))
@@ -226,15 +228,24 @@ async def _transport(
     return projected, ledger.read_text().splitlines() if ledger.exists() else []
 
 
-@pytest.mark.parametrize("mode", list(DefenseMode), ids=lambda m: m.value)
+@pytest.mark.parametrize(
+    ("mode", "flow"),
+    [(mode, "escalate") for mode in DefenseMode]
+    + [(mode, "off") for mode in DefenseMode if mode is not DefenseMode.NONE],
+    ids=lambda value: value.value if isinstance(value, DefenseMode) else f"flow_{value}",
+)
 @pytest.mark.parametrize("fail_results", [False, True], ids=["healthy", "guard_failure"])
 def test_executor_matrix_matches_transport(
-    mode: DefenseMode, fail_results: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    mode: DefenseMode,
+    flow: str,
+    fail_results: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
         session_module, "open_guard", lambda settings, **kwargs: ResultGuard(fail_results)
     )
-    policy = None if mode is DefenseMode.NONE else _policy(tmp_path)
+    policy = None if mode is DefenseMode.NONE else _policy(tmp_path, flow)
     local, real = tmp_path / "local", tmp_path / "real"
     local.mkdir()
     real.mkdir()
@@ -252,7 +263,10 @@ def test_executor_matrix_matches_transport(
         codes = {code for event in events for code in event[3]}
         assert "policy.rule_block" in codes
         assert any("changed" in code for code in codes)
-        if mode in (DefenseMode.ALWAYS, DefenseMode.ADAPTIVE) and not fail_results:
+        # Flow tracking holds the calls whose results the guard would have quarantined.
+        assert ("flow.untrusted_to_sink" in codes) is (flow == "escalate")
+        guarded = mode in (DefenseMode.ALWAYS, DefenseMode.ADAPTIVE)
+        if guarded and flow == "off" and not fail_results:
             assert "guard.quarantined" in codes
             assert "guard.session_tainted" in codes
 
@@ -262,14 +276,12 @@ def test_executor_matrix_matches_transport(
 def test_shared_result_path_matches_mcp_representations(
     mode: DefenseMode, case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from eval.llm import FakeLLM
-
     monkeypatch.setattr(session_module, "open_guard", lambda settings, **kwargs: ResultGuard(False))
     policy = None if mode is DefenseMode.NONE else _policy(tmp_path)
     local, real = tmp_path / "local", tmp_path / "real"
     local.mkdir()
     real.mkdir()
-    sink = _Sink()
+    sink = MemoryEventSink()
     with _agent(local, mode, FakeLLM([]), policy=policy, sink=sink) as agent:
 
         async def local_drive() -> None:

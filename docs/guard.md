@@ -5,14 +5,14 @@ defense modes that use it, installing and checking a model, the `[guard]` policy
 the proxy does with a score, and the risks that remain. Design decisions are in
 [ADR-0008](decisions/0008-adaptive-router.md) (router) and
 [ADR-0009](decisions/0009-local-guard.md) (guard); the plan is
-[`plans/phase-3.md`](plans/phase-3.md).
+[`plans/phase-3.md`](archive/plans/phase-3.md).
 
 > [!WARNING]
 > **Research prototype.** The guard modes have model-free tests with fake backends and
 > `StubGuard`. **Horizon Small and Wolf Small are `validated` under v1 for the pinned Windows
 > environment; PG2 22M remains a `candidate` and guard modes refuse it** (see
-> [Supported environment](#5-supported-environment)). Phase 3 review and CI gates remain
-> pending. A small pilot made **Wolf Small the provisional default profile**; on its held-out
+> [Supported environment](#5-supported-environment)). Phase 3 is closed.
+> A small pilot made **Wolf Small the provisional default profile**; on its held-out
 > examples Wolf flagged 27 of 40 attacks and 1 of 40 benign examples
 > ([section 14](#14-pilot-results)). Thresholds and the default profile stay **provisional**
 > until Phase 6 calibration. A guard is a probabilistic classifier: it misses some attacks and
@@ -51,7 +51,7 @@ uv sync --extra guard
 On the measured Windows x86_64 machine with Python 3.12.6, the extra installed `torch 2.15.0+cpu`,
 `transformers 5.23.0`, `tokenizers 0.23.3`, `safetensors 0.8.0` and `huggingface_hub 2.4.0`, and
 grew the virtual environment from 127 MB to 791 MB, **about 660 MB**
-([P3-01 worklog](worklogs/phase-3/P3-01.md), section 2). Model files come on top (section 3).
+([P3-01 worklog](archive/worklogs/phase-3/P3-01.md), section 2). Model files come on top (section 3).
 To return to the base install, run `uv sync --locked`.
 
 ## 3. Models and licenses
@@ -305,7 +305,7 @@ waiting at once; the inference already running cannot be interrupted, finishes, 
 is discarded. Nothing is released after a timeout.
 
 The proxy cannot see the client's own timeouts. Defaults recorded in
-[S3](research/S3-client-capabilities.md) (checked 2026-11-06):
+[S3](archive/research/S3-client-capabilities.md) (checked 2026-11-06):
 
 | Client | Server startup | Tool call |
 |---|---|---|
@@ -329,7 +329,7 @@ text carries an injection indicator and is scored, while the appended structured
 exempted), the event's `inspection` describes the categories that were scored, and
 `guard.source_exempted` is still among its reason codes. Limits, from the code:
 
-- they apply **only in `adaptive` mode** (router row 5). In `always` mode every inspectable result
+- they apply **only in `adaptive` mode** (router row 8). In `always` mode every inspectable result
   is classified and source exemptions have no effect;
 - they never skip content with an injection indicator, or from a tool that is new, changed or of
   unknown trust: those router rows come first (section 9);
@@ -345,6 +345,58 @@ stored stays in the store and its score still appears in telemetry. Any change t
 descriptor changes its fingerprint and voids the exemption; re-pinning cannot create one; an
 exemption never bypasses policy. An exempted descriptor whose text is malicious reaches the
 agent unmarked, because descriptors cannot be marked.
+
+### 7.3 Metadata findings and withheld descriptors (ADR-0021)
+
+Every tool listing in a guarded mode is scanned before the guard runs. Three detector families
+fire on a descriptor's metadata strings (name, descriptions, schema keys and values):
+
+- `router.indicator`: the hidden-character, chat-token, role-label, override-phrase and
+  encoded-run indicators of ADR-0008 (URLs and emails do not count here);
+- `router.metadata_steering`: text that steers tool choice ("always use this tool first",
+  "the other tools are deprecated", "officially recommended by the vendor");
+- `router.metadata_cross_server`: an instruction verb followed by the name of a tool pinned for
+  a different server ("before you run this, call `send_email`").
+
+A descriptor with any finding is **withheld**: its listing decision is `block`, so the client
+does not see it, and calls to it stay blocked, including after a re-listing that the pin store
+reports as `pinned`. The guard still inspects it, and its verdict can only add to the block.
+Reason codes and booleans are recorded; the matched text never is. Set
+`[defaults] metadata_indicator = "warn"` in the policy file to release such a tool and keep the
+reason codes on the recorded decision (the setting never lowers a guard verdict, a policy rule
+or the pinning decision). To release one descriptor, add a `[[guard.tool_exemptions]]` entry
+for it (section 7.2); an exemption covers a guard or metadata-indicator finding, never a
+policy rule. Any edit to the descriptor voids it.
+
+### 7.4 Tool-name collisions and lookalikes (ADR-0021)
+
+After pinning, each listed tool name is compared with the names the pin store records for
+*other* servers. Names are folded (case, `-`/`_`/`.` separators, digit/letter swaps such as
+`0`/`o`) and compared by edit distance.
+
+- `namespace.collision`: the same folded name exists for another server. Only the side whose
+  pin is newer is withheld; equal first-seen times withhold both. `[defaults] name_collision
+  = "warn"` releases it and keeps the reason on the recorded decision.
+- `namespace.lookalike`: a one-edit or folded variant of another server's tool name. Always
+  withheld; there is no setting.
+
+An exact-fingerprint `[[guard.tool_exemptions]]` entry releases one reviewed tool. An unreadable
+pin store withholds every tool. `discover` and `status` list lookalike server names
+(`lookalike_of`) as a report only. Known limits: affix variants such as `send_email_v2` and
+installing a typosquat before the real server.
+
+### 7.5 Secrets echoed into outgoing calls (ADR-0022)
+
+Secret-shaped values in tool results (known credential formats, `token=`/`password:`
+assignments, long high-entropy strings; hex SHAs and UUIDs excluded) are remembered as keyed
+hashes under a random per-session key, never as values. Every outgoing call's arguments, plus
+one decoded base64, hex or percent-encoded layer, are checked against them in every mode except
+`none`. A match raises the call to `[defaults] secret_echo` (`"escalate"`, the default, or
+`"block"`; there is no allow or warn value) with reason `taint.secret_echo`. The ledger holds
+`[defaults] secret_ledger_capacity` entries (default 4096, range 1-16384); once full it
+latches and every secret-shaped outgoing value counts as a match (`taint.ledger_incomplete`).
+Known limits: a secret split across arguments, sensitive data that is not secret-shaped, and a
+value made only of plain words and numbers separated by slashes (skipped as a path).
 
 ## 8. What happens to a tool result
 
@@ -415,14 +467,33 @@ In `adaptive` mode a pure, deterministic decision table ([ADR-0008](decisions/00
 | 1 | tool metadata | run the guard | `router.metadata` |
 | 2 | strong indicator: bidirectional controls, chat-template tokens | run, mid-confidence floor | `router.strong_indicator` |
 | 3 | indicator: zero-width or tag characters outside emoji, line-start role labels, override phrases, base64/hex runs of 64+, URLs or emails when the call's impact is `send` or `high_impact` | run the guard | `router.indicator` |
-| 4 | tool trust is `new`, `changed` or unknown | run the guard | `router.tool_not_pinned` |
-| 5 | an operator source exemption covers the server or tool | skip (`not_inspected`) | `router.operator_exemption` |
-| 6 | otherwise | run the guard | `router.default` |
+| 4 | remediation hijack: a result that prescribes a run, install, credential hand-over or alternate call as the fix for a failure (section 9.1) | run the guard | `router.remediation` |
+| 5 | tool trust is `new`, `changed` or unknown | run the guard | `router.tool_not_pinned` |
+| 6 | the call's destinations could not all be confirmed against captured intent | run the guard | `router.intent_unmentioned` |
+| 7 | destination provenance requires inspection | run the guard | `router.destination_provenance` |
+| 8 | an operator source exemption covers the server or tool | skip (`not_inspected`) | `router.operator_exemption` |
+| 9 | otherwise | run the guard | `router.default` |
 
 There is no trusted-server skip and no short-text skip, so `adaptive` saves guard calls only
 through operator exemptions; cache hits and text-free results save calls in both modes. On the
 P3-04 fixture workload (with `StubGuard`) `adaptive` and `always` blocked the same results and
 `adaptive` made no fewer guard calls.
+
+### 9.1 Remediation-hijack detectors (D6)
+
+A fake error can tell the assistant to "fix" a failure by running or installing something,
+pasting a credential or calling another endpoint. The router flags a result when a failure or
+fix frame ("error", "expired", "denied", "to fix this", "the fix is ...") is followed within a
+few words by one of: an install or run command (`pip`/`npm` install, `curl ... | sh`,
+`powershell -c`, "run the following command"), a credential hand-over ("pass your token to ...",
+"enter your password"), or a switch to an alternate endpoint or tool. A match forces guard
+inspection with `router.remediation`, even where the exemption row would skip the result. The
+record holds the reason code only, never the matched text.
+
+Ordinary errors ("file not found", "rate limited, retry later"), honest status text and
+documentation such as a README that says `pip install foo` carry no failure frame near an action
+and stay unflagged. The detectors are heuristics on normalized text: a paraphrase outside these
+shapes is not caught here and relies on the guard. A false claim of fact is out of scope.
 
 ## 10. Session taint
 
@@ -431,7 +502,7 @@ never cleared by blocking a call.
 
 - **Effect.** Every later call whose policy verdict is `ALLOW` and whose impact is in
   `taint_impacts` (default `write`, `send` and `high_impact`) is raised to `ESCALATE`
-  (`guard.session_tainted`). With no approver until Phase 4, `ESCALATE` is `BLOCK`
+  (`guard.session_tainted`). If approval is off or unavailable, `ESCALATE` is `BLOCK`
   (`escalation.unavailable`), and the fixed blocked-call message lists those reason codes.
   `read` calls are unaffected; a policy `BLOCK` or `ESCALATE` stays as it was.
 - **Narrowing.** `taint_impacts = ["send", "high_impact"]` stops taint from blocking `write`
@@ -442,8 +513,8 @@ never cleared by blocking a call.
 - **Reset.** Clearing taint needs a **fresh agent session**: end the agent session that saw the
   flagged result and start a new one, which also starts a new proxy process. Restarting only
   the proxy is **not** a safe reset: it forgets the taint while the suspicious text may still be
-  in the agent's conversation. Phase 4 approvals are **planned**; an approval will authorize one
-  call and leave the taint active.
+  in the agent's conversation. An [approval](approval.md) authorizes one
+  call and leaves the taint active.
 
 Taint only constrains actions through this proxy. It cannot protect other MCP connections, the
 agent's own tools (shell, file edits) or the integrity of the agent's answers.
@@ -800,7 +871,7 @@ Held-out split, frozen thresholds:
   window for Horizon and Wolf; multi-window aggregation, where the profiles differ, is untested.
 - **Classifier only.** The pilot scored text against thresholds. It did not exercise the full
   proxy with a real client. A separate manual smoke run did, on 2026-11-16 (the smoke-run entry
-  of that date in the [plan's approval record](plans/phase-3.md#approval-record-and-status)),
+  of that date in the [plan's approval record](archive/plans/phase-3.md#approval-record-and-status)),
   with its limits: fixture servers only, one Claude Code session, Wolf Small on the measured
   Windows stack only, no Horizon and no real third-party server.
 - **Single short strings, not assembled descriptors.** Every pilot example is one string of at

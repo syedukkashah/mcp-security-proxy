@@ -3,8 +3,10 @@ entries themselves are covered in ``test_guard_promotion.py``)."""
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
-from guard_fakes import generic_entry
+from guard_fakes import GOOD_ENV, generic_entry
 from pydantic import ValidationError
 
 from mcp_security_proxy.guard import registry as registry_module
@@ -30,24 +32,16 @@ from mcp_security_proxy.guard.registry import (
 )
 from mcp_security_proxy.guard.windows import INPUT_ASSEMBLY_VERSION
 
-GOOD_PACKAGES = {
-    "torch": "2.15.0+cpu",
-    "transformers": "5.23.0",
-    "tokenizers": "0.23.3",
-    "safetensors": "0.8.0",
-}
+GOOD_PACKAGES = {**GOOD_ENV.packages, "torch": "2.15.0+cpu"}
 
 
 def _env(**changes: object) -> Environment:
     values: dict[str, object] = {
-        "platform": "linux",
-        "machine": "x86_64",
-        "python": "3.12.6",
-        "packages": dict(GOOD_PACKAGES),
+        "packages": GOOD_PACKAGES.copy(),
         "cpu_flags": frozenset({"avx2"}),
+        **changes,
     }
-    values.update(changes)
-    return Environment(**values)  # type: ignore[arg-type]
+    return replace(GOOD_ENV, **values)
 
 
 def _validated(profile_id: str = "horizon-small", **changes: object) -> RegistryEntry:

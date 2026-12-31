@@ -10,6 +10,24 @@
 > Owner: project owner. Anyone may propose additions; the owner decides status.
 > Started: 2026-11-15.
 
+## Parked on 2026-12-24
+
+Not active work. The active list is "What's left" in the [README](../README.md#whats-left).
+
+| Item | Where it stands |
+|---|---|
+| Stronger uncensored attackers against weaker models | Future direction. One uncensored model was qualified; none has run in the study |
+| Guard fine-tuning (PRs #150-#153) | PRs closed on 2026-12-31, branches kept. The brief excludes training |
+| Upstream servers over HTTP | [ADR-0017](decisions/0017-streamable-http-upstreams.md), proposed |
+| Native or desktop approval pop-up (section 4.2) | Needs a new ADR and full disclosure ([ADR-0015](decisions/0015-form-display-compatibility.md)). A localhost approval page is banned ([ADR-0012](decisions/0012-terminal-approval.md)) |
+| Turn receipts and copied-text marks | [ADR-0025](decisions/0025-receipts-answer-provenance-approval-prompts.md), accepted, not built |
+| Block explanations with evidence | ADR-0027, proposed, on the unmerged branch `syedukkashah/adr-0027-block-explanations` |
+| Audit (dry-run) mode | Phase 8+ ([product vision](product-vision.md)) |
+
+Statuses in the tables below are from November 2026. Already shipped since then: the model
+registry, `guard download`, `guard doctor`, the terminal approval channel, the client config
+adapters and a size limit on tool results.
+
 ## How to use this file
 
 - Add ideas freely, under the closest section, as a row or a short subsection.

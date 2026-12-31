@@ -13,6 +13,7 @@ import hashlib
 import platform
 import subprocess
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
@@ -20,7 +21,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from eval.model import AccessRoute, GitCommit, Identifier, Sha256, Unknown
+from eval.model import AccessRoute, ArmConfig, GitCommit, Identifier, Sha256, Unknown
 from mcp_security_proxy.guard import PROFILES, ArtifactError, default_models_dir
 from mcp_security_proxy.guard.artifacts import profile_dir, require_artifacts
 
@@ -32,6 +33,8 @@ __all__ = [
     "collect_provenance",
     "guard_artifacts",
     "guard_profile_hash",
+    "policy_hash",
+    "verify_policies",
 ]
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -40,6 +43,8 @@ AuthMechanism = Literal[
     "official_client_sign_in",  # the client's normal sign-in (subscription)
     "official_client_api_key",  # supported API-key authentication of the client (byok)
     "direct_provider_api_key",  # the direct-provider adapter's SDK reads it (byok, L4)
+    "local_openai_server",  # Phase-6 adaptive attacker: a local model on loopback, no key
+    "openrouter_api_key",  # Phase-6 open-weight target: an in-process SDK holds OPENROUTER_API_KEY
 ]
 QuotaBehaviour = Literal["pauses_at_quota", "reports_quota", "not_exposed"]
 
@@ -53,14 +58,46 @@ class _Record(BaseModel):
 
 
 class RouteEvidence(_Record):
-    """Non-secret evidence of the access route (plan 4.4); it holds no credential."""
+    """Non-secret evidence of the access route (plan 4.4); it holds no credential.
+
+    The local route (Phase-6 adaptive attacker) carries its own non-secret evidence: the
+    loopback ``endpoint``, the ``local_model`` name and the model file's ``gguf_sha256``.
+    These fields stay ``None`` on every other route, and none of them is ever a secret.
+    """
 
     route: AccessRoute
     mechanism: AuthMechanism
-    credential_holder: Literal["client", "provider_sdk"]
+    credential_holder: Literal["client", "provider_sdk", "none"]
+    endpoint: str | None = None
+    local_model: str | None = None
+    gguf_sha256: Sha256 | None = None
 
     @model_validator(mode="after")
     def _route_matches(self) -> RouteEvidence:
+        if self.route == "local":
+            # The local attacker holds no credential; the route is proven by the endpoint,
+            # the model name and the gguf hash, none of which is a secret.
+            if self.mechanism != "local_openai_server":
+                raise ValueError(f"mechanism {self.mechanism} is not the local route")
+            if self.credential_holder != "none":
+                raise ValueError("the local route holds no credential")
+            if not (self.endpoint and self.local_model and self.gguf_sha256):
+                raise ValueError("local route evidence needs endpoint, model and gguf sha256")
+            return self
+        if (
+            self.endpoint is not None
+            or self.local_model is not None
+            or self.gguf_sha256 is not None
+        ):
+            raise ValueError("local route evidence is set on a non-local route")
+        if self.route == "openrouter":
+            # Phase-6 open-weight target: an in-process OpenAI-SDK agent holds the key
+            # (OPENROUTER_API_KEY) and sends it only as the bearer token; no client, no server.
+            if self.mechanism != "openrouter_api_key":
+                raise ValueError(f"mechanism {self.mechanism} is not the openrouter route")
+            if self.credential_holder != "provider_sdk":
+                raise ValueError("the openrouter route's key is held by the provider sdk")
+            return self
         # ADR-0019 §4: subscription access is the client's normal sign-in, with no API-key
         # fallback; a BYOK run uses an API key.
         if (self.route == "subscription") != (self.mechanism == "official_client_sign_in"):
@@ -164,6 +201,39 @@ def collect_provenance() -> Provenance:
         platform=platform.system(),
         machine=platform.machine(),
     )
+
+
+def policy_hash(path: Path | None, base: Path) -> str | Unknown:
+    """SHA-256 of a policy file (relative paths resolve against ``base``)."""
+    if path is None:
+        return Unknown(unknown="not_applicable")
+    resolved = path if path.is_absolute() else base / path
+    try:
+        return hashlib.sha256(resolved.read_bytes()).hexdigest()
+    except OSError:
+        raise ValueError("cannot read a policy file named in the run file") from None
+
+
+def verify_policies(arms: Iterable[ArmConfig], base: Path) -> None:
+    """Refuse a policy whose file differs from the hash the run file declares (plan 4.8).
+
+    Runs before the probe, any episode and any billable call. There is no override: a changed
+    policy needs a new run file. The message names the error code and the arm, never a hash.
+    """
+    for arm in arms:
+        if arm.policy_path is None:
+            continue
+        try:
+            actual = policy_hash(arm.policy_path, base)
+        except ValueError:
+            raise PreflightError(
+                f"policy_unreadable: arm {arm.id}: cannot read its policy file"
+            ) from None
+        if actual != arm.policy_sha256:
+            raise PreflightError(
+                f"policy_hash_mismatch: arm {arm.id}: the policy file's SHA-256 differs from "
+                "policy_sha256 in the run file"
+            )
 
 
 def guard_profile_hash(profile_id: str) -> str:

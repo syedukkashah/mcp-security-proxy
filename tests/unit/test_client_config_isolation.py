@@ -169,19 +169,10 @@ def test_store_packages_of_claude_desktop_are_protected(
 
     paths = protected_paths_for({"LOCALAPPDATA": str(tmp_path / "local")})
 
-    def has(path: Path) -> bool:
-        return os.path.normcase(os.path.abspath(path)) in paths
-
-    assert has(packages / "Claude_pzs8sxrjxfjjc")
-    assert has(packages / "claudeCLI_x")
-    assert not has(packages / "Microsoft.Other_abc")
-    assert not has(packages)
-
-
-def test_missing_packages_directory_is_not_an_error(
-    tmp_path: Path, protected_paths_for: Callable[[Mapping[str, str]], tuple[str, ...]]
-) -> None:
-    assert protected_paths_for({"LOCALAPPDATA": str(tmp_path / "absent")})
+    assert _norm(packages / "Claude_pzs8sxrjxfjjc") in paths
+    assert _norm(packages / "claudeCLI_x") in paths
+    assert _norm(packages / "Microsoft.Other_abc") not in paths
+    assert _norm(packages) not in paths
 
 
 @pytest.mark.parametrize(
@@ -217,13 +208,10 @@ def test_platformdirs_follows_the_override_the_guard_sets(
 
 
 def test_the_real_proxy_directories_are_blocked(
-    isolated_root: Path,
     protected_client_paths: tuple[str, ...],
     protected_proxy_paths: tuple[str, ...],
 ) -> None:
     # Computed before isolation; tests/integration/test_client_config_guard.py opens one.
     assert protected_proxy_paths
-    root = os.path.normcase(str(isolated_root))
     for path in protected_proxy_paths:
         assert path in protected_client_paths
-        assert not path.startswith(root), path

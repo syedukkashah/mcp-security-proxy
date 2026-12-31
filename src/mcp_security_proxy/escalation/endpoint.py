@@ -127,8 +127,7 @@ class ApprovalEndpoint:
                         with contextlib.suppress(OSError):
                             listener.disconnect()
         except (OSError, ValueError):
-            if not self._ready.done():
-                self._ready.set_result(False)
+            pass  # the finally block reports the failed start
         finally:
             if not self._ready.done():
                 self._ready.set_result(False)

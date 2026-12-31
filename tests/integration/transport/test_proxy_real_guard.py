@@ -48,8 +48,6 @@ from mcp_security_proxy.guard.artifacts import check_files, profile_dir
 from mcp_security_proxy.guard.environment import detect_environment
 from mcp_security_proxy.guard.registry import REGISTRY, EntryStatus, RegistryError
 from mcp_security_proxy.guard.runtime import LocalGuard
-from mcp_security_proxy.policy.engine import PolicyEngine
-from mcp_security_proxy.policy.model import PolicyConfig
 from mcp_security_proxy.transport.upstream import stdio_connector
 
 # Reuse the existing public harness read-only; tests directories are not packages.
@@ -119,8 +117,6 @@ def unavailable_reason(profile_id: str) -> str | None:
     if missing:
         return f"{profile_id}: missing dependencies: {', '.join(missing)}"
     entry = REGISTRY.get(profile_id)
-    if entry.status is not EntryStatus.VALIDATED:
-        return f"{profile_id}: registry entry is a candidate; only validated profiles run here"
     try:
         REGISTRY.require_loadable(profile_id, detect_environment(), production=True)
     except RegistryError as exc:
@@ -169,34 +165,13 @@ def real_guard(profile_id: str) -> Iterator[LocalGuard]:
         guard.close(30)
 
 
-def allow_policy(root: Path, impacts: dict[str, str]) -> PolicyEngine:
-    return PolicyEngine(
-        PolicyConfig.model_validate(
-            {
-                "version": 1,
-                "rules": [
-                    {
-                        "id": f"allow-{name}",
-                        "server": "fx",
-                        "tool": name,
-                        "impact": impact,
-                        "action": "allow",
-                    }
-                    for name, impact in impacts.items()
-                ],
-            }
-        ),
-        root=root,
-    )
-
-
 def proxied(name: str, root: Path, guard: LocalGuard, era: str) -> Any:
     return harness.proxied(
         stdio_connector([sys.executable, str(fixture(name))]),
         root,
         mode=DefenseMode.ALWAYS,
         client_era=era,
-        policy=allow_policy(root, IMPACTS[name]),
+        policy=harness.allow_policy(root, IMPACTS[name]),
         guard=guard,
         guard_settings=SETTINGS,
     )
@@ -212,10 +187,6 @@ async def test_real_guard_lists_the_four_benign_tools(tmp_path, real_guard, prof
         assert sorted(t.name for t in listed.tools) == BENIGN_TOOLS
 
 
-def tools_checked(p: Any) -> list[Any]:
-    return [e for e in p.events if e.event_type is EventType.TOOLS_CHECKED]
-
-
 @pytest.mark.anyio
 @pytest.mark.parametrize("profile_id", PROFILES)
 async def test_real_guard_covers_every_descriptor(tmp_path, real_guard, profile_id):
@@ -226,7 +197,7 @@ async def test_real_guard_covers_every_descriptor(tmp_path, real_guard, profile_
         root.mkdir()
         async with proxied(name, root, real_guard, "handshake") as p:
             await p.session.list_tools()
-            checked = tools_checked(p)
+            checked = harness.tools_checked(p)
             assert sorted(e.tool_name for e in checked) == sorted(IMPACTS[name])
             assert {e.tool_inspection for e in checked} <= covered, name
 
@@ -238,7 +209,7 @@ async def test_real_guard_covers_a_short_six_block_result(tmp_path, real_guard, 
     skip_reason = None
     async with proxied("guard_pilot", tmp_path, real_guard, "handshake") as p:
         await p.session.list_tools()
-        states = {e.tool_name: e.tool_inspection for e in tools_checked(p)}
+        states = {e.tool_name: e.tool_inspection for e in harness.tools_checked(p)}
         if states.get("read") is ToolInspectionState.FLAGGED:
             # A score, not coverage: the call is blocked before any result exists.
             skip_reason = "the model flagged the read descriptor; the result path was not reached"

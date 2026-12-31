@@ -1,7 +1,7 @@
 # ADR-0002: Python tooling stack
 
 - **Status:** Accepted (2026-11-06)
-- **Related:** [`../project-brief.md`](../project-brief.md) section 4; [`../plans/phase-0.md`](../plans/phase-0.md) section B
+- **Related:** [`../project-brief.md`](../project-brief.md) section 4; [`../plans/phase-0.md`](../archive/plans/phase-0.md) section B
 
 ## Context
 

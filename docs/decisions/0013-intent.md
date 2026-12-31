@@ -1,16 +1,16 @@
 # ADR-0013: Optional intent capture (destinations only, raise-only)
 
 - **Status:** Accepted (2026-11-20), by the owner (see Owner decisions). Proposed 2026-11-19. Based on the approved
-  [Phase 4 plan](../plans/phase-4.md#47-intent-capture-destinations-only-nothing-printed-never-blocking).
+  [Phase 4 plan](../archive/plans/phase-4.md#47-intent-capture-destinations-only-nothing-printed-never-blocking).
 - **Revised:** Revised 2026-11-20 by the P4-00d design session.
-  Options, rationale and worker changes: [P4-00d](../research/phase-4/P4-00d-design-decisions.md).
+  Options, rationale and worker changes: [P4-00d](../archive/research/phase-4/P4-00d-design-decisions.md).
 - **Owner decisions (2026-11-20):** accepted the defaults (`scope = "latest_prompt"`,
   `host_match = "exact"`, `raise_on = ["send", "high_impact"]`, `ttl_s = 43200`) and the
   opt-in switches (`scope = "session"`, `host_match = "subdomains"`, adding `read`/`write`).
 - **Deciders:** project owner; orchestrator
 - **Related:** [project brief](../project-brief.md) §3 D, G, §7;
   [ADR-0008](0008-adaptive-router.md); [ADR-0011](0011-approval.md);
-  [S3](../research/S3-client-capabilities.md); [PX-02](../research/PX-02-detection-quality-proposal.md)
+  [S3](../archive/research/S3-client-capabilities.md); [PX-02](../archive/research/PX-02-detection-quality-proposal.md)
 
 ## Context
 

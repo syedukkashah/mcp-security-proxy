@@ -32,10 +32,16 @@ _HEADER = """\
 version = 1
 
 [defaults]
-# A tool that no rule covers asks for approval.
+# A tool that no rule covers asks for approval. The built-in default is "block"
+# (the tool is not listed at all); this starter has no rules yet, so it asks
+# instead. Until you review a tool, the model sees only neutral text built from
+# its schema, never the server's own description (ADR-0026).
 unknown_tool = "escalate"
 # A tool whose description changed is blocked until you accept the change.
 changed_tool = "block"
+# The largest tool result accepted from a server, in bytes (1 KiB to 64 MiB, default
+# 4 MiB). A bigger result is refused: the client gets the fixed upstream-failure error.
+# max_result_bytes = 4194304
 # A server's own hints may raise a tool's risk, never lower it.
 hint_raises_to = "escalate"
 
@@ -46,6 +52,33 @@ _SERVER = """\
 [[servers]]
 id = "{server_id}"
 trust = "untrusted"
+"""
+
+_RULES_EXAMPLE = """\
+# Example rule, commented out; remove the leading "# " to use it. A sensitive
+# value that your request did not name asks for approval.
+# [[rules]]
+# id = "send-example"
+# server = "*"
+# tool = "send_*"
+# impact = "send"
+# action = "escalate"
+#
+# [[rules.sensitive]]
+# argument = "to"
+# kind = "recipient"
+#
+# [[rules.sensitive]]
+# argument = "url"
+# kind = "url"
+#
+# [[rules.sensitive]]
+# argument = "path"
+# kind = "path"
+#
+# [[rules.sensitive]]
+# argument = "document_id"
+# kind = "identifier"
 """
 
 _APPROVAL = """\
@@ -71,4 +104,4 @@ def render_starter_policy(server_ids: Sequence[str]) -> str:
         raise ValueError("the starter policy needs at least one server ID")
     # Validated IDs contain only [A-Za-z0-9._-], so they need no TOML escaping.
     servers = "\n".join(_SERVER.format(server_id=server_id) for server_id in ids)
-    return f"{_HEADER}{servers}\n{_APPROVAL}"
+    return f"{_HEADER}{servers}\n{_RULES_EXAMPLE}\n{_APPROVAL}"

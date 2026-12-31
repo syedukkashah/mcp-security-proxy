@@ -1,0 +1,7 @@
+{
+  "repository": {"owner": "OWNER", "name": "REPOSITORY", "id": 0},
+  "issue": 0,
+  "actor": 0,
+  "workflow": 0,
+  "branch": "main"
+}

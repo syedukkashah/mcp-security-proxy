@@ -14,13 +14,13 @@ from mcp_security_proxy.core import (
     ApprovalOutcome,
     ContentItem,
     DefenseMode,
-    SecurityEvent,
     ToolCall,
     ToolDescriptor,
     ToolResult,
     Verdict,
 )
 from mcp_security_proxy.session import SessionOptions, build_session
+from mcp_security_proxy.telemetry.sinks import MemoryEventSink
 
 SERVER = "fx"
 POLICY = """version = 1
@@ -44,27 +44,12 @@ mode = "terminal-only"
 """
 
 
-class _Sink:
-    def __init__(self) -> None:
-        self.events: list[SecurityEvent] = []
-
-    def emit(self, event: SecurityEvent) -> None:
-        self.events.append(event)
-
-    def close(self) -> None:
-        pass
-
-
-async def _run(name: str, arguments: dict[str, object]) -> ToolResult:
-    return ToolResult(call_id="c", items=(ContentItem(kind="text", text="done"),))
-
-
 def _calls(
     tmp_path: Path, approver: object, calls: list[tuple[str, dict[str, object]]]
 ) -> tuple[list[tuple[Verdict, tuple[str, ...]]], list[str]]:
     policy = tmp_path / "policy.toml"
     policy.write_text(POLICY, encoding="utf-8")
-    sink = _Sink()
+    sink = MemoryEventSink()
     session = build_session(
         SessionOptions(server_id=SERVER, mode=DefenseMode.DETERMINISTIC, policy=policy),
         sink=sink,
@@ -82,7 +67,7 @@ def _calls(
 
             async def run(call: ToolCall) -> ToolResult:
                 ran.append(call.tool_name)
-                return await _run(call.tool_name, dict(call.arguments))
+                return ToolResult(call_id="c", items=(ContentItem(kind="text", text="done"),))
 
             delivery = await proxy.call(name, arguments, run)
             if not delivery.released:
@@ -92,11 +77,10 @@ def _calls(
         asyncio.run(drive())
     finally:
         session.close()
-    events = [event.model_dump(mode="json") for event in sink.events]
     decisions = [
-        (Verdict(event["verdict"]), tuple(event["reason_codes"]))
-        for event in events
-        if event["event_type"] == "call_checked"
+        (event.verdict, event.reason_codes)
+        for event in sink.events
+        if event.event_type == "call_checked"
     ]
     assert session.approval_endpoint is None  # the policy's [approval] wiring was not built
     return decisions, ran

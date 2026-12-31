@@ -4,8 +4,8 @@
 - **Deciders:** project owner; orchestrator
 - **Related:** [`../project-brief.md`](../project-brief.md) capability A (A1–A6), B3, E3, H1–H2;
   [ADR-0003](0003-mcp-foundation.md); [ADR-0004](0004-decision-model.md);
-  [ADR-0007](0007-content-marking.md); [`../plans/phase-2.md`](../plans/phase-2.md);
-  [`../research/S4-mcp-proxy-foundation.md`](../research/S4-mcp-proxy-foundation.md)
+  [ADR-0007](0007-content-marking.md); [`../plans/phase-2.md`](../archive/plans/phase-2.md);
+  [`../research/S4-mcp-proxy-foundation.md`](../archive/research/S4-mcp-proxy-foundation.md)
 
 ## Context
 

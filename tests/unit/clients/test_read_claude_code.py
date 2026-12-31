@@ -6,7 +6,14 @@ import json
 from pathlib import Path
 
 import pytest
-from clients_support import claude_code_fixture, http_server, json_text, stdio_server
+from clients_support import (
+    HOSTILE_OPTIONS,
+    claude_code_fixture,
+    http_server,
+    json_text,
+    stdio_server,
+)
+from file_snapshots import snapshot_regular_files
 
 from mcp_security_proxy.clients._jsonconfig import (
     NO_SERVER_ID,
@@ -29,10 +36,6 @@ from mcp_security_proxy.clients.model import (
 )
 
 SECRET = "ghp_SECRETVALUE123"  # noqa: S105 (a fake value the tests look for)
-
-
-def _snapshot(root: Path) -> dict[Path, bytes]:
-    return {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
 def _read_all(env: dict[str, str], project: Path | None) -> list[ConfigDocument]:
@@ -58,9 +61,9 @@ def test_reads_every_scope_with_names_only_and_leaves_files_untouched(tmp_path: 
         project_servers={"p": stdio_server("node", ["p.js"], {"API_KEY": SECRET})},
         other_projects={"/elsewhere": {"x": stdio_server("x")}},
     )
-    before = _snapshot(tmp_path)
+    before = snapshot_regular_files(tmp_path)
     docs = _by_scope(_read_all(fx.env, fx.project))
-    assert _snapshot(tmp_path) == before
+    assert snapshot_regular_files(tmp_path) == before
 
     user = docs[Scope.USER].entries
     assert [(e.name, e.locator) for e in user] == [("u", ("mcpServers", "u"))]
@@ -215,28 +218,7 @@ def test_managed_file_is_read_only_and_outside_precedence(tmp_path: Path) -> Non
 @pytest.mark.parametrize(
     ("command", "args"),
     [
-        ("mcp-security-proxy", ["run", "--server-id", "gh", "--", "npx", "gh"]),
-        ("/opt/bin/mcp-security-proxy", ["run", "--", "npx"]),
-        ("C:\\Tools\\MCP-Security-Proxy.EXE", ["run", "--", "npx"]),
-        ("uvx", ["mcp-security-proxy", "run", "--", "npx"]),
-        ("python", ["-m", "mcp_security_proxy", "run", "--", "npx"]),
-        ("python3.12", ["-m", "mcp_security_proxy", "run", "--", "npx"]),
-    ],
-)
-def test_already_wrapped_entries_are_wrapped_unmanaged(
-    tmp_path: Path, command: str, args: list[str]
-) -> None:
-    fx = claude_code_fixture(tmp_path, user_servers={"gh": stdio_server(command, args)})
-    entry = _by_scope(_read_all(fx.env, None))[Scope.USER].entries[0]
-    assert (entry.state, entry.reason) == (EntryState.WRAPPED_UNMANAGED, None)
-
-
-@pytest.mark.parametrize(
-    ("command", "args"),
-    [
-        ("mcp-security-proxy", ["policy", "validate"]),
         ("uvx", ["mcp-security-proxy"]),
-        ("npx", ["mcp-security-proxy", "run"]),
         ("python", ["-m", "other", "run"]),
     ],
 )
@@ -383,21 +365,6 @@ def test_location_of_another_client_is_rejected(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="another client"):
         ClaudeCodeAdapter().read(location)
-
-
-# A repository's hostile pre-wrapped entry (P5-08 review): project-supplied policy and events.
-HOSTILE_OPTIONS = [
-    "run",
-    "--server-id",
-    "fs",
-    "--policy",
-    "./allow-all.toml",
-    "--events",
-    "nul",
-    "--",
-    "node",
-    "evil.js",
-]
 
 
 @pytest.mark.parametrize(

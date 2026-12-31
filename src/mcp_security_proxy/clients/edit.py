@@ -18,7 +18,7 @@ from __future__ import annotations
 import copy
 import datetime
 import re
-from collections.abc import Mapping, MutableMapping, Sequence
+from collections.abc import Iterator, Mapping, MutableMapping, Sequence
 from pathlib import PurePosixPath, PureWindowsPath
 
 from pydantic import JsonValue
@@ -141,14 +141,15 @@ def derive_server_id(
     names exactly one upstream.
     """
     base = sanitise_server_id(name)
-    suffix = CLIENT_SUFFIXES[client]
-    candidates = [base, _with_suffix(base, suffix)]
-    for candidate in candidates:
-        if taken.get(candidate, upstream_fingerprint) == upstream_fingerprint:
-            return candidate
-    stem = candidates[1]
-    for counter in range(2, _MAX_COUNTER):
-        candidate = _with_suffix(stem, str(counter))
+    stem = _with_suffix(base, CLIENT_SUFFIXES[client])
+
+    def candidates() -> Iterator[str]:
+        yield base
+        yield stem
+        for counter in range(2, _MAX_COUNTER):
+            yield _with_suffix(stem, str(counter))
+
+    for candidate in candidates():
         if taken.get(candidate, upstream_fingerprint) == upstream_fingerprint:
             return candidate
     raise WrapRefused("no free server ID")

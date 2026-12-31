@@ -164,14 +164,16 @@ def choose_mode(
     return response.get("result") in {"applied", "noop"}
 
 
+def _target_row(status: dict[str, object], target: str) -> dict[str, object]:
+    return next((item for item in _rows(status["targets"]) if item.get("mode") == target), {})
+
+
 def mode_menu(console: Console, client: ControlClient) -> None:
     while True:
         status = _status(client)
         header(console, client, status)
         for key, target in _MODES.items():
-            row = next(
-                (item for item in _rows(status["targets"]) if item.get("mode") == target), {}
-            )
+            row = _target_row(status, target)
             console.write(
                 f"{key}: {target}: {escape(row.get('availability'))}; "
                 f"effective settings={escape(row.get('settings'))}"
@@ -184,14 +186,7 @@ def mode_menu(console: Console, client: ControlClient) -> None:
             if choice == "q":
                 return
             if choice in _MODES:
-                row = next(
-                    (
-                        item
-                        for item in _rows(status["targets"])
-                        if item.get("mode") == _MODES[choice]
-                    ),
-                    {},
-                )
+                row = _target_row(status, _MODES[choice])
                 if row.get("availability") == "available":
                     choose_mode(console, client, _MODES[choice], status)
                 else:

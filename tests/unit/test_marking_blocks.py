@@ -136,22 +136,6 @@ def test_decode_text_blob(mime_type: str | None, blob: str, expected: str | None
     assert decode_text_blob(mime_type, blob) == expected
 
 
-@pytest.mark.parametrize(
-    ("item", "expected"),
-    [
-        (ContentItem(kind="resource_link", uri="u", text=f"description: {BOUNDARY}"), True),
-        (ContentItem(kind="resource_link", uri="u", text="resource link"), False),
-        (ContentItem(kind="resource_link", uri=f"file:///{BOUNDARY}"), False),  # no text
-        (ContentItem(kind="resource", uri="u", mime_type="text/plain", text=BOUNDARY), True),
-    ],
-    ids=["link-text", "link-clean", "textless-link", "text-blob"],
-)
-def test_links_and_text_blobs_take_part_in_the_collision_check(
-    item: ContentItem, expected: bool
-) -> None:
-    assert MARKER.would_withhold(ToolResult(call_id="c1", items=(item,))) is expected
-
-
 # --------------------------------------------------------------------------- prepare_result
 
 

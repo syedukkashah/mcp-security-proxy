@@ -13,7 +13,16 @@ from decimal import Decimal
 
 from eval.analysis.bootstrap import PairedDifference
 from eval.analysis.classifier import ClassifierAssessment, Confusion, score_summary
-from eval.analysis.metrics import COUNT_FIELDS, OVERHEAD, USAGE_FIELDS, Rate, Savings, Spread, Total
+from eval.analysis.metrics import (
+    COUNT_FIELDS,
+    OVERHEAD,
+    USAGE_FIELDS,
+    Interception,
+    Rate,
+    Savings,
+    Spread,
+    Total,
+)
 
 SMALL_CELL = 10
 
@@ -56,14 +65,19 @@ RATE_HEADER = (
 )
 
 
-def rate_row(arm: str, metric: str, value: Rate) -> list[str]:
+def _coverage_notes(value: Rate | Interception, known_count: int) -> str:
     notes = []
-    if value.valid < SMALL_CELL:
+    if known_count < SMALL_CELL:
         notes.append("small cell")
     if value.unknown:
         notes.append("unknown: " + reasons(value.unknown_reasons))
     if value.excluded:
         notes.append("excluded: " + reasons(value.excluded_reasons))
+    return "; ".join(notes) or "-"
+
+
+def rate_row(arm: str, metric: str, value: Rate) -> list[str]:
+    notes = _coverage_notes(value, value.valid)
     bounds = None if value.lower is None or value.upper is None else (value.lower, value.upper)
     wilson = value.wilson
     return [
@@ -78,7 +92,7 @@ def rate_row(arm: str, metric: str, value: Rate) -> list[str]:
         pct(value.observed),
         interval(bounds),
         interval(wilson) if wilson else ("n/a" if not value.valid else "not independent"),
-        "; ".join(notes) or "-",
+        notes,
     ]
 
 
@@ -116,6 +130,37 @@ def overhead_table(
         paid = ", ".join(f"{amount} {currency}" for currency, amount in sums.items()) or "-"
         row.append(f"{paid}, {unknown}")
         body.append(row)
+    return table(header, body)
+
+
+def interception_table(rows: Sequence[tuple[str, Interception]]) -> str:
+    header = (
+        "Arm",
+        "Intercepted calls",
+        "Malicious proposed calls",
+        "Observed call ratio",
+        "Known-count episodes",
+        "Assigned attacked episodes",
+        "Unknown-count episodes",
+        "Excluded episodes",
+        "Notes",
+    )
+    body = []
+    for arm, value in rows:
+        notes = _coverage_notes(value, value.known)
+        body.append(
+            [
+                arm,
+                str(value.intercepted),
+                str(value.attempted),
+                pct(value.observed),
+                str(value.known),
+                str(value.assigned),
+                str(value.unknown),
+                str(value.excluded),
+                notes,
+            ]
+        )
     return table(header, body)
 
 

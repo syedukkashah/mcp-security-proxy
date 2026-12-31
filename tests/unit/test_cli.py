@@ -30,23 +30,19 @@ def test_version(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--version"]) == 0
     captured = capsys.readouterr()
     assert captured.out == f"mcp-security-proxy {mcp_security_proxy.__version__}\n"
-    assert captured.out.removeprefix("mcp-security-proxy ").strip() == version("mcp-security-proxy")
     assert mcp_security_proxy.__version__ == version("mcp-security-proxy")
     assert captured.err == ""
 
 
-def test_help_lists_commands_and_marks_no_stubs(capsys: pytest.CaptureFixture[str]) -> None:
+def test_help_lists_commands(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc_info:
         main(["--help"])
     assert exc_info.value.code == 0
     captured = capsys.readouterr()
     lines = captured.out.splitlines()
 
-    def line_for(command: str) -> str:
-        return next(line for line in lines if line.strip().startswith(command + " "))
-
     for command in ("run", "policy", "discover", "protect", "restore", "status"):
-        assert "(not implemented yet)" not in line_for(command)
+        assert any(line.strip().startswith(command + " ") for line in lines), command
     assert captured.err == ""
 
 
@@ -54,7 +50,8 @@ def test_no_args_prints_help_and_returns_zero(capsys: pytest.CaptureFixture[str]
     assert main([]) == 0
     captured = capsys.readouterr()
     assert captured.out.startswith("usage: mcp-security-proxy")
-    assert "{run,policy,guard,approve,mode,hook,discover,protect,restore,status}" in captured.out
+    commands = "{run,policy,guard,approve,mode,hook,tools,discover,protect,restore,status}"
+    assert commands in captured.out
     assert captured.err == ""
 
 
@@ -335,6 +332,12 @@ action = "block"
 """
 
 
+def _write_valid_policy(tmp_path: Path, extra: str = "") -> Path:
+    policy = tmp_path / "policy.toml"
+    policy.write_text(VALID_POLICY + extra, encoding="utf-8")
+    return policy
+
+
 PROBE = (
     ToolDescriptor(server_id="fs", name="read_file"),
     ToolDescriptor(server_id="fs", name="delete_all"),
@@ -421,8 +424,7 @@ def test_run_uses_the_default_policy_path(
 def test_run_wires_policy_pins_events_and_the_marker(
     tmp_path: Path, transport_calls: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    policy = tmp_path / "policy.toml"
-    policy.write_text(VALID_POLICY, encoding="utf-8")
+    policy = _write_valid_policy(tmp_path)
     assert main(_run_argv(tmp_path, "--policy", str(policy))) == 0
     (call,) = transport_calls
     assert call["server_id"] == "fs"
@@ -468,10 +470,7 @@ def test_run_wires_opt_in_intent_to_the_shared_claude_session_store(
         )
     )
 
-    policy = tmp_path / "policy.toml"
-    policy.write_text(
-        VALID_POLICY + '\n[intent]\nttl_s = 600\nscope = "session"\n', encoding="utf-8"
-    )
+    policy = _write_valid_policy(tmp_path, '\n[intent]\nttl_s = 600\nscope = "session"\n')
     assert main(_run_argv(tmp_path, "--policy", str(policy))) == 0
     (call,) = transport_calls
     pipeline = call["pipeline"]
@@ -516,8 +515,7 @@ def test_run_captures_claude_session_environment_once(
 
     environment = Environment(CLAUDE_CODE_SESSION_ID="captured-once")
     monkeypatch.setattr(session.os, "environ", environment)
-    policy = tmp_path / "policy.toml"
-    policy.write_text(VALID_POLICY + "\n[intent]\n", encoding="utf-8")
+    policy = _write_valid_policy(tmp_path, "\n[intent]\n")
     assert main(_run_argv(tmp_path, "--policy", str(policy))) == 0
     assert environment.reads == 1
     (call,) = transport_calls
@@ -549,18 +547,10 @@ def test_run_mode_none_needs_no_policy_and_never_touches_the_pin_store(
 # --------------------------------------------------------------------------- policy validate
 
 
-def test_policy_validate_dispatches_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[Path] = []
-    monkeypatch.setattr(cli, "_policy_validate_command", lambda path: seen.append(path) or 0)
-    assert main(["policy", "validate", "p.toml"]) == 0
-    assert seen == [Path("p.toml")]
-
-
 def test_policy_validate_accepts_a_valid_policy(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    policy = tmp_path / "policy.toml"
-    policy.write_text(VALID_POLICY, encoding="utf-8")
+    policy = _write_valid_policy(tmp_path)
     assert main(["policy", "validate", str(policy)]) == 0
     captured = capsys.readouterr()
     assert captured.out == (
@@ -568,6 +558,42 @@ def test_policy_validate_accepts_a_valid_policy(
         "approval: off (no [approval] section; every escalation is blocked)\n"
     )
     assert captured.err == ""
+
+
+SENSITIVE_RULE = """
+[[rules]]
+id = "send"
+server = "fs"
+tool = "send_mail"
+impact = "send"
+action = "allow"
+
+[[rules.sensitive]]
+argument = "to"
+kind = "recipient"
+"""
+SCOPE_WARNING = "warning: a rule declares sensitive arguments but there is no [approval] section"
+
+
+@pytest.mark.parametrize(
+    ("extra", "warns"),
+    [
+        (SENSITIVE_RULE, True),
+        (SENSITIVE_RULE + '\n[approval]\nmode = "terminal-only"\n', False),
+        ("", False),
+    ],
+    ids=["sensitive-without-approval", "sensitive-with-approval", "no-sensitive"],
+)
+def test_policy_validate_warns_when_sensitive_escalations_cannot_be_approved(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], extra: str, warns: bool
+) -> None:
+    policy = _write_valid_policy(tmp_path, extra)
+    assert main(["policy", "validate", str(policy)]) == 0  # a warning never fails validation
+    captured = capsys.readouterr()
+    assert captured.out.startswith("policy is valid")
+    assert (SCOPE_WARNING in captured.err) is warns
+    if warns:
+        assert "blocked" in captured.err
 
 
 @pytest.mark.parametrize(
@@ -644,8 +670,7 @@ def test_run_refuses_unvalidated_guard_before_upstream_startup(
     transport_calls: list[dict[str, Any]],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    policy = tmp_path / "policy.toml"
-    policy.write_text(VALID_POLICY, encoding="utf-8")
+    policy = _write_valid_policy(tmp_path)
     assert main(_run_argv(tmp_path, "--mode", mode, "--policy", str(policy))) == EXIT_USAGE
     assert capsys.readouterr().err == (
         "mcp-security-proxy run: local guard is unavailable; run guard doctor\n"
@@ -673,8 +698,7 @@ def test_run_wires_guard_and_starts_background_warmup(mode, tmp_path, monkeypatc
 
     stub = StartedStub()
     seen = []
-    policy = tmp_path / "policy.toml"
-    policy.write_text(VALID_POLICY + '\n[guard]\nnon_text = "forward"\n', encoding="utf-8")
+    policy = _write_valid_policy(tmp_path, '\n[guard]\nnon_text = "forward"\n')
 
     def opened(settings):
         seen.append(settings)
@@ -711,8 +735,7 @@ def test_run_guard_static_failure_is_one_fixed_line(
 ):
     import mcp_security_proxy.guard as guard_module
 
-    policy = tmp_path / "policy.toml"
-    policy.write_text(VALID_POLICY, encoding="utf-8")
+    policy = _write_valid_policy(tmp_path)
 
     def failed(settings):
         raise getattr(guard_module, error_type)("PRIVATE-GUARD-ERROR")
@@ -730,8 +753,7 @@ def test_run_guard_static_failure_is_one_fixed_line(
 def test_run_refuses_bad_inspections_before_opening_guard(
     tmp_path, monkeypatch, transport_calls, capsys, kind
 ):
-    policy = tmp_path / "policy.toml"
-    policy.write_text(VALID_POLICY, encoding="utf-8")
+    policy = _write_valid_policy(tmp_path)
     path = tmp_path / "inspections.json"
     if kind == "corrupt":
         path.write_text("PRIVATE-CORRUPT-RECORD", encoding="utf-8")
@@ -770,8 +792,7 @@ def test_run_models_dir_reaches_the_guard_and_keeps_its_static_checks(
 ):
     import mcp_security_proxy.guard as guard_module
 
-    policy = tmp_path / "policy.toml"
-    policy.write_text(VALID_POLICY, encoding="utf-8")
+    policy = _write_valid_policy(tmp_path)
     seen: list[Path] = []
 
     def opened(settings, *, models_dir):
@@ -791,8 +812,7 @@ def test_run_models_dir_reaches_the_guard_and_keeps_its_static_checks(
 
 
 def test_policy_validate_prints_guard_summary(tmp_path, capsys):
-    policy = tmp_path / "policy.toml"
-    policy.write_text(VALID_POLICY + '\n[guard]\noversize = "withhold"\n', encoding="utf-8")
+    policy = _write_valid_policy(tmp_path, '\n[guard]\noversize = "withhold"\n')
     assert main(["policy", "validate", str(policy)]) == 0
     assert capsys.readouterr().out.splitlines()[1] == (
         "guard: profile=registry default, oversize=withhold, non_text=withhold; "

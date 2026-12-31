@@ -209,8 +209,6 @@ def test_guard_readiness_uses_only_time_remaining_after_receive(
         assert event.verdict is Verdict.BLOCK
         assert event.guard_invocations == 0
         assert event.delivered_content == blocked_digest
-        assert event.readiness_wait_ms is not None
-        assert event.readiness_wait_ms >= 0
         assert event.readiness_wait_ms == pytest.approx(timeout_elapsed_s * 1000)
 
     asyncio.run(run())

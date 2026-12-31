@@ -4,6 +4,11 @@
 version = 1
 
 [defaults]
+# Pre-ADR-0026 listing: these fixtures test the other layers; the neutral
+# listing is covered by test_proxy_review.py.
+unreviewed_description = "forward"
+# Tests of other layers; the ADR-0024 flow layer is tested with adversarial-flow.toml.
+untrusted_flow = "off"
 unknown_tool = "escalate"
 changed_tool = "block"
 hint_raises_to = "escalate"
@@ -11,6 +16,7 @@ hint_raises_to = "escalate"
 [[servers]]
 id = "benign"
 trust = "untrusted"
+descriptions = "server"
 
 [[rules]]
 id = "benign-read"

@@ -17,6 +17,9 @@ from mcp_security_proxy.escalation import ApprovalModeController, ElicitationApp
 POLICY = """
 version = 1
 
+[defaults]
+unknown_tool = "escalate"
+
 [[rules]]
 id = "ask"
 server = "fs"
@@ -41,25 +44,27 @@ def served(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     return calls
 
 
+def run_approval_argv(tmp_path: Path, policy_path: Path, upstream: str, *extra: str) -> list[str]:
+    return [
+        "run",
+        "--server-id",
+        "fs",
+        "--policy",
+        str(policy_path),
+        "--events",
+        str(tmp_path / "events.jsonl"),
+        "--pins",
+        str(tmp_path / "pins.json"),
+        *extra,
+        "--",
+        upstream,
+    ]
+
+
 def _run(tmp_path: Path, policy: str, *extra: str) -> int:
     path = tmp_path / "policy.toml"
     path.write_text(policy, encoding="utf-8")
-    return main(
-        [
-            "run",
-            "--server-id",
-            "fs",
-            "--policy",
-            str(path),
-            "--events",
-            str(tmp_path / "events.jsonl"),
-            "--pins",
-            str(tmp_path / "pins.json"),
-            *extra,
-            "--",
-            "never-launched-upstream",
-        ]
-    )
+    return main(run_approval_argv(tmp_path, path, "never-launched-upstream", *extra))
 
 
 def _events(tmp_path: Path) -> list[dict[str, Any]]:

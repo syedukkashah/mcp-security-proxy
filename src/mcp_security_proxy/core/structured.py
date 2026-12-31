@@ -33,10 +33,7 @@ def lenient_json(value: JsonValue) -> str | None:
     proxy must not lose a result (or fail closed into a block) because of them.
     """
     try:
-        return canonical_json(value)
-    except (ValueError, RecursionError, TypeError):
-        pass
-    try:
+        # For finite values this is byte for byte ``canonical_json``.
         return json.dumps(
             value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=True
         )

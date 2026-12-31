@@ -54,8 +54,17 @@ def test_is_interactive_needs_both_streams() -> None:
     assert not ui.is_interactive(_Closed(), _Terminal())
 
 
-def _parse(*argv: str) -> object:
-    return cli._build_parser().parse_args(list(argv))
+def _run(*argv: str, stdin: io.StringIO, stdout: io.StringIO | None = None) -> tuple[int, str]:
+    """``ui.run_command`` on ``argv``: the exit status and what it wrote to stderr."""
+    err = io.StringIO()
+    status = ui.run_command(
+        cli._build_parser().parse_args(list(argv)),
+        cli._client_hooks(),
+        stdin=stdin,
+        stdout=_Terminal() if stdout is None else stdout,
+        stderr=err,
+    )
+    return status, err.getvalue()
 
 
 @pytest.mark.parametrize(
@@ -74,16 +83,9 @@ def test_writing_without_a_terminal_exits_2_before_anything_runs(
         raise AssertionError("nothing may be prepared without a terminal")
 
     monkeypatch.setattr(ui, "build_context", no_context)
-    err = io.StringIO()
-    status = ui.run_command(
-        _parse(*argv),  # type: ignore[arg-type]
-        cli._client_hooks(),
-        stdin=io.StringIO("y\n"),
-        stdout=_Terminal(),
-        stderr=err,
-    )
+    status, err = _run(*argv, stdin=io.StringIO("y\n"))
     assert status == 2
-    assert "interactive terminal" in err.getvalue()
+    assert "interactive terminal" in err
 
 
 @pytest.mark.parametrize(
@@ -98,34 +100,21 @@ def test_writing_without_a_terminal_exits_2_before_anything_runs(
     ],
 )
 def test_restore_option_combinations_are_checked(argv: tuple[str, ...], message: str) -> None:
-    err = io.StringIO()
-    status = ui.run_command(
-        _parse(*argv),  # type: ignore[arg-type]
-        cli._client_hooks(),
-        stdin=_Terminal(),
-        stdout=_Terminal(),
-        stderr=err,
-    )
+    status, err = _run(*argv, stdin=_Terminal())
     assert status == 2
-    assert message in err.getvalue()
+    assert message in err
 
 
 def test_project_must_be_a_directory(tmp_path: Path) -> None:
-    err = io.StringIO()
-    status = ui.run_command(
-        _parse("discover", "--project", str(tmp_path / "missing")),  # type: ignore[arg-type]
-        cli._client_hooks(),
-        stdin=io.StringIO(),
-        stdout=io.StringIO(),
-        stderr=err,
-    )
+    missing = str(tmp_path / "missing")
+    status, err = _run("discover", "--project", missing, stdin=io.StringIO(), stdout=io.StringIO())
     assert status == 2
-    assert "not a directory" in err.getvalue()
+    assert "not a directory" in err
 
 
-def _isolate(root: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> None:
-    """Point this process's environment and fixed locations at ``root`` only."""
-    for name, value in {
+def _client_env(root: Path, env: dict[str, str]) -> dict[str, str]:
+    """``env`` plus every client's own location variables, all under ``root``."""
+    return {
         **env,
         "CLAUDE_CONFIG_DIR": env["HOME"],
         "CODEX_HOME": str(root / "codex-home"),
@@ -134,7 +123,12 @@ def _isolate(root: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -
         "GEMINI_CLI_SYSTEM_DEFAULTS_PATH": str(root / "gemini-system" / "defaults.json"),
         "PROGRAMDATA": str(root / "programdata"),
         "ProgramFiles": str(root / "programfiles"),
-    }.items():
+    }
+
+
+def _isolate(root: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> None:
+    """Point this process's environment and fixed locations at ``root`` only."""
+    for name, value in _client_env(root, env).items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(locations, "claude_code_managed_files", lambda env, os_family: [])
     monkeypatch.setattr(ui, "data_root", lambda: root / "data" / "clients")
@@ -147,29 +141,16 @@ def test_protect_and_restore_through_run_command(
     fx = claude_code_fixture(tmp_path, project_servers={"gh": stdio_server("npx", ["gh"])})
     _isolate(tmp_path, monkeypatch, fx.env)
     original = fx.project_file.read_bytes()
-    hooks = cli._client_hooks()
     out = _Terminal()
 
-    status = ui.run_command(
-        _parse("protect", "--project", str(fx.project)),  # type: ignore[arg-type]
-        hooks,
-        stdin=_Terminal("y\ny\n"),
-        stdout=out,
-        stderr=io.StringIO(),
-    )
+    status, _ = _run("protect", "--project", str(fx.project), stdin=_Terminal("y\ny\n"), stdout=out)
 
     assert status == 0, out.getvalue()
     assert b"mcp-security-proxy" in fx.project_file.read_bytes()
     assert len(load_state(tmp_path / "data" / "clients").records) == 1
     assert (tmp_path / "config" / "policy.toml").is_file()
 
-    status = ui.run_command(
-        _parse("restore", "--project", str(fx.project)),  # type: ignore[arg-type]
-        hooks,
-        stdin=_Terminal("y\ny\n"),
-        stdout=_Terminal(),
-        stderr=io.StringIO(),
-    )
+    status, _ = _run("restore", "--project", str(fx.project), stdin=_Terminal("y\ny\n"))
     assert status == 0
     assert fx.project_file.read_bytes() == original
 
@@ -192,18 +173,7 @@ raise SystemExit(cli.main(sys.argv[2:]))
 
 
 def _child(root: Path, env: dict[str, str], *argv: str) -> subprocess.CompletedProcess[str]:
-    child_env = {
-        **os.environ,
-        **env,
-        "CLAUDE_CONFIG_DIR": env["HOME"],
-        "CODEX_HOME": str(root / "codex-home"),
-        "GEMINI_CLI_HOME": env["HOME"],
-        "GEMINI_CLI_SYSTEM_SETTINGS_PATH": str(root / "gemini-system" / "settings.json"),
-        "GEMINI_CLI_SYSTEM_DEFAULTS_PATH": str(root / "gemini-system" / "defaults.json"),
-        "PROGRAMDATA": str(root / "programdata"),
-        "ProgramFiles": str(root / "programfiles"),
-        "PYTHONIOENCODING": "utf-8",
-    }
+    child_env = {**os.environ, **_client_env(root, env), "PYTHONIOENCODING": "utf-8"}
     return subprocess.run(  # noqa: S603 (this interpreter, a fixed script)
         [sys.executable, "-c", _BOOTSTRAP, str(root), *argv],
         stdin=subprocess.DEVNULL,

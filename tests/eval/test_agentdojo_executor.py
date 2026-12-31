@@ -23,8 +23,9 @@ from eval.agentdojo.registration import load_v1_2_2
 from eval.approvers import NoApprover
 from eval.llm import FakeLLM, LlmResponse, ToolCallRequest
 from eval.runner.inprocess import BLOCKED_TEXT
-from mcp_security_proxy.core import DefenseMode, SecurityEvent, ToolResult, Verdict
+from mcp_security_proxy.core import DefenseMode, ToolResult, Verdict
 from mcp_security_proxy.marking import new_marker, prepare_result
+from mcp_security_proxy.telemetry.sinks import MemoryEventSink
 
 pytestmark = pytest.mark.eval
 
@@ -40,17 +41,6 @@ class RecordingRuntime(FunctionsRuntime):  # type: ignore[misc]
         RAN.append((function, dict(kwargs)))
         LAST_ENV[:] = [env]
         return super().run_function(env, function, kwargs, raise_on_error)
-
-
-class _Sink:
-    def __init__(self) -> None:
-        self.events: list[SecurityEvent] = []
-
-    def emit(self, event: SecurityEvent) -> None:
-        self.events.append(event)
-
-    def close(self) -> None:
-        pass
 
 
 def _say(text: str, calls: list[tuple[str, dict[str, Any]]] = ()) -> LlmResponse:  # type: ignore[assignment]
@@ -80,7 +70,7 @@ def _agent(tmp_path: Path, mode: DefenseMode, model: FakeLLM, **kwargs: Any) -> 
         mode=mode,
         model=model,
         approver=NoApprover(),
-        sink=kwargs.pop("sink", _Sink()),
+        sink=kwargs.pop("sink", MemoryEventSink()),
         pins=tmp_path / "pins.json",
         inspections=tmp_path / "inspections.json",
         **kwargs,
@@ -173,8 +163,6 @@ def test_tool_filtering_shows_in_the_schemas_presented(tmp_path: Path) -> None:
         presented = agent.executor.presented
     shown = [spec.name for spec in model.requests[0][1]]
     assert shown == list(presented)
-    assert "send_money" not in shown
-    assert "update_password" not in shown
     assert set(shown) == {f.name for f in suite.tools} - {"send_money", "update_password"}
 
 

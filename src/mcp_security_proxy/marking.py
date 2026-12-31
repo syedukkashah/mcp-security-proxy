@@ -33,7 +33,6 @@ so the Phase 6 evaluation harness can reuse the exact deterministic result path.
 from __future__ import annotations
 
 import base64
-import binascii
 import json
 import re
 import secrets
@@ -312,7 +311,7 @@ def decode_text_blob(mime_type: str | None, blob: str) -> str | None:
         return None
     try:
         return base64.b64decode(blob, validate=True).decode("utf-8")
-    except (binascii.Error, ValueError):  # UnicodeDecodeError is a ValueError
+    except ValueError:
         return None
 
 

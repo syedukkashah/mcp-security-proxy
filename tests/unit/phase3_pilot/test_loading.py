@@ -1,25 +1,15 @@
 """Runner failures through the actual production loader with tiny registered fake artifacts."""
 
 import asyncio
-import importlib.util
-import sys
 from dataclasses import replace
-from pathlib import Path
 
+import guard_fakes as fakes
 import pytest
 
 from mcp_security_proxy.guard.artifacts import check_files, write_manifest
 from mcp_security_proxy.guard.loading import open_guard
 from mcp_security_proxy.guard.registry import EntryStatus
 from scripts.phase3_pilot import cli
-
-_path = Path(__file__).resolve().parents[1] / "guard/guard_fakes.py"
-_spec = importlib.util.spec_from_file_location("pilot_guard_fakes", _path)
-assert _spec is not None
-assert _spec.loader is not None
-fakes = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = fakes
-_spec.loader.exec_module(fakes)
 
 
 @pytest.mark.parametrize("failure", ["hash", "missing_dependency", "candidate"])

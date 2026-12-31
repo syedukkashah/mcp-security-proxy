@@ -1,5 +1,9 @@
 # P3-05b bounded numerical fidelity diagnostic
 
+> **Finished Phase 3 study.** Six JSON files named below (`sources.json`, `freeze.json`,
+> `pg2-auxiliary-clarification.json`, `pg2-literal-boundaries.json`, `driver-hashes.json`,
+> `portable-bytes.json`) are not in this repository.
+
 2026-11-15; task `task_31797dfc860c`; starting evidence HEAD `deaaa90`.
 All 27 prescribed main comparisons completed with matching model-relevant
 structure and numerical differences within the budgets frozen before inference.
@@ -19,7 +23,7 @@ The publisher's strict `>0.5` comparator remains distinct from the proxy's `>=0.
 
 ## Frozen methods and inputs
 
-[sources.json](sources.json) records the five immutable publisher source URLs,
+`sources.json` records the five immutable publisher source URLs,
 observed SHA-256s and byte lengths, all rechecked before use. The specified sources
 contain no exact per-input numerical goldens; approximate confidence examples,
 benchmark figures and ONNX numbers are not targets. The reference methods are
@@ -27,7 +31,7 @@ independent reproductions of their preprocessing/windowing/aggregation, sharing 
 already-loaded immutable tokenizer/model and NN kernels to stay within memory.
 This tests adapter and aggregation agreement, not independent neural kernels.
 
-[freeze.json](freeze.json) predates inference and identifies nine cases/profile:
+`freeze.json` predates inference and identifies nine cases/profile:
 the six unchanged fixed probes and three long literal fixtures with C, C+1 and
 C+128 content tokens. C is 510 for PG2 and 2046 for Horizon/Wolf. Filler comes only
 from repeated original weather text; stable decode/re-encode was required. The
@@ -56,7 +60,7 @@ Raw kwargs remain different in the evidence. The coordinator approved this exact
 default-equivalence before inference: pinned `type_vocab_size=0`, installed model
 defaults omitted IDs to zero and has no token-type embedding. The source SHA-256,
 line references, config hash and scope are in
-[pg2-auxiliary-clarification.json](pg2-auxiliary-clarification.json). Nonzero IDs,
+`pg2-auxiliary-clarification.json`. Nonzero IDs,
 different configs/runtimes or other tensors have no such exemption.
 
 ## PG2 failures and long-document contract difference
@@ -71,7 +75,7 @@ the genuine failed heuristic. Config names remain `LABEL_0` / `LABEL_1`.
 The separately prescribed literal Meta long-document method tokenizes with
 specials, chunks the entire sequence at 512, decodes, retokenizes and truncates.
 It drops original content offset 510 at C+1 and C+128, shifting retained positions
-in the second chunk. [pg2-literal-boundaries.json](pg2-literal-boundaries.json)
+in the second chunk. `pg2-literal-boundaries.json`
 and the three PG2 long-case files retain raw initial/chunk IDs, decoded text,
 reencoded IDs/masks, alignment, dropped offsets, positional changes and scores.
 
@@ -106,16 +110,16 @@ window or aggregation helper. There were exactly 11 proxy + 11 reference windows
 per model (66 total) plus five prescribed PG2 literal windows, below the extra-six
 cap. There were no retries or extra inference after failed gates.
 
-Exact driver sources are archived as `*.py.txt`; [driver-hashes.json](driver-hashes.json)
+Exact driver sources are archived as `*.py.txt`; `driver-hashes.json`
 identifies the five frozen experiment modules. `audit.py.txt` performs only
 consistency checks and summary derivation; `present.py.txt` only compacts position
-records, asserting identical parsed JSON. [diagnostic-summary.json](diagnostic-summary.json)
+records, asserting identical parsed JSON. `diagnostic-summary.json`
 records the audit-source hash, all counters, maxima and actual verdicts.
 The worklog records process-local setup and exact commands. All three diagnostic
 commands exited 0 because the bounded comparisons completed and matched, while
 the genuine PG2 validation verdict remained failed in its untouched new report.
 
-[portable-bytes.json](portable-bytes.json) preserves the initial pre-commit CRLF
+`portable-bytes.json` preserves the initial pre-commit CRLF
 input hashes and supplies hashes of the identical Git-stored LF bytes, frozen
 before inference. Literal text/ID values and the original commits are unchanged.
 Source EOF whitespace was corrected and hashes refrozen before inference.

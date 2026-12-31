@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from test_runner_config import spec_data
+from test_runner_config import AUTHORIZATION, spec_data
 
 from eval.llm import (
     DirectProviderLLM,
@@ -19,12 +19,6 @@ from eval.llm import (
 )
 from eval.runner.config import RunSpec
 
-AUTHORIZATION = {
-    "experiment_id": "exp-1",
-    "spending_permission": "granted",
-    "granted_on": "2026-11-30",
-    "provider_cap_verified": True,
-}
 TOOLS = [ToolSpec("read", "Read a record.", {"type": "object"})]
 
 

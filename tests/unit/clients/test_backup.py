@@ -64,11 +64,17 @@ def _root(tmp_path: Path) -> Path:
     return tmp_path / "data" / "clients"
 
 
-def _rewrite_manifest(root: Path, backup_id: str, edit: object) -> None:
+def _reject_manifest_edit(
+    stored: tuple[Path, str], edit: Callable[..., None], *, match: str | None = None
+) -> BackupError:
+    root, backup_id = stored
     manifest = backup_dir(root, backup_id) / MANIFEST_NAME
     data = json.loads(manifest.read_bytes())
-    edit(data)  # type: ignore[operator]
+    edit(data)
     manifest.write_bytes(json.dumps(data).encode())
+    with pytest.raises(BackupError, match=match) as info:
+        load_backup(root, backup_id)
+    return info.value
 
 
 # ---------------------------------------------------------------------- IDs
@@ -142,6 +148,10 @@ def test_create_and_load_round_trip(tmp_path: Path) -> None:
     assert loaded.file(first) == item
     with pytest.raises(KeyError):
         loaded.file(_config(tmp_path, "other.json"))
+
+    plan = plan_restore(WRAPPED, loaded.file(first), [], _never)
+    assert plan.action is RestoreAction.WHOLE_FILE
+    assert sha256_hex(loaded.originals[first]) == plan.backup_file.sha256_before
 
 
 def test_backup_repr_hides_contents(tmp_path: Path) -> None:
@@ -260,47 +270,31 @@ def test_load_without_manifest_is_incomplete(stored: tuple[Path, str]) -> None:
 
 @pytest.mark.parametrize("stored_as", ["../0.bin", "..\\0.bin", "/etc/passwd", "sub/0.bin", "x"])
 def test_load_rejects_path_escape(stored: tuple[Path, str], stored_as: str) -> None:
-    root, backup_id = stored
-
     def edit(data: dict[str, list[dict[str, object]]]) -> None:
         data["files"][0]["stored_as"] = stored_as
 
-    _rewrite_manifest(root, backup_id, edit)
-    with pytest.raises(BackupError, match="manifest is invalid"):
-        load_backup(root, backup_id)
+    _reject_manifest_edit(stored, edit, match="manifest is invalid")
 
 
 def test_load_rejects_duplicate_stored_as(stored: tuple[Path, str]) -> None:
-    root, backup_id = stored
-
     def edit(data: dict[str, list[dict[str, object]]]) -> None:
         data["files"][1]["stored_as"] = "0.bin"
 
-    _rewrite_manifest(root, backup_id, edit)
-    with pytest.raises(BackupError, match="manifest is invalid"):
-        load_backup(root, backup_id)
+    _reject_manifest_edit(stored, edit, match="manifest is invalid")
 
 
 def test_load_rejects_duplicate_path(stored: tuple[Path, str]) -> None:
-    root, backup_id = stored
-
     def edit(data: dict[str, list[dict[str, object]]]) -> None:
         data["files"][1]["path"] = data["files"][0]["path"]
 
-    _rewrite_manifest(root, backup_id, edit)
-    with pytest.raises(BackupError, match="twice"):
-        load_backup(root, backup_id)
+    _reject_manifest_edit(stored, edit, match="twice")
 
 
 def test_load_rejects_bad_digest(stored: tuple[Path, str]) -> None:
-    root, backup_id = stored
-
     def edit(data: dict[str, list[dict[str, object]]]) -> None:
         data["files"][0]["sha256_before"] = sha256_hex(b"something else")
 
-    _rewrite_manifest(root, backup_id, edit)
-    with pytest.raises(BackupError, match="does not match"):
-        load_backup(root, backup_id)
+    _reject_manifest_edit(stored, edit, match="does not match")
 
 
 def test_load_rejects_modified_stored_bytes(stored: tuple[Path, str]) -> None:
@@ -318,14 +312,10 @@ def test_load_rejects_missing_stored_file(stored: tuple[Path, str]) -> None:
 
 
 def test_load_rejects_manifest_of_another_backup(stored: tuple[Path, str]) -> None:
-    root, backup_id = stored
-
     def edit(data: dict[str, object]) -> None:
         data["backup_id"] = "20261129T101500Z-ffffffffffffffff"
 
-    _rewrite_manifest(root, backup_id, edit)
-    with pytest.raises(BackupError, match="another backup"):
-        load_backup(root, backup_id)
+    _reject_manifest_edit(stored, edit, match="another backup")
 
 
 @pytest.mark.parametrize(
@@ -346,16 +336,12 @@ def test_load_rejects_malformed_manifest(stored: tuple[Path, str], payload: byte
 
 
 def test_manifest_errors_do_not_echo_values(stored: tuple[Path, str]) -> None:
-    root, backup_id = stored
-
     def edit(data: dict[str, list[dict[str, object]]]) -> None:
         data["files"][0]["sha256_after"] = "s3cret-value"
 
-    _rewrite_manifest(root, backup_id, edit)
-    with pytest.raises(BackupError) as info:
-        load_backup(root, backup_id)
-    assert "s3cret" not in str(info.value)
-    assert info.value.__cause__ is None
+    error = _reject_manifest_edit(stored, edit)
+    assert "s3cret" not in str(error)
+    assert error.__cause__ is None
 
 
 # ---------------------------------------------------------------------- restore planner
@@ -423,13 +409,10 @@ def test_plan_whole_file_when_unchanged_since_protect() -> None:
     assert plan.current_sha256 == sha256_hex(WRAPPED)
 
 
-def test_plan_already_restored_is_idempotent() -> None:
-    for _ in range(2):
-        plan = plan_restore(ORIGINAL, _backup_file(), [GITHUB], _never)
+def test_plan_already_restored_does_not_need_entry_digests() -> None:
+    for records in ([GITHUB], []):
+        plan = plan_restore(ORIGINAL, _backup_file(), records, _never)
         assert plan.action is RestoreAction.ALREADY_RESTORED
-    assert plan_restore(ORIGINAL, _backup_file(), [], _never).action is (
-        RestoreAction.ALREADY_RESTORED
-    )
 
 
 def test_plan_entries_when_only_other_parts_changed() -> None:
@@ -504,14 +487,3 @@ def test_whole_file_plan_when_missing() -> None:
 def test_whole_file_plan_rejects_unverified_original() -> None:
     with pytest.raises(ValueError, match="do not match"):
         plan_whole_file_restore(WRAPPED, _backup_file(), b"tampered")
-
-
-def test_protect_then_restore_is_byte_identical(tmp_path: Path) -> None:
-    root = _root(tmp_path)
-    path = _config(tmp_path)
-    manifest = create_backup(root, [_source(path)], tool_version="0.5.0", now=NOW)
-    loaded = load_backup(root, manifest.backup_id)
-    plan = plan_restore(WRAPPED, loaded.file(path), [], _never)
-    assert plan.action is RestoreAction.WHOLE_FILE
-    assert loaded.originals[path] == ORIGINAL
-    assert sha256_hex(loaded.originals[path]) == plan.backup_file.sha256_before

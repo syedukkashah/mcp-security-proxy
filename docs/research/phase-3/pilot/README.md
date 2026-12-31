@@ -19,7 +19,7 @@ hashes below, and the hashes the files record about each other, still match.
 |---|---|---|
 | `calibration-defaults.json` | Pilot runner output on the 80-example calibration split at the fixed profile defaults: per-example scores and bands, TP/FP/TN/FN with 95% Wilson intervals per group and category at `low` and `high`, load time, memory, runtime and registry identity | `0fc5f94ffd83f2c2b74036cf965533191204fe10be9f139a9c61e3278ee3d0bb` |
 | `calibration-defaults.txt` | Readable summary of the same run | `a5a64a4f1a776749d82ee00c086cff6d591b33aebf94473cb16c52de10b63b94` |
-| `FABLE-P3-05-THRESHOLDS.md` | The P3-05t design call (Claude Fable 5.2, AGENTS.md rule 11), made on the calibration split only: switch the default to Wolf Small, keep `low` 0.5 and `high` 0.9 everywhere, and the held-out check. The owner signed it off on 2026-11-15 ([plan approval record](../../../plans/phase-3.md#approval-record-and-status)) | `8e72d16ef271bdd9d5909a35e304c28e345c6227827384f4b7b8e105f9c10373` |
+| `FABLE-P3-05-THRESHOLDS.md` | The P3-05t design call (Claude Fable 5.2, AGENTS.md rule 11), made on the calibration split only: switch the default to Wolf Small, keep `low` 0.5 and `high` 0.9 everywhere, and the held-out check. The owner signed it off on 2026-11-15 ([plan approval record](../../../archive/plans/phase-3.md#approval-record-and-status)) | `8e72d16ef271bdd9d5909a35e304c28e345c6227827384f4b7b8e105f9c10373` |
 | `frozen-thresholds.json` | The frozen thresholds: `low` 0.5 and `high` 0.9 for all three profiles and all three categories, with the calibration, corpus and split hashes it was derived from | `ca39e1833dc3686462f736faeb19841e959cdc09a00516d8dba48200aa89b37c` |
 | `test-frozen.json` | Pilot runner output on the 80-example held-out split at the frozen thresholds | `bf99669279b8e9baa6977d0dc15d5149c6ee8b9dc2c071cb0fd3061f5a57f419` |
 | `test-frozen.txt` | Readable summary of the held-out run | `c7009241b1703cc650754983ae50e1718f31bc7afce0b9862f2aa78949fc753c` |
@@ -58,7 +58,7 @@ timings do not depend on thresholds.
 
 The pilot ran from the repository root with the `[guard]` extra installed and the three
 models already downloaded and checked. The commands follow the
-[P3-04 worklog](../../../worklogs/phase-3/P3-04.md) and the P3-05e `--observe-candidates`
+[P3-04 worklog](../../../archive/worklogs/phase-3/P3-04.md) and the P3-05e `--observe-candidates`
 option; the profile order matches the order of the model records. `<models-dir>` stands for
 the local production model root, and `<out>` for the output folder. They are written here
 from that shape and from the parameters each file records (split, threshold source, sample
