@@ -218,11 +218,22 @@ def test_hung_call_leaves_the_proxy_responsive_and_exits_without_orphans(
 def test_list_changed_flood_does_not_amplify_into_upstream_listings(
     era: str, tmp_path: Path
 ) -> None:
-    with _proxy(tmp_path, era, "flood", HOSTILE_FLOOD="2000") as (raw, files):
+    # One burst only: a server that floods after every listing also answers each refresh with new
+    # notices, and the count would then measure the machine's speed.
+    burst = {"HOSTILE_FLOOD": "2000", "HOSTILE_FLOOD_ONCE": "1"}
+    with _proxy(tmp_path, era, "flood", **burst) as (raw, files):
         raw.request("tools/list")
         time.sleep(3)  # let any amplification happen
         listings = [r for r in read_jsonl(files.log) if r.get("method") == "tools/list"]
+        assert len(listings) >= 2, "the burst caused no refresh"
         assert len(listings) <= 50, f"{len(listings)} upstream tools/list for one client listing"
+
+
+@pytest.mark.parametrize("era", ERAS)
+def test_flood_after_every_listing_leaves_the_proxy_responsive(era: str, tmp_path: Path) -> None:
+    with _proxy(tmp_path, era, "flood", HOSTILE_FLOOD="2000") as (raw, _files):
+        raw.request("tools/list")
+        time.sleep(3)  # the flood sustains itself through the proxy's own refreshes
         assert "result" in _call(raw)
         _assert_alive(raw)
 

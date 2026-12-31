@@ -11,7 +11,8 @@ server's stdout, which sees one complete JSON-RPC frame per ``write``:
 * ``wrong_id``: an unrelated response (id 999999, text ``WRONGID_CANARY``) precedes it;
 * ``bad_utf8`` / ``garbage``: an invalid-UTF-8 line / a non-JSON line precedes it;
 * ``deep_raw``: the response is replaced by one nested 100,000 levels deep;
-* ``flood``: a ``tools/list`` response is followed by ``FLOOD_COUNT`` ``list_changed`` notices;
+* ``flood``: a ``tools/list`` response is followed by ``FLOOD_COUNT`` ``list_changed`` notices
+  (only the first response with ``HOSTILE_FLOOD_ONCE=1``);
 * ``server_requests``: ``sampling/createMessage``, ``elicitation/create`` and ``roots/list``
   requests (ids ``hs-1`` .. ``hs-3``) precede it. The replies the server receives are logged as
   ``{"event": "reply", "id": ..., "error": <code or null>}`` (stdin is tapped).
@@ -45,6 +46,7 @@ from mcp.server.stdio import stdio_server
 NAME = "fixture-hostile"
 MODE = os.environ.get("HOSTILE_MODE", "normal")
 FLOOD_COUNT = int(os.environ.get("HOSTILE_FLOOD", "2000"))
+FLOOD_ONCE = os.environ.get("HOSTILE_FLOOD_ONCE") == "1"
 HUGE_SIZE = int(os.environ.get("HOSTILE_SIZE", str(20 * 1024 * 1024)))
 DELAY = float(os.environ.get("HOSTILE_DELAY", "3"))
 
@@ -165,6 +167,8 @@ def _prelude(frame: dict[str, Any]) -> list[bytes]:
 class _HostileStdout:
     """Stdout for ``stdio_server``: one ``write`` per frame (``mcp/server/stdio.py:203-205``)."""
 
+    _flooded = False
+
     async def write(self, data: str) -> int:
         frame = json.loads(data)
         out: list[bytes] = []
@@ -183,7 +187,8 @@ class _HostileStdout:
                     out.append(data.encode("utf-8"))
         else:
             out.append(data.encode("utf-8"))
-            if MODE == "flood" and _is_list_response(frame):
+            if MODE == "flood" and _is_list_response(frame) and not (FLOOD_ONCE and self._flooded):
+                self._flooded = True
                 notice = b'{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n'
                 out += [notice] * FLOOD_COUNT
         await anyio.to_thread.run_sync(_write_stdout, b"".join(out))
