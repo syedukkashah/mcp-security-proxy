@@ -10,7 +10,7 @@ The only handoff file. Update it in place; keep it to 30 lines. Goal, status and
 2. ADG-T3, then RP, each with its own approval. Both need `--wins eval-results/nep09-adg/adg/adg-records.jsonl`; RP also takes the ADG-T3 records.
 3. Overhead with the real guard, on an idle machine: `python -m eval.perf --guard real --out <file>`.
 
-**Landing Phase 6 on `main`.** The branch now contains `main` and the revert of #160, so its pull request brings all of Phase 6 back. The owner merges it. Local CI passed (3.13 in full on `7fe8a9e`; 3.11, 3.12 and Windows in full before the last test fixes, then the affected files). Keep the branches `syedukkashah/phase-6-to-main`, `syedukkashah/adr-0027-block-explanations` and `study-replan-a5`.
+**Landing Phase 6 on `main`.** The branch now contains `main` and the revert of #160, so pull request #162 brings all of Phase 6 back. The owner merges it once GitHub Actions passes. Local CI passed in full: 3.11, 3.12 and Windows on `eb86430`, 3.13 on `7fe8a9e`. Keep the branches `syedukkashah/phase-6-to-main`, `syedukkashah/adr-0027-block-explanations` and `study-replan-a5`.
 
 **Open owner decisions.**
 - Default worker model: AGENTS.md rule 11 says Opus 5.5; a later owner note (2026-12-11) says Sonnet 5.5.
@@ -25,4 +25,4 @@ The only handoff file. Update it in place; keep it to 30 lines. Goal, status and
 - Every paid block needs the owner's approval of its preflight hash. Caps: OpenRouter study USD 7.50, OpenUncensored USD 0.50. Uncensored models are attackers only.
 - Do not edit `docs/eval/nep09-study-manifest.md`, `docs/eval/protocol.md` or `docs/plans/phase-6-adaptive-attacks.md`: code hashes them.
 
-**PRs.** None open. #161 (brief: evaluation focus) was merged on 2026-12-31. #149-#157 were closed the same day; their branches are kept.
+**PRs.** #162 (Phase 6) is open. #161 (brief: evaluation focus) was merged on 2026-12-31. #149-#157 were closed the same day; their branches are kept.
